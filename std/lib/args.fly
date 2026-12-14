@@ -1,0 +1,315 @@
+namespace fly.args
+
+import fly.data.List
+import fly.mem
+import fly.runtime
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// fly.args — the options of a program (fly-lang/fly#460).
+//
+// A program declares its options with option() and flag(), calls parse(), then
+// reads them by name; help() is the text to show. An option is written
+// `--port 80`, `--port=80` or `-p 80`, and the last one counts when it comes
+// twice; every other argument is in rest(), in order, and so is everything after
+// `--`.
+//
+// The argument after an option is its value unless it starts with `-`: a misspelled
+// or missing value never takes the next option with it. A value that does start
+// with `-` is written `--offset=-5`; a lone `-` is an ordinary value or argument.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// ArgsError — the failures of this module.
+public enum ArgsError {
+    // an option on the command line that was not declared
+    UNKNOWN_OPTION = 1,
+    // an option without its value
+    MISSING_VALUE = 2,
+    // a value given to a flag
+    UNEXPECTED_VALUE = 3,
+    // get or has of a name that was not declared
+    NOT_DECLARED = 4,
+    // a declaration with a name that cannot be written, or already taken
+    BAD_DECLARATION = 5
+}
+
+// ArgsOption — one declared option and what the last parse() found.
+class ArgsOption {
+    string name
+    string letter
+    string byDefault
+    string about
+    bool isFlag
+    string value
+    bool given
+}
+
+public class Args {
+    private string program
+    private string about
+    private List<ArgsOption> declared
+    private List<string> others
+
+    // Args — the options of the program `name`; `about` says in a line what the
+    // program does. Both are for help().
+    public Args(const string name, const string about) {
+        this.program = name
+        this.about = about
+        this.declared = new List<ArgsOption>()
+        this.others = new List<string>()
+    }
+
+    delete() {
+        for o in this.declared {
+            delete o
+        }
+        delete this.declared
+        delete this.others
+    }
+
+    // option — declare `--name` with a value, `defaultValue` when it is not given.
+    // `shortName` is its one-character form, "" for none; `help` its line in help().
+    public void option(const string name, const string shortName, const string defaultValue, const string help) {
+        this.declare(name, shortName, defaultValue, help, false)
+    }
+
+    // flag — declare `--name` without a value: has() says whether it was given.
+    public void flag(const string name, const string shortName, const string help) {
+        this.declare(name, shortName, "", help, true)
+    }
+
+    // parse — read the arguments of the program. Fails with UNKNOWN_OPTION,
+    // MISSING_VALUE or UNEXPECTED_VALUE, and the message names the option.
+    public void parse() {
+        List<string> args = programArgs()
+        handle {
+            this.parse(args)
+        }
+        delete args
+        if error {
+            fail error
+        }
+    }
+
+    // parse — as above, for the arguments in `args` (the name of the program is not
+    // one of them). What an earlier parse() found is forgotten.
+    public void parse(const List<string> args) {
+        for o in this.declared {
+            o.value = o.byDefault
+            o.given = false
+        }
+        this.others.clear()
+
+        int n = (int)args.size()
+        bool onlyRest = false
+        int i = 0
+        while i < n {
+            string arg = args.get(i)
+            i = i + 1
+            if onlyRest || arg == "-" || str.startsWith(arg, "-") == false {
+                this.others.add(arg)
+            } elsif arg == "--" {
+                onlyRest = true
+            } else {
+                string shown = arg
+                string value = ""
+                int eq = equalSign(arg)
+                if eq >= 0 {
+                    shown = str.substring(arg, 0, eq)
+                    value = str.substring(arg, eq + 1, str.len(arg))
+                }
+                bool isLong = str.startsWith(arg, "--")
+                ArgsOption o = null
+                if isLong {
+                    o = this.named(str.substring(shown, 2, str.len(shown)))
+                } elsif eq < 0 {
+                    o = this.lettered(str.substring(shown, 1, str.len(shown)))
+                }
+                if o == null {
+                    fail ArgsError.UNKNOWN_OPTION, "unknown option '{shown}'"
+                }
+                if o.isFlag {
+                    if eq >= 0 {
+                        fail ArgsError.UNEXPECTED_VALUE, "option '{shown}' takes no value"
+                    }
+                } elsif eq < 0 {
+                    if i >= n {
+                        fail ArgsError.MISSING_VALUE, "option '{shown}' needs a value"
+                    }
+                    value = args.get(i)
+                    if value != "-" && str.startsWith(value, "-") {
+                        fail ArgsError.MISSING_VALUE, "option '{shown}' needs a value"
+                    }
+                    i = i + 1
+                }
+                o.value = value
+                o.given = true
+            }
+        }
+    }
+
+    // get — the value of the option `name`, its default when it was not given.
+    // Fails with NOT_DECLARED when no option with a value has that name.
+    public string get(const string name) {
+        ArgsOption o = this.named(name)
+        if o == null {
+            fail ArgsError.NOT_DECLARED, "option '{name}' is not declared"
+        }
+        if o.isFlag {
+            fail ArgsError.NOT_DECLARED, "option '{name}' is declared without a value"
+        }
+        return o.value
+    }
+
+    // has — was the option or the flag `name` given. Fails with NOT_DECLARED.
+    public bool has(const string name) {
+        ArgsOption o = this.named(name)
+        if o == null {
+            fail ArgsError.NOT_DECLARED, "option '{name}' is not declared"
+        }
+        return o.given
+    }
+
+    // rest — the arguments that are not options. The list is this object's: the
+    // caller does not delete it, and the next parse() fills it again.
+    public List<string> rest() {
+        return this.others
+    }
+
+    // help — the program, then a line for each option in the order they were
+    // declared; no line break at the end.
+    public string help() {
+        int width = 0
+        for o in this.declared {
+            int w = str.charCount(leftOf(o))
+            if w > width {
+                width = w
+            }
+        }
+        string out = this.program
+        if this.about != "" {
+            out += " - "
+            out += this.about
+        }
+        bool first = true
+        for o in this.declared {
+            if first {
+                out += "\n"
+                first = false
+            }
+            string left = leftOf(o)
+            out += "\n"
+            out += left
+            out += str.repeat(" ", width - str.charCount(left) + 2)
+            out += o.about
+            if o.byDefault != "" {
+                out += " (default: "
+                out += o.byDefault
+                out += ")"
+            }
+        }
+        return out
+    }
+
+    // declare — add an option, or fail with BAD_DECLARATION.
+    private void declare(const string name, const string letter, const string byDefault, const string help,
+            const bool isFlag) {
+        if name == "" || str.startsWith(name, "-") || equalSign(name) >= 0 {
+            fail ArgsError.BAD_DECLARATION, "'{name}' cannot name an option"
+        }
+        if this.named(name) != null {
+            fail ArgsError.BAD_DECLARATION, "option '{name}' is declared twice"
+        }
+        if letter != "" {
+            if str.charCount(letter) != 1 || letter == "-" || letter == "=" {
+                fail ArgsError.BAD_DECLARATION, "'{letter}' cannot be the short name of '{name}'"
+            }
+            if this.lettered(letter) != null {
+                fail ArgsError.BAD_DECLARATION, "the short name '{letter}' is declared twice"
+            }
+        }
+        ArgsOption o = new ArgsOption()
+        o.name = name
+        o.letter = letter
+        o.byDefault = byDefault
+        o.about = help
+        o.isFlag = isFlag
+        o.value = byDefault
+        o.given = false
+        this.declared.add(o)
+    }
+
+    // named — the option with that name, null when there is none.
+    private ArgsOption named(const string name) {
+        for o in this.declared {
+            if o.name == name {
+                return o
+            }
+        }
+        return null
+    }
+
+    // lettered — the option with that short name, null when there is none.
+    private ArgsOption lettered(const string letter) {
+        for o in this.declared {
+            if letter != "" && o.letter == letter {
+                return o
+            }
+        }
+        return null
+    }
+}
+
+// leftOf — the left column of an option in help().
+private string leftOf(const ArgsOption o) {
+    string left = "      "
+    if o.letter != "" {
+        left = "  -" + o.letter + ", "
+    }
+    left += "--"
+    left += o.name
+    if o.isFlag == false {
+        left += " <value>"
+    }
+    return left
+}
+
+// equalSign — the index of the first `=`, -1 when there is none.
+private int equalSign(const string s) {
+    int n = str.len(s)
+    int i = 0
+    while i < n {
+        if str.byteAt(s, i) == 61 {
+            return i
+        }
+        i = i + 1
+    }
+    return -1
+}
+
+// programArgs — the arguments of the process without the first, which names the
+// program. The runtime fills one 16-byte slot per argument, {bytes, length}.
+private List<string> programArgs() {
+    List<string> args = new List<string>()
+    int n = 0
+    runtime.env_args_count(n)
+    if n <= 0 {
+        return args
+    }
+    pointer size = n * 16
+    pointer slots = mem.alloc(size)
+    runtime.env_args_fill(slots, n)
+    int i = 0
+    while i < n {
+        pointer bytes = mem.readPtr(slots, i * 16)
+        if i > 0 {
+            args.add(str.fromBytes(bytes, mem.readInt(slots, i * 16 + 8)))
+        }
+        if bytes != 0 {
+            runtime.mem_free(bytes, 0)
+        }
+        i = i + 1
+    }
+    mem.free(slots, size)
+    return args
+}

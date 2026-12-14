@@ -1,0 +1,675 @@
+namespace fly.runtime
+
+import fly.llvm
+
+// ─────────────────────────────────────────────────────────────────────────────
+// proc_* — the child processes of fly.os.proc on Windows (fly-lang/fly#484). The
+// record of a child, and what each function gives, are described in
+// runtime/lib/posix/proc_spawn.fly, which has the same functions for Linux and macOS.
+//
+// The pipes are named ones: an anonymous pipe has no overlapped reads, and without
+// them one thread cannot wait for two. The child gets the other end, opened as a
+// plain file.
+//
+// Three things are asked of CreateProcessW that it does not do by itself:
+//   • the child inherits the handles it is given and no other
+//     (PROC_THREAD_ATTRIBUTE_HANDLE_LIST): two threads may start children at once;
+//   • it starts suspended, is put in a job, and then runs: the job ends it together
+//     with every process it starts;
+//   • its environment is UTF-16 (CREATE_UNICODE_ENVIRONMENT).
+//
+// At 128 of the record is the state of the three pipes, 48 bytes each: an OVERLAPPED
+// (its event at 24), at 32 whether an operation is under way, at 40 its buffer.
+// ─────────────────────────────────────────────────────────────────────────────
+
+public void CreateNamedPipeW(const pointer name, const int openMode, const int pipeMode, const int max,
+        const int outSize, const int inSize, const int timeout, const pointer sa, pointer out) {}
+public void CreateEventW(const pointer sa, const int manual, const int initial, const pointer name, pointer out) {}
+public void ReadFile(const pointer h, const pointer buf, const int n, const pointer got, const pointer overlapped,
+        int out) {}
+public void GetOverlappedResult(const pointer h, const pointer overlapped, const pointer n, const int wait,
+        int out) {}
+public void CancelIoEx(const pointer h, const pointer overlapped, int out) {}
+public void DuplicateHandle(const pointer from, const pointer h, const pointer to, const pointer copy,
+        const int access, const int inherit, const int options, int out) {}
+public void CreateJobObjectW(const pointer sa, const pointer name, pointer out) {}
+public void AssignProcessToJobObject(const pointer job, const pointer process, int out) {}
+public void TerminateJobObject(const pointer job, const int code, int out) {}
+public void TerminateProcess(const pointer process, const int code, int out) {}
+public void ResumeThread(const pointer thread, int out) {}
+public void InitializeProcThreadAttributeList(const pointer list, const int count, const int flags,
+        const pointer size, int out) {}
+public void UpdateProcThreadAttribute(const pointer list, const int flags, const ulong attribute,
+        const pointer value, const ulong size, const pointer before, const pointer needed, int out) {}
+public void DeleteProcThreadAttributeList(const pointer list) {}
+public void GetCurrentProcessId(int out) {}
+
+// procAlloc — n bytes, all zero; free() releases them.
+private void procAlloc(const int n, pointer out) {
+    fly.runtime.malloc((ulong)n, out)
+    if out == 0 {
+        fly.runtime.mem_oom()
+    }
+    ulong size = (ulong)n
+    llvm.memset(out, 0, size)
+}
+
+// procCloseHandle — CloseHandle that leaves the thread's error code as it is.
+private void procCloseHandle(const long h) {
+    if h != 0 && h != 0 - 1 {
+        int e = 0
+        fly.runtime.GetLastError(e)
+        int r = 0
+        fly.runtime.CloseHandle(h, r)
+        fly.runtime.SetLastError(e)
+    }
+}
+
+// procPipe — the pipe `which` of the child (0 input, 1 output, 2 errors): our end and
+// its event go into `rec`; the result is the child's, 0 when there is none.
+private void procPipe(const pointer rec, const int which, const pointer sa, long out) {
+    out = 0
+    long state = 0
+    llvm.ptrReadLong(rec, 128, state)
+    pointer pipe = state + which * 48
+
+    // \\.\pipe\fly-<32 hexadecimal digits>: this process, a clock, and the record
+    pointer name = 0
+    procAlloc(96, name)
+    pointer clock = 0
+    procAlloc(8, clock)
+    int r = 0
+    fly.runtime.QueryPerformanceCounter(clock, r)
+    long time = 0
+    llvm.ptrReadLong(clock, 0, time)
+    fly.runtime.free(clock)
+    int pid = 0
+    fly.runtime.GetCurrentProcessId(pid)
+    int at = 0
+    procName(name, at, 92, 92, 46, 92)
+    at = 4
+    procName(name, at, 112, 105, 112, 101)
+    at = 8
+    procName(name, at, 92, 102, 108, 121)
+    at = 12
+    long bits = ((long)pid << 8) | (long)which
+    for i in 0..11 {
+        procDigit(name, at, (int)(bits >> (i * 4)) & 15)
+        at = at + 1
+    }
+    for i in 0..9 {
+        procDigit(name, at, (int)(time >> (i * 4)) & 15)
+        at = at + 1
+    }
+    for i in 1..10 {
+        procDigit(name, at, (int)((long)rec >> (i * 4)) & 15)
+        at = at + 1
+    }
+
+    // to read PIPE_ACCESS_INBOUND (1), to write PIPE_ACCESS_OUTBOUND (2);
+    // FILE_FLAG_OVERLAPPED, FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_REJECT_REMOTE_CLIENTS
+    int mode = 1
+    int access = 1073741824 | 128                      // GENERIC_WRITE, FILE_READ_ATTRIBUTES
+    if which == 0 {
+        mode = 2
+        access = 0 - 2147483647 - 1                    // GENERIC_READ
+    }
+    pointer ours = 0
+    fly.runtime.CreateNamedPipeW(name, mode | 1073741824 | 524288, 8, 1, 65536, 65536, 0, 0, ours)
+    if ours == 0 - 1 {
+        freeKeep(name)
+        return
+    }
+    pointer theirs = 0
+    fly.runtime.CreateFileW(name, access, 0, sa, 3, 128, 0, theirs)     // OPEN_EXISTING
+    freeKeep(name)
+    if theirs == 0 - 1 {
+        procCloseHandle((long)ours)
+        return
+    }
+    pointer event = 0
+    fly.runtime.CreateEventW(0, 1, 0, 0, event)
+    pointer buf = 0
+    procAlloc(65536, buf)
+    llvm.ptrPokeLong(pipe, 24, (long)event)
+    llvm.ptrPokeLong(pipe, 40, (long)buf)
+    llvm.ptrPokeLong(rec, 80 + which * 8, (long)ours)
+    out = (long)theirs
+}
+
+// procName — four UTF-16 letters at the letter `at` of `name`.
+private void procName(const pointer name, const int at, const byte a, const byte b, const byte c, const byte d) {
+    llvm.ptrPokeByte(name, at * 2, a)
+    llvm.ptrPokeByte(name, at * 2 + 2, b)
+    llvm.ptrPokeByte(name, at * 2 + 4, c)
+    llvm.ptrPokeByte(name, at * 2 + 6, d)
+}
+
+private void procDigit(const pointer name, const int at, const int digit) {
+    byte b = (byte)(65 + digit)                        // A to P
+    llvm.ptrPokeByte(name, at * 2, b)
+}
+
+// procStream — the handle the child gets for `which`: the one of this process as a
+// copy it may inherit (0 when there is none), a pipe, or a file. -1 when it cannot be
+// made.
+private void procStream(const pointer rec, const int which, const pointer sa, long out) {
+    int mode = 0
+    llvm.ptrReadInt(rec, 32 + which * 4, mode)
+    out = 0 - 1
+    if mode == 0 {
+        pointer own = 0
+        fly.runtime.GetStdHandle(0 - 10 - which, own)
+        if own == 0 || own == 0 - 1 {
+            out = 0
+            return
+        }
+        pointer copy = 0
+        procAlloc(8, copy)
+        pointer here = 0
+        here = here - 1                                // this process
+        int ok = 0
+        fly.runtime.DuplicateHandle(here, own, here, copy, 0, 1, 2, ok)    // DUPLICATE_SAME_ACCESS
+        out = 0
+        if ok != 0 {
+            llvm.ptrReadLong(copy, 0, out)
+        }
+        fly.runtime.free(copy)
+    } elsif mode == 1 {
+        long end = 0
+        procPipe(rec, which, sa, end)
+        if end != 0 {
+            out = end
+        }
+    } elsif mode == 2 {
+        long file = 0
+        llvm.ptrReadLong(rec, 40 + which * 8, file)
+        pointer h = 0
+        winCreateShared(file, sa, h)
+        out = (long)h
+    }
+}
+
+// winCreateShared — the file `path`, created or emptied, to write: others may read it
+// meanwhile. -1 when it cannot be.
+private void winCreateShared(const pointer path, const pointer sa, pointer out) {
+    out = 0
+    out = out - 1
+    pointer w = 0
+    winWidePath(path, w)
+    if w == 0 {
+        return
+    }
+    // GENERIC_WRITE, FILE_SHARE_READ and FILE_SHARE_WRITE, CREATE_ALWAYS
+    fly.runtime.CreateFileW(w, 1073741824, 3, sa, 2, 128, 0, out)
+    freeKeep(w)
+}
+
+// procEnvironment — the variables at `envp` as CreateProcessW wants them: UTF-16, one
+// after the other, each ended by a 0 and one more at the end.
+private void procEnvironment(const pointer envp, pointer out) {
+    long total = 2
+    int i = 0
+    long one = 0
+    llvm.ptrReadLong(envp, 0, one)
+    while one != 0 {
+        ulong len = 0
+        fly.runtime.strlen(one, len)
+        total = total + (long)len + 1
+        i = i + 1
+        llvm.ptrReadLong(envp, i * 8, one)
+    }
+    pointer text = 0
+    procAlloc((int)total, text)
+    int at = 0
+    int k = 0
+    while k < i {
+        llvm.ptrReadLong(envp, k * 8, one)
+        int end = at
+        appendCStr(text, at, one, end)
+        at = end + 1
+        k = k + 1
+    }
+    int units = 0
+    fly.runtime.MultiByteToWideChar(65001, 0, text, (int)total, 0, 0, units)
+    procAlloc(units * 2 + 4, out)
+    fly.runtime.MultiByteToWideChar(65001, 0, text, (int)total, out, units, units)
+    fly.runtime.free(text)
+}
+
+private void procFailed(const pointer rec, const int what) {
+    int e = 0
+    fly.runtime.GetLastError(e)
+    llvm.ptrPokeInt(rec, 112, e)
+    llvm.ptrPokeInt(rec, 116, what)
+    proc_free(rec)
+}
+
+// proc_spawn — see runtime/lib/posix/proc_spawn.fly.
+public void proc_spawn(const pointer rec, int out) {
+    out = 0
+    llvm.ptrPokeLong(rec, 80, 0 - 1)
+    llvm.ptrPokeLong(rec, 88, 0 - 1)
+    llvm.ptrPokeLong(rec, 96, 0 - 1)
+    pointer state = 0
+    procAlloc(144, state)
+    llvm.ptrPokeLong(rec, 128, (long)state)
+
+    // the command line first: one Windows does not take must not empty a file
+    long prog = 0
+    llvm.ptrReadLong(rec, 0, prog)
+    long argv = 0
+    llvm.ptrReadLong(rec, 8, argv)
+    pointer cmd = 0
+    winCmdLine(prog, argv, cmd)
+    if cmd == 0 {
+        fly.runtime.SetLastError(206)                  // ERROR_FILENAME_EXCED_RANGE
+        procFailed(rec, 0)
+        return
+    }
+
+    pointer sa = 0                                     // SECURITY_ATTRIBUTES
+    procAlloc(24, sa)
+    llvm.ptrPokeInt(sa, 0, 24)
+    llvm.ptrPokeInt(sa, 16, 1)                         // bInheritHandle
+    pointer give = 0                                   // the three handles of the child
+    procAlloc(24, give)
+    int errMode = 0
+    llvm.ptrReadInt(rec, 40, errMode)
+    int bad = 0 - 1
+    int count = 0                                      // those that are, without doubles
+    pointer list = 0
+    procAlloc(24, list)
+    for i in 0..2 {
+        long h = 0
+        if i == 2 && errMode == 3 {
+            llvm.ptrReadLong(give, 8, h)
+        } elsif bad < 0 {
+            procStream(rec, i, sa, h)
+            if h == 0 - 1 {
+                bad = i
+                h = 0
+            }
+            if h != 0 {
+                llvm.ptrPokeLong(list, count * 8, h)
+                count = count + 1
+            }
+        }
+        llvm.ptrPokeLong(give, i * 8, h)
+    }
+
+    int ok = 0
+    int what = 0
+    if bad > 0 {
+        what = bad
+    }
+    pointer pi = 0                                     // PROCESS_INFORMATION
+    procAlloc(24, pi)
+    if bad < 0 {
+        procCreate(rec, cmd, give, list, count, pi, ok)
+        if ok == 0 {
+            int e = 0
+            fly.runtime.GetLastError(e)
+            if e == 267 {                              // ERROR_DIRECTORY
+                what = 3
+            }
+        }
+    }
+    freeKeep(cmd)
+    freeKeep(sa)
+    freeKeep(give)
+    int i = 0
+    while i < count {                                  // the child has its own
+        long h = 0
+        llvm.ptrReadLong(list, i * 8, h)
+        procCloseHandle(h)
+        i = i + 1
+    }
+    freeKeep(list)
+    if ok == 0 {
+        freeKeep(pi)
+        procFailed(rec, what)
+        return
+    }
+
+    long process = 0
+    llvm.ptrReadLong(pi, 0, process)
+    long thread = 0
+    llvm.ptrReadLong(pi, 8, thread)
+    fly.runtime.free(pi)
+    pointer job = 0
+    fly.runtime.CreateJobObjectW(0, 0, job)
+    int r = 0
+    if job != 0 {
+        fly.runtime.AssignProcessToJobObject(job, process, r)
+        if r == 0 {
+            procCloseHandle((long)job)
+            job = 0
+        }
+    }
+    fly.runtime.ResumeThread(thread, r)
+    procCloseHandle(thread)
+    llvm.ptrPokeLong(rec, 64, process)
+    llvm.ptrPokeLong(rec, 72, (long)job)
+    out = 1
+}
+
+// procCreate — CreateProcessW with the handles of `give`, the `count` of `list` being
+// the ones to inherit.
+private void procCreate(const pointer rec, const pointer cmd, const pointer give, const pointer list,
+        const int count, const pointer pi, int out) {
+    pointer si = 0                                     // STARTUPINFOEXW
+    procAlloc(112, si)
+    llvm.ptrPokeInt(si, 0, 112)
+    llvm.ptrPokeInt(si, 60, 256)                       // STARTF_USESTDHANDLES
+    for i in 0..2 {
+        long h = 0
+        llvm.ptrReadLong(give, i * 8, h)
+        llvm.ptrPokeLong(si, 80 + i * 8, h)
+    }
+    int r = 0
+    pointer attrs = 0
+    if count > 0 {
+        pointer size = 0
+        procAlloc(8, size)
+        fly.runtime.InitializeProcThreadAttributeList(0, 1, 0, size, r)
+        int n = 0
+        llvm.ptrReadInt(size, 0, n)
+        procAlloc(n, attrs)
+        fly.runtime.InitializeProcThreadAttributeList(attrs, 1, 0, size, r)
+        ulong bytes = (ulong)(count * 8)
+        fly.runtime.UpdateProcThreadAttribute(attrs, 0, 131074, list, bytes, 0, 0, r)   // the HANDLE_LIST
+        fly.runtime.free(size)
+        llvm.ptrPokeLong(si, 104, (long)attrs)
+    }
+    long envp = 0
+    llvm.ptrReadLong(rec, 16, envp)
+    pointer env = 0
+    if envp != 0 {
+        procEnvironment(envp, env)
+    }
+    long dir = 0
+    llvm.ptrReadLong(rec, 24, dir)
+    pointer cwd = 0
+    if dir != 0 {
+        winWide(dir, cwd)
+    }
+    int inherit = 0
+    if count > 0 {
+        inherit = 1
+    }
+    // EXTENDED_STARTUPINFO_PRESENT, CREATE_UNICODE_ENVIRONMENT, CREATE_SUSPENDED
+    fly.runtime.CreateProcessW(0, cmd, 0, 0, inherit, 524288 | 1024 | 4, env, cwd, si, pi, out)
+    int e = 0
+    fly.runtime.GetLastError(e)
+    if attrs != 0 {
+        fly.runtime.DeleteProcThreadAttributeList(attrs)
+        fly.runtime.free(attrs)
+    }
+    fly.runtime.free(env)
+    fly.runtime.free(cwd)
+    fly.runtime.free(si)
+    fly.runtime.SetLastError(e)
+}
+
+// procBegin — have an operation under way on the pipe `which`: a receive, or the send
+// of up to 65536 of the n bytes of `data`. 0 when the other end is gone.
+private void procBegin(const pointer rec, const int which, const pointer data, const int n, int out) {
+    out = 1
+    long state = 0
+    llvm.ptrReadLong(rec, 128, state)
+    pointer pipe = state + which * 48
+    int under = 0
+    llvm.ptrReadInt(pipe, 32, under)
+    if under != 0 {
+        return
+    }
+    long h = 0
+    llvm.ptrReadLong(rec, 80 + which * 8, h)
+    long buf = 0
+    llvm.ptrReadLong(pipe, 40, buf)
+    int ok = 0
+    if which == 0 {
+        int size = n
+        if size > 65536 {
+            size = 65536
+        }
+        ulong bytes = (ulong)size
+        llvm.memcpy(buf, data, bytes)
+        fly.runtime.WriteFile(h, buf, size, 0, pipe, ok)
+    } else {
+        fly.runtime.ReadFile(h, buf, 65536, 0, pipe, ok)
+    }
+    if ok == 0 {
+        int e = 0
+        fly.runtime.GetLastError(e)
+        if e != 997 {                                  // ERROR_IO_PENDING
+            out = 0
+            return
+        }
+    }
+    llvm.ptrPokeInt(pipe, 32, 1)
+}
+
+// proc_io — see runtime/lib/posix/proc_spawn.fly.
+public void proc_io(const pointer rec, const pointer data, const int n, const pointer buf, const int ms, int out) {
+    out = 4
+    long state = 0
+    llvm.ptrReadLong(rec, 128, state)
+    pointer events = 0
+    procAlloc(32, events)
+    int count = 0
+    int mask = 0                                       // which pipe each event is of, 2 bits
+    for k in 1..3 {
+        int which = k % 3                              // the output, the errors, the input
+        long h = 0
+        llvm.ptrReadLong(rec, 80 + which * 8, h)
+        if h != 0 - 1 && (which != 0 || n > 0) && out == 4 {
+            int live = 0
+            procBegin(rec, which, data, n, live)
+            if live == 0 {
+                fly.runtime.proc_close(rec, which)
+                int none = 0
+                out = which
+                if which == 0 {
+                    none = 0 - 1
+                    out = 3
+                }
+                llvm.ptrPokeInt(rec, 120, none)
+            } else {
+                long event = 0
+                llvm.ptrReadLong(state, which * 48 + 24, event)
+                llvm.ptrPokeLong(events, count * 8, event)
+                mask = mask | (which << (count * 2))
+                count = count + 1
+            }
+        }
+    }
+    if out != 4 || count == 0 {
+        fly.runtime.free(events)
+        return
+    }
+    out = 0
+    int r = 0
+    fly.runtime.WaitForMultipleObjects(count, events, 0, ms, r)
+    fly.runtime.free(events)
+    if r < 0 || r >= count {
+        return
+    }
+    int which = (mask >> (r * 2)) & 3
+    pointer pipe = state + which * 48
+    long h = 0
+    llvm.ptrReadLong(rec, 80 + which * 8, h)
+    pointer moved = 0
+    procAlloc(8, moved)
+    int ok = 0
+    fly.runtime.GetOverlappedResult(h, pipe, moved, 0, ok)
+    int size = 0
+    llvm.ptrReadInt(moved, 0, size)
+    fly.runtime.free(moved)
+    llvm.ptrPokeInt(pipe, 32, 0)
+    if ok == 0 {
+        fly.runtime.proc_close(rec, which)
+        size = 0
+        if which == 0 {
+            size = 0 - 1
+        }
+    } elsif which != 0 {
+        if size == 0 {                                 // the child wrote 0 bytes: no end
+            return
+        }
+        long from = 0
+        llvm.ptrReadLong(pipe, 40, from)
+        ulong bytes = (ulong)size
+        llvm.memcpy(buf, from, bytes)
+    }
+    llvm.ptrPokeInt(rec, 120, size)
+    out = which
+    if which == 0 {
+        out = 3
+    }
+}
+
+// proc_close — see runtime/lib/posix/proc_spawn.fly. An operation under way is called
+// off, and waited for: it uses the buffer until then.
+public void proc_close(const pointer rec, const int which) {
+    long h = 0
+    llvm.ptrReadLong(rec, 80 + which * 8, h)
+    if h == 0 - 1 {
+        return
+    }
+    long state = 0
+    llvm.ptrReadLong(rec, 128, state)
+    pointer pipe = state + which * 48
+    int under = 0
+    llvm.ptrReadInt(pipe, 32, under)
+    if under != 0 {
+        int r = 0
+        pointer moved = 0
+        procAlloc(8, moved)
+        fly.runtime.CancelIoEx(h, pipe, r)
+        fly.runtime.GetOverlappedResult(h, pipe, moved, 1, r)
+        fly.runtime.free(moved)
+    }
+    llvm.ptrPokeLong(rec, 80 + which * 8, 0 - 1)
+    procCloseHandle(h)
+    long event = 0
+    llvm.ptrReadLong(pipe, 24, event)
+    procCloseHandle(event)
+    long buf = 0
+    llvm.ptrReadLong(pipe, 40, buf)
+    freeKeep(buf)
+    ulong size = 48
+    llvm.memset(pipe, 0, size)
+}
+
+// proc_wait — see runtime/lib/posix/proc_spawn.fly.
+public void proc_wait(const pointer rec, const int ms, int out) {
+    llvm.ptrReadInt(rec, 104, out)
+    if out != 0 {
+        return
+    }
+    long process = 0
+    llvm.ptrReadLong(rec, 64, process)
+    int r = 0
+    fly.runtime.WaitForSingleObject(process, ms, r)
+    if r == 0 {                                        // WAIT_OBJECT_0
+        int ok = 0
+        fly.runtime.GetExitCodeProcess(process, rec + 108, ok)
+        llvm.ptrPokeInt(rec, 104, 1)
+        out = 1
+    }
+}
+
+// proc_wait_any — see runtime/lib/posix/proc_spawn.fly. Windows waits for 64 at once:
+// more are looked at in turn.
+public void proc_wait_any(const pointer recs, const int n, const int ms, int out) {
+    out = 0 - 1
+    if n <= 64 && n > 0 {
+        pointer handles = 0
+        procAlloc(n * 8, handles)
+        int i = 0
+        int done = 0 - 1
+        while i < n {
+            long rec = 0
+            llvm.ptrReadLong(recs, i * 8, rec)
+            long process = 0
+            llvm.ptrReadLong(rec, 64, process)
+            llvm.ptrPokeLong(handles, i * 8, process)
+            int ended = 0
+            llvm.ptrReadInt(rec, 104, ended)
+            if ended != 0 && done < 0 {
+                done = i
+            }
+            i = i + 1
+        }
+        if done < 0 {
+            fly.runtime.WaitForMultipleObjects(n, handles, 0, ms, done)
+        }
+        fly.runtime.free(handles)
+        if done >= 0 && done < n {
+            long rec = 0
+            llvm.ptrReadLong(recs, done * 8, rec)
+            int ended = 0
+            fly.runtime.proc_wait(rec, 0, ended)
+            out = done
+        }
+        return
+    }
+    int spent = 0
+    while ms < 0 || spent <= ms {
+        int i = 0
+        while i < n {
+            long rec = 0
+            llvm.ptrReadLong(recs, i * 8, rec)
+            int ended = 0
+            fly.runtime.proc_wait(rec, 0, ended)
+            if ended != 0 {
+                out = i
+                return
+            }
+            i = i + 1
+        }
+        fly.runtime.Sleep(5)
+        spent = spent + 5
+    }
+}
+
+// proc_kill — end the child at once, and every process it started: they are in its job.
+public void proc_kill(const pointer rec) {
+    long process = 0
+    llvm.ptrReadLong(rec, 64, process)
+    if process == 0 {
+        return
+    }
+    long job = 0
+    llvm.ptrReadLong(rec, 72, job)
+    int r = 0
+    if job != 0 {
+        fly.runtime.TerminateJobObject(job, 1, r)
+    } else {
+        fly.runtime.TerminateProcess(process, 1, r)
+    }
+}
+
+// proc_free — the pipes are closed, and the child is left to itself if it still runs.
+public void proc_free(const pointer rec) {
+    long state = 0
+    llvm.ptrReadLong(rec, 128, state)
+    if state == 0 {
+        return
+    }
+    proc_close(rec, 0)
+    proc_close(rec, 1)
+    proc_close(rec, 2)
+    freeKeep(state)
+    llvm.ptrPokeLong(rec, 128, 0)
+    long process = 0
+    llvm.ptrReadLong(rec, 64, process)
+    procCloseHandle(process)
+    long job = 0
+    llvm.ptrReadLong(rec, 72, job)
+    procCloseHandle(job)
+    llvm.ptrPokeLong(rec, 64, 0)
+    llvm.ptrPokeLong(rec, 72, 0)
+}

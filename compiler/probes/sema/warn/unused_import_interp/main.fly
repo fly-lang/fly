@@ -1,0 +1,21 @@
+import fly.error.RuntimeError
+import fly.math
+import fly.os.io
+import fly.os.path
+import fly.str
+
+// What an interpolation names is code: the enum of a library read only as
+// `{RuntimeError.INDEX.value}` uses its import, and so does `path`, named only
+// inside a nested interpolation (fly-lang/fly#470). The text of a literal is not
+// code: `math` appears in escaped braces, after a `\u{…}` escape and in a string
+// of an interpolation, `str` only as text, so both imports are still reported.
+string echo(const string s) {
+    return s
+}
+
+void main() {
+    int n = 7
+    io.printLn("{RuntimeError.INDEX.value} {n:03}")
+    io.printLn("str \{math\} \u{41} math {echo("math")}")
+    io.printLn("{echo("{path.join("a", "b")}")}")
+}

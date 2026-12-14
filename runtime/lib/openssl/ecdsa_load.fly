@@ -1,0 +1,242 @@
+namespace fly.runtime
+
+import fly.llvm
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ecdsa_* — ECDSA on P-256 with OpenSSL (Linux, fly-lang/fly#472): part of
+// fly_tls_lib, linked with --tls like the TLS backend beside it. The functions and
+// their formats are documented in runtime/lib/windows/ecdsa_load.fly.
+//
+// Only the EVP functions, which are the same in OpenSSL 1.1, 3 and later. A key
+// goes in and out in DER: for P-256 its length and every byte around the numbers
+// are fixed, so the two frames below are written and read by position.
+//
+// A key handle is an EVP_PKEY. OpenSSL allows several threads on one key as long
+// as each call has an EVP_PKEY_CTX of its own, which is what is done here.
+// ─────────────────────────────────────────────────────────────────────────────
+
+public void EVP_PKEY_CTX_new_id(const int kind, const pointer engine, pointer out) {}
+public void EVP_PKEY_CTX_new(const pointer key, const pointer engine, pointer out) {}
+public void EVP_PKEY_CTX_free(const pointer ctx) {}
+public void EVP_PKEY_CTX_ctrl_str(const pointer ctx, const pointer name, const pointer value, int out) {}
+public void EVP_PKEY_keygen_init(const pointer ctx, int out) {}
+public void EVP_PKEY_keygen(const pointer ctx, const pointer keyInOut, int out) {}
+public void EVP_PKEY_sign_init(const pointer ctx, int out) {}
+public void EVP_PKEY_sign(const pointer ctx, const pointer sig, const pointer lenInOut, const pointer digest,
+        const ulong digestLen, int out) {}
+public void EVP_PKEY_verify_init(const pointer ctx, int out) {}
+public void EVP_PKEY_verify(const pointer ctx, const pointer sig, const ulong sigLen, const pointer digest,
+        const ulong digestLen, int out) {}
+public void EVP_PKEY_free(const pointer key) {}
+public void d2i_PUBKEY(const pointer keyOut, const pointer derInOut, const long len, pointer out) {}
+public void d2i_PrivateKey(const int kind, const pointer keyOut, const pointer derInOut, const long len,
+        pointer out) {}
+public void i2d_PrivateKey(const pointer key, const pointer derInOut, int out) {}
+public void ERR_get_error(ulong out) {}
+public void ERR_clear_error() {}
+
+// ecdsaFrame — write the bytes a lower-case hexadecimal text names at p.
+private void ecdsaFrame(const string hex, const pointer p) {
+    int n = 0
+    llvm.strSize(hex, n)
+    int i = 0
+    while i < n {
+        byte b = 0
+        llvm.strByteAt(hex, i, b)
+        int v = b
+        if v >= 97 {
+            v = v - 39
+        }
+        int hi = v - 48
+        llvm.strByteAt(hex, i + 1, b)
+        v = b
+        if v >= 97 {
+            v = v - 39
+        }
+        llvm.ptrPokeByte(p, i / 2, (byte)(hi * 16 + v - 48))
+        i = i + 2
+    }
+}
+
+// ecdsaSecretDer — the ECPrivateKey (RFC 5915) of a P-256 key, 121 bytes, with
+// nothing where the numbers go: the secret at 7, the public key at 56.
+private void ecdsaSecretDer(pointer der) {
+    fly.runtime.mem_alloc(121, der)
+    llvm.memset(der, 0, 121)
+    ecdsaFrame("30770201010420", der)
+    ecdsaFrame("a00a06082a8648ce3d030107a144034200", der + 39)
+}
+
+// openssl_error — the last error of OpenSSL for this thread, which is then forgotten; 2
+// when there is none. For the aes_* functions too.
+public void openssl_error(int sys) {
+    ulong e = 0
+    fly.runtime.ERR_get_error(e)
+    fly.runtime.ERR_clear_error()
+    sys = (int)(e & 2147483647)
+    if sys < 2 {
+        sys = 2
+    }
+}
+
+public void ecdsa_available(int out) {
+    out = 1
+}
+
+public void ecdsa_free(const pointer h) {
+    if h == 0 {
+        return
+    }
+    fly.runtime.EVP_PKEY_free(h)
+}
+
+public void ecdsa_generate(const pointer secret, int rc) {
+    rc = 2
+    pointer ctx = 0
+    fly.runtime.EVP_PKEY_CTX_new_id(408, 0, ctx)            // EVP_PKEY_EC
+    if ctx == 0 {
+        fly.runtime.openssl_error(rc)
+        return
+    }
+    int ok = 0
+    fly.runtime.EVP_PKEY_keygen_init(ctx, ok)
+    if ok == 1 {
+        pointer name = 0
+        pointer curve = 0
+        llvm.strGetPtr("ec_paramgen_curve", name)
+        llvm.strGetPtr("P-256", curve)
+        fly.runtime.EVP_PKEY_CTX_ctrl_str(ctx, name, curve, ok)
+    }
+    pointer slot = 0
+    fly.runtime.mem_alloc(8, slot)
+    llvm.ptrPokeLong(slot, 0, 0)
+    if ok == 1 {
+        fly.runtime.EVP_PKEY_keygen(ctx, slot, ok)
+    }
+    long key = 0
+    llvm.ptrReadLong(slot, 0, key)
+    if ok == 1 {
+        int n = 0
+        fly.runtime.i2d_PrivateKey((pointer)key, 0, n)
+        if n == 121 {
+            pointer der = 0
+            pointer frame = 0
+            fly.runtime.mem_alloc(121, der)
+            ecdsaSecretDer(frame)
+            llvm.ptrPokeLong(slot, 0, (long)der)
+            fly.runtime.i2d_PrivateKey((pointer)key, slot, n)
+            llvm.memcpy(secret, der + 56, 65)
+            llvm.memcpy(secret + 65, der + 7, 32)
+            // the bytes around the numbers are those of the frame, or the numbers
+            // are not where they were read
+            llvm.memcpy(frame + 56, secret, 65)
+            llvm.memcpy(frame + 7, secret + 65, 32)
+            int diff = 0
+            llvm.memcmp(frame, der, 121, diff)
+            if diff == 0 {
+                rc = 0
+            }
+            fly.runtime.mem_wipe(der, 121)
+            fly.runtime.mem_free(der, 121)
+            fly.runtime.mem_wipe(frame, 121)
+            fly.runtime.mem_free(frame, 121)
+        }
+        fly.runtime.EVP_PKEY_free((pointer)key)
+    }
+    if rc != 0 {
+        fly.runtime.openssl_error(rc)
+    }
+    fly.runtime.mem_free(slot, 8)
+    fly.runtime.EVP_PKEY_CTX_free(ctx)
+}
+
+public void ecdsa_load(const pointer bytes, const int isSecret, pointer h) {
+    h = 0
+    pointer slot = 0
+    fly.runtime.mem_alloc(8, slot)
+    pointer der = 0
+    if isSecret != 0 {
+        ecdsaSecretDer(der)
+        llvm.memcpy(der + 56, bytes, 65)
+        llvm.memcpy(der + 7, bytes + 65, 32)
+        llvm.ptrPokeLong(slot, 0, (long)der)
+        fly.runtime.d2i_PrivateKey(408, 0, slot, 121, h)
+        fly.runtime.mem_wipe(der, 121)
+    } else {
+        // SubjectPublicKeyInfo: 91 bytes, the public key at 26
+        fly.runtime.mem_alloc(91, der)
+        ecdsaFrame("3059301306072a8648ce3d020106082a8648ce3d030107034200", der)
+        llvm.memcpy(der + 26, bytes, 65)
+        llvm.ptrPokeLong(slot, 0, (long)der)
+        fly.runtime.d2i_PUBKEY(0, slot, 91, h)
+    }
+    fly.runtime.mem_free(der, 0)
+    fly.runtime.mem_free(slot, 8)
+    if h == 0 {
+        fly.runtime.ERR_clear_error()
+    }
+}
+
+public void ecdsa_sign(const pointer h, const pointer digest, const pointer sig, int rc) {
+    rc = 2
+    pointer ctx = 0
+    fly.runtime.EVP_PKEY_CTX_new(h, 0, ctx)
+    if ctx == 0 {
+        fly.runtime.openssl_error(rc)
+        return
+    }
+    int ok = 0
+    fly.runtime.EVP_PKEY_sign_init(ctx, ok)
+    if ok == 1 {
+        pointer der = 0
+        fly.runtime.mem_alloc(80, der)
+        pointer len = 0
+        fly.runtime.mem_alloc(8, len)
+        llvm.ptrPokeLong(len, 0, 80)
+        fly.runtime.EVP_PKEY_sign(ctx, der, len, digest, 32, ok)
+        if ok == 1 {
+            long n = 0
+            llvm.ptrReadLong(len, 0, n)
+            int plain = 0
+            fly.runtime.ecdsa_der_read(der, (int)n, sig, plain)
+            if plain == 1 {
+                rc = 0
+            }
+        }
+        fly.runtime.mem_free(len, 8)
+        fly.runtime.mem_free(der, 80)
+    }
+    if rc != 0 {
+        fly.runtime.openssl_error(rc)
+    }
+    fly.runtime.EVP_PKEY_CTX_free(ctx)
+}
+
+public void ecdsa_verify(const pointer h, const pointer digest, const pointer sig, int rc) {
+    rc = 2
+    pointer ctx = 0
+    fly.runtime.EVP_PKEY_CTX_new(h, 0, ctx)
+    if ctx == 0 {
+        fly.runtime.openssl_error(rc)
+        return
+    }
+    int ok = 0
+    fly.runtime.EVP_PKEY_verify_init(ctx, ok)
+    if ok == 1 {
+        pointer der = 0
+        fly.runtime.mem_alloc(72, der)
+        int n = 0
+        fly.runtime.ecdsa_der_write(sig, der, n)
+        fly.runtime.EVP_PKEY_verify(ctx, der, (ulong)n, digest, 32, ok)
+        rc = 0
+        if ok != 1 {
+            // 0, or below 0 for an r or an s no signature can hold
+            rc = 1
+            fly.runtime.ERR_clear_error()
+        }
+        fly.runtime.mem_free(der, 72)
+    } else {
+        fly.runtime.openssl_error(rc)
+    }
+    fly.runtime.EVP_PKEY_CTX_free(ctx)
+}

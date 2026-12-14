@@ -1,0 +1,7 @@
+int f(const int a = 1, const int b) {
+    return a - b
+}
+
+void main() {
+    int x = f(5, 2)
+}

@@ -1,5 +1,7 @@
 namespace fly.data
 
+import fly.error.RuntimeError
+
 // Stack<T> — LIFO over a RawList (fly-lang/fly#387): push, pop and peek at the
 // top. Ownership: push clones owned values (string); pop hands the value to the
 // caller and releases the slot; clear and delete release the live elements.
@@ -18,25 +20,20 @@ public class Stack<T> : Iterable<T> {
         this.mods = this.mods + 1
     }
 
-    // pop — the top element, taken off; the zero value of T when the stack is
-    // empty.
+    // pop — the top element, taken off; an empty stack fails with
+    // DataError.EMPTY.
     public T pop() {
-        if this.slots.len == 0 {
-            T def
-            return def
-        }
+        T res = this.slots.removeLast()
         this.mods = this.mods + 1
-        return this.slots.removeLast()
+        return res
     }
 
-    // peek — the top element, left on; the zero value of T when the stack is
-    // empty.
+    // peek — the top element, left on; an empty stack fails with DataError.EMPTY.
     public T peek() {
-        T res
-        if this.slots.len > 0 {
-            res = this.slots.get(this.slots.len - 1)
+        if this.slots.len == 0 {
+            fail DataError.EMPTY, "empty container"
         }
-        return res
+        return this.slots.get(this.slots.len - 1)
     }
 
     public bool isEmpty() {
@@ -87,7 +84,7 @@ public class StackIterator<T> : Iterator<T> {
         this.check()
         T res
         if this.left == 0 {
-            return res
+            fail DataError.EMPTY, "no more elements"
         }
         this.left = this.left - 1
         res = this.stack.slots.get(this.left)
@@ -97,7 +94,7 @@ public class StackIterator<T> : Iterator<T> {
     // check — fails when the stack changed since this iterator was made.
     private void check() {
         if this.seen != this.stack.mods {
-            fail 2988, "container changed during iteration"
+            fail RuntimeError.CONTAINER_CHANGED, "container changed during iteration"
         }
     }
 }

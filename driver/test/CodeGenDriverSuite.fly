@@ -1,5 +1,6 @@
 namespace fly.driver.test.codegen
 
+import fly.compiler.basic.quiet
 import fly.compiler.frontend.*
 import fly.driver.*
 import fly.compiler.basic.*
@@ -36,7 +37,7 @@ suite CodeGenDriverSuite {
             int code = fe.execute("", false)
             assert.assertEqI(code, 0, 1)
             assert.assertTrue(fs.exists("/tmp/cg/drv.ll"), 2)
-            string ir = fs.readStr("/tmp/cg/drv.ll")
+            string ir = quiet.readStr("/tmp/cg/drv.ll")
             assert.assertTrue(str.contains(ir, "define"), 3)
             assert.assertTrue(str.contains(ir, "store i32 42"), 4)
             delete fe
@@ -62,7 +63,7 @@ suite CodeGenDriverSuite {
             delete fo
         }
         case "--no-output → exit 0 + no file written": {
-            fs.del("/tmp/cg/noout.ll")
+            quiet.del("/tmp/cg/noout.ll")
             FrontendOptions fo = new FrontendOptions("/tmp/cg/noout.ll")
             fo.setBackendAction(0)
             CodeGenOptions cgo = new CodeGenOptions()

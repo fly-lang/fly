@@ -46,9 +46,7 @@ public class SemaClassInstance : SemaVar {
 
     public SemaClassInstance getBaseInstance(const long typeId) {
         SemaClassInstance r = null
-        if this.baseInstances.has(typeId) {
-            r = this.baseInstances.get(typeId)
-        }
+        _, r = this.baseInstances.find(typeId)
         return r
     }
     public void accept(const SemaVisitor v) {

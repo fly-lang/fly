@@ -1,4 +1,5 @@
 namespace fly.driver.commands
+import fly.compiler.basic.quiet
 import fly.driver.*
 
 import fly.compiler.manifest.*
@@ -9,7 +10,6 @@ import fly.os.fs
 import fly.os.io
 import fly.os.path
 import fly.compiler.basic.*
-import fly.os.proc
 import fly.compiler.basic.strlist
 import fly.compiler.parser.declscan
 import fly.driver.workspace
@@ -76,7 +76,7 @@ public Manifest loadManifest(int errOut) {
 // readManifestFile — read the manifest `path` as it is written; the issues are
 // printed, errOut as for loadManifest.
 public Manifest readManifestFile(const string path, int errOut) {
-    string src = fs.readStr(path)
+    string src = quiet.readStr(path)
     int e = 0
     FlyManifestReader r = new FlyManifestReader()
     Manifest m = r.read(src, e)
@@ -593,7 +593,7 @@ public int testPackage(const string profile, const bool force, const string targ
                 }
                 if compiled {
                     // Direct spawn: `sh -c` is dead on Windows and buys nothing.
-                    int rc = proc.run(outp)
+                    int rc = quiet.run(outp)
                     if rc == 0 {
                         io.printLn(str.concat("  PASS  ", stem))
                     } else {
@@ -625,8 +625,8 @@ public int testPackage(const string profile, const bool force, const string targ
 // (the scan discovery uses: comments and literals skipped). A file that cannot
 // be read is left to the compile, which reports it.
 public bool declaresNoSuite(const string file) {
-    string src = fs.readStr(file)
-    if str.isEmpty(src) && fs.size(file) != 0 {
+    string src = quiet.readStr(file)
+    if str.isEmpty(src) && quiet.size(file) != 0 {
         return false
     }
     string decls = declscan.scanTopLevelDecls(src)

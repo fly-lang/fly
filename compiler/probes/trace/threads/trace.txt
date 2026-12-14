@@ -1,0 +1,40 @@
+[TRACE] #0 main.fly:35 > app.main()
+[TRACE] #0 main.fly:36 before any thread
+[TRACE] #0 main.fly:50 after the threads
+[TRACE] #0 main.fly:51 < app.main
+[TRACE] #1 main.fly:37 > app.lambda()
+[TRACE] #1 main.fly:21 > app.work(n=1)
+[TRACE] #1 main.fly:9 > app.nap()
+[TRACE] #1 main.fly:13 < app.nap
+[TRACE] #1 main.fly:15 > app.step(n=1)
+[TRACE] #1 main.fly:9 > app.nap()
+[TRACE] #1 main.fly:13 < app.nap
+[TRACE] #1 main.fly:17 step 1
+[TRACE] #1 main.fly:18 < app.step = 2
+[TRACE] #1 main.fly:23 < app.work = 3
+[TRACE] #1 main.fly:39 < app.lambda
+[TRACE] #2 main.fly:40 > app.lambda()
+[TRACE] #2 main.fly:21 > app.work(n=2)
+[TRACE] #2 main.fly:9 > app.nap()
+[TRACE] #2 main.fly:13 < app.nap
+[TRACE] #2 main.fly:15 > app.step(n=2)
+[TRACE] #2 main.fly:9 > app.nap()
+[TRACE] #2 main.fly:13 < app.nap
+[TRACE] #2 main.fly:17 step 2
+[TRACE] #2 main.fly:18 < app.step = 4
+[TRACE] #2 main.fly:23 < app.work = 5
+[TRACE] #2 main.fly:42 < app.lambda
+[TRACE] #3 main.fly:27 > app.outer()
+[TRACE] #3 main.fly:33 < app.outer
+[TRACE] #4 main.fly:28 > app.lambda()
+[TRACE] #4 main.fly:21 > app.work(n=3)
+[TRACE] #4 main.fly:9 > app.nap()
+[TRACE] #4 main.fly:13 < app.nap
+[TRACE] #4 main.fly:15 > app.step(n=3)
+[TRACE] #4 main.fly:9 > app.nap()
+[TRACE] #4 main.fly:13 < app.nap
+[TRACE] #4 main.fly:17 step 3
+[TRACE] #4 main.fly:18 < app.step = 6
+[TRACE] #4 main.fly:23 < app.work = 7
+[TRACE] #4 main.fly:30 < app.lambda
+

@@ -5,1568 +5,1288 @@ import fly.runtime
 import fly.mem
 import fly.str
 import fly.codec
-import fly.net
+import fly.crypto
+import fly.data.List
+import fly.net.Connection
+import fly.net.NetError
+import fly.net.PollSet
 import fly.net.tls
+import fly.net.tls.TlsConnection
+import fly.net.tls.TlsError
 import fly.os.fs
-import fly.os.env
+import fly.os.fs.File
+import fly.os.io.Buf
+
+// HttpError — the failures of HTTP (fly-lang/fly#451). A status such as 404 is a
+// response, not a failure. What goes wrong below HTTP fails with a NetError or a
+// TlsError.
+public enum HttpError {
+    // a URL without a host, or with a port that is not a number
+    BAD_URL = 1,
+    // no response, or one that is not HTTP: cut short, no status line
+    BAD_RESPONSE = 2,
+    // more redirects than maxRedirects
+    TOO_MANY_REDIRECTS = 3,
+    // header() of a header the message does not have
+    NO_HEADER = 4,
+    // queryParam() of a parameter the request does not have
+    NO_PARAMETER = 5,
+    // more headers, or a longer body, than the limit
+    TOO_LARGE = 6,
+    // a method or a header that cannot be sent: a line break in it, no name
+    BAD_HEADER = 7,
+    // a redirect from https to http, which would send the request in the clear
+    UNSAFE_REDIRECT = 8
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
-// fly.net.http — HTTP/1.1 over fly.net: parse a request, build a response, and a
-// small blocking client.
+// fly.net.http — an HTTP/1.1 client and server (fly-lang/fly#482, fly-lang/fly#483).
 //
-// HTTPS IS SERVED, by whichever backend the build has — see the HTTPS section
-// below for the dispatch. When none is available an https:// URL fails rather
-// than silently downgrading to plaintext; nothing falls back to an external tool.
+// Request and Response are structs: only data, nothing to delete. get(), send() and
+// download() make one request each; a Client makes several on connections it keeps
+// open; a Server (Server.fly) answers.
 //
-// There are no Request/Response objects: every accessor takes the RAW message
-// and re-scans it. That keeps the whole parse/serialize surface pure string-in /
-// string-out — testable without a socket, and free of the two boundary hazards
-// that a class or a Map<string,string> would bring across the .fly.h boundary.
-// A registry request is under a kilobyte and is read once, so the per-accessor
-// rescan costs nothing that matters.
+// TLS is chosen from the scheme of the URL, and is fly.net.tls on every system: on
+// Windows always there, on Linux and macOS in a program built with --tls. Without it
+// an https URL fails with TlsError.NOT_AVAILABLE: nothing is ever sent in the clear
+// instead.
 // ─────────────────────────────────────────────────────────────────────────────
 
-// ── scanning helpers ─────────────────────────────────────────────────────────
+// ── Messages ─────────────────────────────────────────────────────────────────
 
-// findFrom — index of `sub` in `s` at or after `from`; -1 when absent. Written
-// byte-wise rather than with str.indexOf so a search can start mid-string
-// without slicing.
-private int findFrom(const string s, const string sub, const int from) {
-    int n = str.len(s)
-    int m = str.len(sub)
-    if m == 0 {
-        return 0 - 1
+// Request — what is asked. A client fills the fields it needs; for a Server they are
+// those of the request that came.
+public struct Request {
+    string method = "GET"
+    // the whole URL; for a Server what followed the method, "/pkg?x=1"
+    string url
+    // the two parts of `url` around the '?', filled for a Server
+    string path
+    string query
+    // one "Name: value" a line: read with header(), changed with setHeader()
+    string headers
+    string body
+    // the longest wait to connect, and then for each receive and each send
+    int timeoutMs = 30000
+    // the longest body of the response kept in memory; download() has no limit
+    int maxBody = 67108864
+    // redirects followed; 0 gives back the redirect itself
+    int maxRedirects = 10
+}
+
+// Response — what is answered.
+public struct Response {
+    int status = 200
+    // one "Name: value" a line: read with header(), changed with setHeader()
+    string headers
+    string body
+    // the URL that answered, after the redirects
+    string url
+}
+
+// header — the value of a header, whatever the case of its name; the first one when
+// there are several. One the message does not have fails with HttpError.NO_HEADER:
+// findHeader says whether it is there.
+public string header(const Request q, const string name) {
+    return headerOf(q.headers, name)
+}
+
+public string header(const Response r, const string name) {
+    return headerOf(r.headers, name)
+}
+
+// findHeader — does the message have a header, and its value.
+public bool, string findHeader(const Request q, const string name) {
+    bool found = false
+    string value = ""
+    found, value = valueIn(q.headers, name)
+    return found, value
+}
+
+public bool, string findHeader(const Response r, const string name) {
+    bool found = false
+    string value = ""
+    found, value = valueIn(r.headers, name)
+    return found, value
+}
+
+// setHeader — give a header a value, in place of those it had. A line break in the
+// name or the value fails with HttpError.BAD_HEADER: it would add another header.
+public void setHeader(const Request q, const string name, const string value) {
+    q.headers = withHeader(q.headers, name, value)
+}
+
+public void setHeader(const Response r, const string name, const string value) {
+    r.headers = withHeader(r.headers, name, value)
+}
+
+private string headerOf(const string headers, const string name) {
+    bool found = false
+    string value = ""
+    found, value = valueIn(headers, name)
+    if found == false {
+        fail HttpError.NO_HEADER, "no header '{name}'"
     }
-    if m > n {
-        return 0 - 1
-    }
-    int i = from
-    if i < 0 {
-        i = 0
-    }
-    int last = n - m
-    while i <= last {
-        int j = 0
-        bool same = true
-        while same && j < m {
-            byte a = 0
-            byte b = 0
-            a = str.byteAt(s, i + j)
-            b = str.byteAt(sub, j)
-            if a != b {
-                same = false
-            } else {
-                j = j + 1
-            }
+    return value
+}
+
+// valueIn — is there a header `name` in the lines of `headers`, and its value without
+// the spaces around it.
+bool, string valueIn(const string headers, const string name) {
+    int n = str.len(headers)
+    int pos = 0
+    while pos < n {
+        int end = byteFrom(headers, 10, pos, n)
+        int colon = byteFrom(headers, 58, pos, end)
+        if colon < end && str.equalsIgnoreCase(str.trim(str.substring(headers, pos, colon)), name) {
+            return true, str.trim(str.substring(headers, colon + 1, end))
         }
-        if same {
-            return i
-        }
-        i = i + 1
+        pos = end + 1
     }
-    return 0 - 1
+    return false, ""
 }
 
-// findByte — index of byte `c` in `s` at or after `from`, bounded by `stop`;
-// -1 when absent.
-private int findByte(const string s, const int c, const int from, const int stop) {
-    int n = str.len(s)
-    int end = stop
-    if end > n {
-        end = n
-    }
-    int i = from
-    if i < 0 {
-        i = 0
-    }
-    while i < end {
-        byte b = str.byteAt(s, i)
-        int v = b & 255
-        if v == c {
-            return i
-        }
-        i = i + 1
-    }
-    return 0 - 1
-}
-
-// lineEnd — index of the CRLF that ends the line starting at `from`; -1 when the
-// line is not terminated.
-private int lineEnd(const string raw, const int from) {
-    return findFrom(raw, "\r\n", from)
-}
-
-// ── Request parsing ──────────────────────────────────────────────────────────
-
-// headerEnd — index of the first byte AFTER the CRLFCRLF terminator, i.e. where
-// the body starts. -1 while the header block has not fully arrived.
-public int headerEnd(const string raw) {
-    int i = findFrom(raw, "\r\n\r\n", 0)
-    if i < 0 {
-        return 0 - 1
-    }
-    return i + 4
-}
-
-// requestLine — the first line, or "" when it is not terminated.
-private string requestLine(const string raw) {
-    int e = lineEnd(raw, 0)
-    if e < 0 {
-        return ""
-    }
-    return str.substring(raw, 0, e)
-}
-
-// field — the i-th space-separated field (0,1,2) of the request/status line.
-private string field(const string line, const int which) {
-    int n = str.len(line)
-    if n == 0 {
-        return ""
-    }
-    int start = 0
-    int idx = 0
-    while idx < which {
-        int sp = findByte(line, 32, start, n)
-        if sp < 0 {
-            return ""
-        }
-        start = sp + 1
-        idx = idx + 1
-    }
-    // The loop above already returned "" if field `which` does not exist, so
-    // reaching here with no further space means this field runs to end of line.
-    int sp2 = findByte(line, 32, start, n)
-    if sp2 < 0 {
-        return str.substring(line, start, n)
-    }
-    return str.substring(line, start, sp2)
-}
-
-// method — "GET", "POST", …; "" when the request line is unparseable.
-public string method(const string raw) {
-    return field(requestLine(raw), 0)
-}
-
-// target — the full request target including the query ("/v1/pkg?x=1"); "" on
-// a malformed request line.
-public string target(const string raw) {
-    return field(requestLine(raw), 1)
-}
-
-// version — "HTTP/1.1"; "" on a malformed request line.
-public string version(const string raw) {
-    return field(requestLine(raw), 2)
-}
-
-// path — the target up to '?'. "" on a malformed request line.
-public string path(const string raw) {
-    string t = target(raw)
-    int n = str.len(t)
-    if n == 0 {
-        return t
-    }
-    int q = findByte(t, 63, 0, n)
-    if q >= 0 {
-        t = str.substring(t, 0, q)
-    }
-    return t
-}
-
-// query — the target after '?'; "" when there is none.
-public string query(const string raw) {
-    string t = target(raw)
-    int n = str.len(t)
-    if n == 0 {
-        return ""
-    }
-    int q = findByte(t, 63, 0, n)
-    if q < 0 {
-        return ""
-    }
-    return str.substring(t, q + 1, n)
-}
-
-// header — case-insensitive header lookup, value trimmed of surrounding spaces.
-// "" when absent, so an absent header and an empty one are indistinguishable.
-// Works for a response too (the status line is skipped exactly like a request
-// line), which is what respHeader delegates to.
-public string header(const string raw, const string name) {
-    int he = findFrom(raw, "\r\n\r\n", 0)
-    int limit = str.len(raw)
-    if he >= 0 {
-        limit = he
-    }
-    int pos = lineEnd(raw, 0)
-    if pos < 0 {
-        return ""
-    }
-    pos = pos + 2
-    bool go = true
-    while go && pos < limit {
-        int e = lineEnd(raw, pos)
-        if e < 0 {
-            go = false
-        } else {
-            if e <= pos {
-                go = false
-            } else {
-                int colon = findByte(raw, 58, pos, e)
-                if colon > 0 {
-                    string key = str.substring(raw, pos, colon)
-                    if str.equalsIgnoreCase(str.trim(key), name) {
-                        return str.trim(str.substring(raw, colon + 1, e))
-                    }
-                }
-                pos = e + 2
-            }
-        }
-    }
-    return ""
-}
-
-// contentLength — the Content-Length value; -1 when absent, not a number or
-// beyond an int.
-public int contentLength(const string raw) {
-    string v = header(raw, "Content-Length")
-    int n = str.len(v)
-    if n == 0 {
-        return 0 - 1
-    }
-    long acc = 0
-    int i = 0
-    while i < n {
-        byte b = str.byteAt(v, i)
-        int c = b & 255
-        bool isDigit = c >= 48 && c <= 57
-        if isDigit == false {
-            return 0 - 1
-        }
-        acc = acc * 10 + (c - 48)
-        if acc > 2147483647 {
-            return 0 - 1
-        }
-        i = i + 1
-    }
-    return (int)acc
-}
-
-// body — everything after the CRLFCRLF; "" while the header block is incomplete.
-public string body(const string raw) {
-    int he = headerEnd(raw)
-    if he < 0 {
-        return ""
-    }
-    return str.substring(raw, he, str.len(raw))
-}
-
-// ── Chunked transfer-encoding ─────────────────────────────────────────────────
-//
-// A chunked body is a sequence of
-//     <hex length>[;extension]CRLF <that many bytes> CRLF
-// terminated by a zero-length chunk, optionally followed by trailer headers and
-// a final CRLF. It exists so a sender can start transmitting before it knows the
-// total size, which is exactly what a registry streaming a tarball does — so a
-// client that ignores it reads chunk-size lines as if they were payload.
-
-// hexIntOf — the value of a hex run at the start of s, stopping at the first
-// non-hex character (which is how the ";extension" suffix is skipped). -1 when
-// there is no leading hex digit at all, or the value is beyond an int.
-private int hexIntOf(const string s) {
-    int n = str.len(s)
-    int acc = 0
-    int seen = 0
-    int i = 0
-    bool go = true
-    while go && i < n {
-        byte b = str.byteAt(s, i)
-        int cv = b
-        int c = cv & 255
-        int v = 0 - 1
-        if c >= 48 && c <= 57 {
-            v = c - 48
-        } elsif c >= 97 && c <= 102 {
-            v = c - 87
-        } elsif c >= 65 && c <= 70 {
-            v = c - 55
-        }
-        if v < 0 {
-            go = false
-        } else {
-            // A hostile size must not wrap into a small or negative one.
-            if acc > 134217727 {
-                return 0 - 1
-            }
-            acc = (acc << 4) | v
-            seen = seen + 1
-            i = i + 1
-        }
-    }
-    if seen == 0 {
-        return 0 - 1
-    }
-    return acc
-}
-
-// isChunked — true when the message declares `Transfer-Encoding: chunked`. The
-// header may list several codings, so this is a substring test, not equality.
-public bool isChunked(const string raw) {
-    string te = header(raw, "Transfer-Encoding")
-    if str.isEmpty(te) {
-        return false
-    }
-    return str.contains(str.toLower(te), "chunked")
-}
-
-// chunkedSize — the DECODED length of a chunked body, or -1 when the body is
-// malformed or has not yet reached its terminating zero chunk. Used both to size
-// the output buffer for dechunk and to answer "has it all arrived" for
-// isComplete, so the two can never disagree.
-private int chunkedSize(const string body) {
-    int n = str.len(body)
-    int total = 0
-    int i = 0
-    while i < n {
-        int e = lineEnd(body, i)
-        if e < 0 { // size line not terminated yet
-            return 0 - 1
-        }
-        int sz = hexIntOf(str.substring(body, i, e))
-        if sz < 0 { // not a chunk header
-            return 0 - 1
-        }
-        if sz == 0 { // terminating chunk
-            return total
-        }
-        int dataStart = e + 2
-        if sz > n - dataStart - 2 { // chunk still arriving (never an overflow)
-            return 0 - 1
-        }
-        total = total + sz
-        i = dataStart + sz + 2
-    }
-    return 0 - 1
-}
-
-// dechunk — a chunked body decoded into its payload. "" when the body is
-// malformed or incomplete, so pair it with isComplete().
-//
-// The size is computed first and the buffer allocated ONCE: growing it per chunk
-// would reallocate for every chunk of a large transfer.
-public string dechunk(const string body) {
+// withoutHeader — the lines of `headers` but those of `name`.
+string withoutHeader(const string headers, const string name) {
     string res = ""
-    int want = chunkedSize(body)
-    if want < 0 {
-        return res
-    }
-    if want == 0 {
-        return res
-    }
-    pointer buf = 0
-    runtime.str_alloc((ulong)want, buf)
-    int n = str.len(body)
-    int o = 0
-    int i = 0
-    bool go = true
-    while go && i < n {
-        int e = lineEnd(body, i)
-        if e < 0 {
-            go = false
-        } else {
-            int sz = hexIntOf(str.substring(body, i, e))
-            if sz <= 0 {
-                go = false
-            } else {
-                int dataStart = e + 2
-                int k = 0
-                while k < sz {
-                    byte b = str.byteAt(body, dataStart + k)
-                    llvm.strPoke(buf, o + k, b)
-                    k = k + 1
-                }
-                o = o + sz
-                i = dataStart + sz + 2
-            }
+    int n = str.len(headers)
+    int pos = 0
+    while pos < n {
+        int end = byteFrom(headers, 10, pos, n)
+        int colon = byteFrom(headers, 58, pos, end)
+        string line = str.trim(str.substring(headers, pos, end))
+        bool same = str.equalsIgnoreCase(str.trim(str.substring(headers, pos, colon)), name)
+        if str.isEmpty(line) == false && same == false {
+            res += line
+            res += "\n"
         }
+        pos = end + 1
     }
-    llvm.strMake(buf, o, res)
     return res
 }
 
-// bodyDecoded — the message body with the transfer coding removed: dechunked
-// when chunked, the raw body otherwise. This is what a caller almost always
-// wants instead of body().
-public string bodyDecoded(const string raw) {
-    string b = body(raw)
-    if isChunked(raw) {
-        b = dechunk(b)
+string withHeader(const string headers, const string name, const string value) {
+    if str.isEmpty(name) || hasBreak(name) || hasBreak(value) || str.contains(name, ":") {
+        fail HttpError.BAD_HEADER, "a header with no name, or with a line break"
     }
-    return b
+    return "{withoutHeader(headers, name)}{name}: {value}\n"
 }
 
-// isComplete — true once the whole message has arrived. This is the receive
-// loop's stop condition, and it understands all three framings:
-//   • chunked        → the terminating zero chunk has been seen;
-//   • Content-Length → that many body bytes are present;
-//   • neither        → the headers ARE the message (a bodyless request), so it
-//                      is complete as soon as the header block terminates.
-//
-// The chunked branch is not optional: without it a chunked response that is
-// still arriving looks complete the moment its headers land, because it carries
-// no Content-Length.
-public bool isComplete(const string raw) {
-    int he = headerEnd(raw)
-    if he < 0 {
-        return false
-    }
-    if isChunked(raw) {
-        return chunkedSize(str.substring(raw, he, str.len(raw))) >= 0
-    }
-    int cl = contentLength(raw)
-    if cl < 0 {
-        return true
-    }
-    return str.len(raw) - he >= cl
-}
-
-// queryParam — the value of `key` in the query string; "" when absent. Values
-// are returned as-is: there is no percent-decoding.
-public string queryParam(const string raw, const string key) {
-    string q = query(raw)
-    int n = str.len(q)
-    if n == 0 {
-        return ""
-    }
-    int pos = 0
-    bool go = true
-    while go && pos < n {
-        int amp = findByte(q, 38, pos, n)
-        int stop = n
-        if amp >= 0 {
-            stop = amp
-        }
-        int eq = findByte(q, 61, pos, stop)
-        if eq > 0 {
-            string k = str.substring(q, pos, eq)
-            if str.equals(k, key) {
-                return str.substring(q, eq + 1, stop)
-            }
-        }
-        if amp < 0 {
-            go = false
-        } else {
-            pos = amp + 1
-        }
-    }
-    return ""
-}
-
-// ── Response building ────────────────────────────────────────────────────────
-
-// statusText — the reason phrase for a status code; "Unknown" for anything not
-// listed. The set is the one the registry protocol actually uses.
-public string statusText(const int status) {
-    if status == 200 {
-        return "OK"
-    }
-    if status == 201 {
-        return "Created"
-    }
-    if status == 204 {
-        return "No Content"
-    }
-    if status == 301 {
-        return "Moved Permanently"
-    }
-    if status == 302 {
-        return "Found"
-    }
-    if status == 304 {
-        return "Not Modified"
-    }
-    if status == 400 {
-        return "Bad Request"
-    }
-    if status == 401 {
-        return "Unauthorized"
-    }
-    if status == 403 {
-        return "Forbidden"
-    }
-    if status == 404 {
-        return "Not Found"
-    }
-    if status == 405 {
-        return "Method Not Allowed"
-    }
-    if status == 409 {
-        return "Conflict"
-    }
-    if status == 413 {
-        return "Payload Too Large"
-    }
-    if status == 500 {
-        return "Internal Server Error"
-    }
-    if status == 501 {
-        return "Not Implemented"
-    }
-    if status == 503 {
-        return "Service Unavailable"
-    }
-    return "Unknown"
-}
-
-// appendSegs — append each LINE-FEED-separated item of `extra` as its own header
-// line.
-//
-// The separator is a bare LF, and it MUST NOT be a semicolon: a header value may
-// legitimately contain one — `Content-Type: multipart/form-data; boundary=…` is
-// the obvious case, and splitting there silently produced a truncated
-// Content-Type plus a bogus "boundary=…" header. An LF cannot occur inside a
-// header value at all (that would be header injection), so it is the one
-// separator that is always safe.
-//
-// A Fly literal cannot contain an LF either, so a caller joins several headers
-// with joinHeaders(); a SINGLE header needs nothing special, which is the common
-// case.
-private string appendSegs(const string acc, const string extra) {
-    string s = acc
-    int n = str.len(extra)
-    if n == 0 {
-        return s
-    }
-    string nl = "\r\n"
-    int pos = 0
-    bool go = true
-    while go && pos <= n {
-        int semi = findByte(extra, 10, pos, n)
-        int stop = n
-        if semi >= 0 {
-            stop = semi
-        }
-        string seg = str.trim(str.substring(extra, pos, stop))
-        if str.isEmpty(seg) == false {
-            s = str.concat(s, seg)
-            s = str.concat(s, nl)
-        }
-        if semi < 0 {
-            go = false
-        } else {
-            pos = semi + 1
-        }
-    }
-    return s
-}
-
-// joinHeaders — combine two header lines into one `extraHeaders` argument. A Fly
-// literal cannot hold the LF that separates them, so this is how a caller sends
-// more than one extra header. Chain it for three or more.
-public string joinHeaders(const string a, const string b) {
-    if str.isEmpty(a) {
-        return b
-    }
-    if str.isEmpty(b) {
-        return a
-    }
-    return "{a}\n{b}"
-}
-
-// responseWith — a complete HTTP/1.1 response with `Connection: close`: status
-// line, Content-Type, Content-Length (computed from the body), any extra headers,
-// the blank line, then the body. `extraHeaders` is an LF-separated list of
-// "Name: Value" items (see joinHeaders); "" for none.
-public string responseWith(const int status, const string contentType, const string extraHeaders,
-        const string bodyStr) {
-    return responseConn(status, contentType, extraHeaders, false, bodyStr)
-}
-
-// responseConn — responseWith with the connection disposition chosen. A server
-// that wants to serve several requests over one socket answers with
-// keepAlive = true; otherwise the client must reconnect for each one.
-public string responseConn(const int status, const string contentType, const string extraHeaders, const bool keepAlive,
-        const string bodyStr) {
-    string ct = contentType
-    if str.isEmpty(ct) {
-        ct = "application/octet-stream"
-    }
-    string nl = "\r\n"
-    string s = "HTTP/1.1 "
-    s = str.concat(s, str.convert(status))
-    s = str.concat(s, " ")
-    s = str.concat(s, statusText(status))
-    s = str.concat(s, nl)
-    s = str.concat(s, "Content-Type: ")
-    s = str.concat(s, ct)
-    s = str.concat(s, nl)
-    s = str.concat(s, "Content-Length: ")
-    s = str.concat(s, str.convert(str.len(bodyStr)))
-    s = str.concat(s, nl)
-    s = appendSegs(s, extraHeaders)
-    if keepAlive {
-        s = str.concat(s, "Connection: keep-alive")
-    } else {
-        s = str.concat(s, "Connection: close")
-    }
-    s = str.concat(s, nl)
-    s = str.concat(s, nl)
-    s = str.concat(s, bodyStr)
-    return s
-}
-
-// response — responseWith without extra headers.
-public string response(const int status, const string contentType, const string bodyStr) {
-    return responseWith(status, contentType, "", bodyStr)
-}
-
-// buildRequest — a complete request with `Connection: close`, i.e. one exchange
-// per connection. `extraHeaders` uses the same ';' convention as responseWith;
-// Content-Length is added automatically when the body is non-empty.
-public string buildRequest(const string method, const string targetPath, const string host, const string extraHeaders,
-        const string bodyStr) {
-    return buildRequestConn(method, targetPath, host, extraHeaders, bodyStr, false)
-}
-
-// buildRequestConn — buildRequest with the connection disposition chosen:
-// keepAlive sends `Connection: keep-alive` so the socket may carry further
-// exchanges (see connOpen/connExchange), rather than being closed by the server
-// after the response.
-public string buildRequestConn(const string method, const string targetPath, const string host,
-        const string extraHeaders, const string bodyStr, const bool keepAlive) {
-    string nl = "\r\n"
-    string s = method
-    s = str.concat(s, " ")
-    s = str.concat(s, targetPath)
-    s = str.concat(s, " HTTP/1.1")
-    s = str.concat(s, nl)
-    s = str.concat(s, "Host: ")
-    s = str.concat(s, host)
-    s = str.concat(s, nl)
-    int bn = str.len(bodyStr)
-    if bn > 0 {
-        s = str.concat(s, "Content-Length: ")
-        s = str.concat(s, str.convert(bn))
-        s = str.concat(s, nl)
-    }
-    s = appendSegs(s, extraHeaders)
-    if keepAlive {
-        s = str.concat(s, "Connection: keep-alive")
-    } else {
-        s = str.concat(s, "Connection: close")
-    }
-    s = str.concat(s, nl)
-    s = str.concat(s, nl)
-    s = str.concat(s, bodyStr)
-    return s
-}
-
-// basicAuth — the value for an `Authorization` header: "Basic " followed by the
-// base64 of "user:password" (RFC 7617). Pass it through extraHeaders as
-// "Authorization: <this>", joining with joinHeaders() if there are others.
-//
-// This is transport-level obfuscation, NOT encryption: over plaintext http the
-// credentials are trivially recoverable. Use it only over TLS.
-public string basicAuth(const string user, const string password) {
-    string pair = "{user}:{password}"
-    return str.concat("Basic ", codec.base64Encode(pair))
-}
-
-// ── Response parsing ─────────────────────────────────────────────────────────
-
-// respStatus — the status code of a raw response; -1 when unparseable.
-public int respStatus(const string raw) {
-    string code = field(requestLine(raw), 1)
-    int n = str.len(code)
-    if n == 0 {
-        return 0 - 1
-    }
-    long acc = 0
+// hasBreak — a byte that ends a line, or a NUL.
+bool hasBreak(const string s) {
+    int n = str.len(s)
     int i = 0
     while i < n {
-        byte b = str.byteAt(code, i)
-        int c = b & 255
-        bool isDigit = c >= 48 && c <= 57
-        if isDigit == false {
-            return 0 - 1
-        }
-        acc = acc * 10 + (c - 48)
-        if acc > 2147483647 {
-            return 0 - 1
+        int c = str.byteAt(s, i) & 255
+        if c == 10 || c == 13 || c == 0 {
+            return true
         }
         i = i + 1
     }
-    return (int)acc
+    return false
 }
 
-// respHeader — case-insensitive header lookup in a response; "" when absent.
-public string respHeader(const string raw, const string name) {
-    return header(raw, name)
+// headerLines — the lines of `headers` as they are sent. A line with no name fails
+// with HttpError.BAD_HEADER.
+string headerLines(const string headers) {
+    string res = ""
+    int n = str.len(headers)
+    int pos = 0
+    while pos < n {
+        int end = byteFrom(headers, 10, pos, n)
+        string line = str.trim(str.substring(headers, pos, end))
+        if str.isEmpty(line) == false {
+            int colon = byteFrom(line, 58, 0, str.len(line))
+            if colon == 0 || colon == str.len(line) || hasBreak(line) {
+                fail HttpError.BAD_HEADER, "a header with no name, or with a line break"
+            }
+            res += line
+            res += "\r\n"
+        }
+        pos = end + 1
+    }
+    return res
 }
 
-// respBody — the response body; "" while the header block is incomplete.
-public string respBody(const string raw) {
-    return body(raw)
+// byteFrom — where the byte `c` is in s[from..to), `to` when it is not there.
+int byteFrom(const string s, const int c, const int from, const int to) {
+    int i = from
+    while i < to {
+        if (str.byteAt(s, i) & 255) == c {
+            return i
+        }
+        i = i + 1
+    }
+    return to
 }
 
-// ── URL splitting ────────────────────────────────────────────────────────────
+// queryParam — a parameter of the request's query, as it was sent: codec.percentDecode
+// decodes it. One that is not there fails with HttpError.NO_PARAMETER: findQueryParam
+// says whether it is.
+public string queryParam(const Request q, const string key) {
+    bool found = false
+    string value = ""
+    found, value = findQueryParam(q, key)
+    if found == false {
+        fail HttpError.NO_PARAMETER, "no parameter '{key}'"
+    }
+    return value
+}
 
-// authorityOf — the host[:port] component, and where the path starts.
-private string authorityOf(const string url) {
+// findQueryParam — does the request's query have a parameter, and its value.
+public bool, string findQueryParam(const Request q, const string key) {
+    int n = str.len(q.query)
+    int pos = 0
+    while pos < n {
+        int end = byteFrom(q.query, 38, pos, n)
+        int eq = byteFrom(q.query, 61, pos, end)
+        if str.equals(str.substring(q.query, pos, eq), key) {
+            string value = ""
+            if eq < end {
+                value = str.substring(q.query, eq + 1, end)
+            }
+            return true, value
+        }
+        pos = end + 1
+    }
+    return false, ""
+}
+
+// reply — a response with a status, the type of its body and the body.
+public Response reply(const int status, const string contentType, const string body) {
+    Response r = new Response()
+    r.status = status
+    r.headers = withHeader("", "Content-Type", contentType)
+    r.body = body
+    return r
+}
+
+// statusText — the words that go with a status; "Unknown" for one not listed.
+public string statusText(const int status) {
+    switch status {
+        case 200:
+            return "OK"
+        case 201:
+            return "Created"
+        case 202:
+            return "Accepted"
+        case 204:
+            return "No Content"
+        case 206:
+            return "Partial Content"
+        case 301:
+            return "Moved Permanently"
+        case 302:
+            return "Found"
+        case 303:
+            return "See Other"
+        case 304:
+            return "Not Modified"
+        case 307:
+            return "Temporary Redirect"
+        case 308:
+            return "Permanent Redirect"
+        case 400:
+            return "Bad Request"
+        case 401:
+            return "Unauthorized"
+        case 403:
+            return "Forbidden"
+        case 404:
+            return "Not Found"
+        case 405:
+            return "Method Not Allowed"
+        case 408:
+            return "Request Timeout"
+        case 409:
+            return "Conflict"
+        case 410:
+            return "Gone"
+        case 413:
+            return "Payload Too Large"
+        case 415:
+            return "Unsupported Media Type"
+        case 422:
+            return "Unprocessable Content"
+        case 429:
+            return "Too Many Requests"
+        case 431:
+            return "Request Header Fields Too Large"
+        case 500:
+            return "Internal Server Error"
+        case 501:
+            return "Not Implemented"
+        case 502:
+            return "Bad Gateway"
+        case 503:
+            return "Service Unavailable"
+        case 504:
+            return "Gateway Timeout"
+        default:
+            return "Unknown"
+    }
+}
+
+// basicAuth — the value of an Authorization header for a user and a password (RFC
+// 7617). It hides nothing: use it over https only.
+public string basicAuth(const string user, const string password) {
+    return "Basic {codec.base64Encode("{user}:{password}")}"
+}
+
+// ── URLs ─────────────────────────────────────────────────────────────────────
+
+// authorityAt — where the host[:port] of a URL starts and ends.
+private int, int authorityAt(const string url) {
     int n = str.len(url)
-    if n == 0 {
-        return ""
+    int from = 0
+    bool schemed = false
+    int sep = 0
+    schemed, sep = str.find(url, "://")
+    if schemed {
+        from = sep + 3
     }
-    int start = 0
-    int sep = findFrom(url, "://", 0)
-    if sep >= 0 {
-        start = sep + 3
+    int to = from
+    while to < n {
+        int c = str.byteAt(url, to) & 255
+        if c == 47 || c == 63 || c == 35 {              // '/', '?', '#'
+            return from, to
+        }
+        to = to + 1
     }
-    int slash = findByte(url, 47, start, n)
-    if slash < 0 {
-        return str.substring(url, start, n)
-    }
-    return str.substring(url, start, slash)
+    return from, to
 }
 
-// urlScheme — "http" / "https"; "" when the URL carries no scheme.
+// portAt — where the ':' before the port is in an authority, its length when there is
+// none. The colons of an IPv6 address are between brackets.
+private int portAt(const string authority) {
+    int n = str.len(authority)
+    int from = 0
+    if n > 0 && str.byteAt(authority, 0) == 91 {
+        from = byteFrom(authority, 93, 0, n)
+    }
+    return byteFrom(authority, 58, from, n)
+}
+
+// urlScheme — "http", "https"; "" when the URL has no scheme.
 public string urlScheme(const string url) {
-    int sep = findFrom(url, "://", 0)
-    if sep < 0 {
+    bool schemed = false
+    int sep = 0
+    schemed, sep = str.find(url, "://")
+    if schemed == false {
         return ""
     }
     return str.toLower(str.substring(url, 0, sep))
 }
 
-// urlHost — the host, port stripped; "" on a malformed URL.
+// urlHost — the host of a URL, without the port and without the brackets of an IPv6
+// address; "" when it has none.
 public string urlHost(const string url) {
-    string a = authorityOf(url)
-    int n = str.len(a)
-    if n == 0 {
-        return a
-    }
-    int colon = findByte(a, 58, 0, n)
-    if colon >= 0 {
-        a = str.substring(a, 0, colon)
+    int from = 0
+    int to = 0
+    from, to = authorityAt(url)
+    string a = str.substring(url, from, to)
+    a = str.substring(a, 0, portAt(a))
+    if str.startsWith(a, "[") && str.endsWith(a, "]") {
+        return str.substring(a, 1, str.len(a) - 1)
     }
     return a
 }
 
-// urlPort — the explicit port, else 80 for http and 443 for https (and 80 when
-// there is no scheme). -1 when the port is present but not a number (or beyond
-// an int).
+// urlPort — the port of a URL: 443 for https and 80 for the rest when it names none.
+// One that is not a number up to 65535 fails with HttpError.BAD_URL.
 public int urlPort(const string url) {
-    string a = authorityOf(url)
-    int n = str.len(a)
-    int colon = 0 - 1
-    if n > 0 {
-        colon = findByte(a, 58, 0, n)
-    }
-    if colon < 0 {
-        if str.equals(urlScheme(url), "https") {
+    int from = 0
+    int to = 0
+    from, to = authorityAt(url)
+    string a = str.substring(url, from, to)
+    int colon = portAt(a)
+    if colon == str.len(a) {
+        if urlScheme(url) == "https" {
             return 443
-        } else {
-            return 80
         }
+        return 80
     }
-    long acc = 0
-    int i = colon + 1
-    if i >= n {
-        return 0 - 1
+    long port = numberOf(str.substring(a, colon + 1, str.len(a)), 10)
+    if port < 0 || port > 65535 {
+        fail HttpError.BAD_URL, "the port of the URL is not a number up to 65535"
     }
-    while i < n {
-        byte b = str.byteAt(a, i)
-        int c = b & 255
-        bool isDigit = c >= 48 && c <= 57
-        if isDigit == false {
-            return 0 - 1
-        }
-        acc = acc * 10 + (c - 48)
-        if acc > 2147483647 {
-            return 0 - 1
-        }
-        i = i + 1
-    }
-    return (int)acc
+    return (int)port
 }
 
-// urlPath — the path plus query; "/" when the URL has none.
+// urlPath — the path and the query of a URL, what a request names; "/" when it has
+// none. The part after '#' is never sent.
 public string urlPath(const string url) {
-    int n = str.len(url)
-    if n == 0 {
-        return "/"
+    int from = 0
+    int to = 0
+    from, to = authorityAt(url)
+    string rest = str.substring(url, to, str.len(url))
+    rest = str.substring(rest, 0, byteFrom(rest, 35, 0, str.len(rest)))
+    if str.startsWith(rest, "/") {
+        return rest
     }
-    int start = 0
-    int sep = findFrom(url, "://", 0)
-    if sep >= 0 {
-        start = sep + 3
-    }
-    int slash = findByte(url, 47, start, n)
-    if slash < 0 {
-        return "/"
-    }
-    return str.substring(url, slash, n)
+    return str.concat("/", rest)
 }
 
-// ── Redirects ─────────────────────────────────────────────────────────────────
-
-// isRedirect — a 3xx status that carries a Location worth following. 304 Not
-// Modified is deliberately EXCLUDED: it is a cache answer, not a redirect, and
-// following it would turn a conditional request into a loop.
-public bool isRedirect(const int status) {
-    if status == 301 || status == 302 {
-        return true
-    }
-    if status == 303 || status == 307 || status == 308 {
-        return true
-    }
-    return false
-}
-
-// dirOf — everything up to and including the last '/' of a path, "/" when there
-// is none. The base for resolving a relative Location.
-private string dirOf(const string path) {
-    int n = str.len(path)
-    if n == 0 {
-        return "/"
-    }
-    int last = 0 - 1
-    int i = 0
-    while i < n {
-        if findByte(path, 47, i, i + 1) == i {
-            last = i
-        }
-        i = i + 1
-    }
-    if last < 0 {
-        return "/"
-    }
-    return str.substring(path, 0, last + 1)
-}
-
-// resolveUrl — an absolute URL from a Location value and the URL it came from.
-// Handles the three forms a server may send:
-//   absolute ("http://other/x")  → used as-is
-//   root-relative ("/x")         → scheme://host[:port] + it
-//   path-relative ("x" or "../x") → resolved against the base path's directory
-//                                   ("../" is NOT collapsed; servers rarely send it)
-// "" when `location` is empty or the base URL has no host.
-public string resolveUrl(const string baseUrl, const string location) {
-    if str.isEmpty(location) {
+// resolveUrl — the URL that `location`, as a redirect or a link of the page `base`
+// writes it, stands for: a whole URL, "//host/x", "/x", "?x=1", or "x" next to the
+// page, with "." and ".." taken away. "" when `location` is empty or `base` has no host.
+public string resolveUrl(const string base, const string location) {
+    if str.isEmpty(location) || str.isEmpty(urlHost(base)) {
         return ""
     }
-    if findFrom(location, "://", 0) >= 0 {
+    if str.contains(str.substring(location, 0, byteFrom(location, 63, 0, str.len(location))), "://") {
         return location
     }
-    string host = urlHost(baseUrl)
-    if str.isEmpty(host) {
-        return ""
-    }
-    string scheme = urlScheme(baseUrl)
+    string scheme = urlScheme(base)
     if str.isEmpty(scheme) {
         scheme = "http"
     }
-    int port = urlPort(baseUrl)
-    string origin = "{scheme}://{host}"
-    bool defaultPort = false
-    if str.equals(scheme, "https") && port == 443 {
-        defaultPort = true
+    if str.startsWith(location, "//") {
+        return "{scheme}:{location}"
     }
-    if str.equals(scheme, "http") && port == 80 {
-        defaultPort = true
+    int from = 0
+    int to = 0
+    from, to = authorityAt(base)
+    string authority = str.substring(base, from, to)
+    int port = urlPort(base)
+    if (port == 80 && scheme == "http") || (port == 443 && scheme == "https") {
+        // the port the scheme means anyway is left out
+        authority = str.substring(authority, 0, portAt(authority))
     }
-    if port > 0 && defaultPort == false {
-        origin += ":{port}"
+    string origin = "{scheme}://{authority}"
+    string page = urlPath(base)
+    page = str.substring(page, 0, byteFrom(page, 63, 0, str.len(page)))
+    if str.startsWith(location, "?") {
+        return "{origin}{page}{location}"
     }
-    if findByte(location, 47, 0, 1) == 0 {
-        return str.concat(origin, location)
+    string target = location
+    if str.startsWith(location, "/") == false {
+        bool found = false
+        int slash = 0
+        found, slash = str.findLast(page, "/")
+        target = str.concat(str.substring(page, 0, slash + 1), location)
     }
-    return str.concat(origin, str.concat(dirOf(urlPath(baseUrl)), location))
+    return str.concat(origin, withoutDots(target))
 }
 
-// redirectTarget — the absolute URL a 3xx response points at, or "" when the
-// response is not a redirect or carries no usable Location.
-public string redirectTarget(const string resp, const string baseUrl) {
-    if isRedirect(respStatus(resp)) == false {
-        return ""
-    }
-    return resolveUrl(baseUrl, respHeader(resp, "Location"))
-}
-
-// ── Multipart/form-data bodies ────────────────────────────────────────────────
-//
-// A builder behind an opaque `pointer` handle, the std convention for stateful
-// things that must cross the archive boundary (see fly.os.proc's ArgList).
-//
-//   MpBuilder header (32 bytes):
-//     [0..7]   pointer data      the body being accumulated
-//     [8..11]  int len
-//     [12..15] int cap
-//     [16..23] pointer bnd       the boundary's bytes
-//     [24..27] int bndLen
-//     [28..31] (padding)
-//
-// The body grows by doubling and is copied into a string once, at mpFinish.
-
-private void mpRoom(const pointer h, const int need) {
-    int len = mem.readInt(h, 8)
-    int cap = mem.readInt(h, 12)
-    if len + need <= cap {
-        return
-    }
-    int want = cap * 2
-    while want < len + need {
-        want = want * 2
-    }
-    pointer data = mem.readPtr(h, 0)
-    pointer bigger = 0
-    runtime.mem_realloc(data, (ulong)want, bigger)
-    mem.writePtr(h, 0, bigger)
-    mem.writeInt(h, 12, want)
-}
-
-private void mpPut(const pointer h, const string s) {
-    int n = str.len(s)
-    if n <= 0 {
-        return
-    }
-    mpRoom(h, n)
-    pointer data = mem.readPtr(h, 0)
-    int len = mem.readInt(h, 8)
-    int i = 0
-    while i < n {
-        byte b = str.byteAt(s, i)
-        llvm.strPoke(data, len + i, b)
-        i = i + 1
-    }
-    mem.writeInt(h, 8, len + n)
-}
-
-private string mpBoundary(const pointer h) {
-    string res = ""
-    pointer bnd = mem.readPtr(h, 16)
-    int bl = mem.readInt(h, 24)
-    if bnd == 0 || bl <= 0 {
-        return res
-    }
-    res = str.fromBytes(bnd, bl)
-    return res
-}
-
-// mpNew — a multipart builder. `boundary` must not occur in any part's content;
-// a caller with arbitrary data should derive one, e.g. from a hash of it. "" asks
-// for the default, which is fine for content known not to contain it.
-public pointer mpNew(const string boundary) {
-    string b = boundary
-    if str.isEmpty(b) {
-        b = "FlyBoundary7MA4YWxkTrZu0gW"
-    }
-    pointer h = 0
-    runtime.mem_alloc(32, h)
-    mem.zero(h, 32)
-    int cap = 256
-    pointer data = 0
-    runtime.mem_alloc((ulong)cap, data)
-    mem.writePtr(h, 0, data)
-    mem.writeInt(h, 8, 0)
-    mem.writeInt(h, 12, cap)
-    int bl = str.len(b)
-    pointer bnd = 0
-    runtime.mem_alloc((ulong)bl, bnd)
-    int i = 0
-    while i < bl {
-        byte c = str.byteAt(b, i)
-        llvm.strPoke(bnd, i, c)
-        i = i + 1
-    }
-    mem.writePtr(h, 16, bnd)
-    mem.writeInt(h, 24, bl)
-    return h
-}
-
-// mpContentType — the value for the request's Content-Type header. It carries the
-// boundary, so it MUST come from the same builder that produced the body.
-public string mpContentType(const pointer h) {
-    if h == 0 {
-        return ""
-    }
-    return str.concat("multipart/form-data; boundary=", mpBoundary(h))
-}
-
-// mpAddField — a plain form field. The name is emitted verbatim: a name
-// containing a quote or a CRLF would corrupt the message, and callers control
-// their own field names.
-public void mpAddField(const pointer h, const string name, const string value) {
-    if h == 0 {
-        return
-    }
-    string q = "\""
-    mpPut(h, "--")
-    mpPut(h, mpBoundary(h))
-    mpPut(h, "\r\n")
-    mpPut(h, "Content-Disposition: form-data; name=")
-    mpPut(h, q)
-    mpPut(h, name)
-    mpPut(h, q)
-    mpPut(h, "\r\n\r\n")
-    mpPut(h, value)
-    mpPut(h, "\r\n")
-}
-
-// mpAddFile — a file part. `contentType` defaults to application/octet-stream
-// when empty. `content` is sent as-is, so it may hold arbitrary bytes.
-public void mpAddFile(const pointer h, const string name, const string filename, const string contentType,
-        const string content) {
-    if h == 0 {
-        return
-    }
-    string ct = contentType
-    if str.isEmpty(ct) {
-        ct = "application/octet-stream"
-    }
-    string q = "\""
-    mpPut(h, "--")
-    mpPut(h, mpBoundary(h))
-    mpPut(h, "\r\n")
-    mpPut(h, "Content-Disposition: form-data; name=")
-    mpPut(h, q)
-    mpPut(h, name)
-    mpPut(h, q)
-    mpPut(h, "; filename=")
-    mpPut(h, q)
-    mpPut(h, filename)
-    mpPut(h, q)
-    mpPut(h, "\r\n")
-    mpPut(h, "Content-Type: ")
-    mpPut(h, ct)
-    mpPut(h, "\r\n\r\n")
-    mpPut(h, content)
-    mpPut(h, "\r\n")
-}
-
-// mpFinish — append the closing delimiter and return the body. The builder is
-// still valid afterwards but must NOT be added to again: a second finish would
-// append a second terminator.
-public string mpFinish(const pointer h) {
-    string res = ""
-    if h == 0 {
-        return res
-    }
-    mpPut(h, "--")
-    mpPut(h, mpBoundary(h))
-    mpPut(h, "--")
-    mpPut(h, "\r\n")
-    pointer data = mem.readPtr(h, 0)
-    int len = mem.readInt(h, 8)
-    if len <= 0 {
-        return res
-    }
-    res = str.fromBytes(data, len)
-    return res
-}
-
-// mpFree — release the builder. Safe on a null handle.
-public void mpFree(const pointer h) {
-    if h == 0 {
-        return
-    }
-    pointer data = mem.readPtr(h, 0)
-    if data != 0 {
-        runtime.mem_free(data, 0)
-    }
-    pointer bnd = mem.readPtr(h, 16)
-    if bnd != 0 {
-        runtime.mem_free(bnd, 0)
-    }
-    runtime.mem_free(h, 32)
-}
-
-// ── Client (these touch the network) ─────────────────────────────────────────
-
-// exchange — connect to host:port, send `rawRequest`, read the whole response.
-// "" on any failure (resolve, connect, send, or an empty reply). The sending
-// side is half-closed after the request so the server sees EOF and answers even
-// when it reads to end-of-stream.
-public string exchange(const string host, const int port, const string rawRequest) {
-    string resp = ""
-    long s = net.connectTo(host, port)
-    if s < 0 {
-        return resp
-    }
-    if net.sendStr(s, rawRequest) == false {
-        net.close(s)
-        return resp
-    }
-    net.shutdownWrite(s)
-    resp = net.recvAll(s)
-    net.close(s)
-    return resp
-}
-
-// ── Keep-alive: several exchanges on one connection ──────────────────────────
-//
-// exchange() above half-closes and reads to EOF, which is simple and correct for
-// one request. Reusing a connection makes the framing MANDATORY instead of
-// optional: the server does not close, so "read until EOF" would block forever.
-// connExchange therefore reads until isComplete() says the message has ended —
-// which is why the chunked branch of isComplete had to exist first.
-
-// connOpen — a connection intended for several exchanges. Returns the socket, or
-// < 0 on failure. `timeoutMs` bounds every subsequent read, so a server that
-// stops responding fails the exchange instead of hanging it; <= 0 leaves the
-// socket blocking indefinitely.
-public long connOpen(const string host, const int port, const int timeoutMs) {
-    long s = net.connectTo(host, port)
-    if s < 0 {
-        return 0 - 1
-    }
-    if timeoutMs > 0 {
-        net.setRecvTimeout(s, timeoutMs)
-    }
-    // Small request/response exchanges gain nothing from coalescing and lose a
-    // round trip's worth of latency to it.
-    net.setNoDelay(s, true)
-    return s
-}
-
-// connExchange — send one request on an open connection and read exactly one
-// response back, stopping at the end of the message rather than at EOF. "" on a
-// send failure, a receive timeout, or a peer that closed mid-message.
-//
-// Build the request with buildRequestConn(..., true) so the server is told to
-// keep the connection open; a server that answers `Connection: close` anyway is
-// within its rights, and connIsClosing() reports that.
-public string connExchange(const long s, const string rawRequest) {
-    string acc = ""
-    if s < 0 {
-        return acc
-    }
-    if net.sendStr(s, rawRequest) == false {
-        return acc
-    }
-    bool go = true
-    while go {
-        if isComplete(acc) {
-            go = false
-        } else {
-            string chunk = net.recvStr(s, 8192)
-            if str.isEmpty(chunk) {
-                // EOF or timeout. Whatever arrived is only usable if it happens
-                // to be a whole message.
-                go = false
-            } else {
-                acc = str.concat(acc, chunk)
+// withoutDots — a path with its "." and ".." segments taken away (RFC 3986, 5.2.4);
+// the query, if any, is left alone.
+private string withoutDots(const string target) {
+    int end = byteFrom(target, 63, 0, str.len(target))
+    List<string> kept = new List<string>()
+    int pos = 1
+    bool dir = false
+    while pos <= end {
+        int stop = byteFrom(target, 47, pos, end)
+        string part = str.substring(target, pos, stop)
+        dir = false
+        if part == ".." {
+            if kept.size() > 0 {
+                kept.remove(kept.size() - 1)
             }
-        }
-    }
-    if isComplete(acc) == false {
-        acc = ""
-    }
-    return acc
-}
-
-// connIsClosing — true when the response says the server will not accept another
-// exchange on this connection, so the caller must reconnect. HTTP/1.1 defaults to
-// keep-alive, so only an explicit `Connection: close` counts.
-public bool connIsClosing(const string resp) {
-    string c = header(resp, "Connection")
-    if str.isEmpty(c) {
-        return false
-    }
-    return str.contains(str.toLower(c), "close")
-}
-
-// connClose — release a connection opened with connOpen.
-public void connClose(const long s) {
-    net.close(s)
-}
-
-// ── HTTPS ─────────────────────────────────────────────────────────────────────
-//
-// TWO very different backends sit behind these, and the dispatch order matters:
-//
-//   1. fly.net.tls (OpenSSL) when tlsAvailable() — a real TRANSPORT, so the
-//      request is built and framed by this module exactly as for plaintext;
-//   2. the runtime's WinHTTP path when httpsAvailable() — a whole HTTP CLIENT,
-//      not a transport. It performs the exchange itself and hands back a status
-//      code plus the body in a file. That is why it cannot back tlsSend/tlsRecv,
-//      and why it is reached through these functions rather than fly.net.tls.
-//   3. neither → failure. Nothing silently downgrades to plaintext.
-//
-// So on Linux built with --tls, path 1; on Windows, path 2; otherwise https fails
-// honestly. httpsSupported() reports whether either exists.
-
-// httpsAvailable — the runtime has a whole-client HTTPS backend (WinHTTP).
-public bool httpsAvailable() {
-    int v = 0
-    runtime.net_https_available(v)
-    return v != 0
-}
-
-// httpsSupported — true when an https URL can be served AT ALL, by either route.
-public bool httpsSupported() {
-    if tls.tlsAvailable() {
-        return true
-    }
-    return httpsAvailable()
-}
-
-// tmpOutPath — a scratch file for the WinHTTP body handoff, in the platform temp
-// dir (Windows has no /tmp).
-private string tmpOutPath() {
-    string d = env.get("TEMP")
-    if str.isEmpty(d) {
-        d = env.get("TMPDIR")
-    }
-    if str.isEmpty(d) {
-        d = "."
-    }
-    return str.concat(fs.tempDir(d, "flyhttps"), "/body")
-}
-
-// cstr — a Fly string as a fresh null-terminated C buffer, or 0 for "". Duplicated
-// per the std convention rather than shared across modules.
-private pointer cstr(const string s) {
-    int n = str.len(s)
-    if n == 0 {
-        return 0
-    }
-    pointer buf = 0
-    runtime.mem_alloc((ulong)(n + 1), buf)
-    int i = 0
-    while i < n {
-        byte b = str.byteAt(s, i)
-        llvm.strPoke(buf, i, b)
-        i = i + 1
-    }
-    llvm.strPoke(buf, n, 0)
-    return buf
-}
-
-// httpsRequest — the C-string marshalling for the runtime's whole-client HTTPS
-// primitive. Returns the HTTP status, or -1 when the exchange never happened.
-private int httpsRequest(const string verb, const string host, const int port,
-                        const string path, const string headers,
-                        const string bodyIn, const string outPath) {
-    pointer cVerb = cstr(verb)
-    pointer cHost = cstr(host)
-    pointer cPath = cstr(path)
-    pointer cHdrs = cstr(headers)
-    pointer cBody = cstr(bodyIn)
-    pointer cOut = cstr(outPath)
-    int blen = str.len(bodyIn)
-    int st = 0
-    runtime.net_https_request(cVerb, cHost, port, cPath, cHdrs, cBody, blen, cOut, st)
-    if cVerb != 0 {
-        runtime.mem_free(cVerb, 0)
-    }
-    if cHost != 0 {
-        runtime.mem_free(cHost, 0)
-    }
-    if cPath != 0 {
-        runtime.mem_free(cPath, 0)
-    }
-    if cHdrs != 0 {
-        runtime.mem_free(cHdrs, 0)
-    }
-    if cBody != 0 {
-        runtime.mem_free(cBody, 0)
-    }
-    if cOut != 0 {
-        runtime.mem_free(cOut, 0)
-    }
-    return st
-}
-
-// secureViaTls — the transport route: one exchange over a real TLS connection,
-// framed by isComplete() exactly as the plaintext path is.
-private string secureViaTls(const string rawRequest, const string host, const int port, int statusOut) {
-    statusOut = 0 - 1
-    pointer c = tls.tlsConnectOpts(host, port, true, 30000)
-    if c == 0 {
-        return ""
-    }
-    if tls.tlsSendStr(c, rawRequest) == false {
-        tls.tlsClose(c)
-        return ""
-    }
-    string acc = ""
-    bool go = true
-    while go {
-        if isComplete(acc) {
-            go = false
+            dir = true
+        } elsif part == "." {
+            dir = true
         } else {
-            string chunk = tls.tlsRecvStr(c, 8192)
-            if str.isEmpty(chunk) {
-                go = false
-            } else {
-                string grown = str.concat(acc, chunk)
-                acc = grown
-            }
+            kept.add(part)
         }
+        pos = stop + 1
     }
-    tls.tlsClose(c)
-    if isComplete(acc) == false {
-        return ""
-    }
-    statusOut = respStatus(acc)
-    return bodyDecoded(acc)
-}
-
-// secureViaClient — the WinHTTP route: the backend does the whole exchange and
-// leaves the body in a file, so there is no raw response to parse.
-private string secureViaClient(const string verb, const string url, const string extraHeaders, const string bodyIn,
-        int statusOut) {
-    statusOut = 0 - 1
-    string body = ""
-    string host = urlHost(url)
-    if str.isEmpty(host) {
-        return body
-    }
-    int port = urlPort(url)
-    if port < 0 {
-        return body
-    }
-    string tmp = tmpOutPath()
-    // WinHTTP wants the header block CRLF-separated; extraHeaders is LF-separated
-    // (see appendSegs), so translate before handing it over.
-    string hdrs = ""
-    if str.isEmpty(extraHeaders) == false {
-        hdrs = str.replace(extraHeaders, "\n", "\r\n")
-    }
-    int st = httpsRequest(verb, host, port, urlPath(url), hdrs, bodyIn, tmp)
-    statusOut = st
-    if st < 0 {
-        if fs.exists(tmp) {
-            fs.del(tmp)
-        }
-        return body
-    }
-    if fs.exists(tmp) {
-        // readBytes, NOT readStr: this spool file holds a response body, which may
-        // be a tarball. The backend wrote it byte-exact (WriteFile bypasses the
-        // CRT), so a text-mode read here would be the single point that corrupts
-        // every binary download on Windows.
-        body = fs.readBytes(tmp)
-        fs.del(tmp)
-    }
-    return body
-}
-
-// secureExchange — dispatch to whichever backend exists. `statusOut` is the HTTP
-// status, or -1 when the exchange never happened.
-private string secureExchange(const string verb, const string url, const string extraHeaders, const string bodyIn,
-        int statusOut) {
     string res = ""
-    statusOut = 0 - 1
-    if tls.tlsAvailable() {
-        string host = urlHost(url)
-        int port = urlPort(url)
-        if str.isEmpty(host) || port < 0 {
-            return res
+    for part in kept {
+        res += "/"
+        res += part
+    }
+    if dir || kept.size() == 0 {
+        res += "/"
+    }
+    delete kept
+    return str.concat(res, str.substring(target, end, str.len(target)))
+}
+
+// numberOf — the number `s` spells in `base` with digits alone; -1 when it does not,
+// or it is beyond a long. A sign, which str.toLong reads, is no part of a number in
+// HTTP: two readers that disagree on "+5" disagree on where a message ends.
+long numberOf(const string s, const int base) {
+    if str.startsWith(s, "+") || str.startsWith(s, "-") {
+        return -1
+    }
+    long n = -1
+    handle {
+        n = str.toLong(s, base)
+    }
+    return n
+}
+
+// ── Reading a message ────────────────────────────────────────────────────────
+
+// Wire — the receiving end of a connection, with a buffer: a message's head, then
+// its body, then the next message.
+class Wire {
+
+    Connection conn
+    pointer buf
+    int cap
+    int from                    // the bytes received and not yet read: buf[from..to)
+    int to
+
+    // `cap` is also the longest head.
+    Wire(const Connection conn, const int cap) {
+        this.conn = conn
+        this.cap = cap
+        pointer p = 0
+        runtime.mem_alloc((ulong)cap, p)
+        this.buf = p
+    }
+
+    // more — one more receive into the buffer; false when the peer has closed.
+    bool more() {
+        if this.from == this.to {
+            this.from = 0
+            this.to = 0
+        } elsif this.to == this.cap {
+            mem.move(this.buf, this.buf + this.from, this.to - this.from)
+            this.to = this.to - this.from
+            this.from = 0
         }
-        string req = buildRequest(verb, urlPath(url), host, extraHeaders, bodyIn)
-        int st = 0
-        res = secureViaTls(req, host, port, st)
-        statusOut = st
-        return res
+        int got = (int)this.conn.recv(this.buf + this.to, this.cap - this.to)
+        this.to = this.to + got
+        return got > 0
     }
-    if httpsAvailable() {
-        int st2 = 0
-        res = secureViaClient(verb, url, extraHeaders, bodyIn, st2)
-        statusOut = st2
-    }
-    return res
-}
 
-// getSecure — GET an https URL and return the BODY. "" on any failure, on a
-// non-2xx status, or when no HTTPS backend is available at all.
-public string getSecure(const string url) {
-    int st = 0
-    string body = secureExchange("GET", url, "", "", st)
-    if st < 0 || isOk(st) == false {
-        body = ""
-    }
-    return body
-}
-
-// getSecureStatus — GET an https URL and return only the status code; -1 when the
-// exchange did not happen.
-public int getSecureStatus(const string url) {
-    int st = 0
-    secureExchange("GET", url, "", "", st)
-    return st
-}
-
-// downloadSecure — GET an https URL and write the body to destPath. false on any
-// failure or a non-2xx status.
-public bool downloadSecure(const string url, const string destPath) {
-    int st = 0
-    string body = secureExchange("GET", url, "", "", st)
-    if st < 0 {
-        return false
-    }
-    if isOk(st) == false {
-        return false
-    }
-    fs.writeBytes(destPath, body, 420)
-    return fs.exists(destPath)
-}
-
-// postFileSecure — POST a file's contents to an https URL as
-// application/octet-stream, with an optional Bearer token. false on any failure
-// or a non-2xx status.
-public bool postFileSecure(const string url, const string filePath, const string token) {
-    if fs.exists(filePath) == false {
-        return false
-    }
-    string payload = fs.readBytes(filePath)
-    string extra = "Content-Type: application/octet-stream"
-    if str.isEmpty(token) == false {
-        extra = joinHeaders(extra, str.concat("Authorization: Bearer ", token))
-    }
-    int st = 0
-    secureExchange("POST", url, extra, payload, st)
-    if st < 0 {
-        return false
-    }
-    return isOk(st)
-}
-
-// fetch — the shared plaintext GET path. An https URL is NOT handled here; the
-// public entry points route it to getSecure/downloadSecure instead.
-private string fetch(const string url) {
-    if str.equals(urlScheme(url), "https") {
-        return ""
-    }
-    string host = urlHost(url)
-    if str.isEmpty(host) {
-        return ""
-    }
-    int port = urlPort(url)
-    if port < 0 {
-        return ""
-    }
-    string req = buildRequest("GET", urlPath(url), host, "", "")
-    return exchange(host, port, req)
-}
-
-// isOk — a 2xx status.
-private bool isOk(const int status) {
-    bool lo = status >= 200
-    return lo && status < 300
-}
-
-// get — GET a URL and return the response BODY, transfer coding removed. "" on
-// any failure or a non-2xx status. A 3xx is NOT followed; use getFollow for that.
-//
-// An https URL is served by whichever backend exists (see getSecure) rather than
-// refused, so a caller no longer has to branch on the scheme itself. When no
-// HTTPS backend is available it still fails rather than downgrading.
-public string get(const string url) {
-    if str.equals(urlScheme(url), "https") {
-        return getSecure(url)
-    }
-    string resp = fetch(url)
-    if str.isEmpty(resp) {
-        return ""
-    }
-    if isOk(respStatus(resp)) == false {
-        return ""
-    }
-    return bodyDecoded(resp)
-}
-
-// getFollow — GET a URL, following up to `maxHops` redirects, and return the
-// final response BODY. "" on any failure, on a non-2xx final status, or when the
-// hop limit is reached — which is what stops a redirect LOOP, since nothing here
-// remembers the URLs already visited.
-//
-// A redirect to an https:// target fails like any other https request: there is
-// no TLS, and silently falling back to plaintext would be worse than failing.
-public string getFollow(const string url, const int maxHops) {
-    string current = url
-    int limit = maxHops
-    if limit < 0 {
-        limit = 0
-    }
-    for hops in 0..limit {
-        string resp = fetch(current)
-        if str.isEmpty(resp) {
-            return ""
+    // tryHead — is a whole head in the buffer, and the head: the first line and the
+    // headers, each ended by "\n", without the empty line. A head longer than the
+    // buffer fails with HttpError.TOO_LARGE.
+    bool, string tryHead() {
+        int i = this.from
+        while i + 3 < this.to {
+            if this.at(i) == 13 && this.at(i + 1) == 10 && this.at(i + 2) == 13 && this.at(i + 3) == 10 {
+                string head = str.fromBytes(this.buf + this.from, i + 2 - this.from)
+                this.from = i + 4
+                return true, str.replace(head, "\r\n", "\n")
+            }
+            i = i + 1
         }
-        int st = respStatus(resp)
-        if isRedirect(st) == false {
-            if isOk(st) == false {
+        if this.to - this.from == this.cap {
+            fail HttpError.TOO_LARGE, "more than {this.cap} bytes of headers"
+        }
+        return false, ""
+    }
+
+    private int at(const int i) {
+        return mem.readByte(this.buf, i) & 255
+    }
+
+    // head — the next head, waiting for it; "" when the peer closed instead.
+    string head() {
+        bool whole = false
+        string text = ""
+        while whole == false {
+            whole, text = this.tryHead()
+            if whole == false && this.more() == false {
                 return ""
             }
-            return bodyDecoded(resp)
         }
-        string next = redirectTarget(resp, current)
-        if str.isEmpty(next) {
-            return ""
+        return text
+    }
+
+    // pass — the next n bytes to `sink`; false when the peer closed before.
+    bool pass(const Sink sink, const long n) {
+        long left = n
+        while left > 0 {
+            if this.from == this.to && this.more() == false {
+                return false
+            }
+            int k = this.to - this.from
+            if (long)k > left {
+                k = (int)left
+            }
+            sink.take(this.buf + this.from, k)
+            this.from = this.from + k
+            left = left - k
         }
-        current = next
+        return true
     }
-    return ""
+
+    // passAll — everything until the peer closes to `sink`.
+    void passAll(const Sink sink) {
+        bool open = true
+        while open {
+            sink.take(this.buf + this.from, this.to - this.from)
+            this.from = this.to
+            open = this.more()
+        }
+    }
+
+    // passSome — at most `max` of the bytes already received to `sink`; how many.
+    long passSome(const Sink sink, const long max) {
+        int k = this.to - this.from
+        if (long)k > max {
+            k = (int)max
+        }
+        sink.take(this.buf + this.from, k)
+        this.from = this.from + k
+        return k
+    }
+
+    // holds — how many bytes are received and not yet read.
+    int holds() {
+        return this.to - this.from
+    }
+
+    // clear — throw those away.
+    void clear() {
+        this.from = this.to
+    }
+
+    // tryLine — is a whole line received, and the line without its CRLF.
+    bool, string tryLine() {
+        int i = this.from
+        while i + 1 < this.to {
+            if this.at(i) == 13 && this.at(i + 1) == 10 {
+                string s = str.fromBytes(this.buf + this.from, i - this.from)
+                this.from = i + 2
+                return true, s
+            }
+            i = i + 1
+        }
+        return false, ""
+    }
+
+    delete() {
+        runtime.mem_free(this.buf, 0)
+    }
 }
 
-// getStatus — GET a URL and return only the status code; -1 on failure.
-public int getStatus(const string url) {
-    if str.equals(urlScheme(url), "https") {
-        return getSecureStatus(url)
+// Chunks — decodes a chunked body: lines "<size in base 16>[;extension]", each
+// followed by that many bytes and a CRLF, up to a size of 0 and the headers that may
+// come after it.
+class Chunks {
+
+    // what step() answers
+    static const int MORE = 0
+    static const int DONE = 1
+    static const int BAD = 2
+
+    // what comes next
+    static const int SIZE = 0
+    static const int DATA = 1
+    static const int END = 2
+    static const int TRAILER = 3
+
+    int next
+    long left
+
+    // step — as much of the body as has been received goes to `sink`.
+    int step(const Wire w, const Sink sink) {
+        while true {
+            if this.next == Chunks.DATA {
+                this.left = this.left - w.passSome(sink, this.left)
+                if this.left > 0 {
+                    return Chunks.MORE
+                }
+                this.next = Chunks.END
+            }
+            bool whole = false
+            string line = ""
+            whole, line = w.tryLine()
+            if whole == false {
+                // no size, and no header after the body, is this long
+                if w.holds() > 8192 {
+                    return Chunks.BAD
+                }
+                return Chunks.MORE
+            }
+            if this.next == Chunks.SIZE {
+                int end = byteFrom(line, 59, 0, str.len(line))
+                this.left = numberOf(str.trimRight(str.substring(line, 0, end)), 16)
+                if this.left < 0 {
+                    return Chunks.BAD
+                }
+                this.next = Chunks.DATA
+                if this.left == 0 {
+                    this.next = Chunks.TRAILER
+                }
+            } elsif this.next == Chunks.END {
+                if str.isEmpty(line) == false {
+                    return Chunks.BAD
+                }
+                this.next = Chunks.SIZE
+            } elsif str.isEmpty(line) {
+                return Chunks.DONE
+            }
+        }
+        return Chunks.BAD
     }
-    string resp = fetch(url)
-    if str.isEmpty(resp) {
-        return 0 - 1
-    }
-    return respStatus(resp)
 }
 
-// download — GET a URL and write the body to destPath. false on any failure,
-// including a non-2xx status; destPath is left untouched on failure.
-public bool download(const string url, const string destPath) {
-    if str.equals(urlScheme(url), "https") {
-        return downloadSecure(url, destPath)
+// passChunks — a chunked body, decoded, to `sink`; false when it is cut short or is
+// not one.
+private bool passChunks(const Wire w, const Sink sink) {
+    Chunks c = new Chunks()
+    int s = Chunks.MORE
+    handle {
+        s = c.step(w, sink)
+        while s == Chunks.MORE && w.more() {
+            s = c.step(w, sink)
+        }
     }
-    string resp = fetch(url)
-    if str.isEmpty(resp) {
-        return false
+    delete c
+    if error {
+        fail error
     }
-    if isOk(respStatus(resp)) == false {
-        return false
-    }
-    // bodyDecoded: a chunked response otherwise wrote its chunk-size lines into
-    // the file (the https path already decoded; plain http did not)
-    fs.writeBytes(destPath, bodyDecoded(resp), 420)
-    return fs.exists(destPath)
+    return s == Chunks.DONE
 }
 
-// postFile — POST the contents of filePath as application/octet-stream. A
-// non-empty `token` adds an "Authorization: Bearer <token>" header. false on any
-// failure or a non-2xx status.
-public bool postFile(const string url, const string filePath, const string token) {
-    if str.equals(urlScheme(url), "https") {
-        return postFileSecure(url, filePath, token)
+// strBytes — the address of the bytes of `s`.
+pointer strBytes(const string s) {
+    pointer p = 0
+    llvm.strGetPtr(s, p)
+    return p
+}
+
+// Sink — where a body goes: memory, up to a limit, or a file.
+class Sink {
+
+    File file
+    pointer buf
+    int len
+    int cap
+    int max
+
+    Sink(const int max) {
+        this.max = max
     }
-    if fs.exists(filePath) == false {
+
+    // take — n more bytes. Past the limit it fails with HttpError.TOO_LARGE.
+    void take(const pointer p, const int n) {
+        if n == 0 {
+            return
+        }
+        if this.file != null {
+            Buf b = new Buf()
+            b.ptr = p
+            b.size = (ulong)n
+            b.cap = (ulong)n
+            this.file.write(b, (ulong)n)
+            return
+        }
+        this.fits(n)
+        if this.len + n > this.cap {
+            // doubled, not extended: a copy for each receive would be quadratic
+            int want = this.max
+            if this.cap < this.max / 2 {
+                want = this.cap * 2
+            }
+            if want < this.len + n {
+                want = this.len + n
+            }
+            this.grow(want)
+        }
+        mem.copy(this.buf + this.len, p, n)
+        this.len = this.len + n
+    }
+
+    // fits — fails when n more bytes would pass the limit.
+    void fits(const long n) {
+        if this.file == null && n > this.max - this.len {
+            fail HttpError.TOO_LARGE, "a body of more than {this.max} bytes"
+        }
+    }
+
+    private void grow(const int want) {
+        pointer bigger = 0
+        if this.buf == 0 {
+            runtime.str_alloc((ulong)want, bigger)
+        } else {
+            runtime.str_realloc(this.buf, (ulong)want, bigger)
+        }
+        this.buf = bigger
+        this.cap = want
+    }
+
+    // text — what was kept in memory; the sink is then empty.
+    string text() {
+        string res = ""
+        if this.len == 0 {
+            return res
+        }
+        if this.len < this.cap {
+            this.grow(this.len)
+        }
+        pointer b = this.buf
+        this.buf = 0
+        llvm.strMake(b, this.len, res)
+        this.len = 0
+        this.cap = 0
+        return res
+    }
+
+    delete() {
+        if this.buf != 0 {
+            runtime.str_free(this.buf)
+        }
+        delete this.file
+    }
+}
+
+// lengthOf — the Content-Length of a message: -1 when it has none, -2 when it is not
+// a number or two of them disagree.
+long lengthOf(const string headers) {
+    long res = -1
+    int n = str.len(headers)
+    int pos = 0
+    while pos < n {
+        int end = byteFrom(headers, 10, pos, n)
+        string line = str.substring(headers, pos, end)
+        int colon = byteFrom(line, 58, 0, str.len(line))
+        if colon < str.len(line) && str.equalsIgnoreCase(str.trim(str.substring(line, 0, colon)), "Content-Length") {
+            long len = numberOf(str.trim(str.substring(line, colon + 1, str.len(line))), 10)
+            if len < 0 || (res >= 0 && res != len) {
+                return -2
+            }
+            res = len
+        }
+        pos = end + 1
+    }
+    return res
+}
+
+// names — does the value of the header `name` list `word`?
+bool names(const string headers, const string name, const string word) {
+    string value = ""
+    _, value = valueIn(headers, name)
+    return str.contains(str.toLower(value), word)
+}
+
+// ── The client ───────────────────────────────────────────────────────────────
+
+// get — the response to a GET of `url`: whatever its status, after up to 10
+// redirects. It fails when there is no valid response: with a NetError when the
+// server cannot be reached or does not answer in 30 seconds, a TlsError when no
+// session can be made, an HttpError for the rest.
+public Response get(const string url) {
+    Request q = new Request()
+    q.url = url
+    return send(q)
+}
+
+// send — the response to a request, on a connection of its own. For several to one
+// server a Client is quicker.
+public Response send(const Request q) {
+    Response r = new Response()
+    Client c = new Client()
+    handle {
+        r = c.run(q, "", false)
+    }
+    delete c
+    if error {
+        fail error
+    }
+    return r
+}
+
+// download — GET `url`, and write the body to `file` as it comes, however long it is.
+// Only a 2xx response is written: for any other the file is left alone, and the body
+// is in the response. A download that fails leaves what was there before.
+public Response download(const string url, const string file) {
+    Request q = new Request()
+    q.url = url
+    return download(q, file)
+}
+
+public Response download(const Request q, const string file) {
+    Response r = new Response()
+    Client c = new Client()
+    handle {
+        r = c.run(q, file, false)
+    }
+    delete c
+    if error {
+        fail error
+    }
+    return r
+}
+
+// Kept — a connection that can carry another request, and where it goes.
+private class Kept {
+
+    string key
+    Connection conn
+    Wire wire
+
+    delete() {
+        delete this.wire
+        delete this.conn
+    }
+}
+
+// Client — sends requests on connections it keeps open, one for each server. `delete`
+// closes them. One thread at a time uses a Client.
+public class Client {
+
+    List<Kept> idle
+
+    public Client() {
+        this.idle = new List<Kept>()
+    }
+
+    // send — as http.send.
+    public Response send(const Request q) {
+        return this.run(q, "", true)
+    }
+
+    // run — the request and its redirects. A 2xx body goes to `file` when it is not
+    // "". `keep`: the connections may be used again.
+    Response run(const Request q, const string file, const bool keep) {
+        Request now = q
+        int hops = 0
+        while true {
+            Response r = this.once(now, file, keep)
+            r.url = now.url
+            bool moved = false
+            string location = ""
+            moved, location = valueIn(r.headers, "Location")
+            if isRedirect(r.status) == false || moved == false || q.maxRedirects <= 0 {
+                return r
+            }
+            if hops >= q.maxRedirects {
+                fail HttpError.TOO_MANY_REDIRECTS, "more than {q.maxRedirects} redirects"
+            }
+            hops = hops + 1
+            string next = resolveUrl(now.url, location)
+            if urlScheme(now.url) == "https" && urlScheme(next) != "https" {
+                fail HttpError.UNSAFE_REDIRECT, "a redirect from https to http is not followed"
+            }
+            if serverOf(next) != serverOf(now.url) {
+                // who the user is here is nobody else's business
+                now.headers = withoutHeader(now.headers, "Authorization")
+                now.headers = withoutHeader(now.headers, "Cookie")
+                now.headers = withoutHeader(now.headers, "Host")
+            }
+            // 303 always, and 301 and 302 for a POST, mean "now GET that": what every
+            // browser does
+            bool post = now.method == "POST" && (r.status == 301 || r.status == 302)
+            if post || (r.status == 303 && now.method != "HEAD") {
+                now.method = "GET"
+                now.body = ""
+                now.headers = withoutHeader(now.headers, "Content-Type")
+            }
+            now.url = next
+        }
+        return new Response()
+    }
+
+    // once — one request and its response, on a connection of the Client or a new one.
+    private Response once(const Request q, const string file, const bool keep) {
+        string text = requestText(q, keep)
+        string key = serverOf(q.url)
+        Kept k = this.take(key)
+        Response r = new Response()
+        if k != null {
+            // the server may be closing it right now. A request that can be made twice
+            // goes again on a new connection; a POST does not: the server may have
+            // done what it asks
+            bool gone = false
+            handle {
+                k.conn.setRecvTimeout(q.timeoutMs)
+                k.conn.setSendTimeout(q.timeoutMs)
+                k.conn.sendStr(text)
+                gone = k.wire.more() == false
+                if gone && isRepeatable(q.method) == false {
+                    fail HttpError.BAD_RESPONSE, "the connection closed before the response"
+                }
+            }
+            if error {
+                bool late = error.code == NetError.TIMED_OUT
+                if late || isRepeatable(q.method) == false {
+                    delete k
+                    fail error
+                }
+                gone = true
+            }
+            if gone {
+                delete k
+            }
+        }
+        if k == null {
+            k = reach(q, key)
+            handle {
+                k.conn.sendStr(text)
+            }
+            if error {
+                delete k
+                fail error
+            }
+        }
+        bool open = false
+        handle {
+            r, open = receive(k.wire, q, file)
+        }
+        if error {
+            delete k
+            fail error
+        }
+        if keep && open {
+            this.idle.add(k)
+        } else {
+            delete k
+        }
+        return r
+    }
+
+    // take — the idle connection to the server `key`, null when there is none or the
+    // server has closed it.
+    private Kept take(const string key) {
+        pointer i = 0
+        while i < this.idle.size() {
+            Kept k = this.idle.get(i)
+            if k.key == key {
+                this.idle.remove(i)
+                if isQuiet(k) == false {
+                    delete k
+                }
+                return k
+            }
+            i = i + 1
+        }
+        return null
+    }
+
+    delete() {
+        for k in this.idle {
+            Kept x = k
+            delete x
+        }
+        delete this.idle
+    }
+}
+
+// isRepeatable — a method that asks for the same thing when it is sent twice (RFC 9110).
+private bool isRepeatable(const string method) {
+    return method == "GET" || method == "HEAD" || method == "PUT" || method == "DELETE" || method == "OPTIONS"
+}
+
+// isQuiet — has an idle connection nothing to read? What there is cannot be a response:
+// the server has closed it, or sent what nobody asked for.
+private bool isQuiet(const Kept k) {
+    if k.wire.holds() > 0 {
         return false
     }
-    string host = urlHost(url)
-    if str.isEmpty(host) {
-        return false
+    PollSet set = new PollSet()
+    set.add(k.conn, PollSet.READ)
+    int n = 1
+    handle {
+        n = set.wait(0)
     }
-    int port = urlPort(url)
-    if port < 0 {
-        return false
+    delete set
+    return n == 0
+}
+
+// isRedirect — a status whose Location is worth following. 304 is not: it answers a
+// conditional request.
+private bool isRedirect(const int status) {
+    return status == 301 || status == 302 || status == 303 || status == 307 || status == 308
+}
+
+// serverOf — the scheme, the host and the port of a URL: what tells two servers apart.
+private string serverOf(const string url) {
+    return "{urlScheme(url)}://{str.toLower(urlHost(url))}:{urlPort(url)}"
+}
+
+// reach — a new connection to the server of the request.
+private Kept reach(const Request q, const string key) {
+    string host = urlHost(q.url)
+    int port = urlPort(q.url)
+    Kept k = new Kept()
+    k.key = key
+    handle {
+        if urlScheme(q.url) == "https" {
+            // asked before: without TLS not even a connection is made
+            if tls.available() == false {
+                fail TlsError.NOT_AVAILABLE, "no HTTPS support in this program"
+            }
+            k.conn = new TlsConnection(host, port, true, q.timeoutMs)
+        } else {
+            k.conn = new Connection(host, port, q.timeoutMs)
+        }
+        // a request goes whole in one send: waiting for more to send only adds delay
+        k.conn.setNoDelay(true)
+        k.wire = new Wire(k.conn, 65536)
     }
-    string payload = fs.readBytes(filePath)
-    string extra = "Content-Type: application/octet-stream"
-    if str.isEmpty(token) == false {
-        extra = joinHeaders(extra, str.concat("Authorization: Bearer ", token))
+    if error {
+        delete k
+        fail error
     }
-    string req = buildRequest("POST", urlPath(url), host, extra, payload)
-    string resp = exchange(host, port, req)
-    if str.isEmpty(resp) {
-        return false
+    return k
+}
+
+// requestText — the request as it is sent. A URL that is not http or https, has no
+// host or holds a user, a space or a line break fails with HttpError.BAD_URL.
+private string requestText(const Request q, const bool keep) {
+    string scheme = urlScheme(q.url)
+    int from = 0
+    int to = 0
+    from, to = authorityAt(q.url)
+    string authority = str.substring(q.url, from, to)
+    if (scheme != "http" && scheme != "https") || str.isEmpty(urlHost(q.url)) || str.contains(authority, "@") {
+        fail HttpError.BAD_URL, "not an http or https URL with a host"
     }
-    return isOk(respStatus(resp))
+    string target = urlPath(q.url)
+    if hasBreak(q.url) || str.contains(q.url, " ") {
+        fail HttpError.BAD_URL, "a space or a line break in the URL"
+    }
+    if str.isEmpty(q.method) || hasBreak(q.method) || str.contains(q.method, " ") {
+        fail HttpError.BAD_HEADER, "a method that is empty, or with a space"
+    }
+    string res = "{q.method} {target} HTTP/1.1\r\n"
+    string own = ""
+    _, own = valueIn(q.headers, "Host")
+    if str.isEmpty(own) {
+        res += "Host: {authority}\r\n"
+    }
+    // the length and the fate of the connection are the client's to say
+    string lines = withoutHeader(withoutHeader(q.headers, "Content-Length"), "Connection")
+    res += headerLines(withoutHeader(lines, "Transfer-Encoding"))
+    if str.isEmpty(q.body) == false || q.method == "POST" || q.method == "PUT" {
+        res += "Content-Length: {str.len(q.body)}\r\n"
+    }
+    if keep {
+        res += "Connection: keep-alive\r\n\r\n"
+    } else {
+        res += "Connection: close\r\n\r\n"
+    }
+    res += q.body
+    return res
+}
+
+// receive — the response to `q`, and whether the connection can carry another
+// request. A 2xx body goes to `file` when it is not "".
+private Response, bool receive(const Wire w, const Request q, const string file) {
+    Response r = new Response()
+    r.status = 100
+    string line = ""
+    while r.status >= 100 && r.status < 200 {           // 100 Continue and the like
+        string head = w.head()
+        if str.isEmpty(head) {
+            fail HttpError.BAD_RESPONSE, "the connection closed before the response"
+        }
+        int end = byteFrom(head, 10, 0, str.len(head))
+        line = str.substring(head, 0, end)
+        r.headers = str.substring(head, end + 1, str.len(head))
+        int sp = byteFrom(line, 32, 0, end)
+        long code = -1
+        if str.startsWith(line, "HTTP/1.") && sp + 3 < end + 1 {
+            code = numberOf(str.substring(line, sp + 1, byteFrom(line, 32, sp + 1, end)), 10)
+        }
+        if code < 100 || code > 999 {
+            fail HttpError.BAD_RESPONSE, "not an HTTP response"
+        }
+        r.status = (int)code
+    }
+
+    bool open = names(r.headers, "Connection", "close") == false
+    if str.startsWith(line, "HTTP/1.0") {
+        open = names(r.headers, "Connection", "keep-alive")
+    }
+    long length = lengthOf(r.headers)
+    if length == -2 {
+        fail HttpError.BAD_RESPONSE, "malformed Content-Length"
+    }
+    if q.method == "HEAD" || r.status == 204 || r.status == 304 {
+        return r, open
+    }
+    bool chunked = names(r.headers, "Transfer-Encoding", "chunked")
+    bool whole = true
+    Sink sink = new Sink(q.maxBody)
+    string part = ""
+    handle {
+        if str.isEmpty(file) == false && r.status >= 200 && r.status < 300 {
+            // beside the file, which changes only when the whole body is there
+            part = str.concat(file, ".part")
+            sink.file = fs.create(part)
+        }
+        if chunked {
+            whole = passChunks(w, sink)
+        } elsif length >= 0 {
+            sink.fits(length)
+            whole = w.pass(sink, length)
+        } else {
+            w.passAll(sink)
+            open = false
+        }
+        if whole == false {
+            fail HttpError.BAD_RESPONSE, "the connection closed before the end of the response"
+        }
+        r.body = sink.text()
+        delete sink
+        if str.isEmpty(part) == false {
+            fs.rename(part, file)
+        }
+    }
+    if error {
+        delete sink
+        if str.isEmpty(part) == false {
+            dropFile(part)
+        }
+        fail error
+    }
+    return r, open
+}
+
+// dropFile — delete what a failed download left, if it is there: the failure to tell
+// is the one of the download.
+private void dropFile(const string file) {
+    handle {
+        fs.del(file)
+    }
+}
+
+// ── Multipart bodies ─────────────────────────────────────────────────────────
+
+// Multipart — the body of a form with files (multipart/form-data, RFC 7578): add the
+// parts, then send finish() with contentType() as its Content-Type.
+public class Multipart {
+
+    string boundary
+    string text
+
+    // The boundary between the parts is made of random digits.
+    public Multipart() {
+        this.boundary = str.concat("fly-", codec.hexEncode(crypto.randomBytes(16)))
+    }
+
+    // addField — a field with its value.
+    public void addField(const string name, const string value) {
+        this.text += "--{this.boundary}\r\nContent-Disposition: form-data; name=\"{quoted(name)}\"\r\n\r\n"
+        this.text += value
+        this.text += "\r\n"
+    }
+
+    // addFile — a file with its name, its type and its bytes.
+    public void addFile(const string name, const string filename, const string contentType, const string content) {
+        if hasBreak(contentType) {
+            fail HttpError.BAD_HEADER, "a line break in the type of a file"
+        }
+        this.text += "--{this.boundary}\r\nContent-Disposition: form-data; name=\"{quoted(name)}\"; "
+        this.text += "filename=\"{quoted(filename)}\"\r\nContent-Type: {contentType}\r\n\r\n"
+        this.text += content
+        this.text += "\r\n"
+    }
+
+    // contentType — the Content-Type of the request, which names the boundary.
+    public string contentType() {
+        return "multipart/form-data; boundary={this.boundary}"
+    }
+
+    // finish — the whole body.
+    public string finish() {
+        return "{this.text}--{this.boundary}--\r\n"
+    }
+}
+
+// quoted — a name between quotes, as a browser writes it: a quote or a line break in
+// it would end it, and is percent-encoded.
+private string quoted(const string s) {
+    return str.replace(str.replace(str.replace(s, "\"", "%22"), "\r", "%0D"), "\n", "%0A")
 }

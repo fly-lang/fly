@@ -1,8 +1,12 @@
+import fly.os.env
+import fly.os.fs
 import fly.os.time
+import fly.os.time.Zone
 import fly.os.time.Time
 import fly.os.time.Duration
 import fly.str
 import fly.assert
+import fly.os.time.TimeError
 
 // ─────────────────────────────────────────────────────────────────────────────
 // OsTimeSuite — fly.os.time (std/lib/os/time.fly): the Time and Duration value
@@ -21,8 +25,25 @@ import fly.assert
 //
 //
 // Assert codes: 1xx clocks, 2xx conversion, 3xx arithmetic and compare,
-// 4xx formatSec, 5xx parseToSec, 6xx duration accessors, 7xx duration formatting.
+// 4xx formatSec, 5xx parseToSec, 6xx duration accessors, 7xx duration formatting,
+// 8xx every field, 9xx time zones.
 // ─────────────────────────────────────────────────────────────────────────────
+
+// hasZones — has this system the data of the zones? Windows always.
+private bool hasZones() {
+    return str.equals(env.osname(), "windows") || fs.exists("/usr/share/zoneinfo/Europe/Rome")
+}
+
+// offsets — those of a zone on 2021-01-15 and on 2021-07-15.
+private string offsets(const string name) {
+    Zone z = time.zone(name)
+    return "{time.offset(z, time.fromUnix(1610712000))} {time.offset(z, time.fromUnix(1626350400))}"
+}
+
+// local — a time on the clocks of a zone, as they show the instant it stands for.
+private string local(const string text, const Zone z) {
+    return time.format(time.parse(text, "2006-01-02 15:04", z), "2006-01-02 15:04 -07:00", z)
+}
 
 suite OsTimeSuite {
 
@@ -276,6 +297,21 @@ suite OsTimeSuite {
             assert.assertEqL(time.parseToSec("1970-01-01", "2006-01-02"), 0, 502)
             assert.assertEqL(time.parseToSec("1970-01-02", "2006-01-02"), 86400, 503)
         }
+        case "a text that does not match the pattern fails with BAD_FORMAT": {
+            string[] texts = {"x", "", "1970-01-0", "1970-01-021", "1970/01/02", "19x0-01-02"}
+            int k = 0
+            for text in texts {
+                handle {
+                    time.parseToSec(text, "2006-01-02")
+                }
+                assert.assertTrue(error.code == TimeError.BAD_FORMAT, 520 + k)
+                handle {
+                    time.parse(text, "2006-01-02")
+                }
+                assert.assertTrue(error.code == TimeError.BAD_FORMAT, 530 + k)
+                k = k + 1
+            }
+        }
         case "the year-2000 boundary": {
             assert.assertEqL(time.parseToSec("2000-01-01T00:00:00", "2006-01-02T15:04:05"),
                              946684800, 504)
@@ -303,6 +339,179 @@ suite OsTimeSuite {
         case "parse(Time) agrees with parseToSec": {
             Time t = time.parse("2001-09-09T01:46:40", "2006-01-02T15:04:05")
             assert.assertEqL(t.sec, 1000000000, 508)
+        }
+    }
+
+    // ── before 1970, and the offset in a pattern ────────────────────────────
+    void fieldTest() {
+        case "times before 1970": {
+            string p = "2006-01-02 15:04:05"
+            assert.assertStr(time.formatSec(0 - 1, p), "1969-12-31 23:59:59", 801)
+            assert.assertStr(time.formatSec(0 - 2208988800, p), "1900-01-01 00:00:00", 802)
+            assert.assertStr(time.formatSec(0 - 62135596800, p), "0001-01-01 00:00:00", 803)
+            assert.assertEqL(time.parseToSec("1969-12-31 23:59:59", p), 0 - 1, 804)
+            assert.assertEqL(time.parseToSec("1600-02-29 12:00:00", p), 0 - 11670955200, 805)
+        }
+        case "every day of 800 years comes back": {
+            long bad = 0
+            long day = 0 - 200000
+            while day < 92000 {
+                string s = time.formatSec(day * 86400 + 3661, "2006-01-02 15:04:05")
+                if time.parseToSec(s, "2006-01-02 15:04:05") != day * 86400 + 3661 {
+                    bad = day
+                }
+                day = day + 1
+            }
+            assert.assertEqL(bad, 0, 806)
+        }
+        case "the offset, written and read": {
+            string p = "2006-01-02T15:04:05-07:00"
+            assert.assertStr(time.formatSec(0, p), "1970-01-01T00:00:00+00:00", 807)
+            assert.assertEqL(time.parseToSec("1970-01-01T02:00:00+02:00", p), 0, 808)
+            assert.assertEqL(time.parseToSec("1969-12-31T20:30:00-03:30", p), 0, 809)
+            string[] bad = {"1970-01-01T00:00:00 02:00", "1970-01-01T00:00:00+0200 ", "1970-01-01T00:00:00Z"}
+            for s in bad {
+                handle {
+                    time.parseToSec(s, p)
+                }
+                assert.assertTrue(error.code == TimeError.BAD_FORMAT, 810)
+            }
+        }
+    }
+
+    // ── time zones ───────────────────────────────────────────────────────────
+    //
+    // The rules are the system's: the cases use instants whose rules are history, and
+    // zones whose rules have been the same for long. A system with no data at all (a
+    // bare container) has no zone to try.
+    void zoneTest() {
+        case "UTC needs no data": {
+            Zone z = time.utc()
+            assert.assertStr(z.name, "UTC", 901)
+            assert.assertEqI(time.offset(z, time.now()), 0, 902)
+            assert.assertStr(time.zone("UTC").name, "UTC", 903)
+            assert.assertEqL(time.parse("1970-01-02", "2006-01-02", z).sec, 86400, 904)
+        }
+        case "a name that does not exist fails with NO_ZONE": {
+            string[] bad = {"", "Europe/Nowhere", "../zoneinfo/Europe/Rome", "/etc/localtime", "Europe/",
+                "Europe//Rome", "europe/rome ", "GMT+3", "Europe/Rome\0", "Europe"}
+            for name in bad {
+                handle {
+                    time.zone(name)
+                }
+                if error.code != TimeError.NO_ZONE {
+                    assert.assertStr("found", name, 905)
+                }
+            }
+        }
+        case "offsets: summer and winter, both halves of the earth, halves of an hour": {
+            if hasZones() {
+                // 2021-01-15 and 2021-07-15, at noon UTC
+                assert.assertStr(offsets("Europe/Rome"), "3600 7200", 906)
+                assert.assertStr(offsets("America/New_York"), "-18000 -14400", 907)
+                assert.assertStr(offsets("Australia/Sydney"), "39600 36000", 908)
+                assert.assertStr(offsets("Asia/Kolkata"), "19800 19800", 909)
+                assert.assertStr(offsets("Asia/Kathmandu"), "20700 20700", 910)
+                assert.assertStr(offsets("America/St_Johns"), "-12600 -9000", 911)
+                assert.assertStr(offsets("Australia/Lord_Howe"), "39600 37800", 912)
+            }
+        }
+        case "before 1970, after 2037, and 400 years later": {
+            if hasZones() {
+                Zone ny = time.zone("America/New_York")
+                string p = "2006-01-02 15:04:05 -07:00"
+                assert.assertStr(time.format(time.fromUnix(0 - 1000000000), p, ny), "1938-04-24 18:13:20 -04:00", 913)
+                // local mean time, in minutes
+                assert.assertStr(time.format(time.fromUnix(0 - 3000000000), p, ny), "1874-12-07 13:43:58 -04:56", 914)
+                assert.assertStr(time.format(time.fromUnix(4102444800), p, ny), "2099-12-31 19:00:00 -05:00", 915)
+                assert.assertStr(time.format(time.fromUnix(4118083200), p, ny), "2100-06-30 20:00:00 -04:00", 916)
+                Time later = time.fromUnix(4118083200 + 12622780800 * 3)
+                assert.assertStr(time.format(later, p, ny), "3300-06-30 20:00:00 -04:00", 917)
+            }
+        }
+        case "a local time becomes an instant, and comes back": {
+            if hasZones() {
+                Zone rome = time.zone("Europe/Rome")
+                string p = "2006-01-02 15:04"
+                Time t = time.parse("2021-07-01 09:00", p, rome)
+                assert.assertEqL(t.sec, 1625122800, 918)
+                assert.assertStr(time.format(t, p), "2021-07-01 07:00", 919)
+                // every hour of two years, but the one a year that happens twice
+                int wrong = 0
+                for i in 0..17519 {
+                    Time x = time.fromUnix(1609459200 + (long)i * 3600)
+                    if time.parse(time.format(x, p, rome), p, rome).sec != x.sec {
+                        wrong = wrong + 1
+                    }
+                }
+                assert.assertEqI(wrong, 2, 920)
+            }
+        }
+        case "the hour that is skipped, and the one that happens twice": {
+            if hasZones() {
+                string p = "2006-01-02 15:04"
+                Zone rome = time.zone("Europe/Rome")
+                // 2021-03-28: from 02:00 to 03:00
+                assert.assertStr(local("2021-03-28 01:59", rome), "2021-03-28 01:59 +01:00", 921)
+                assert.assertStr(local("2021-03-28 02:30", rome), "2021-03-28 03:30 +02:00", 922)
+                assert.assertStr(local("2021-03-28 03:00", rome), "2021-03-28 03:00 +02:00", 923)
+                // 2021-10-31: from 03:00 back to 02:00
+                assert.assertStr(local("2021-10-31 02:30", rome), "2021-10-31 02:30 +02:00", 924)
+                assert.assertStr(local("2021-10-31 03:00", rome), "2021-10-31 03:00 +01:00", 925)
+                // half an hour
+                Zone howe = time.zone("Australia/Lord_Howe")
+                assert.assertStr(local("2021-10-03 02:10", howe), "2021-10-03 02:40 +11:00", 926)
+                assert.assertStr(local("2021-04-04 01:40", howe), "2021-04-04 01:40 +11:00", 927)
+                // Samoa had no 30th of December 2011
+                Zone apia = time.zone("Pacific/Apia")
+                assert.assertStr(local("2011-12-30 12:00", apia), "2011-12-31 12:00 +14:00", 928)
+                // an offset in the text wins over the zone
+                Time t = time.parse("2021-07-01 09:00 +00:00", "2006-01-02 15:04 -07:00", rome)
+                assert.assertStr(time.format(t, p, rome), "2021-07-01 11:00", 929)
+            }
+        }
+        case "the zone of this system": {
+            // it depends on the machine: it is there, and is used as any other
+            Zone z = time.localZone()
+            Time t = time.now()
+            string p = "2006-01-02 15:04:05 -07:00"
+            assert.assertEqL(time.parse(time.format(t, p, z), p).sec, t.sec, 930)
+        }
+        case "TZ on Linux and macOS: a name, a rule, none": {
+            if str.equals(env.osname(), "windows") == false {
+                bool had = false
+                string before = ""
+                had, before = env.find("TZ")
+                string[] rules = {"CET-1CEST,M3.5.0,M10.5.0/3", "<-03>3", "EST5EDT,M3.2.0,M11.1.0",
+                    "IST-2IDT,M3.4.4/26,M10.5.0", "AEST-10AEDT,M10.1.0,M4.1.0/3",
+                    "XXX+3:30YYY,J60/0,J300/-1", "EST5EDT", ""}
+                string got = ""
+                for r in rules {
+                    env.set("TZ", r)
+                    Zone z = time.localZone()
+                    got += "{time.offset(z, time.fromUnix(1610712000))} {time.offset(z, time.fromUnix(1626350400))};"
+                }
+                string[] bad = {"No/Where", "CE-1", "CET-1CEST,M13.5.0,M10.5.0", "CET-1CEST,M3.5.0",
+                    "CET-1CEST,M3.5.0,M10.5.0x"}
+                int refused = 0
+                for r in bad {
+                    env.set("TZ", r)
+                    handle {
+                        time.localZone()
+                    }
+                    if error.code == TimeError.NO_ZONE {
+                        refused = refused + 1
+                    }
+                }
+                env.del("TZ")
+                if had {
+                    env.set("TZ", before)
+                }
+                string want = "3600 7200;-10800 -10800;-18000 -14400;7200 10800;"
+                want += "39600 36000;-12600 -9000;-18000 -14400;0 0;"
+                assert.assertStr(got, want, 931)
+                assert.assertEqI(refused, 5, 932)
+            }
         }
     }
 

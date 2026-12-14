@@ -415,14 +415,14 @@ suite SetSuite {
             Set<string> s = new Set<string>()
             int i = 0
             while i < 60 {
-                s.add(str.concat("k", str.convert(i)))
+                s.add("k{i}")
                 i = i + 1
             }
             assert.assertEqI((int)s.size(), 60, 616)
             int bad = 0 - 1
             i = 0
             while i < 60 {
-                if s.has(str.concat("k", str.convert(i))) == false {
+                if s.has("k{i}") == false {
                     bad = i
                 }
                 i = i + 1

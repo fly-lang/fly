@@ -1,5 +1,7 @@
 namespace fly.data
 
+import fly.error.RuntimeError
+
 // Deque<T> — double-ended queue over a RawRing (fly-lang/fly#387): push, pop and
 // peek at both ends. Ownership: pushes clone owned values (string); pops hand the
 // value to the caller; clear and delete release the live elements. Sizes are
@@ -23,38 +25,38 @@ public class Deque<T> : Iterable<T> {
         this.mods = this.mods + 1
     }
 
-    // popFront — the front element, taken out; the zero value of T when the
-    // deque is empty.
+    // popFront — the front element, taken out; an empty deque fails with
+    // DataError.EMPTY.
     public T popFront() {
-        if this.ring.len == 0 {
-            T def
-            return def
-        }
+        T res = this.ring.removeFirst()
         this.mods = this.mods + 1
-        return this.ring.removeFirst()
+        return res
     }
 
-    // popBack — the back element, taken out; the zero value of T when the deque
-    // is empty.
+    // popBack — the back element, taken out; an empty deque fails with
+    // DataError.EMPTY.
     public T popBack() {
-        if this.ring.len == 0 {
-            T def
-            return def
-        }
+        T res = this.ring.removeLast()
         this.mods = this.mods + 1
-        return this.ring.removeLast()
+        return res
     }
 
+    // peekFront — the front element, left in; an empty deque fails with
+    // DataError.EMPTY.
     public T peekFront() {
+        if this.ring.len == 0 {
+            fail DataError.EMPTY, "empty container"
+        }
         return this.ring.get(0)
     }
 
+    // peekBack — the back element, left in; an empty deque fails with
+    // DataError.EMPTY.
     public T peekBack() {
-        T res
-        if this.ring.len > 0 {
-            res = this.ring.get(this.ring.len - 1)
+        if this.ring.len == 0 {
+            fail DataError.EMPTY, "empty container"
         }
-        return res
+        return this.ring.get(this.ring.len - 1)
     }
 
     // has — an element equal to `val` is in the deque, by equals(), as List.has
@@ -125,17 +127,18 @@ public class DequeIterator<T> : Iterator<T> {
 
     public T next() {
         this.check()
-        T res = this.deque.ring.get(this.at)
-        if this.at < this.deque.ring.len {
-            this.at = this.at + 1
+        if this.at >= this.deque.ring.len {
+            fail DataError.EMPTY, "no more elements"
         }
+        T res = this.deque.ring.get(this.at)
+        this.at = this.at + 1
         return res
     }
 
     // check — fails when the deque changed since this iterator was made.
     private void check() {
         if this.seen != this.deque.mods {
-            fail 2988, "container changed during iteration"
+            fail RuntimeError.CONTAINER_CHANGED, "container changed during iteration"
         }
     }
 }

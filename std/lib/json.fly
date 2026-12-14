@@ -4,6 +4,8 @@ import fly.llvm
 import fly.mem
 import fly.runtime
 import fly.str
+import fly.data.List
+import fly.error.RuntimeError
 
 // ─────────────────────────────────────────────────────────────────────────────
 // fly.json — a JSON reader and writer.
@@ -14,39 +16,101 @@ import fly.str
 // (\b \f \n \r \t and \uXXXX including surrogate pairs, UTF-8 encoded), and
 // there is a writer.
 //
-// A value is an OPAQUE HANDLE (`pointer`), not a class. Handles are the std
-// convention for a type that must cross the .fly.h boundary — see the same
-// reasoning in fly.os.proc's ArgList: a header-declared class either drags a
-// monomorphized generic across the archive boundary or exposes methods that
-// read the wrong state when called from outside. Every parameter and return
-// here is a plain pointer/int/bool/string, so none of that applies.
-//
-// Node heap layout (48 bytes):
-//   [0..3]   int     kind    0=null 1=bool 2=number 3=string 4=array 5=object
-//   [4..7]   int     bval    the bool, as 0/1
-//   [8..15]  pointer sptr    owned byte buffer: the string, or a number's raw text
-//   [16..19] int     slen    byte length of sptr
-//   [20..23] int     count   array elements / object members
-//   [24..31] pointer items   child handles, 8 bytes each
-//   [32..39] pointer keys    key handles (kind-3 nodes), 8 bytes each — objects only
-//   [40..43] int     cap     slots allocated in items/keys
-//
-// Ownership: a node owns sptr, items/keys and every child. freeValue() releases
-// the whole tree; a value handed to add()/put() is ADOPTED by its parent.
+// A value is a JsonValue: `delete` of the root releases the whole tree.
 //
 // Numbers keep their raw source text; asNumber() converts it (str.toDouble)
 // and asInt() reads the integral part, asString() the literal itself.
 // ─────────────────────────────────────────────────────────────────────────────
 
-// Error codes, all 30x, reported through the errOut parameter of parse():
-//   301 bad literal        302 unexpected byte      303 unterminated string
-//   304 bad escape         305 bad array element    306 missing object key
-//   307 missing ':'        308 bad object member    309 malformed \u
-//   310 unpaired surrogate   311 content after the value 312 malformed number
-//   313 unescaped control byte in a string
-//   314 arrays/objects nested deeper than the limit (512 for parse(), the
-//       maxDepth of parseDepth())
-//
+// JsonError — why a text is not JSON, or a value is not what was asked for.
+public enum JsonError {
+    // a word that is not true, false or null
+    BAD_LITERAL = 301,
+    // a byte that starts no value
+    UNEXPECTED_CHARACTER = 302,
+    // a string without its closing quote
+    UNTERMINATED_STRING = 303,
+    // a backslash followed by none of the escapes
+    BAD_ESCAPE = 304,
+    // an array element followed by neither ',' nor ']'
+    BAD_ARRAY = 305,
+    // an object member that does not start with a string
+    MISSING_KEY = 306,
+    // a key without its ':'
+    MISSING_COLON = 307,
+    // an object member followed by neither ',' nor '}'
+    BAD_OBJECT = 308,
+    // a \u escape without four hexadecimal digits
+    BAD_UNICODE_ESCAPE = 309,
+    // half of a surrogate pair
+    UNPAIRED_SURROGATE = 310,
+    // more text after the value
+    EXTRA_TEXT = 311,
+    // a number that JSON does not write that way
+    BAD_NUMBER = 312,
+    // a control byte that is not escaped, inside a string
+    CONTROL_CHARACTER = 313,
+    // arrays and objects nested past the limit (512 for parse(), the maxDepth of
+    // parseDepth())
+    TOO_DEEP = 314,
+    // the value is not of the kind that was asked for
+    WRONG_KIND = 315,
+    // the object has no member with that name
+    NO_MEMBER = 316,
+    // add or put of a value that already belongs to an array or an object
+    HAS_PARENT = 317,
+    // add or put of a value into itself, or into something it holds
+    CYCLE = 318
+}
+
+// raise — fails with the error the parser's state holds, after the caller has
+// released what it built; returns when there is none (0).
+private void raise(const int e) {
+    if e == 0 {
+        return
+    }
+    if e == JsonError.BAD_LITERAL.value {
+        fail JsonError.BAD_LITERAL, "JSON: a word that is not true, false or null"
+    }
+    if e == JsonError.UNEXPECTED_CHARACTER.value {
+        fail JsonError.UNEXPECTED_CHARACTER, "JSON: a character that starts no value"
+    }
+    if e == JsonError.UNTERMINATED_STRING.value {
+        fail JsonError.UNTERMINATED_STRING, "JSON: a string without its closing quote"
+    }
+    if e == JsonError.BAD_ESCAPE.value {
+        fail JsonError.BAD_ESCAPE, "JSON: an unknown escape in a string"
+    }
+    if e == JsonError.BAD_ARRAY.value {
+        fail JsonError.BAD_ARRAY, "JSON: ',' or ']' expected after an array element"
+    }
+    if e == JsonError.MISSING_KEY.value {
+        fail JsonError.MISSING_KEY, "JSON: an object member without its key"
+    }
+    if e == JsonError.MISSING_COLON.value {
+        fail JsonError.MISSING_COLON, "JSON: ':' expected after a key"
+    }
+    if e == JsonError.BAD_OBJECT.value {
+        fail JsonError.BAD_OBJECT, "JSON: ',' or '\}' expected after an object member"
+    }
+    if e == JsonError.BAD_UNICODE_ESCAPE.value {
+        fail JsonError.BAD_UNICODE_ESCAPE, "JSON: a \\u escape without four hexadecimal digits"
+    }
+    if e == JsonError.UNPAIRED_SURROGATE.value {
+        fail JsonError.UNPAIRED_SURROGATE, "JSON: half of a surrogate pair"
+    }
+    if e == JsonError.EXTRA_TEXT.value {
+        fail JsonError.EXTRA_TEXT, "JSON: more text after the value"
+    }
+    if e == JsonError.BAD_NUMBER.value {
+        fail JsonError.BAD_NUMBER, "JSON: a malformed number"
+    }
+    if e == JsonError.CONTROL_CHARACTER.value {
+        fail JsonError.CONTROL_CHARACTER, "JSON: a control character in a string"
+    }
+    fail JsonError.TOO_DEEP, "JSON: arrays and objects nested too deep"
+}
+
 // The depth limit exists because the reader recurses once per nested array or
 // object: without it a few hundred bytes of `[` exhaust the stack and kill the
 // process (fly-lang/fly#326). 512 levels take well under 1 MB of stack.
@@ -134,400 +198,496 @@ private string sbTake(const pointer sb) {
     return res
 }
 
-// ── Node helpers ─────────────────────────────────────────────────────────────
+// ── Values ───────────────────────────────────────────────────────────────────
 
-private pointer nodeNew(const int k) {
-    pointer v = mem.alloc(48)
-    mem.zero(v, 48)
-    mem.writeInt(v, 0, k)
+// JsonKind — the six kinds of JSON value.
+public enum JsonKind {
+    NULL,
+    BOOL,
+    NUMBER,
+    STRING,
+    ARRAY,
+    OBJECT
+}
+
+// JsonValue — a JSON value of any kind, and everything below it. A value comes
+// from parse() or from one of the new… functions, which give a root: the caller
+// deletes it, and the whole tree goes with it.
+//
+// A value put into an array or an object belongs to it. get(), at() and find()
+// hand out values that stay in the tree: they live as long as it does. Deleting
+// one of them takes it out of its parent first.
+public class JsonValue {
+
+    JsonKind what
+    bool flag
+    string text                 // the string, or the literal of a number
+    List<JsonValue> items       // the elements or the members; null while there is none
+    List<string> keys           // the names of the members, in the order of items
+    JsonValue parent            // the array or object that holds it; null for a root
+
+    JsonValue(const JsonKind what) {
+        this.what = what
+    }
+
+    public JsonKind kind() {
+        return this.what
+    }
+
+    public bool isNull() {
+        return this.what == JsonKind.NULL
+    }
+
+    public bool isBool() {
+        return this.what == JsonKind.BOOL
+    }
+
+    public bool isNumber() {
+        return this.what == JsonKind.NUMBER
+    }
+
+    public bool isString() {
+        return this.what == JsonKind.STRING
+    }
+
+    public bool isArray() {
+        return this.what == JsonKind.ARRAY
+    }
+
+    public bool isObject() {
+        return this.what == JsonKind.OBJECT
+    }
+
+    // asBool — the boolean; any other kind fails with JsonError.WRONG_KIND.
+    public bool asBool() {
+        if this.what != JsonKind.BOOL {
+            fail JsonError.WRONG_KIND, "JSON: the value is not a boolean"
+        }
+        return this.flag
+    }
+
+    // asString — a string, or the literal of a number as it was written; any other
+    // kind fails with JsonError.WRONG_KIND.
+    public string asString() {
+        if this.what != JsonKind.STRING && this.what != JsonKind.NUMBER {
+            fail JsonError.WRONG_KIND, "JSON: the value is not a string"
+        }
+        return this.text
+    }
+
+    // asNumber — the number as a double (str.toDouble over its literal: the nearest
+    // double, correctly rounded). Any other kind fails with JsonError.WRONG_KIND, a
+    // literal beyond the range of a double with StrError.OUT_OF_RANGE.
+    public double asNumber() {
+        if this.what != JsonKind.NUMBER {
+            fail JsonError.WRONG_KIND, "JSON: the value is not a number"
+        }
+        return str.toDouble(this.text)
+    }
+
+    // asInt — the integral part of a number's literal (a leading '-' is honoured, a
+    // fraction or exponent is ignored). Any other kind fails with
+    // JsonError.WRONG_KIND, an integral part outside the range of an int with
+    // StrError.OUT_OF_RANGE.
+    public int asInt() {
+        return str.toInt(this.integral())
+    }
+
+    // asLong — asInt with the range of a long.
+    public long asLong() {
+        return str.toLong(this.integral())
+    }
+
+    // integral — the literal of a number up to its fraction or exponent.
+    private string integral() {
+        if this.what != JsonKind.NUMBER {
+            fail JsonError.WRONG_KIND, "JSON: the value is not a number"
+        }
+        int n = str.len(this.text)
+        int i = 0
+        if n > 0 && str.byteAt(this.text, 0) == 45 {
+            i = 1
+        }
+        while i < n {
+            int c = str.byteAt(this.text, i) & 255
+            if c < 48 || c > 57 {
+                n = i
+            }
+            i = i + 1
+        }
+        return str.substring(this.text, 0, n)
+    }
+
+    // size — the length of an array; 0 for anything else.
+    public int size() {
+        if this.what != JsonKind.ARRAY {
+            return 0
+        }
+        return this.count()
+    }
+
+    // at — element i of an array. A value that is not an array fails with
+    // JsonError.WRONG_KIND, an index out of range with RuntimeError.INDEX.
+    public JsonValue at(const int i) {
+        if this.what != JsonKind.ARRAY {
+            fail JsonError.WRONG_KIND, "JSON: the value is not an array"
+        }
+        if i < 0 || i >= this.count() {
+            fail RuntimeError.INDEX, "JSON: array index out of range"
+        }
+        return this.items.get(i)
+    }
+
+    // keyCount — how many members an object has; 0 for anything else.
+    public int keyCount() {
+        if this.what != JsonKind.OBJECT {
+            return 0
+        }
+        return this.count()
+    }
+
+    // keyAt — the name of member i of an object, in insertion order. A value that is
+    // not an object fails with JsonError.WRONG_KIND, an index out of range with
+    // RuntimeError.INDEX.
+    public string keyAt(const int i) {
+        if this.what != JsonKind.OBJECT {
+            fail JsonError.WRONG_KIND, "JSON: the value is not an object"
+        }
+        if i < 0 || i >= this.count() {
+            fail RuntimeError.INDEX, "JSON: member index out of range"
+        }
+        return this.keys.get(i)
+    }
+
+    // has — true when the object has a member `key`.
+    public bool has(const string key) {
+        return this.keyIndex(key) >= 0
+    }
+
+    // get — the member `key` of an object. A value that is not an object fails with
+    // JsonError.WRONG_KIND, a member that is not there with JsonError.NO_MEMBER.
+    public JsonValue get(const string key) {
+        if this.what != JsonKind.OBJECT {
+            fail JsonError.WRONG_KIND, "JSON: the value is not an object"
+        }
+        int idx = this.keyIndex(key)
+        if idx < 0 {
+            fail JsonError.NO_MEMBER, "JSON: no member with that name"
+        }
+        return this.items.get(idx)
+    }
+
+    // find — is there a member `key`, and its value (null when there is not, or when
+    // this is not an object).
+    public bool, JsonValue find(const string key) {
+        int idx = this.keyIndex(key)
+        if idx < 0 {
+            return false, null
+        }
+        return true, this.items.get(idx)
+    }
+
+    // add — append a value to an array, which then owns it. When this is not an
+    // array (JsonError.WRONG_KIND), or `child` already belongs to a value
+    // (JsonError.HAS_PARENT) or holds this one (JsonError.CYCLE), add fails,
+    // nothing changes and `child` stays the caller's.
+    public void add(const JsonValue child) {
+        if this.what != JsonKind.ARRAY {
+            fail JsonError.WRONG_KIND, "JSON: the value is not an array"
+        }
+        this.checkFree(child)
+        this.append(child)
+    }
+
+    public void add(const string s) {
+        this.addNew(newValue(s))
+    }
+
+    public void add(const int n) {
+        this.addNew(newValue(n))
+    }
+
+    public void add(const uint n) {
+        this.addNew(newValue(n))
+    }
+
+    public void add(const long n) {
+        this.addNew(newValue(n))
+    }
+
+    public void add(const ulong n) {
+        this.addNew(newValue(n))
+    }
+
+    public void add(const float f) {
+        this.addNew(newValue(f))
+    }
+
+    public void add(const double d) {
+        this.addNew(newValue(d))
+    }
+
+    public void add(const bool b) {
+        this.addNew(newValue(b))
+    }
+
+    // put — set the member `key` of an object, which then owns the value. A member
+    // that is already there keeps its position, and its old value is deleted. It
+    // fails as add() does, and then nothing changes and `child` stays the caller's.
+    public void put(const string key, const JsonValue child) {
+        if this.what != JsonKind.OBJECT {
+            fail JsonError.WRONG_KIND, "JSON: the value is not an object"
+        }
+        this.checkFree(child)
+        this.setMember(key, child)
+    }
+
+    public void put(const string key, const string s) {
+        this.putNew(key, newValue(s))
+    }
+
+    public void put(const string key, const int n) {
+        this.putNew(key, newValue(n))
+    }
+
+    public void put(const string key, const uint n) {
+        this.putNew(key, newValue(n))
+    }
+
+    public void put(const string key, const long n) {
+        this.putNew(key, newValue(n))
+    }
+
+    public void put(const string key, const ulong n) {
+        this.putNew(key, newValue(n))
+    }
+
+    public void put(const string key, const float f) {
+        this.putNew(key, newValue(f))
+    }
+
+    public void put(const string key, const double d) {
+        this.putNew(key, newValue(d))
+    }
+
+    public void put(const string key, const bool b) {
+        this.putNew(key, newValue(b))
+    }
+
+    // write — the value as compact JSON text.
+    public string write() {
+        pointer sb = sbNew(64)
+        sbValue(sb, this, 0, 0)
+        return sbTake(sb)
+    }
+
+    // writePretty — `indent` spaces per nesting level, newline-separated. indent <= 0
+    // is write().
+    public string writePretty(const int indent) {
+        pointer sb = sbNew(128)
+        sbValue(sb, this, indent, 0)
+        return sbTake(sb)
+    }
+
+    // addNew, putNew — add() and put() of a value made by this class: nobody else
+    // holds it, so it goes when it cannot be taken.
+    private void addNew(const JsonValue child) {
+        if this.what != JsonKind.ARRAY {
+            JsonValue c = child
+            delete c
+            fail JsonError.WRONG_KIND, "JSON: the value is not an array"
+        }
+        this.append(child)
+    }
+
+    private void putNew(const string key, const JsonValue child) {
+        if this.what != JsonKind.OBJECT {
+            JsonValue c = child
+            delete c
+            fail JsonError.WRONG_KIND, "JSON: the value is not an object"
+        }
+        this.setMember(key, child)
+    }
+
+    // checkFree — `child` can be put in this value: it is a root, and not the root of
+    // the tree this value is in.
+    private void checkFree(const JsonValue child) {
+        if child.parent != null {
+            fail JsonError.HAS_PARENT, "JSON: the value already belongs to another one"
+        }
+        if child.what != JsonKind.ARRAY && child.what != JsonKind.OBJECT {
+            return
+        }
+        JsonValue up = this
+        while up != null {
+            if up == child {
+                fail JsonError.CYCLE, "JSON: a value cannot hold itself"
+            }
+            up = up.parent
+        }
+    }
+
+    // append — add() without the checks: `child` is a root.
+    void append(const JsonValue child) {
+        if this.items == null {
+            this.items = new List<JsonValue>()
+        }
+        child.parent = this
+        this.items.add(child)
+    }
+
+    // setMember — put() without the checks: `child` is a root.
+    void setMember(const string key, const JsonValue child) {
+        int idx = this.keyIndex(key)
+        if idx >= 0 {
+            JsonValue old = this.items.get(idx)
+            old.parent = null
+            delete old
+            child.parent = this
+            this.items.set(idx, child)
+            return
+        }
+        if this.keys == null {
+            this.keys = new List<string>()
+        }
+        this.keys.add(key)
+        this.append(child)
+    }
+
+    // count — how many elements or members it has.
+    int count() {
+        if this.items == null {
+            return 0
+        }
+        return (int)this.items.size()
+    }
+
+    // keyIndex — the position of the member `key`, -1 when there is none.
+    private int keyIndex(const string key) {
+        if this.keys == null {
+            return -1
+        }
+        int n = (int)this.keys.size()
+        int i = 0
+        while i < n {
+            if str.equals(this.keys.get(i), key) {
+                return i
+            }
+            i = i + 1
+        }
+        return -1
+    }
+
+    // drop — forget `child`, which is being deleted.
+    void drop(const JsonValue child) {
+        int n = this.count()
+        int i = 0
+        while i < n {
+            if this.items.get(i) == child {
+                this.items.remove(i)
+                if this.keys != null {
+                    this.keys.remove(i)
+                }
+                return
+            }
+            i = i + 1
+        }
+    }
+
+    // A value takes what is below it, and leaves its parent.
+    delete() {
+        if this.parent != null {
+            this.parent.drop(this)
+        }
+        int n = this.count()
+        int i = 0
+        while i < n {
+            JsonValue child = this.items.get(i)
+            child.parent = null
+            delete child
+            i = i + 1
+        }
+        delete this.items
+        delete this.keys
+    }
+}
+
+// newNull, newArray, newObject — a null value, an empty array, an empty object.
+public JsonValue newNull() {
+    return new JsonValue(JsonKind.NULL)
+}
+
+public JsonValue newArray() {
+    return new JsonValue(JsonKind.ARRAY)
+}
+
+public JsonValue newObject() {
+    return new JsonValue(JsonKind.OBJECT)
+}
+
+// newValue — a string, a number or a boolean as a value of its own: add() and put()
+// take them as they are. A string is kept raw, and escaped when it is written.
+public JsonValue newValue(const string s) {
+    return textValue(JsonKind.STRING, s)
+}
+
+public JsonValue newValue(const int n) {
+    return textValue(JsonKind.NUMBER, "{n}")
+}
+
+public JsonValue newValue(const uint n) {
+    return textValue(JsonKind.NUMBER, "{n}")
+}
+
+public JsonValue newValue(const long n) {
+    return textValue(JsonKind.NUMBER, "{n}")
+}
+
+public JsonValue newValue(const ulong n) {
+    return textValue(JsonKind.NUMBER, "{n}")
+}
+
+// A floating-point number is written as the shortest text that reads back as it.
+public JsonValue newValue(const float f) {
+    return finiteValue("{f}")
+}
+
+public JsonValue newValue(const double d) {
+    return finiteValue("{d}")
+}
+
+public JsonValue newValue(const bool b) {
+    JsonValue v = new JsonValue(JsonKind.BOOL)
+    v.flag = b
     return v
 }
 
-// nodeSetStr — store a copy of s in the node's owned byte buffer.
-private void nodeSetStr(const pointer v, const string s) {
-    int n = str.len(s)
-    pointer old = mem.readPtr(v, 8)
-    if old != 0 {
-        mem.free(old, 0)
-    }
-    if n <= 0 {
-        mem.writePtr(v, 8, 0)
-        mem.writeInt(v, 16, 0)
-        return
-    }
-    pointer buf = mem.alloc(n)
-    int i = 0
-    while i < n {
-        byte b = str.byteAt(s, i)
-        llvm.strPoke(buf, i, b)
-        i = i + 1
-    }
-    mem.writePtr(v, 8, buf)
-    mem.writeInt(v, 16, n)
+// newNumber — a number with the literal the caller gives, written as it is.
+public JsonValue newNumber(const string literal) {
+    return textValue(JsonKind.NUMBER, literal)
 }
 
-// nodeGetStr — a FRESH string over a COPY of the node's bytes (str.fromBytes
-// copies: the node keeps its buffer).
-private string nodeGetStr(const pointer v) {
-    string res = ""
-    pointer buf = mem.readPtr(v, 8)
-    int n = mem.readInt(v, 16)
-    if buf == 0 || n <= 0 {
-        return res
+// finiteValue — the floating-point number written `t`. One that is not finite (inf,
+// nan) has no JSON spelling: null.
+private JsonValue finiteValue(const string t) {
+    int c = str.byteAt(t, 0) & 255
+    if c == 45 {
+        c = str.byteAt(t, 1) & 255
     }
-    res = str.fromBytes(buf, n)
-    return res
+    if c == 105 || c == 110 {
+        return newNull()
+    }
+    return textValue(JsonKind.NUMBER, t)
 }
 
-// nodeRoom — make sure one more child slot fits. withKeys grows the parallel
-// key array too (objects only).
-private void nodeRoom(const pointer v, const bool withKeys) {
-    int count = mem.readInt(v, 20)
-    int cap = mem.readInt(v, 40)
-    if count < cap {
-        return
-    }
-    int want = cap * 2
-    if want == 0 {
-        want = 4
-    }
-    pointer items = mem.readPtr(v, 24)
-    pointer ni = 0
-    if items == 0 {
-        ni = mem.alloc(want * 8)
-    } else {
-        ni = mem.realloc(items, want * 8)
-    }
-    mem.writePtr(v, 24, ni)
-    if withKeys {
-        pointer keys = mem.readPtr(v, 32)
-        pointer nk = 0
-        if keys == 0 {
-            nk = mem.alloc(want * 8)
-        } else {
-            nk = mem.realloc(keys, want * 8)
-        }
-        mem.writePtr(v, 32, nk)
-    }
-    mem.writeInt(v, 40, want)
-}
-
-// ── Reading ──────────────────────────────────────────────────────────────────
-
-// kind — the value's kind (0=null 1=bool 2=number 3=string 4=array 5=object),
-// or -1 for a null handle.
-public int kind(const pointer v) {
-    if v == 0 {
-        return 0 - 1
-    }
-    return mem.readInt(v, 0)
-}
-
-public bool isNull(const pointer v) {
-    return kind(v) == 0
-}
-public bool isBool(const pointer v) {
-    return kind(v) == 1
-}
-public bool isNumber(const pointer v) {
-    return kind(v) == 2
-}
-public bool isString(const pointer v) {
-    return kind(v) == 3
-}
-public bool isArray(const pointer v) {
-    return kind(v) == 4
-}
-public bool isObject(const pointer v) {
-    return kind(v) == 5
-}
-
-// asBool — the boolean; false for any other kind.
-public bool asBool(const pointer v) {
-    if kind(v) != 1 {
-        return false
-    }
-    return mem.readInt(v, 4) != 0
-}
-
-// asString — a string value, or a NUMBER's raw literal text. Empty for any
-// other kind.
-public string asString(const pointer v) {
-    int k = kind(v)
-    if k != 3 && k != 2 {
-        return ""
-    }
-    return nodeGetStr(v)
-}
-
-// asNumber — the number's value as a double (str.toDouble over its literal: the
-// nearest double, correctly rounded). 0.0 for any other kind, or a literal beyond
-// the range of a double.
-public double asNumber(const pointer v) {
-    if kind(v) != 2 {
-        return 0.0
-    }
-    int e = 0
-    double d = str.toDouble(nodeGetStr(v), e)
-    return d
-}
-
-// asInt — the integral part of a number's literal (a leading '-' is honoured,
-// a fraction or exponent is ignored). 0 for any other kind, unparseable text or
-// an integral part outside the range of an int.
-public int asInt(const pointer v) {
-    if kind(v) != 2 {
-        return 0
-    }
-    string s = nodeGetStr(v)
-    int n = str.len(s)
-    if n == 0 {
-        return 0
-    }
-    int i = 0
-    bool neg = false
-    byte b0 = str.byteAt(s, 0)
-    if b0 == 45 {
-        neg = true
-        i = 1
-    }
-    long acc = 0
-    bool go = true
-    while go && i < n {
-        byte b = str.byteAt(s, i)
-        int c = b & 255
-        if c >= 48 && c <= 57 {
-            acc = acc * 10 + (c - 48)
-            if acc > 2147483648 {
-                return 0
-            }
-            i = i + 1
-        } else {
-            go = false
-        }
-    }
-    if neg {
-        return (int)(0 - acc)
-    }
-    if acc > 2147483647 {
-        return 0
-    }
-    return (int)acc
-}
-
-// size — array length; 0 for anything else.
-public int size(const pointer v) {
-    if kind(v) != 4 {
-        return 0
-    }
-    return mem.readInt(v, 20)
-}
-
-// at — array element i, or 0 when v is not an array or i is out of range.
-public pointer at(const pointer v, const int i) {
-    if kind(v) != 4 {
-        return 0
-    }
-    int count = mem.readInt(v, 20)
-    if i < 0 || i >= count {
-        return 0
-    }
-    pointer items = mem.readPtr(v, 24)
-    return mem.readPtr(items, i * 8)
-}
-
-// keyCount — object member count, in insertion order; 0 for anything else.
-public int keyCount(const pointer v) {
-    if kind(v) != 5 {
-        return 0
-    }
-    return mem.readInt(v, 20)
-}
-
-// keyAt — the i-th object key in insertion order; "" when out of range.
-public string keyAt(const pointer v, const int i) {
-    if kind(v) != 5 {
-        return ""
-    }
-    int count = mem.readInt(v, 20)
-    if i < 0 || i >= count {
-        return ""
-    }
-    pointer keys = mem.readPtr(v, 32)
-    pointer kn = mem.readPtr(keys, i * 8)
-    if kn == 0 {
-        return ""
-    }
-    return nodeGetStr(kn)
-}
-
-// keyIndex — position of `key` in an object, or -1 when absent.
-private int keyIndex(const pointer v, const string key) {
-    if kind(v) != 5 {
-        return 0 - 1
-    }
-    int count = mem.readInt(v, 20)
-    pointer keys = mem.readPtr(v, 32)
-    int i = 0
-    while i < count {
-        pointer kn = mem.readPtr(keys, i * 8)
-        if kn != 0 {
-            string ks = nodeGetStr(kn)
-            if str.equals(ks, key) {
-                return i
-            }
-        }
-        i = i + 1
-    }
-    return 0 - 1
-}
-
-// has — true when the object carries `key`.
-public bool has(const pointer v, const string key) {
-    return keyIndex(v, key) >= 0
-}
-
-// get — the value stored under `key`, or 0 when absent / not an object.
-public pointer get(const pointer v, const string key) {
-    int idx = keyIndex(v, key)
-    if idx < 0 {
-        return 0
-    }
-    pointer items = mem.readPtr(v, 24)
-    return mem.readPtr(items, idx * 8)
-}
-
-// freeValue — release a value and everything below it. Safe on a null handle.
-public void freeValue(const pointer v) {
-    if v == 0 {
-        return
-    }
-    pointer sptr = mem.readPtr(v, 8)
-    if sptr != 0 {
-        mem.free(sptr, 0)
-    }
-    int count = mem.readInt(v, 20)
-    pointer items = mem.readPtr(v, 24)
-    pointer keys = mem.readPtr(v, 32)
-    if items != 0 {
-        int i = 0
-        while i < count {
-            freeValue(mem.readPtr(items, i * 8))
-            i = i + 1
-        }
-        mem.free(items, 0)
-    }
-    if keys != 0 {
-        int j = 0
-        while j < count {
-            freeValue(mem.readPtr(keys, j * 8))
-            j = j + 1
-        }
-        mem.free(keys, 0)
-    }
-    mem.free(v, 48)
+// textValue — a string or a number, with its text.
+private JsonValue textValue(const JsonKind what, const string text) {
+    JsonValue v = new JsonValue(what)
+    v.text = text
+    return v
 }
 
 // ── Writing ──────────────────────────────────────────────────────────────────
-
-public pointer newNull() {
-    return nodeNew(0)
-}
-public pointer newArray() {
-    return nodeNew(4)
-}
-public pointer newObject() {
-    return nodeNew(5)
-}
-
-public pointer newBool(const bool b) {
-    pointer v = nodeNew(1)
-    if b {
-        mem.writeInt(v, 4, 1)
-    } else {
-        mem.writeInt(v, 4, 0)
-    }
-    return v
-}
-
-public pointer newInt(const int n) {
-    pointer v = nodeNew(2)
-    nodeSetStr(v, str.convert(n))
-    return v
-}
-
-// newDouble — a number holding `d`, written as the shortest text that reads back
-// as it (str.convertD). A non-finite d (inf, nan) has no JSON spelling: null.
-public pointer newDouble(const double d) {
-    string t = str.convertD(d)
-    int c0 = str.byteAt(t, 0) & 255
-    if c0 == 105 || c0 == 110 {
-        return newNull()
-    }
-    if c0 == 45 {
-        if (str.byteAt(t, 1) & 255) == 105 {
-            return newNull()
-        }
-    }
-    pointer v = nodeNew(2)
-    nodeSetStr(v, t)
-    return v
-}
-
-// newNumber — a number whose literal text the caller supplies verbatim
-// (newDouble formats a double itself).
-public pointer newNumber(const string literal) {
-    pointer v = nodeNew(2)
-    nodeSetStr(v, literal)
-    return v
-}
-
-// newString — stored RAW; escaping happens at write() time.
-public pointer newString(const string s) {
-    pointer v = nodeNew(3)
-    nodeSetStr(v, s)
-    return v
-}
-
-// add — append `child` to an array. The array ADOPTS the child. When `arr` is
-// not an array nothing is added and the child is released (it leaked before
-// fly-lang/fly#344): add always takes the child.
-public void add(const pointer arr, const pointer child) {
-    if kind(arr) != 4 {
-        freeValue(child)
-        return
-    }
-    nodeRoom(arr, false)
-    int count = mem.readInt(arr, 20)
-    pointer items = mem.readPtr(arr, 24)
-    mem.writePtr(items, count * 8, child)
-    mem.writeInt(arr, 20, count + 1)
-}
-
-// put — set `key` on an object; the object ADOPTS the value. Replacing an
-// existing key keeps its original position and frees the old value. When `obj`
-// is not an object nothing is set and the child is released: put always takes
-// the child.
-public void put(const pointer obj, const string key, const pointer child) {
-    if kind(obj) != 5 {
-        freeValue(child)
-        return
-    }
-    int idx = keyIndex(obj, key)
-    if idx >= 0 {
-        pointer items = mem.readPtr(obj, 24)
-        freeValue(mem.readPtr(items, idx * 8))
-        mem.writePtr(items, idx * 8, child)
-        return
-    }
-    nodeRoom(obj, true)
-    int count = mem.readInt(obj, 20)
-    pointer its = mem.readPtr(obj, 24)
-    pointer keys = mem.readPtr(obj, 32)
-    mem.writePtr(its, count * 8, child)
-    mem.writePtr(keys, count * 8, newString(key))
-    mem.writeInt(obj, 20, count + 1)
-}
 
 // hexDigit — lowercase hex character for 0..15.
 private int hexDigit(const int n) {
@@ -605,94 +765,61 @@ private void sbIndent(const pointer sb, const int indent, const int depth) {
 }
 
 // sbValue — serialize v into sb. indent <= 0 is the compact form.
-private void sbValue(const pointer sb, const pointer v, const int indent, const int depth) {
-    int k = kind(v)
-    if k <= 0 {
-        sbStr(sb, "null")
-        return
-    }
-    if k == 1 {
-        if mem.readInt(v, 4) != 0 {
-            sbStr(sb, "true")
-        } else {
-            sbStr(sb, "false")
-        }
-        return
-    }
-    if k == 2 {
-        string lit = nodeGetStr(v)
-        if str.isEmpty(lit) {
-            sbByte(sb, 48)
-        } else {
-            sbStr(sb, lit)
-        }
-        return
-    }
-    if k == 3 {
-        sbByte(sb, 34)
-        sbEscaped(sb, nodeGetStr(v))
-        sbByte(sb, 34)
-        return
-    }
-    int count = mem.readInt(v, 20)
-    pointer items = mem.readPtr(v, 24)
-    if k == 4 {
-        sbByte(sb, 91)
-        int i = 0
-        while i < count {
-            if i > 0 {
-                sbByte(sb, 44)
+private void sbValue(const pointer sb, const JsonValue v, const int indent, const int depth) {
+    switch v.what {
+        case JsonKind.NULL:
+            sbStr(sb, "null")
+        case JsonKind.BOOL:
+            if v.flag {
+                sbStr(sb, "true")
+            } else {
+                sbStr(sb, "false")
             }
-            sbIndent(sb, indent, depth + 1)
-            sbValue(sb, mem.readPtr(items, i * 8), indent, depth + 1)
-            i = i + 1
-        }
-        if count > 0 {
-            sbIndent(sb, indent, depth)
-        }
-        sbByte(sb, 93)
-        return
+        case JsonKind.NUMBER:
+            if str.isEmpty(v.text) {
+                sbByte(sb, 48)
+            } else {
+                sbStr(sb, v.text)
+            }
+        case JsonKind.STRING:
+            sbByte(sb, 34)
+            sbEscaped(sb, v.text)
+            sbByte(sb, 34)
+        case JsonKind.ARRAY:
+            sbByte(sb, 91)
+            sbItems(sb, v, indent, depth)
+            sbByte(sb, 93)
+        case JsonKind.OBJECT:
+            sbByte(sb, 123)
+            sbItems(sb, v, indent, depth)
+            sbByte(sb, 125)
     }
-    pointer keys = mem.readPtr(v, 32)
-    sbByte(sb, 123)
-    int j = 0
-    while j < count {
-        if j > 0 {
+}
+
+// sbItems — the elements of an array, or the members of an object with their names.
+private void sbItems(const pointer sb, const JsonValue v, const int indent, const int depth) {
+    int count = v.count()
+    int i = 0
+    while i < count {
+        if i > 0 {
             sbByte(sb, 44)
         }
         sbIndent(sb, indent, depth + 1)
-        pointer kn = mem.readPtr(keys, j * 8)
-        sbByte(sb, 34)
-        if kn != 0 {
-            sbEscaped(sb, nodeGetStr(kn))
+        if v.what == JsonKind.OBJECT {
+            sbByte(sb, 34)
+            sbEscaped(sb, v.keys.get(i))
+            sbByte(sb, 34)
+            sbByte(sb, 58)
+            if indent > 0 {
+                sbByte(sb, 32)
+            }
         }
-        sbByte(sb, 34)
-        sbByte(sb, 58)
-        if indent > 0 {
-            sbByte(sb, 32)
-        }
-        sbValue(sb, mem.readPtr(items, j * 8), indent, depth + 1)
-        j = j + 1
+        sbValue(sb, v.items.get(i), indent, depth + 1)
+        i = i + 1
     }
     if count > 0 {
         sbIndent(sb, indent, depth)
     }
-    sbByte(sb, 125)
-}
-
-// write — compact serialization. A null handle writes "null".
-public string write(const pointer v) {
-    pointer sb = sbNew(64)
-    sbValue(sb, v, 0, 0)
-    return sbTake(sb)
-}
-
-// writePretty — `indent` spaces per nesting level, newline-separated.
-// indent <= 0 behaves exactly like write().
-public string writePretty(const pointer v, const int indent) {
-    pointer sb = sbNew(128)
-    sbValue(sb, v, indent, 0)
-    return sbTake(sb)
 }
 
 // ── Parsing ──────────────────────────────────────────────────────────────────
@@ -772,6 +899,8 @@ private void sbUtf8(const pointer sb, const int cp) {
 }
 
 // hex4 — the 4 hex digits at raw[i..i+4) as a code unit, or -1 if malformed.
+// Read digit by digit, not by str.toInt: that takes a whole string, so each escape
+// would need a substring, and take more than twice as long.
 private int hex4(const string raw, const int m, const int i) {
     if i + 4 > m {
         return 0 - 1
@@ -833,13 +962,13 @@ private void unescBody(const pointer sb, const string raw, const pointer errSlot
             } elsif e == 117 {
                 int cu = hex4(raw, m, i + 2)
                 if cu < 0 {
-                    mem.writeInt(errSlot, 0, 309)
+                    mem.writeInt(errSlot, 0, JsonError.BAD_UNICODE_ESCAPE.value)
                     go = false
                 } else {
                     i = i + 6
                     if cu >= 56320 && cu <= 57343 {
                         // a low surrogate with no high surrogate before it
-                        mem.writeInt(errSlot, 0, 310)
+                        mem.writeInt(errSlot, 0, JsonError.UNPAIRED_SURROGATE.value)
                         go = false
                     } elsif cu >= 55296 && cu <= 56319 {
                         // high surrogate — a \uXXXX low surrogate must follow
@@ -854,15 +983,15 @@ private void unescBody(const pointer sb, const string raw, const pointer errSlot
                             }
                         }
                         if paired == false {
-                            mem.writeInt(errSlot, 0, 310)
+                            mem.writeInt(errSlot, 0, JsonError.UNPAIRED_SURROGATE.value)
                             go = false
                         } else {
                             int lo = hex4(raw, m, i + 2)
                             if lo < 0 {
-                                mem.writeInt(errSlot, 0, 309)
+                                mem.writeInt(errSlot, 0, JsonError.BAD_UNICODE_ESCAPE.value)
                                 go = false
                             } elsif lo < 56320 || lo > 57343 {
-                                mem.writeInt(errSlot, 0, 310)
+                                mem.writeInt(errSlot, 0, JsonError.UNPAIRED_SURROGATE.value)
                                 go = false
                             } else {
                                 i = i + 6
@@ -875,23 +1004,32 @@ private void unescBody(const pointer sb, const string raw, const pointer errSlot
                     }
                 }
             } else {
-                mem.writeInt(errSlot, 0, 304)
+                mem.writeInt(errSlot, 0, JsonError.BAD_ESCAPE.value)
                 go = false
             }
         }
     }
 }
 
-// unescape — decode a JSON string BODY (no surrounding quotes). errOut is 0 on
-// success, else 304 (bad escape), 309 (malformed \u) or 310 (unpaired surrogate).
-public string unescape(const string s, int errOut) {
+// unescape — decode a JSON string BODY (no surrounding quotes). It fails with
+// JsonError.BAD_ESCAPE, BAD_UNICODE_ESCAPE or UNPAIRED_SURROGATE.
+public string unescape(const string s) {
+    int e = 0
+    string res = ""
+    res, e = unescText(s)
+    raise(e)
+    return res
+}
+
+// unescText — the decoded text and the error (0 = none) of an escaped body.
+private string, int unescText(const string s) {
     pointer errSlot = mem.alloc(4)
     mem.writeInt(errSlot, 0, 0)
     pointer sb = sbNew(str.len(s) + 16)
     unescBody(sb, s, errSlot)
-    errOut = mem.readInt(errSlot, 0)
+    int e = mem.readInt(errSlot, 0)
     mem.free(errSlot, 4)
-    return sbTake(sb)
+    return sbTake(sb), e
 }
 
 // pRawString — consume a "..." token and return the DECODED contents.
@@ -903,7 +1041,7 @@ private string pRawString(const string src, const pointer ps) {
     while scan {
         int c = psCur(src, ps)
         if c == 256 {
-            mem.writeInt(ps, 8, 303)
+            mem.writeInt(ps, 8, JsonError.UNTERMINATED_STRING.value)
             scan = false
         } elsif c == 92 {
             hasEsc = true
@@ -913,7 +1051,7 @@ private string pRawString(const string src, const pointer ps) {
         } elsif c < 32 {
             // RFC 8259 §7: a control byte must be escaped (a raw newline
             // was accepted before fly-lang/fly#344)
-            mem.writeInt(ps, 8, 313)
+            mem.writeInt(ps, 8, JsonError.CONTROL_CHARACTER.value)
             scan = false
         } else {
             mem.writeInt(ps, 0, mem.readInt(ps, 0) + 1)
@@ -928,7 +1066,7 @@ private string pRawString(const string src, const pointer ps) {
     mem.writeInt(ps, 0, stop + 1)                         // closing quote
     if hasEsc {
         int e = 0
-        raw = unescape(raw, e)
+        raw, e = unescText(raw)
         if e != 0 {
             mem.writeInt(ps, 8, e)
         }
@@ -954,11 +1092,11 @@ private int psDigits(const string src, const pointer ps) {
 
 // pNumber — a JSON number as RFC 8259 §6 writes it: `-`? then `0` or a digit
 // 1-9 and more digits, then `.` and at least one digit, then `e`/`E`, a sign
-// and at least one digit. Anything else is 312 (`-`, `--1`, `01`, `1.`, `1e`
+// and at least one digit. Anything else is BAD_NUMBER (`-`, `--1`, `01`, `1.`, `1e`
 // used to be read). The raw literal text is kept (asNumber converts it).
-private pointer pNumber(const string src, const pointer ps) {
+private JsonValue pNumber(const string src, const pointer ps) {
     int start = mem.readInt(ps, 0)
-    pointer v = nodeNew(2)
+    JsonValue v = new JsonValue(JsonKind.NUMBER)
     if psCur(src, ps) == 45 {
         mem.writeInt(ps, 0, mem.readInt(ps, 0) + 1)
     }
@@ -979,17 +1117,17 @@ private pointer pNumber(const string src, const pointer ps) {
         ok = psDigits(src, ps) > 0
     }
     if ok == false {
-        mem.writeInt(ps, 8, 312)
+        mem.writeInt(ps, 8, JsonError.BAD_NUMBER.value)
         return v
     }
     int stop = mem.readInt(ps, 0)
-    nodeSetStr(v, str.substring(src, start, stop))
+    v.text = str.substring(src, start, stop)
     return v
 }
 
-private pointer pArray(const string src, const pointer ps) {
+private JsonValue pArray(const string src, const pointer ps) {
     mem.writeInt(ps, 0, mem.readInt(ps, 0) + 1)       // '['
-    pointer arr = nodeNew(4)
+    JsonValue arr = new JsonValue(JsonKind.ARRAY)
     psSkipWs(src, ps)
     if psCur(src, ps) == 93 {
         mem.writeInt(ps, 0, mem.readInt(ps, 0) + 1)
@@ -997,12 +1135,12 @@ private pointer pArray(const string src, const pointer ps) {
     }
     bool go = true
     while go {
-        pointer el = pValue(src, ps)
+        JsonValue el = pValue(src, ps)
         if psErr(ps) != 0 {
-            freeValue(el)
+            delete el
             go = false
         } else {
-            add(arr, el)
+            arr.append(el)
             psSkipWs(src, ps)
             int c = psCur(src, ps)
             if c == 44 {
@@ -1011,7 +1149,7 @@ private pointer pArray(const string src, const pointer ps) {
                 mem.writeInt(ps, 0, mem.readInt(ps, 0) + 1)
                 go = false
             } else {
-                mem.writeInt(ps, 8, 305)
+                mem.writeInt(ps, 8, JsonError.BAD_ARRAY.value)
                 go = false
             }
         }
@@ -1019,9 +1157,9 @@ private pointer pArray(const string src, const pointer ps) {
     return arr
 }
 
-private pointer pObject(const string src, const pointer ps) {
+private JsonValue pObject(const string src, const pointer ps) {
     mem.writeInt(ps, 0, mem.readInt(ps, 0) + 1)       // '{'
-    pointer o = nodeNew(5)
+    JsonValue o = new JsonValue(JsonKind.OBJECT)
     psSkipWs(src, ps)
     if psCur(src, ps) == 125 {
         mem.writeInt(ps, 0, mem.readInt(ps, 0) + 1)
@@ -1031,7 +1169,7 @@ private pointer pObject(const string src, const pointer ps) {
     while go {
         psSkipWs(src, ps)
         if psCur(src, ps) != 34 {
-            mem.writeInt(ps, 8, 306)
+            mem.writeInt(ps, 8, JsonError.MISSING_KEY.value)
             go = false
         } else {
             string key = pRawString(src, ps)
@@ -1042,16 +1180,16 @@ private pointer pObject(const string src, const pointer ps) {
                 if psCur(src, ps) == 58 {
                     mem.writeInt(ps, 0, mem.readInt(ps, 0) + 1)
                 } else {
-                    mem.writeInt(ps, 8, 307)
+                    mem.writeInt(ps, 8, JsonError.MISSING_COLON.value)
                     go = false
                 }
                 if psErr(ps) == 0 {
-                    pointer val = pValue(src, ps)
+                    JsonValue val = pValue(src, ps)
                     if psErr(ps) != 0 {
-                        freeValue(val)
+                        delete val
                         go = false
                     } else {
-                        put(o, key, val)
+                        o.setMember(key, val)
                         psSkipWs(src, ps)
                         int c = psCur(src, ps)
                         if c == 44 {
@@ -1060,7 +1198,7 @@ private pointer pObject(const string src, const pointer ps) {
                             mem.writeInt(ps, 0, mem.readInt(ps, 0) + 1)
                             go = false
                         } else {
-                            mem.writeInt(ps, 8, 308)
+                            mem.writeInt(ps, 8, JsonError.BAD_OBJECT.value)
                             go = false
                         }
                     }
@@ -1071,16 +1209,16 @@ private pointer pObject(const string src, const pointer ps) {
     return o
 }
 
-// pContainer — an array or object one level deeper, or error 314 past the limit
+// pContainer — an array or object one level deeper, or TOO_DEEP past the limit
 // (checked BEFORE recursing, so the stack never grows past maxDepth frames).
-private pointer pContainer(const string src, const pointer ps, const int c) {
+private JsonValue pContainer(const string src, const pointer ps, const int c) {
     int d = mem.readInt(ps, 12) + 1
     if d > mem.readInt(ps, 16) {
-        mem.writeInt(ps, 8, 314)
-        return nodeNew(0)
+        mem.writeInt(ps, 8, JsonError.TOO_DEEP.value)
+        return newNull()
     }
     mem.writeInt(ps, 12, d)
-    pointer v = 0
+    JsonValue v = null
     if c == 123 {
         v = pObject(src, ps)
     } else {
@@ -1091,7 +1229,7 @@ private pointer pContainer(const string src, const pointer ps, const int c) {
 }
 
 // pValue — dispatch on the first non-whitespace byte.
-private pointer pValue(const string src, const pointer ps) {
+private JsonValue pValue(const string src, const pointer ps) {
     psSkipWs(src, ps)
     int c = psCur(src, ps)
     if c == 123 || c == 91 {
@@ -1099,35 +1237,33 @@ private pointer pValue(const string src, const pointer ps) {
     }
     if c == 34 {
         string s = pRawString(src, ps)
-        pointer v = nodeNew(3)
-        nodeSetStr(v, s)
-        return v
+        return newValue(s)
     }
     if c == 116 {
-        pointer v = nodeNew(1)
+        JsonValue v = new JsonValue(JsonKind.BOOL)
         if psMatch(src, ps, "true") {
-            mem.writeInt(v, 4, 1)
+            v.flag = true
             mem.writeInt(ps, 0, mem.readInt(ps, 0) + 4)
         } else {
-            mem.writeInt(ps, 8, 301)
+            mem.writeInt(ps, 8, JsonError.BAD_LITERAL.value)
         }
         return v
     }
     if c == 102 {
-        pointer v = nodeNew(1)
+        JsonValue v = new JsonValue(JsonKind.BOOL)
         if psMatch(src, ps, "false") {
             mem.writeInt(ps, 0, mem.readInt(ps, 0) + 5)
         } else {
-            mem.writeInt(ps, 8, 301)
+            mem.writeInt(ps, 8, JsonError.BAD_LITERAL.value)
         }
         return v
     }
     if c == 110 {
-        pointer v = nodeNew(0)
+        JsonValue v = newNull()
         if psMatch(src, ps, "null") {
             mem.writeInt(ps, 0, mem.readInt(ps, 0) + 4)
         } else {
-            mem.writeInt(ps, 8, 301)
+            mem.writeInt(ps, 8, JsonError.BAD_LITERAL.value)
         }
         return v
     }
@@ -1137,39 +1273,42 @@ private pointer pValue(const string src, const pointer ps) {
     if isDigit || c == 45 {
         return pNumber(src, ps)
     }
-    mem.writeInt(ps, 8, 302)
-    return nodeNew(0)
+    mem.writeInt(ps, 8, JsonError.UNEXPECTED_CHARACTER.value)
+    return newNull()
 }
 
-// parse — JSON text → the root value. errOut is 0 on success, else a 3xx code
-// (see the table at the top of this file). The handle is never 0; on error it
-// is a partially-built tree that the caller must still freeValue(). Arrays and
-// objects may nest 512 levels deep; deeper is error 314.
-public pointer parse(const string src, int errOut) {
-    return parseDepth(src, 512, errOut)
+// parse — JSON text → the root value, which the caller deletes.
+// A text that is not JSON fails with a JsonError and leaves nothing to release.
+// Arrays and objects may nest 512 levels deep; deeper is JsonError.TOO_DEEP.
+public JsonValue parse(const string src) {
+    return parseDepth(src, 512)
 }
 
 // parseDepth — parse() with another nesting limit: maxDepth arrays/objects may
-// enclose one another (the root counts as 1), deeper is error 314. A maxDepth
+// enclose one another (the root counts as 1), deeper is JsonError.TOO_DEEP. A maxDepth
 // below 1 accepts no array or object at all. Raise it only as far as the stack
 // of the parsing thread allows: every level costs a few hundred bytes of stack.
-public pointer parseDepth(const string src, const int maxDepth, int errOut) {
+public JsonValue parseDepth(const string src, const int maxDepth) {
     pointer ps = mem.alloc(24)
     mem.writeInt(ps, 0, 0)
     mem.writeInt(ps, 4, str.len(src))
     mem.writeInt(ps, 8, 0)
     mem.writeInt(ps, 12, 0)
     mem.writeInt(ps, 16, maxDepth)
-    pointer v = pValue(src, ps)
+    JsonValue v = pValue(src, ps)
     if psErr(ps) == 0 {
         // only whitespace may follow the root value ("[1] x", "1 2", "truex"
         // were read up to the value before fly-lang/fly#344)
         psSkipWs(src, ps)
         if psCur(src, ps) != 256 {
-            mem.writeInt(ps, 8, 311)
+            mem.writeInt(ps, 8, JsonError.EXTRA_TEXT.value)
         }
     }
-    errOut = mem.readInt(ps, 8)
+    int e = psErr(ps)
     mem.free(ps, 24)
+    if e != 0 {
+        delete v
+        raise(e)
+    }
     return v
 }

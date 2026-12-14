@@ -1,4 +1,6 @@
 import fly.os.env
+import fly.data.List
+import fly.os.env.EnvError
 import fly.str
 import fly.assert
 
@@ -16,13 +18,17 @@ import fly.assert
 //
 // NOT covered here: `exit`, which would terminate the suite process.
 //
-// Assert codes: 1xx get/set/delete, 2xx expand, 3xx cwd, 4xx argv,
-// 5xx host identity, 6xx the StringArray listings.
+// A variable that is not set is a failure of get (EnvError.NOT_SET) and a false
+// of find (fly-lang/fly#450). A variable set to "" does not exist on Windows and
+// exists with an empty value on Linux and macOS: no case depends on which.
+//
+// Assert codes: 1xx get/find/set/delete, 2xx expand, 3xx cwd, 4xx argv,
+// 5xx host identity, 6xx the listings.
 // ─────────────────────────────────────────────────────────────────────────────
 
 suite OsEnvSuite {
 
-    // ── get / set / delete ───────────────────────────────────────────────────
+    // ── get / find / set / delete ────────────────────────────────────────────────
     void variableTest() {
         case "set then get": {
             env.set("FLY_ENV_TEST_VAR", "hello_env")
@@ -32,10 +38,35 @@ suite OsEnvSuite {
         case "del removes the variable": {
             env.set("FLY_ENV_TEST_VAR", "hello_env")
             env.del("FLY_ENV_TEST_VAR")
-            assert.assertEmpty(env.get("FLY_ENV_TEST_VAR"), 102)
+            handle {
+                env.get("FLY_ENV_TEST_VAR")
+            }
+            assert.assertTrue(error.code == EnvError.NOT_SET, 102)
         }
-        case "get on an unset variable yields the empty string": {
-            assert.assertEmpty(env.get("FLY_ENV_TEST_DEFINITELY_UNSET_XYZ"), 103)
+        case "get of a variable that is not set fails with NOT_SET": {
+            handle {
+                env.get("FLY_ENV_TEST_DEFINITELY_UNSET_XYZ")
+            }
+            assert.assertTrue(error.code == EnvError.NOT_SET, 103)
+            assert.assertTrue(str.contains(error.message, "'FLY_ENV_TEST_DEFINITELY_UNSET_XYZ' is not set"), 112)
+        }
+        case "find of a variable that is not set is false, with an empty value": {
+            bool found = true
+            string value = "untouched"
+            found, value = env.find("FLY_ENV_TEST_DEFINITELY_UNSET_XYZ")
+            assert.assertFalse(found, 113)
+            assert.assertEmpty(value, 114)
+        }
+        case "find of a variable that is set is true, with its value": {
+            env.set("FLY_ENV_TEST_VAR", "hello_find")
+            bool found = false
+            string value = ""
+            found, value = env.find("FLY_ENV_TEST_VAR")
+            assert.assertTrue(found, 115)
+            assert.assertStr(value, "hello_find", 116)
+            env.del("FLY_ENV_TEST_VAR")
+            found, _ = env.find("FLY_ENV_TEST_VAR")
+            assert.assertFalse(found, 117)
         }
         case "set overwrites an existing value": {
             env.set("FLY_ENV_TEST_VAR", "first")
@@ -43,9 +74,12 @@ suite OsEnvSuite {
             assert.assertStr(env.get("FLY_ENV_TEST_VAR"), "second", 104)
             env.del("FLY_ENV_TEST_VAR")
         }
-        case "an empty value round-trips": {
+        case "an empty value reads as empty through find": {
+            // set or not set, by system: only the value is the same everywhere
             env.set("FLY_ENV_TEST_EMPTY", "")
-            assert.assertEmpty(env.get("FLY_ENV_TEST_EMPTY"), 105)
+            string value = "untouched"
+            _, value = env.find("FLY_ENV_TEST_EMPTY")
+            assert.assertEmpty(value, 105)
             env.del("FLY_ENV_TEST_EMPTY")
         }
         case "values with spaces and punctuation survive": {
@@ -61,7 +95,9 @@ suite OsEnvSuite {
         }
         case "deleting an already-absent variable is a no-op": {
             env.del("FLY_ENV_TEST_NEVER_SET_XYZ")
-            assert.assertEmpty(env.get("FLY_ENV_TEST_NEVER_SET_XYZ"), 107)
+            bool found = true
+            found, _ = env.find("FLY_ENV_TEST_NEVER_SET_XYZ")
+            assert.assertFalse(found, 107)
         }
         case "several variables are independent": {
             env.set("FLY_ENV_TEST_A", "one")
@@ -69,7 +105,9 @@ suite OsEnvSuite {
             assert.assertStr(env.get("FLY_ENV_TEST_A"), "one", 108)
             assert.assertStr(env.get("FLY_ENV_TEST_B"), "two", 109)
             env.del("FLY_ENV_TEST_A")
-            assert.assertEmpty(env.get("FLY_ENV_TEST_A"), 110)
+            bool found = true
+            found, _ = env.find("FLY_ENV_TEST_A")
+            assert.assertFalse(found, 110)
             assert.assertStr(env.get("FLY_ENV_TEST_B"), "two", 111)   // untouched
             env.del("FLY_ENV_TEST_B")
         }
@@ -156,6 +194,15 @@ suite OsEnvSuite {
             env.cwdSet(before)
             assert.assertStr(env.cwdGet(), before, 303)
         }
+        case "cwdSet of a missing directory fails with OTHER and stays where it was": {
+            string before = env.cwdGet()
+            handle {
+                env.cwdSet("fly_env_no_such_dir_xyz")
+            }
+            assert.assertTrue(error.code == EnvError.OTHER, 304)
+            assert.assertTrue(str.contains(error.message, "'fly_env_no_such_dir_xyz' (os error "), 305)
+            assert.assertStr(env.cwdGet(), before, 306)
+        }
     }
 
     // ── process argv ─────────────────────────────────────────────────────────
@@ -164,9 +211,10 @@ suite OsEnvSuite {
             assert.assertGtI((int)env.argsCount(), 0, 401)
         }
         case "argsGet agrees with argsCount and has a non-empty argv[0]": {
-            fly.os.env.StringArray a = env.argsGet()
-            assert.assertEqI((int)a.count, (int)env.argsCount(), 402)
-            assert.assertGtI((int)a.count, 0, 403)
+            List<string> a = env.argsGet()
+            assert.assertEqI((int)a.size(), (int)env.argsCount(), 402)
+            assert.assertNotEmpty(a.get(0), 403)
+            delete a
         }
         case "exePath is a non-empty absolute-looking path": {
             string p = env.exePath()
@@ -218,9 +266,10 @@ suite OsEnvSuite {
             assert.assertGtI((int)env.allCount(), 0, 601)
         }
         case "all() agrees with allCount": {
-            fly.os.env.StringArray vars = env.all()
-            assert.assertEqI((int)vars.count, (int)env.allCount(), 602)
-            assert.assertGtI((int)vars.count, 0, 603)
+            List<string> vars = env.all()
+            assert.assertEqI((int)vars.size(), (int)env.allCount(), 602)
+            assert.assertTrue(str.contains(vars.get(0), "="), 603)
+            delete vars
         }
         case "setting a new variable adds exactly one to the count": {
             env.del("FLY_ENV_TEST_COUNTED")            // make sure it is absent

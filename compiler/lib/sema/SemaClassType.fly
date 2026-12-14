@@ -441,10 +441,10 @@ public class SemaClassType : SemaType {
 
     // LookupAttribute / LookupMethod — this class then its bases (recursive).
     public SemaClassAttribute LookupAttribute(const string name) {
+        bool here = false
         SemaClassAttribute r = null
-        if this.attributes.has(name) {
-            r = this.attributes.get(name)
-        } else {
+        here, r = this.attributes.find(name)
+        if here == false {
             int i = 0
             while i < this.baseClasses.size() && r == null {
                 SemaClassType b = this.baseClasses.get(i)
@@ -456,10 +456,10 @@ public class SemaClassType : SemaType {
     }
 
     public SemaClassMethod LookupMethod(const string name) {
+        bool here = false
         SemaClassMethod r = null
-        if this.methods.has(name) {
-            r = this.methods.get(name)
-        } else {
+        here, r = this.methods.find(name)
+        if here == false {
             int i = 0
             while i < this.baseClasses.size() && r == null {
                 SemaClassType b = this.baseClasses.get(i)
@@ -472,9 +472,7 @@ public class SemaClassType : SemaType {
 
     public SemaClassMethod LookupConstructor(const string name) {
         SemaClassMethod r = null
-        if this.constructors.has(name) {
-            r = this.constructors.get(name)
-        }
+        _, r = this.constructors.find(name)
         return r
     }
 

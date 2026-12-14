@@ -2,41 +2,39 @@ namespace fly.net.tls
 
 import fly.llvm
 import fly.runtime
-import fly.mem
 import fly.str
-import fly.net
+import fly.net.Connection
+import fly.net.NetError
+
+// TlsError — why a TLS connection could not be made or used (fly-lang/fly#451).
+public enum TlsError {
+    // no TLS backend is linked into this program
+    NOT_AVAILABLE = 1,
+    // the server's certificate was refused: not trusted, expired, another name
+    BAD_CERTIFICATE = 2,
+    // the two sides did not agree on a session
+    HANDSHAKE = 3,
+    // a read or a write on the session failed
+    OTHER = 4
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
-// fly.net.tls — TLS over a fly.net socket.
+// fly.net.tls — TLS over a connection of fly.net.
 //
-// AVAILABILITY IS A RUNTIME FACT, not a compile-time one. Ask tlsAvailable()
-// before relying on any of this:
-//   Linux   — a real backend (OpenSSL) when the program was built with --tls;
-//   Windows — a real backend (Schannel) when the program was built with --tls;
-//             fly.net.http's WinHttp path serves https without it;
-//   macOS   — false, and not merely unimplemented: Secure Transport's
-//             SSLSetIOFuncs REQUIRES two C callbacks into the transport, and Fly
-//             cannot produce a function pointer. The realistic route there is
-//             linking OpenSSL from Homebrew and reusing the Linux backend
-//             verbatim — configuration, not new code.
+// AVAILABILITY IS A RUNTIME FACT, not a compile-time one. Ask available() before
+// relying on any of this:
+//   Linux   — OpenSSL, when the program was built with --tls;
+//   Windows — Schannel, always;
+//   macOS   — OpenSSL from Homebrew, when the program was built with --tls.
 //
 // Without --tls the link picks up a no-op stub instead of the real backend (see
 // runtime/lib/tls_available.fly), so a program that never asked for TLS still links on
-// a machine with no libssl — and tlsAvailable() tells the truth rather than
-// failing mysteriously at handshake time.
+// a machine with no libssl — and available() tells the truth rather than failing
+// mysteriously at handshake time.
 //
-// A connection is an opaque `pointer` handle, 0 = invalid. Handles rather than a
-// class for the usual std reason: a header-declared class does not survive the
-// archive boundary intact.
-//
-//   TlsConn heap layout (16 bytes):
-//     [0..7]  long    the underlying socket (closed by tlsClose)
-//     [8..15] pointer the runtime's backend context
-//
-// VERIFICATION IS ON BY DEFAULT and is a per-connection parameter — there is no
-// global switch, because Fly has no global storage. Turning it off accepts ANY
-// certificate and defeats the point of TLS; it exists only for talking to a host
-// with a self-signed certificate you already trust by other means.
+// VERIFICATION IS ON BY DEFAULT and is a per-connection parameter. Turning it off
+// accepts ANY certificate and defeats the point of TLS; it exists only for talking to
+// a host with a self-signed certificate you already trust by other means.
 // ─────────────────────────────────────────────────────────────────────────────
 
 // Copy a Fly string into a fresh null-terminated C-string buffer. Duplicated per
@@ -58,236 +56,121 @@ private pointer strToCstr(const string src) {
     return buf
 }
 
-// tlsAvailable — true when a real TLS backend is linked into this program. When
-// false every connect below fails cleanly and nothing pretends otherwise.
-public bool tlsAvailable() {
+// available — true when a real TLS backend is linked into this program. When false
+// every TlsConnection fails with TlsError.NOT_AVAILABLE.
+public bool available() {
     int v = 0
     runtime.tls_available(v)
     return v != 0
 }
 
-// tlsWrap — put an already-connected socket into a TLS session. `sniHost` is sent
-// as the SNI server name AND, when `verify` is true, checked against the
-// certificate. Returns a connection handle, or 0 on failure — including when no
-// backend is linked.
+// TlsConnection — a Connection whose bytes are encrypted: send, recv and everything
+// built on them go through the session. `delete` ends the session and closes the
+// connection.
 //
-// The socket becomes owned by the connection: tlsClose closes it.
-public pointer tlsWrap(const long sock, const string sniHost, const bool verify) {
-    if sock < 0 {
-        return 0
+// It fails with a NetError when the connection cannot be made, and with
+// TlsError.NOT_AVAILABLE when no backend is linked, BAD_CERTIFICATE when the
+// certificate is refused, HANDSHAKE when no session can be agreed on.
+public class TlsConnection : Connection {
+
+    pointer session
+
+    // To a host by its name, which is also the name its certificate must carry.
+    // `verify` false accepts any certificate. `timeoutMs` as for a Connection.
+    public TlsConnection(const string host, const int port) {
+        super(host, port)
+        this.begin(host, true)
+    }
+
+    public TlsConnection(const string host, const int port, const bool verify, const int timeoutMs) {
+        super(host, port, timeoutMs)
+        this.begin(host, verify)
+    }
+
+    // Over a connection that is already made, for a protocol that starts in the
+    // clear. The TlsConnection takes the connection out of `plain`: delete `plain` as
+    // usual. When this fails the connection is closed.
+    public TlsConnection(const Connection plain, const string host) {
+        super(plain.release())
+        this.begin(host, true)
+    }
+
+    public TlsConnection(const Connection plain, const string host, const bool verify) {
+        super(plain.release())
+        this.begin(host, verify)
+    }
+
+    // begin — the handshake; a failure closes the connection.
+    private void begin(const string host, const bool verify) {
+        handle {
+            this.session = handshake(this.sock, host, verify)
+        }
+        if error {
+            this.closeNow()
+            fail error
+        }
+    }
+
+    // send — ONE attempt to send n bytes. The record layer takes them all.
+    public long send(const pointer buf, const int n) {
+        long w = 0
+        runtime.tls_send(this.session, buf, n, w)
+        if w < 0 {
+            fail TlsError.OTHER, "cannot send on the TLS connection"
+        }
+        return w
+    }
+
+    // recv — ONE receive of up to n bytes; 0 at the end of the session. One that waits
+    // too long fails with NetError.TIMED_OUT, another error with TlsError.OTHER.
+    public long recv(const pointer buf, const int n) {
+        long r = 0
+        runtime.tls_recv(this.session, buf, n, r)
+        if r < 0 {
+            int code = 0
+            runtime.os_error(code)
+            int kind = 0
+            runtime.os_error_kind(code, kind)
+            if kind == 8 || kind == 9 {
+                fail NetError.TIMED_OUT, "cannot receive on the TLS connection (os error {code})"
+            }
+            fail TlsError.OTHER, "cannot receive on the TLS connection"
+        }
+        return r
+    }
+
+    delete() {
+        if this.session != 0 {
+            runtime.tls_shutdown(this.session)
+            runtime.tls_free(this.session)
+        }
+    }
+}
+
+// handshake — a session over the connected socket `s`. `host` is sent as the server
+// name and, when `verify` is true, checked against the certificate.
+private pointer handshake(const long s, const string host, const bool verify) {
+    if available() == false {
+        fail TlsError.NOT_AVAILABLE, "no TLS support in this program"
     }
     pointer chost = 0
-    if str.isEmpty(sniHost) == false {
-        chost = strToCstr(sniHost)
+    if str.isEmpty(host) == false {
+        chost = strToCstr(host)
     }
     int v = 0
     if verify {
         v = 1
     }
     pointer ctx = 0
-    runtime.tls_connect(sock, chost, v, ctx)
+    runtime.tls_connect(s, chost, v, ctx)
     if chost != 0 {
         runtime.mem_free(chost, 0)
     }
+    if ctx == 1 {
+        fail TlsError.BAD_CERTIFICATE, "the certificate of '{host}' was refused"
+    }
     if ctx == 0 {
-        return 0
+        fail TlsError.HANDSHAKE, "the TLS handshake with '{host}' failed"
     }
-    pointer c = 0
-    runtime.mem_alloc(16, c)
-    mem.writeLong(c, 0, sock)
-    mem.writePtr(c, 8, ctx)
-    return c
-}
-
-// tlsConnectOpts — resolve, connect and handshake in one call. `timeoutMs` > 0
-// bounds every later read; `verify` false accepts any certificate. Returns 0 on
-// any failure, having closed the socket it opened.
-public pointer tlsConnectOpts(const string host, const int port, const bool verify, const int timeoutMs) {
-    if tlsAvailable() == false {
-        return 0
-    }
-    long s = net.connectTo(host, port)
-    if s < 0 {
-        return 0
-    }
-    if timeoutMs > 0 {
-        net.setRecvTimeout(s, timeoutMs)
-    }
-    pointer c = tlsWrap(s, host, verify)
-    if c == 0 {
-        net.close(s)
-        return 0
-    }
-    return c
-}
-
-// tlsConnect — tlsConnectOpts with certificate verification ON and no timeout.
-public pointer tlsConnect(const string host, const int port) {
-    return tlsConnectOpts(host, port, true, 0)
-}
-
-// tlsSocket — the underlying socket, or -1 for a null handle. For poll sets;
-// reading or writing it directly would bypass the encryption.
-public long tlsSocket(const pointer c) {
-    if c == 0 {
-        return 0 - 1
-    }
-    return mem.readLong(c, 0)
-}
-
-// tlsSend — ONE write attempt. Returns the byte count, which unlike a raw socket
-// is either all of `n` or an error: the record layer does not do short writes.
-// < 0 on error.
-public long tlsSend(const pointer c, const pointer buf, const int n) {
-    if c == 0 {
-        return 0 - 1
-    }
-    pointer ctx = mem.readPtr(c, 8)
-    long w = 0
-    runtime.tls_send(ctx, buf, n, w)
-    return w
-}
-
-// tlsSendStr — tlsSend over a string's bytes. An empty string succeeds without
-// touching the connection.
-public bool tlsSendStr(const pointer c, const string data) {
-    if c == 0 {
-        return false
-    }
-    int n = str.len(data)
-    if n == 0 {
-        return true
-    }
-    pointer buf = strToCstr(data)
-    long w = tlsSend(c, buf, n)
-    runtime.mem_free(buf, 0)
-    return w == n
-}
-
-// tlsRecv — ONE blocking read of up to n bytes. > 0 bytes, 0 at a clean end of
-// session (the peer sent close_notify), < 0 on error or timeout.
-public long tlsRecv(const pointer c, const pointer buf, const int n) {
-    if c == 0 {
-        return 0 - 1
-    }
-    pointer ctx = mem.readPtr(c, 8)
-    long r = 0
-    runtime.tls_recv(ctx, buf, n, r)
-    return r
-}
-
-// tlsRecvStr — one read into a fresh string. Empty at end of session or on error.
-public string tlsRecvStr(const pointer c, const int max) {
-    string res = ""
-    if c == 0 || max <= 0 {
-        return res
-    }
-    pointer buf = 0
-    runtime.str_alloc((ulong)max, buf)
-    long got = tlsRecv(c, buf, max)
-    if got <= 0 {
-        runtime.str_free(buf)
-        return res
-    }
-    int n = 0
-    llvm.longToInt(got, n)
-    if n < max {
-        runtime.str_realloc(buf, (ulong)n, buf)
-    }
-    llvm.strMake(buf, n, res)
-    return res
-}
-
-// tlsRecvAll — read until the session ends, into one string. The buffer is
-// allocated once and doubled; concatenating per read would be quadratic. The
-// 64 MiB ceiling is a runaway guard, not a protocol limit.
-public string tlsRecvAll(const pointer c) {
-    string res = ""
-    if c == 0 {
-        return res
-    }
-    int limit = 67108864
-    int cap = 8192
-    pointer buf = 0
-    runtime.str_alloc((ulong)cap, buf)
-    int len = 0
-    bool go = true
-    while go {
-        if len >= limit {
-            go = false
-        } else {
-            if len >= cap {
-                int want = cap * 2
-                if want > limit {
-                    want = limit
-                }
-                pointer bigger = 0
-                runtime.str_realloc(buf, (ulong)want, bigger)
-                buf = bigger
-                cap = want
-            }
-            int room = cap - len
-            pointer at = buf + len
-            long got = tlsRecv(c, at, room)
-            if got <= 0 {
-                go = false
-            } else {
-                int adv = 0
-                llvm.longToInt(got, adv)
-                len = len + adv
-            }
-        }
-    }
-    if len == 0 {
-        runtime.str_free(buf)
-        return res
-    }
-    if len < cap {
-        runtime.str_realloc(buf, (ulong)len, buf)
-    }
-    llvm.strMake(buf, len, res)
-    return res
-}
-
-// tlsLastError — the backend's raw error code for the last failed operation on
-// this connection, 0 when none. Not translated: the values are OpenSSL's.
-public int tlsLastError(const pointer c) {
-    if c == 0 {
-        return 0
-    }
-    pointer ctx = mem.readPtr(c, 8)
-    int e = 0
-    runtime.tls_last_error(ctx, e)
-    return e
-}
-
-// tlsClose — send close_notify, release the session AND close the socket. Safe on
-// a null handle, and idempotent in the sense that the handle is dead afterwards.
-public void tlsClose(const pointer c) {
-    if c == 0 {
-        return
-    }
-    pointer ctx = mem.readPtr(c, 8)
-    if ctx != 0 {
-        runtime.tls_shutdown(ctx)
-        runtime.tls_free(ctx)
-    }
-    long s = mem.readLong(c, 0)
-    net.close(s)
-    mem.writePtr(c, 8, 0)
-    runtime.mem_free(c, 16)
-}
-
-// tlsFree — release the session WITHOUT closing the socket, for a caller that
-// wants to keep it. Safe on a null handle.
-public void tlsFree(const pointer c) {
-    if c == 0 {
-        return
-    }
-    pointer ctx = mem.readPtr(c, 8)
-    if ctx != 0 {
-        runtime.tls_free(ctx)
-    }
-    mem.writePtr(c, 8, 0)
-    runtime.mem_free(c, 16)
+    return ctx
 }

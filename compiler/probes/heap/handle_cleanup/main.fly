@@ -42,7 +42,7 @@ void leaveByReturn() {
     Res r = new Res("local, failure by return")
     handle {
         int v = boom()
-        io.printLn(str.convert(v))
+        io.printLn("{v}")
     }
     bool failed = error
     delete r
@@ -55,7 +55,7 @@ void main() {
     Res r = new Res("object, failing call")
     handle {
         int v = boom()
-        io.printLn(str.convert(v))
+        io.printLn("{v}")
     }
     delete r
     Res s = new Res("object, fail")
@@ -84,7 +84,7 @@ void main() {
     int k = 2
     Res x = new Res("object, index out of range")
     handle {
-        io.printLn(str.convert(xs[k]))
+        io.printLn("{xs[k]}")
     }
     delete x
     handle {

@@ -1,4 +1,6 @@
 import fly.str
+import fly.str.StrError
+import fly.error.RuntimeError
 import fly.mem
 import fly.assert
 import fly.data.List
@@ -11,8 +13,8 @@ import fly.data.List
 //
 // Several behaviours here are deliberately asymmetric and are PINNED as-is —
 // they are fly.str's defined semantics, not oversights to "fix" in a test:
-//   indexOf(s, "")      →  0        contains(s, "")  →  true
-//   lastIndexOf(s, "")  → len(s)    count(s, "")     →  0
+//   find(s, "")      →  true, 0        contains(s, "")  →  true
+//   findLast(s, "")  →  true, len(s)   count(s, "")     →  0
 //   replace(s, "", to)  →  s        count is NON-OVERLAPPING (advances by |from|)
 //
 // The last two methods cover the `string` ==/!= operator (codegen emits a size
@@ -21,8 +23,9 @@ import fly.data.List
 // double-free (0xC0000374 on Windows, a Valgrind error on Linux).
 //
 // Assert codes: 1xx query, 2xx search, 3xx case/trim, 4xx slice/build,
-// 5xx replace, 6xx convert, 7xx operators, 8xx ownership, 9xx characters,
-// 10xx split/join/compare/search, 11xx parsing.
+// 5xx replace, 6xx numbers as text, 7xx operators, 8xx ownership, 9xx characters,
+// 10xx split/join/compare/search, 11xx parsing,
+// 12xx doubles, 13xx nextCode, 14xx format.
 // ─────────────────────────────────────────────────────────────────────────────
 
 // strByteAtCode — 0 when str.byteAt(s, i) reads a byte, 2989 when it fails.
@@ -35,6 +38,38 @@ private int strByteAtCode(const string s, const int i) {
         code = 2989
     }
     return code
+}
+
+// foundAt, foundLastAt, foundFromAt — the index find and its variants answer, -1
+// when there is none.
+private int foundAt(const string s, const string sub) {
+    bool has = false
+    int at = 0
+    has, at = str.find(s, sub)
+    if has == false {
+        return -1
+    }
+    return at
+}
+
+private int foundLastAt(const string s, const string sub) {
+    bool has = false
+    int at = 0
+    has, at = str.findLast(s, sub)
+    if has == false {
+        return -1
+    }
+    return at
+}
+
+private int foundFromAt(const string s, const string sub, const int from) {
+    bool has = false
+    int at = 0
+    has, at = str.findFrom(s, sub, from)
+    if has == false {
+        return -1
+    }
+    return at
 }
 
 suite StrSuite {
@@ -117,7 +152,7 @@ suite StrSuite {
         }
     }
 
-    // ── startsWith / endsWith / indexOf / lastIndexOf / contains / count ─────
+    // ── startsWith / endsWith / find / findLast / contains / count ─────
     void searchTest() {
         case "startsWith": {
             assert.assertTrue(str.startsWith("hello world", "hello"), 201)
@@ -137,38 +172,38 @@ suite StrSuite {
             assert.assertFalse(str.endsWith("hello", "hellp"), 213)
             assert.assertTrue(str.endsWith("", ""), 214)
         }
-        case "indexOf finds the first match": {
-            assert.assertEqI(str.indexOf("hello world", "world"), 6, 215)
-            assert.assertEqI(str.indexOf("hello world", "hello"), 0, 216)
-            assert.assertEqI(str.indexOf("abab", "ab"), 0, 217)
-            assert.assertEqI(str.indexOf("abab", "ba"), 1, 218)
-            assert.assertEqI(str.indexOf("hello", "o"), 4, 219)       // last position
+        case "find finds the first match": {
+            assert.assertEqI(foundAt("hello world", "world"), 6, 215)
+            assert.assertEqI(foundAt("hello world", "hello"), 0, 216)
+            assert.assertEqI(foundAt("abab", "ab"), 0, 217)
+            assert.assertEqI(foundAt("abab", "ba"), 1, 218)
+            assert.assertEqI(foundAt("hello", "o"), 4, 219)       // last position
         }
-        case "indexOf misses": {
-            assert.assertEqI(str.indexOf("hello world", "xyz"), 0 - 1, 220)
-            assert.assertEqI(str.indexOf("hi", "hello"), 0 - 1, 221)  // needle too long
-            assert.assertEqI(str.indexOf("", "a"), 0 - 1, 222)
-            assert.assertEqI(str.indexOf("aaab", "aac"), 0 - 1, 223)  // near-miss
+        case "find misses": {
+            assert.assertEqI(foundAt("hello world", "xyz"), 0 - 1, 220)
+            assert.assertEqI(foundAt("hi", "hello"), 0 - 1, 221)  // needle too long
+            assert.assertEqI(foundAt("", "a"), 0 - 1, 222)
+            assert.assertEqI(foundAt("aaab", "aac"), 0 - 1, 223)  // near-miss
         }
-        case "indexOf with an empty needle is 0": {
-            assert.assertEqI(str.indexOf("hello", ""), 0, 224)
-            assert.assertEqI(str.indexOf("", ""), 0, 225)
+        case "find with an empty needle is 0": {
+            assert.assertEqI(foundAt("hello", ""), 0, 224)
+            assert.assertEqI(foundAt("", ""), 0, 225)
         }
-        case "lastIndexOf finds the final match": {
-            assert.assertEqI(str.lastIndexOf("abcabc", "bc"), 4, 226)
-            assert.assertEqI(str.lastIndexOf("abcabc", "ab"), 3, 227)
-            assert.assertEqI(str.lastIndexOf("abcabc", "abc"), 3, 228)
-            assert.assertEqI(str.lastIndexOf("aaaa", "a"), 3, 229)
-            assert.assertEqI(str.lastIndexOf("a.b.c", "."), 3, 230)
-            assert.assertEqI(str.lastIndexOf("hello", "hello"), 0, 231)
+        case "findLast finds the final match": {
+            assert.assertEqI(foundLastAt("abcabc", "bc"), 4, 226)
+            assert.assertEqI(foundLastAt("abcabc", "ab"), 3, 227)
+            assert.assertEqI(foundLastAt("abcabc", "abc"), 3, 228)
+            assert.assertEqI(foundLastAt("aaaa", "a"), 3, 229)
+            assert.assertEqI(foundLastAt("a.b.c", "."), 3, 230)
+            assert.assertEqI(foundLastAt("hello", "hello"), 0, 231)
         }
-        case "lastIndexOf misses, and finds an empty needle at the end": {
-            // fly-lang/fly#344: an empty needle was -1, while indexOf finds it at 0
-            assert.assertEqI(str.lastIndexOf("hello", ""), 5, 232)
-            assert.assertEqI(str.lastIndexOf("", ""), 0, 290)
-            assert.assertEqI(str.lastIndexOf("hi", "hello"), 0 - 1, 233)
-            assert.assertEqI(str.lastIndexOf("hello", "z"), 0 - 1, 234)
-            assert.assertEqI(str.lastIndexOf("", "a"), 0 - 1, 235)
+        case "findLast misses, and finds an empty needle at the end": {
+            // fly-lang/fly#344: the empty needle is found at the end, as find finds it at 0
+            assert.assertEqI(foundLastAt("hello", ""), 5, 232)
+            assert.assertEqI(foundLastAt("", ""), 0, 290)
+            assert.assertEqI(foundLastAt("hi", "hello"), 0 - 1, 233)
+            assert.assertEqI(foundLastAt("hello", "z"), 0 - 1, 234)
+            assert.assertEqI(foundLastAt("", "a"), 0 - 1, 235)
         }
         case "contains": {
             assert.assertTrue(str.contains("hello world", "world"), 236)
@@ -264,13 +299,20 @@ suite StrSuite {
             assert.assertStr(str.substring("abc", 1, 2), "b", 403)
             assert.assertStr(str.substring("abc", 0, 3), "abc", 404)  // whole string
         }
-        case "substring clamps out-of-range bounds": {
-            assert.assertStr(str.substring("abc", 0, 99), "abc", 405) // end > size
-            assert.assertStr(str.substring("abc", 0 - 5, 2), "ab", 406) // start < 0
-            assert.assertEmpty(str.substring("abc", 2, 2), 407)       // start == end
-            assert.assertEmpty(str.substring("abc", 2, 1), 408)       // start > end
-            assert.assertEmpty(str.substring("abc", 99, 99), 409)     // both past the end
-            assert.assertEmpty(str.substring("", 0, 5), 410)
+        case "substring of an empty range is empty": {
+            assert.assertEmpty(str.substring("abc", 2, 2), 407)
+            assert.assertEmpty(str.substring("abc", 3, 3), 409)       // at the end
+            assert.assertEmpty(str.substring("", 0, 0), 410)
+        }
+        case "substring out of range fails": {
+            int[] starts = {0, 0 - 5, 2, 99, 0}
+            int[] ends = {99, 2, 1, 99, 4}
+            for i in 0..4 {
+                handle {
+                    str.substring("abc", starts[i], ends[i])
+                }
+                assert.assertTrue(error.code == RuntimeError.INDEX, 440 + i)
+            }
         }
         case "concat": {
             assert.assertStr(str.concat("hello ", "world"), "hello world", 411)
@@ -299,7 +341,10 @@ suite StrSuite {
             assert.assertEmpty(str.repeat("", 0), 425)
             // size * count past the int range: computed in int it wrapped to a
             // short buffer that the copy loop overran
-            assert.assertEmpty(str.repeat("abcd", 1073741824), 430)
+            handle {
+                str.repeat("abcd", 1073741824)
+            }
+            assert.assertTrue(error.code == StrError.OUT_OF_RANGE, 430)
         }
         case "repeat a long run": {
             string s = str.repeat("ab", 100)
@@ -374,53 +419,53 @@ suite StrSuite {
         }
     }
 
-    // ── convert ──────────────────────────────────────────────────────────────
-    void convertTest() {
+    // ── numbers as text ───────────────────────────────────────────────────────
+    void numberTextTest() {
         case "zero and small positives": {
-            assert.assertStr(str.convert(0), "0", 601)
-            assert.assertStr(str.convert(1), "1", 602)
-            assert.assertStr(str.convert(9), "9", 603)
-            assert.assertStr(str.convert(10), "10", 604)
-            assert.assertStr(str.convert(42), "42", 605)
+            assert.assertStr("{0}", "0", 601)
+            assert.assertStr("{1}", "1", 602)
+            assert.assertStr("{9}", "9", 603)
+            assert.assertStr("{10}", "10", 604)
+            assert.assertStr("{42}", "42", 605)
         }
         case "negatives": {
-            assert.assertStr(str.convert(0 - 1), "-1", 606)
-            assert.assertStr(str.convert(0 - 42), "-42", 607)
-            assert.assertStr(str.convert(0 - 100), "-100", 608)
+            assert.assertStr("{-1}", "-1", 606)
+            assert.assertStr("{-42}", "-42", 607)
+            assert.assertStr("{-100}", "-100", 608)
         }
         case "int extremes": {
-            assert.assertStr(str.convert(2147483647), "2147483647", 609)
-            assert.assertStr(str.convert(0 - 2147483647), "-2147483647", 610)
-            assert.assertStr(str.convert(1000000), "1000000", 611)
+            assert.assertStr("{2147483647}", "2147483647", 609)
+            assert.assertStr("{-2147483647}", "-2147483647", 610)
+            assert.assertStr("{1000000}", "1000000", 611)
         }
         case "digit-boundary values": {
-            assert.assertStr(str.convert(99), "99", 612)
-            assert.assertStr(str.convert(100), "100", 613)
-            assert.assertStr(str.convert(1001), "1001", 614)          // interior zeros
-            assert.assertStr(str.convert(1000), "1000", 615)          // trailing zeros
+            assert.assertStr("{99}", "99", 612)
+            assert.assertStr("{100}", "100", 613)
+            assert.assertStr("{1001}", "1001", 614)          // interior zeros
+            assert.assertStr("{1000}", "1000", 615)          // trailing zeros
         }
         case "the most negative values": {
             // their magnitude does not fit the type: negating first gave "-"
             int imin = 0 - 2147483647 - 1
-            assert.assertStr(str.convert(imin), "-2147483648", 620)
+            assert.assertStr("{imin}", "-2147483648", 620)
             long lmin = 0 - 9223372036854775807
             lmin = lmin - 1
-            assert.assertStr(str.convertL(lmin), "-9223372036854775808", 621)
+            assert.assertStr("{lmin}", "-9223372036854775808", 621)
             long lmax = 9223372036854775807
-            assert.assertStr(str.convertL(lmax), "9223372036854775807", 622)
-            assert.assertStr(str.convertL(0), "0", 623)
+            assert.assertStr("{lmax}", "9223372036854775807", 622)
+            assert.assertStr("{0}", "0", 623)
         }
-        case "convert composes with the other helpers": {
-            string s = str.concat("n=", str.convert(0 - 7))
+        case "the text of a number composes with the other helpers": {
+            string s = "n={-7}"
             assert.assertStr(s, "n=-7", 616)
-            assert.assertEqI(str.len(str.convert(12345)), 5, 617)
-            assert.assertTrue(str.startsWith(str.convert(0 - 5), "-"), 618)
+            assert.assertEqI(str.len("{12345}"), 5, 617)
+            assert.assertTrue(str.startsWith("{-5}", "-"), 618)
         }
         case "round-trip through the search helpers": {
             int bad = 0 - 1
             int i = 0
             while i < 100 {
-                string s = str.convert(i)
+                string s = "{i}"
                 if str.contains(str.concat("[", str.concat(s, "]")), s) == false {
                     bad = i
                 }
@@ -474,7 +519,7 @@ suite StrSuite {
             string dotted = "a.b.c.d.e"
             string cur = dotted
             while str.isEmpty(cur) == false {
-                int dot = str.lastIndexOf(cur, ".")
+                int dot = foundLastAt(cur, ".")
                 string next = ""
                 if dot >= 0 {
                     next = str.substring(cur, 0, dot)
@@ -541,11 +586,17 @@ suite StrSuite {
             assert.assertEqI(str.len(str.charAt(s, 1)), 2, 904)
             assert.assertEqI(str.len(str.charAt(s, 2)), 3, 905)
             assert.assertStr(str.charAt(s, 3), emoji, 906)
-            assert.assertStr(str.charAt(s, 4), "", 907)
+            handle {
+                str.charAt(s, 4)
+            }
+            assert.assertTrue(error.code == RuntimeError.INDEX, 907)
             assert.assertEqI(str.charCode(s, 1), 233, 908)
             assert.assertEqI(str.charCode(s, 2), 8364, 909)
             assert.assertEqI(str.charCode(s, 3), 128512, 910)
-            assert.assertEqI(str.charCode(s, 4), 0 - 1, 911)
+            handle {
+                str.charCode(s, 4)
+            }
+            assert.assertTrue(error.code == RuntimeError.INDEX, 911)
             assert.assertTrue(str.isUtf8(s), 912)
             List<string> cs = str.chars(s)
             assert.assertEqI((int)cs.size(), 4, 913)
@@ -594,7 +645,7 @@ suite StrSuite {
         }
     }
 
-    // ── split / join / compare / indexOfFrom / replaceFirst ─────────────────
+    // ── split / join / compare / findFrom / replaceFirst ─────────────────
     void splitJoinTest() {
         case "split keeps empty parts": {
             List<string> p = str.split("a,,b", ",")
@@ -628,12 +679,12 @@ suite StrSuite {
             assert.assertEqI(str.compare("ab", "abc"), 0 - 1, 1024)
             assert.assertEqI(str.compare("", ""), 0, 1025)
         }
-        case "indexOfFrom searches from a byte index": {
-            assert.assertEqI(str.indexOfFrom("abcabc", "bc", 0), 1, 1031)
-            assert.assertEqI(str.indexOfFrom("abcabc", "bc", 2), 4, 1032)
-            assert.assertEqI(str.indexOfFrom("abcabc", "bc", 5), 0 - 1, 1033)
-            assert.assertEqI(str.indexOfFrom("abc", "", 3), 3, 1034)
-            assert.assertEqI(str.indexOfFrom("abc", "a", 0 - 5), 0, 1035)
+        case "findFrom searches from a byte index": {
+            assert.assertEqI(foundFromAt("abcabc", "bc", 0), 1, 1031)
+            assert.assertEqI(foundFromAt("abcabc", "bc", 2), 4, 1032)
+            assert.assertEqI(foundFromAt("abcabc", "bc", 5), 0 - 1, 1033)
+            assert.assertEqI(foundFromAt("abc", "", 3), 3, 1034)
+            assert.assertEqI(foundFromAt("abc", "a", 0 - 5), 0, 1035)
         }
         case "replaceFirst replaces only the first": {
             assert.assertStr(str.replaceFirst("a-b-c", "-", "+"), "a+b-c", 1041)
@@ -645,101 +696,568 @@ suite StrSuite {
     // ── toInt / toLong ───────────────────────────────────────────────────────
     void parseTest() {
         case "toInt and toLong read a decimal integer": {
-            int e = 9
-            assert.assertEqI(str.toInt("42", e), 42, 1101)
-            assert.assertEqI(e, 0, 1102)
-            assert.assertEqI(str.toInt("-17", e), 0 - 17, 1103)
-            assert.assertEqI(str.toInt("+5", e), 5, 1104)
-            assert.assertEqI(str.toInt("-2147483648", e), 0 - 2147483647 - 1, 1105)
-            assert.assertEqI(e, 0, 1106)
-            long l = str.toLong("-9223372036854775808", e)
-            assert.assertEqI(e, 0, 1107)
+            assert.assertEqI(str.toInt("42"), 42, 1101)
+            assert.assertEqI(str.toInt("-17"), 0 - 17, 1103)
+            assert.assertEqI(str.toInt("+5"), 5, 1104)
+            assert.assertEqI(str.toInt("-2147483648"), 0 - 2147483647 - 1, 1105)
+            long l = str.toLong("-9223372036854775808")
             assert.assertEqL(l, 0 - 9223372036854775807 - 1, 1108)
-            assert.assertEqL(str.toLong("9223372036854775807", e), 9223372036854775807, 1109)
+            assert.assertEqL(str.toLong("9223372036854775807"), 9223372036854775807, 1109)
         }
-        case "errOut 1 for what is not a number, 2 out of range": {
-            int e = 0
-            assert.assertEqI(str.toInt("", e), 0, 1111)
-            assert.assertEqI(e, 1, 1112)
-            int r = str.toInt("12a", e)
-            assert.assertEqI(e, 1, 1113)
-            r = str.toInt(" 1", e)
-            assert.assertEqI(e, 1, 1114)
-            r = str.toInt("-", e)
-            assert.assertEqI(e, 1, 1115)
-            r = str.toInt("2147483648", e)
-            assert.assertEqI(e, 2, 1116)
-            long l = str.toLong("9223372036854775808", e)
-            assert.assertEqI(e, 2, 1117)
-            l = str.toLong("99999999999999999999", e)
-            assert.assertEqI(e, 2, 1118)
-            assert.assertEqI(r, 0, 1119)
-            assert.assertEqL(l, 0, 1120)
+        case "what is not a number, and what is out of range, fail": {
+            handle {
+                str.toInt("")
+            }
+            assert.assertTrue(error.code == StrError.NOT_A_NUMBER, 1112)
+            handle {
+                str.toInt("12a")
+            }
+            assert.assertTrue(error.code == StrError.NOT_A_NUMBER, 1113)
+            handle {
+                str.toInt(" 1")
+            }
+            assert.assertTrue(error.code == StrError.NOT_A_NUMBER, 1114)
+            handle {
+                str.toInt("-")
+            }
+            assert.assertTrue(error.code == StrError.NOT_A_NUMBER, 1115)
+            handle {
+                str.toInt("2147483648")
+            }
+            assert.assertTrue(error.code == StrError.OUT_OF_RANGE, 1116)
+            handle {
+                str.toLong("9223372036854775808")
+            }
+            assert.assertTrue(error.code == StrError.OUT_OF_RANGE, 1117)
+            handle {
+                str.toLong("99999999999999999999")
+            }
+            assert.assertTrue(error.code == StrError.OUT_OF_RANGE, 1118)
         }
     }
 
-    // ── toDouble / convertD ──────────────────────────────────────────────────
+    // ── the base, the unsigned types (fly-lang/fly#457) ──────────────────────
+    void parseBaseTest() {
+        case "toInt at the limits of its type, in bases 2, 10, 16 and 36": {
+            int max = 2147483647
+            int min = 0 - max - 1
+            int[] bases = {2, 10, 16, 36}
+            string[] tops = {"1111111111111111111111111111111", "2147483647", "7fffffff", "zik0zj"}
+            string[] lows = {"-10000000000000000000000000000000", "-2147483648", "-80000000", "-zik0zk"}
+            string[] over = {"10000000000000000000000000000000", "2147483648", "80000000", "zik0zk"}
+            string[] under = {"-10000000000000000000000000000001", "-2147483649", "-80000001", "-zik0zl"}
+            for i in 0..3 {
+                assert.assertTrue(str.toInt(tops[i], bases[i]) == max, 1120)
+                assert.assertTrue(str.toInt("+000{str.toUpper(tops[i])}", bases[i]) == max, 1121)
+                assert.assertTrue(str.toInt(lows[i], bases[i]) == min, 1122)
+                handle {
+                    str.toInt(over[i], bases[i])
+                }
+                assert.assertTrue(error.code == StrError.OUT_OF_RANGE, 1123)
+                handle {
+                    str.toInt(under[i], bases[i])
+                }
+                assert.assertTrue(error.code == StrError.OUT_OF_RANGE, 1124)
+            }
+            assert.assertTrue(str.toInt("2147483647") == max, 1125)
+        }
+        case "toLong at the limits of its type, in bases 2, 10, 16 and 36": {
+            long max = 9223372036854775807
+            long min = 0 - max - 1
+            int[] bases = {2, 10, 16, 36}
+            string[] tops = {"111111111111111111111111111111111111111111111111111111111111111",
+                    "9223372036854775807", "7fffffffffffffff", "1y2p0ij32e8e7"}
+            string[] lows = {"-1000000000000000000000000000000000000000000000000000000000000000",
+                    "-9223372036854775808", "-8000000000000000", "-1y2p0ij32e8e8"}
+            string[] over = {"1000000000000000000000000000000000000000000000000000000000000000",
+                    "9223372036854775808", "8000000000000000", "1y2p0ij32e8e8"}
+            string[] under = {"-1000000000000000000000000000000000000000000000000000000000000001",
+                    "-9223372036854775809", "-8000000000000001", "-1y2p0ij32e8e9"}
+            for i in 0..3 {
+                assert.assertTrue(str.toLong(tops[i], bases[i]) == max, 1130)
+                assert.assertTrue(str.toLong("+000{str.toUpper(tops[i])}", bases[i]) == max, 1131)
+                assert.assertTrue(str.toLong(lows[i], bases[i]) == min, 1132)
+                handle {
+                    str.toLong(over[i], bases[i])
+                }
+                assert.assertTrue(error.code == StrError.OUT_OF_RANGE, 1133)
+                handle {
+                    str.toLong(under[i], bases[i])
+                }
+                assert.assertTrue(error.code == StrError.OUT_OF_RANGE, 1134)
+            }
+            assert.assertTrue(str.toLong("9223372036854775807") == max, 1135)
+        }
+        case "toUInt at the limits of its type, in bases 2, 10, 16 and 36": {
+            uint max = 4294967295
+            int[] bases = {2, 10, 16, 36}
+            string[] tops = {"11111111111111111111111111111111", "4294967295", "ffffffff", "1z141z3"}
+            string[] over = {"100000000000000000000000000000000", "4294967296", "100000000", "1z141z4"}
+            for i in 0..3 {
+                assert.assertTrue(str.toUInt(tops[i], bases[i]) == max, 1140)
+                assert.assertTrue(str.toUInt("+000{str.toUpper(tops[i])}", bases[i]) == max, 1141)
+                handle {
+                    str.toUInt(over[i], bases[i])
+                }
+                assert.assertTrue(error.code == StrError.OUT_OF_RANGE, 1143)
+            }
+            assert.assertTrue(str.toUInt("4294967295") == max, 1145)
+        }
+        case "toULong at the limits of its type, in bases 2, 10, 16 and 36": {
+            ulong max = 18446744073709551615
+            int[] bases = {2, 10, 16, 36}
+            string[] tops = {"1111111111111111111111111111111111111111111111111111111111111111",
+                    "18446744073709551615", "ffffffffffffffff", "3w5e11264sgsf"}
+            string[] over = {"10000000000000000000000000000000000000000000000000000000000000000",
+                    "18446744073709551616", "10000000000000000", "3w5e11264sgsg"}
+            for i in 0..3 {
+                assert.assertTrue(str.toULong(tops[i], bases[i]) == max, 1150)
+                assert.assertTrue(str.toULong("+000{str.toUpper(tops[i])}", bases[i]) == max, 1151)
+                handle {
+                    str.toULong(over[i], bases[i])
+                }
+                assert.assertTrue(error.code == StrError.OUT_OF_RANGE, 1153)
+            }
+            assert.assertTrue(str.toULong("18446744073709551615") == max, 1155)
+        }
+        case "every base reads its own digits": {
+            for base in 2..36 {
+                string top = str.substring("0123456789abcdefghijklmnopqrstuvwxyz", base - 1, base)
+                assert.assertEqI(str.toInt("10", base), base, 1160)
+                assert.assertEqI(str.toInt(top, base), base - 1, 1161)
+                assert.assertEqI(str.toInt(str.toUpper(top), base), base - 1, 1162)
+                if base < 36 {
+                    string past = str.substring("0123456789abcdefghijklmnopqrstuvwxyz", base, base + 1)
+                    handle {
+                        str.toInt(past, base)
+                    }
+                    assert.assertTrue(error.code == StrError.NOT_A_NUMBER, 1163)
+                }
+            }
+            assert.assertEqI(str.toInt("ff", 16), 255, 1164)
+            assert.assertEqI(str.toInt("-101", 2), 0 - 5, 1165)
+        }
+        case "a number and its text in base 16 and 2 agree": {
+            ulong v = 1
+            for i in 0..62 {
+                assert.assertTrue(str.toULong("{v:x}", 16) == v, 1166)
+                assert.assertTrue(str.toULong("{v:b}", 2) == v, 1167)
+                assert.assertTrue(str.toULong("{v}") == v, 1168)
+                v = v * 2 + (ulong)(i % 2)
+                if i == 61 {
+                    v = 7
+                }
+            }
+        }
+        case "what is no number in a base fails with NOT_A_NUMBER": {
+            string[] bad = {"", "+", "-", "0x1f", " 1", "1 ", "1_0", "--1", "+-1", "1.0", "g", "99999999999999999999z"}
+            for s in bad {
+                handle {
+                    str.toLong(s, 16)
+                }
+                assert.assertTrue(error.code == StrError.NOT_A_NUMBER, 1170)
+                handle {
+                    str.toULong(s, 16)
+                }
+                assert.assertTrue(error.code == StrError.NOT_A_NUMBER, 1171)
+            }
+            handle {
+                str.toInt("5000000000x")
+            }
+            assert.assertTrue(error.code == StrError.NOT_A_NUMBER, 1172)
+        }
+        case "an unsigned number has no minus": {
+            handle {
+                str.toUInt("-1")
+            }
+            assert.assertTrue(error.code == StrError.NOT_A_NUMBER, 1173)
+            handle {
+                str.toULong("-0")
+            }
+            assert.assertTrue(error.code == StrError.NOT_A_NUMBER, 1174)
+            assert.assertTrue(str.toUInt("+7") == 7, 1175)
+        }
+        case "a base out of 2 to 36 fails with BAD_BASE": {
+            int[] bases = {-10, 0, 1, 37, 2147483647}
+            for base in bases {
+                handle {
+                    str.toInt("1", base)
+                }
+                assert.assertTrue(error.code == StrError.BAD_BASE, 1176)
+                handle {
+                    str.toULong("", base)
+                }
+                assert.assertTrue(error.code == StrError.BAD_BASE, 1177)
+            }
+        }
+        case "the message of a number out of range names the type": {
+            handle {
+                str.toInt("2147483648")
+            }
+            assert.assertStr(error.message, "out of the range of an int", 1178)
+            handle {
+                str.toULong("18446744073709551616")
+            }
+            assert.assertStr(error.message, "out of the range of a ulong", 1179)
+        }
+    }
+
+    // ── nextCode (fly-lang/fly#458) ─────────────────────────────────────────────
+    void nextCodeTest() {
+        case "sequences of one to four bytes, one after the other": {
+            string s = "a\u{E9}\u{20AC}\u{1F600}z"
+            int[] codes = {97, 233, 8364, 128512, 122}
+            int[] ends = {1, 3, 6, 10, 11}
+            int at = 0
+            int code = 0
+            int k = 0
+            while at < str.len(s) {
+                code, at = str.nextCode(s, at)
+                assert.assertEqI(code, codes[k], 1301)
+                assert.assertEqI(at, ends[k], 1302)
+                k = k + 1
+            }
+            assert.assertEqI(k, 5, 1303)
+        }
+        case "the characters of chars, valid and invalid": {
+            string[] texts = {"", "plain", "\u{E9}\u{20AC}\u{1F600}", "\x80", "a\xC3", "\xC3a", "\xE2\x82",
+                    "\xE2\x82a", "\xF0\x9F\x98", "\xF0\x9F\x98\x80\xFF", "\xC0\xAF", "\xED\xA0\x80",
+                    "\xF4\x90\x80\x80", "\xF5\xBF"}
+            for s in texts {
+                List<string> cs = str.chars(s)
+                int at = 0
+                int code = 0
+                for c in cs {
+                    int from = at
+                    code, at = str.nextCode(s, at)
+                    assert.assertStr(str.substring(s, from, at), c, 1311)
+                    assert.assertEqI(code, str.charCode(c, 0), 1312)
+                }
+                assert.assertEqI(at, str.len(s), 1313)
+                delete cs
+            }
+        }
+        case "a byte that starts no sequence is U+FFFD and one byte": {
+            int code = 0
+            int at = 0
+            code, at = str.nextCode("\xE2\x82a", 0)
+            assert.assertEqI(code, 65533, 1321)
+            assert.assertEqI(at, 1, 1322)
+            // inside a character: its continuation byte alone
+            code, at = str.nextCode("\u{E9}", 1)
+            assert.assertEqI(code, 65533, 1323)
+            assert.assertEqI(at, 2, 1324)
+        }
+        case "an offset outside the string fails with INDEX": {
+            int[] bad = {-1, 3, 4, -2147483647}
+            for i in bad {
+                handle {
+                    str.nextCode("abc", i)
+                }
+                assert.assertTrue(error.code == RuntimeError.INDEX, 1331)
+            }
+            handle {
+                str.nextCode("", 0)
+            }
+            assert.assertTrue(error.code == RuntimeError.INDEX, 1332)
+        }
+    }
+
+    // ── format (fly-lang/fly#456) ───────────────────────────────────────────────
+    void formatTest() {
+        case "the marks of the integers": {
+            int n = 42
+            assert.assertStr(str.format("%d", n), "42", 1401)
+            assert.assertStr(str.format("%08d", n), "00000042", 1402)
+            assert.assertStr(str.format("%8d|", n), "      42|", 1403)
+            assert.assertStr(str.format("%-8d|", n), "42      |", 1404)
+            assert.assertStr(str.format("%x %%", n), "2a %", 1405)
+            assert.assertStr(str.format("%X", n), "2A", 1406)
+            assert.assertStr(str.format("%04x", n), "002a", 1407)
+            assert.assertStr(str.format("%b", n), "101010", 1408)
+            assert.assertStr(str.format("%s", n), "42", 1409)
+            assert.assertStr(str.format("%06d", -42), "-00042", 1410)
+            assert.assertStr(str.format("%d", 0), "0", 1411)
+        }
+        case "each integer type gives what the braces give": {
+            byte[] vbyte = {200, 7}
+            for v in vbyte {
+                assert.assertStr(str.format("%d", v), "{v}", 1420)
+                assert.assertStr(str.format("%30d", v), "{v:30}", 1420)
+                assert.assertStr(str.format("%-30d", v), "{v:<30}", 1420)
+                assert.assertStr(str.format("%030d", v), "{v:030}", 1420)
+                assert.assertStr(str.format("%x", v), "{v:x}", 1420)
+                assert.assertStr(str.format("%X", v), "{v:X}", 1420)
+                assert.assertStr(str.format("%b", v), "{v:b}", 1420)
+                assert.assertStr(str.format("%070b", v), "{v:070b}", 1420)
+                assert.assertStr(str.format("%-20x", v), "{v:<20x}", 1420)
+                assert.assertStr(str.format("%s", v), "{v}", 1420)
+                assert.assertStr(str.format("%12s", v), "{v:>12}", 1420)
+                assert.assertStr(str.format("%-12s", v), "{v:<12}", 1420)
+            }
+            short[] vshort = {-2, 32767}
+            for v in vshort {
+                assert.assertStr(str.format("%d", v), "{v}", 1421)
+                assert.assertStr(str.format("%30d", v), "{v:30}", 1421)
+                assert.assertStr(str.format("%-30d", v), "{v:<30}", 1421)
+                assert.assertStr(str.format("%030d", v), "{v:030}", 1421)
+                assert.assertStr(str.format("%x", v), "{v:x}", 1421)
+                assert.assertStr(str.format("%X", v), "{v:X}", 1421)
+                assert.assertStr(str.format("%b", v), "{v:b}", 1421)
+                assert.assertStr(str.format("%070b", v), "{v:070b}", 1421)
+                assert.assertStr(str.format("%-20x", v), "{v:<20x}", 1421)
+                assert.assertStr(str.format("%s", v), "{v}", 1421)
+                assert.assertStr(str.format("%12s", v), "{v:>12}", 1421)
+                assert.assertStr(str.format("%-12s", v), "{v:<12}", 1421)
+            }
+            ushort[] vushort = {65535, 1}
+            for v in vushort {
+                assert.assertStr(str.format("%d", v), "{v}", 1422)
+                assert.assertStr(str.format("%30d", v), "{v:30}", 1422)
+                assert.assertStr(str.format("%-30d", v), "{v:<30}", 1422)
+                assert.assertStr(str.format("%030d", v), "{v:030}", 1422)
+                assert.assertStr(str.format("%x", v), "{v:x}", 1422)
+                assert.assertStr(str.format("%X", v), "{v:X}", 1422)
+                assert.assertStr(str.format("%b", v), "{v:b}", 1422)
+                assert.assertStr(str.format("%070b", v), "{v:070b}", 1422)
+                assert.assertStr(str.format("%-20x", v), "{v:<20x}", 1422)
+                assert.assertStr(str.format("%s", v), "{v}", 1422)
+                assert.assertStr(str.format("%12s", v), "{v:>12}", 1422)
+                assert.assertStr(str.format("%-12s", v), "{v:<12}", 1422)
+            }
+            int[] vint = {-1, 2147483647}
+            for v in vint {
+                assert.assertStr(str.format("%d", v), "{v}", 1423)
+                assert.assertStr(str.format("%30d", v), "{v:30}", 1423)
+                assert.assertStr(str.format("%-30d", v), "{v:<30}", 1423)
+                assert.assertStr(str.format("%030d", v), "{v:030}", 1423)
+                assert.assertStr(str.format("%x", v), "{v:x}", 1423)
+                assert.assertStr(str.format("%X", v), "{v:X}", 1423)
+                assert.assertStr(str.format("%b", v), "{v:b}", 1423)
+                assert.assertStr(str.format("%070b", v), "{v:070b}", 1423)
+                assert.assertStr(str.format("%-20x", v), "{v:<20x}", 1423)
+                assert.assertStr(str.format("%s", v), "{v}", 1423)
+                assert.assertStr(str.format("%12s", v), "{v:>12}", 1423)
+                assert.assertStr(str.format("%-12s", v), "{v:<12}", 1423)
+            }
+            uint[] vuint = {4294967295, 8}
+            for v in vuint {
+                assert.assertStr(str.format("%d", v), "{v}", 1424)
+                assert.assertStr(str.format("%30d", v), "{v:30}", 1424)
+                assert.assertStr(str.format("%-30d", v), "{v:<30}", 1424)
+                assert.assertStr(str.format("%030d", v), "{v:030}", 1424)
+                assert.assertStr(str.format("%x", v), "{v:x}", 1424)
+                assert.assertStr(str.format("%X", v), "{v:X}", 1424)
+                assert.assertStr(str.format("%b", v), "{v:b}", 1424)
+                assert.assertStr(str.format("%070b", v), "{v:070b}", 1424)
+                assert.assertStr(str.format("%-20x", v), "{v:<20x}", 1424)
+                assert.assertStr(str.format("%s", v), "{v}", 1424)
+                assert.assertStr(str.format("%12s", v), "{v:>12}", 1424)
+                assert.assertStr(str.format("%-12s", v), "{v:<12}", 1424)
+            }
+            long[] vlong = {-1, 9223372036854775807}
+            for v in vlong {
+                assert.assertStr(str.format("%d", v), "{v}", 1425)
+                assert.assertStr(str.format("%30d", v), "{v:30}", 1425)
+                assert.assertStr(str.format("%-30d", v), "{v:<30}", 1425)
+                assert.assertStr(str.format("%030d", v), "{v:030}", 1425)
+                assert.assertStr(str.format("%x", v), "{v:x}", 1425)
+                assert.assertStr(str.format("%X", v), "{v:X}", 1425)
+                assert.assertStr(str.format("%b", v), "{v:b}", 1425)
+                assert.assertStr(str.format("%070b", v), "{v:070b}", 1425)
+                assert.assertStr(str.format("%-20x", v), "{v:<20x}", 1425)
+                assert.assertStr(str.format("%s", v), "{v}", 1425)
+                assert.assertStr(str.format("%12s", v), "{v:>12}", 1425)
+                assert.assertStr(str.format("%-12s", v), "{v:<12}", 1425)
+            }
+            ulong[] vulong = {18446744073709551615, 3}
+            for v in vulong {
+                assert.assertStr(str.format("%d", v), "{v}", 1426)
+                assert.assertStr(str.format("%30d", v), "{v:30}", 1426)
+                assert.assertStr(str.format("%-30d", v), "{v:<30}", 1426)
+                assert.assertStr(str.format("%030d", v), "{v:030}", 1426)
+                assert.assertStr(str.format("%x", v), "{v:x}", 1426)
+                assert.assertStr(str.format("%X", v), "{v:X}", 1426)
+                assert.assertStr(str.format("%b", v), "{v:b}", 1426)
+                assert.assertStr(str.format("%070b", v), "{v:070b}", 1426)
+                assert.assertStr(str.format("%-20x", v), "{v:<20x}", 1426)
+                assert.assertStr(str.format("%s", v), "{v}", 1426)
+                assert.assertStr(str.format("%12s", v), "{v:>12}", 1426)
+                assert.assertStr(str.format("%-12s", v), "{v:<12}", 1426)
+            }
+        }
+        case "the marks of float and double": {
+            double price = 12.5
+            assert.assertStr(str.format("%.2f", price), "12.50", 1431)
+            assert.assertStr(str.format("%f", price), "12.500000", 1432)
+            assert.assertStr(str.format("%.0f", price), "12", 1433)
+            assert.assertStr(str.format("%08.2f", 0.0 - price), "-0012.50", 1434)
+            assert.assertStr(str.format("%s", price), "12.5", 1435)
+            float half = 0.5
+            assert.assertStr(str.format("%-8.1f|", half), "0.5     |", 1436)
+            double z = 0.0
+            double[] xs = {0.0, -0.0, 0.1, 2.675, 9.995, -1234.5678, 1e300, 5e-324, 1.0 / z, -1.0 / z, z / z}
+            for x in xs {
+                assert.assertStr(str.format("%f", x), "{x:.6}", 1437)
+                assert.assertStr(str.format("%.2f", x), "{x:.2}", 1438)
+                assert.assertStr(str.format("%.0f", x), "{x:.0}", 1439)
+                assert.assertStr(str.format("%.100f", x), "{x:.100}", 1440)
+                assert.assertStr(str.format("%020.3f", x), "{x:020.3}", 1441)
+                assert.assertStr(str.format("%20.3f", x), "{x:20.3}", 1442)
+                assert.assertStr(str.format("%-20.3f", x), "{x:<20.3}", 1443)
+                assert.assertStr(str.format("%s", x), "{x}", 1444)
+                assert.assertStr(str.format("%30s", x), "{x:>30}", 1445)
+            }
+        }
+        case "the mark of bool and string": {
+            string name = "Ada"
+            bool yes = true
+            assert.assertStr(str.format("%-10s|", name), "Ada       |", 1451)
+            assert.assertStr(str.format("%10s|", name), "{name:>10}|", 1452)
+            assert.assertStr(str.format("[%s]", name), "[Ada]", 1453)
+            assert.assertStr(str.format("[%s]", ""), "[]", 1454)
+            assert.assertStr(str.format("%2s", name), "Ada", 1455)
+            assert.assertStr(str.format("%s", yes), "true", 1456)
+            assert.assertStr(str.format("%6s", yes == false), " false", 1457)
+            string e = "\u{E9}"
+            assert.assertStr(str.format("%-3s|", e), "{e:<3}|", 1458)       // characters, not bytes
+        }
+        case "the text around the mark, and percent signs": {
+            assert.assertStr(str.format("%d %%", 5), "5 %", 1461)
+            assert.assertStr(str.format("%%%d%%%%", 5), "%5%%", 1462)
+            assert.assertStr(str.format("%%d is %d", 5), "%d is 5", 1463)
+            assert.assertStr(str.format("<%s>", "%d"), "<%d>", 1464)      // the value is not a format
+            assert.assertStr(str.format("%1000d", 5), str.padLeft("5", 1000, " "), 1465)
+            assert.assertStr(str.format("\0%d\0", 5), "\x005\x00", 1466)
+        }
+        case "a format kept in a variable": {
+            string[] formats = {"%d", "%04d", "%x"}
+            string[] texts = {"255", "0255", "ff"}
+            for i in 0..2 {
+                assert.assertStr(str.format(formats[i], 255), texts[i], 1471)
+            }
+        }
+        case "a wrong format fails with BAD_FORMAT": {
+            string[] always = {"", "text", "%", "%%", "100%", "%d %d", "%s%s", "%d %", "%5", "%-", "%0", "%.", "%.2",
+                    "%q", "%i", "%u", "%c", "%n", "%p", "%e", "%g", "%ld", "%+d", "% d", "%#x", "%*d", "%1$d", "%-s",
+                    "%0d", "%-05d", "%0-5d", "%00d", "%005d", "%1001d", "%99999999999d", "%.2d", "%.2s", "%.2x",
+                    "%.101f", "%.f", "%.99999999999f", "%05s", "%-.2f", "%D", "%\u{E9}", "%\0"}
+            for f in always {
+                handle {
+                    str.format(f, 1)
+                }
+                assert.assertTrue(error.code == StrError.BAD_FORMAT, 1481)
+                handle {
+                    str.format(f, 1.5)
+                }
+                assert.assertTrue(error.code == StrError.BAD_FORMAT, 1482)
+                handle {
+                    str.format(f, "x")
+                }
+                assert.assertTrue(error.code == StrError.BAD_FORMAT, 1483)
+                handle {
+                    str.format(f, true)
+                }
+                assert.assertTrue(error.code == StrError.BAD_FORMAT, 1484)
+            }
+        }
+        case "a mark that does not fit the value fails with BAD_FORMAT": {
+            string[] notReal = {"%d", "%x", "%X", "%b"}
+            for f in notReal {
+                handle {
+                    str.format(f, 1.5)
+                }
+                assert.assertTrue(error.code == StrError.BAD_FORMAT, 1485)
+            }
+            string[] notText = {"%d", "%x", "%X", "%b", "%f", "%.2f"}
+            for f in notText {
+                handle {
+                    str.format(f, "x")
+                }
+                assert.assertTrue(error.code == StrError.BAD_FORMAT, 1486)
+                handle {
+                    str.format(f, true)
+                }
+                assert.assertTrue(error.code == StrError.BAD_FORMAT, 1487)
+            }
+            ulong big = 1
+            handle {
+                str.format("%f", big)
+            }
+            assert.assertTrue(error.code == StrError.BAD_FORMAT, 1488)
+        }
+    }
+
+    // ── toDouble, doubles as text ──────────────────────────────────────────────────
     void doubleTest() {
         case "toDouble reads a decimal number": {
-            int e = 9
-            assert.assertTrue(str.toDouble("1.5", e) == 1.5, 1201)
-            assert.assertEqI(e, 0, 1202)
-            assert.assertTrue(str.toDouble("-0.25", e) == 0.0 - 0.25, 1203)
-            assert.assertTrue(str.toDouble(".5", e) == 0.5, 1204)
-            assert.assertTrue(str.toDouble("5.", e) == 5.0, 1205)
-            assert.assertTrue(str.toDouble("+42", e) == 42.0, 1206)
-            assert.assertTrue(str.toDouble("1e3", e) == 1000.0, 1207)
-            assert.assertTrue(str.toDouble("2.5E-1", e) == 0.25, 1208)
-            assert.assertTrue(str.toDouble("1e-400", e) == 0.0, 1209)
-            assert.assertEqI(e, 0, 1210)
+            assert.assertTrue(str.toDouble("1.5") == 1.5, 1201)
+            assert.assertTrue(str.toDouble("-0.25") == 0.0 - 0.25, 1203)
+            assert.assertTrue(str.toDouble(".5") == 0.5, 1204)
+            assert.assertTrue(str.toDouble("5.") == 5.0, 1205)
+            assert.assertTrue(str.toDouble("+42") == 42.0, 1206)
+            assert.assertTrue(str.toDouble("1e3") == 1000.0, 1207)
+            assert.assertTrue(str.toDouble("2.5E-1") == 0.25, 1208)
+            assert.assertTrue(str.toDouble("1e-400") == 0.0, 1209)
         }
-        case "toDouble errOut 1 for what is not a number, 2 out of range": {
-            int e = 0
-            double d = str.toDouble("", e)
-            assert.assertEqI(e, 1, 1211)
-            d = str.toDouble(".", e)
-            assert.assertEqI(e, 1, 1212)
-            d = str.toDouble("1e", e)
-            assert.assertEqI(e, 1, 1213)
-            d = str.toDouble(" 1", e)
-            assert.assertEqI(e, 1, 1214)
-            d = str.toDouble("inf", e)
-            assert.assertEqI(e, 1, 1215)
-            d = str.toDouble("1.5x", e)
-            assert.assertEqI(e, 1, 1216)
-            d = str.toDouble("1e999", e)
-            assert.assertEqI(e, 2, 1217)
-            assert.assertTrue(d == 0.0, 1218)
+        case "toDouble fails on what is not a number, and out of range": {
+            handle {
+                str.toDouble("")
+            }
+            assert.assertTrue(error.code == StrError.NOT_A_NUMBER, 1211)
+            handle {
+                str.toDouble(".")
+            }
+            assert.assertTrue(error.code == StrError.NOT_A_NUMBER, 1212)
+            handle {
+                str.toDouble("1e")
+            }
+            assert.assertTrue(error.code == StrError.NOT_A_NUMBER, 1213)
+            handle {
+                str.toDouble(" 1")
+            }
+            assert.assertTrue(error.code == StrError.NOT_A_NUMBER, 1214)
+            handle {
+                str.toDouble("inf")
+            }
+            assert.assertTrue(error.code == StrError.NOT_A_NUMBER, 1215)
+            handle {
+                str.toDouble("1.5x")
+            }
+            assert.assertTrue(error.code == StrError.NOT_A_NUMBER, 1216)
+            handle {
+                str.toDouble("1e999")
+            }
+            assert.assertTrue(error.code == StrError.OUT_OF_RANGE, 1217)
         }
-        case "convertD writes the shortest text that reads back": {
-            assert.assertStr(str.convertD(0.1), "0.1", 1221)
-            assert.assertStr(str.convertD(1.0), "1.0", 1222)
-            assert.assertStr(str.convertD(0.0 - 2.5), "-2.5", 1223)
-            assert.assertStr(str.convertD(0.0), "0.0", 1224)
-            assert.assertStr(str.convertD(123456.789), "123456.789", 1225)
-            assert.assertStr(str.convertD(0.1 + 0.2), "0.30000000000000004", 1226)
-            assert.assertStr(str.convertD(100.0), "100.0", 1227)
-            assert.assertStr(str.convertD(0.001), "0.001", 1228)
+        case "a double is the shortest text that reads back": {
+            assert.assertStr("{0.1}", "0.1", 1221)
+            assert.assertStr("{1.0}", "1.0", 1222)
+            assert.assertStr("{0.0 - 2.5}", "-2.5", 1223)
+            assert.assertStr("{0.0}", "0.0", 1224)
+            assert.assertStr("{123456.789}", "123456.789", 1225)
+            assert.assertStr("{0.1 + 0.2}", "0.30000000000000004", 1226)
+            assert.assertStr("{100.0}", "100.0", 1227)
+            assert.assertStr("{0.001}", "0.001", 1228)
         }
-        case "convertD switches to an exponent outside 1e-4 .. 1e16": {
-            int e = 0
-            assert.assertStr(str.convertD(str.toDouble("1e16", e)), "1e+16", 1231)
-            assert.assertStr(str.convertD(str.toDouble("1e15", e)), "1000000000000000.0", 1232)
-            assert.assertStr(str.convertD(str.toDouble("0.0001", e)), "0.0001", 1233)
-            assert.assertStr(str.convertD(str.toDouble("0.000015", e)), "1.5e-05", 1234)
-            assert.assertStr(str.convertD(str.toDouble("1.7976931348623157e308", e)), "1.7976931348623157e+308", 1235)
-            assert.assertStr(str.convertD(str.toDouble("5e-324", e)), "5e-324", 1236)
+        case "a double has an exponent outside 1e-4 .. 1e16": {
+            assert.assertStr("{str.toDouble("1e16")}", "1e+16", 1231)
+            assert.assertStr("{str.toDouble("1e15")}", "1000000000000000.0", 1232)
+            assert.assertStr("{str.toDouble("0.0001")}", "0.0001", 1233)
+            assert.assertStr("{str.toDouble("0.000015")}", "1.5e-05", 1234)
+            assert.assertStr("{str.toDouble("1.7976931348623157e308")}", "1.7976931348623157e+308", 1235)
+            assert.assertStr("{str.toDouble("5e-324")}", "5e-324", 1236)
         }
-        case "convertD of non-finite values": {
+        case "the text of non-finite values": {
             double big = 1.0
             int i = 0
             while i < 400 {
                 big = big * 10.0
                 i = i + 1
             }
-            assert.assertStr(str.convertD(big), "inf", 1241)
-            assert.assertStr(str.convertD(0.0 - big), "-inf", 1242)
-            assert.assertStr(str.convertD(big - big), "nan", 1243)
+            assert.assertStr("{big}", "inf", 1241)
+            assert.assertStr("{0.0 - big}", "-inf", 1242)
+            assert.assertStr("{big - big}", "nan", 1243)
         }
     }
 }

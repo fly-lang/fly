@@ -64,6 +64,8 @@ public class CodeGenExpr : SemaVisitor {
                            // whose failure no code reads
     SourceLocation callLoc // the call being generated: where a failure of it is noted
     string traceName       // --trace-calls: this function's pretty name; "" = not traced
+    pointer traceAt        // --trace-calls: the slot of the position a failure leaves from
+    pointer extraArg       // one more argument for the call being emitted (CodeGenTrace.logCall)
     string staticInitOf    // the class whose lazy static initializers are being emitted, or ""
     int staticInitAt       // the ordinal of the one being emitted
                            // (set by CodeGenTrace.emitEnter, read by the exit hooks)
@@ -114,6 +116,8 @@ public class CodeGenExpr : SemaVisitor {
         this.lastStrLit = ""
         this.curStmt = null
         this.traceName = ""
+        this.traceAt = 0
+        this.extraArg = 0
         this.staticInitOf = ""
         this.staticInitAt = 0
         this.nn = new NullFacts()
@@ -215,6 +219,22 @@ public class CodeGenExpr : SemaVisitor {
     }
     public void setTraceName(const string n) {
         this.traceName = n
+    }
+    public pointer getTraceAt() {
+        return this.traceAt
+    }
+    public void setTraceAt(const pointer slot) {
+        this.traceAt = slot
+    }
+
+    // takeExtraArg — the argument to pass after the written ones, once; 0 for none.
+    public pointer takeExtraArg() {
+        pointer a = this.extraArg
+        this.extraArg = 0
+        return a
+    }
+    public void setExtraArg(const pointer slot) {
+        this.extraArg = slot
     }
     // NRVO: the hidden return parameter's slot, so a local bound to it builds the
     // returned struct in place instead of copying at the return.
@@ -1445,7 +1465,7 @@ public class CodeGenExpr : SemaVisitor {
 
     // case — a suite test case: `suite_case_begin(label)`, then the body run under
     // the METHOD's error handler (this.errPtr) with per-statement fail-fast
-    // (this.caseEndBB), then `suite_case_result(code, msg)` and, on failure, bump
+    // (this.caseEndBB), then `suite_case_end(slot)` and, on failure, bump
     // __fly_suite_failed. __fly_suite_total is bumped up front. The case uses the method's
     // handler (the shared suite %error passed as arg 0) — zeroed on entry, consumed
     // on exit — so a `fail` reached through an assert call OR written directly in
@@ -1516,20 +1536,18 @@ public class CodeGenExpr : SemaVisitor {
         this.br(endBB)
         this.position(endBB)
 
-        // Report the outcome: suite_case_result(code, msg).
+        // Report the outcome: suite_case_end(slot) prints " ok", or the failure
+        // with its enum constant and its trace (fly-lang/fly#466). The call of the
+        // case's own body that failed joins the trace first.
+        CodeGenFailInfo.flushPlace(this, errSlot)
         pointer endCodeP = this.cgm.errField(errSlot, 0, "endc")
         pointer endCode
         this.llvm.buildLoad2(this.builder, i32, endCodeP, "endcode", endCode)
-        pointer endMsgP = this.cgm.errField(errSlot, 1, "endm")
-        pointer endMsg
-        this.llvm.buildLoad2(this.builder, pty, endMsgP, "endmsg", endMsg)
         List<pointer> resTy = new List<pointer>()
-        resTy.add(i32)
         resTy.add(pty)
         List<pointer> resArgs = new List<pointer>()
-        resArgs.add(endCode)
-        resArgs.add(endMsg)
-        this.cgm.callVoidRt("suite_case_result", resTy, resArgs)
+        resArgs.add(errSlot)
+        this.cgm.callVoidRt("suite_case_end", resTy, resArgs)
         this.cgm.emitStaticMark()
         this.cgm.callVoidRt("obj_case_end", noTy, noArg)
 

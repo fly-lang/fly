@@ -1,0 +1,61 @@
+import fly.compiler.basic.*
+import fly.compiler.ast.*
+import fly.compiler.parser.*
+import fly.compiler.sema.*
+import fly.data.List
+import fly.assert
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// DefaultValueSuite — default values and the headers of libraries
+// (fly-lang/fly#486). What a program may write is in compiler/probes/sema, and a
+// whole library in compiler/probes/lib/default_values; here are the headers
+// written by 0.20.0, which have no default values but in the text of a template,
+// where any expression was allowed.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// errorsWith — the errors of the program `src` that imports the library whose
+// header is `header`.
+int errorsWith(const string header, const string src) {
+    Parser hp = new Parser(header)
+    ASTModule h = hp.parseModule("demo.fly.h")
+    h.setHeader(true)
+    Parser p = new Parser(src)
+    ASTModule m = p.parseModule("main.fly")
+    assert.assertTrue(hp.isSuccess() && p.isSuccess(), 91)
+    DiagnosticsEngine diags = p.getDiags()
+    List<ASTModule> mods = new List<ASTModule>()
+    mods.add(h)
+    mods.add(m)
+    SemaContext ctx = new SemaContext(diags)
+    List<SemaModule> res = ctx.Resolve(mods, false)
+    int n = diags.getNumErrors()
+    delete ctx
+    delete mods
+    delete p
+    delete hp
+    return n
+}
+
+suite DefaultValueSuite {
+
+    void oldHeaderTest() {
+        string lib = str.concat("namespace demo\npublic int scale(const int n, const int factor) nofail\n",
+                "public class Strict \{\n    public int v\n    public Strict(const int v) nofail\n\}\n")
+        string use = "import demo\nvoid main() \{\n"
+        case "without a default value the argument is mandatory": {
+            assert.assertEqI(errorsWith(lib, "{use}    int a = demo.scale(4, 2)\n\}\n"), 0, 1)
+            assert.assertEqI(errorsWith(lib, "{use}    int a = demo.scale(4)\n\}\n"), 1, 2)
+        }
+        case "new with no constructor for it is an error": {
+            assert.assertEqI(errorsWith(lib, "{use}    demo.Strict s = new demo.Strict(1)\n    delete s\n\}\n"), 0, 3)
+            assert.assertEqI(errorsWith(lib, "{use}    demo.Strict s = new demo.Strict()\n    delete s\n\}\n"), 1, 4)
+        }
+        case "the default values of a template are taken as written": {
+            string tpl = "namespace demo\npublic int next(const int n) \{\n    return n + 1\n\}\n"
+            tpl += "public T pick<T>(const T a, const int n = next(4)) \{\n    return a\n\}\n"
+            tpl += "public T last<T>(const int n = 1, const T a) \{\n    return a\n\}\n"
+            assert.assertEqI(errorsWith(tpl, "{use}    int a = demo.pick(4) + demo.last(1, 2)\n\}\n"), 0, 5)
+        }
+    }
+}

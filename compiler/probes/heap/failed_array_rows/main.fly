@@ -6,7 +6,6 @@
 // then every buffer. The destructor prints, so the output shows what ran and in which
 // order; nothing is left for the end-of-main report.
 import fly.os.io
-import fly.str
 
 public class Count {
     public static int made = 0
@@ -44,11 +43,11 @@ public class Flaky {
 
     public Flaky() {
         this.idx = nextIndex()
-        this.part = new Part(str.concat("part ", str.convert(this.idx)))
+        this.part = new Part("part {this.idx}")
     }
 
     delete() {
-        io.printLn(str.concat("flaky free ", str.convert(this.idx)))
+        io.printLn("flaky free {this.idx}")
         delete this.part
     }
 }
@@ -66,7 +65,7 @@ void start(const int failAt) {
 
 void buildGrid() {
     Flaky[2][2] grid
-    io.printLn(str.concat("not reached ", str.convert(grid[0][0].idx)))
+    io.printLn("not reached {grid[0][0].idx}")
 }
 
 void main() {
@@ -74,7 +73,7 @@ void main() {
     start(3)
     handle {
         Flaky[2][2] grid
-        io.printLn(str.concat("not reached ", str.convert(grid[0][0].idx)))
+        io.printLn("not reached {grid[0][0].idx}")
     }
     io.printLn("second row, first element, by a return")
     start(2)
@@ -85,19 +84,19 @@ void main() {
     start(0)
     handle {
         Flaky[2][2] grid
-        io.printLn(str.concat("not reached ", str.convert(grid[0][0].idx)))
+        io.printLn("not reached {grid[0][0].idx}")
     }
     io.printLn("three dimensions")
     start(5)
     handle {
         Flaky[2][2][2] cube
-        io.printLn(str.concat("not reached ", str.convert(cube[0][0][0].idx)))
+        io.printLn("not reached {cube[0][0][0].idx}")
     }
     io.printLn("struct rows")
     start(3)
     handle {
         Cell[2][2] cells
-        io.printLn(str.concat("not reached ", str.convert(cells[0][0].idx)))
+        io.printLn("not reached {cells[0][0].idx}")
     }
     io.printLn("built")
     start(99)

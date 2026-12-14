@@ -19,7 +19,7 @@ void main() {
     }
     b.size = (ulong)n
     b.cap = (ulong)n
-    Writer out = io.fileWriter(1)
+    Writer out = io.stdout()
     BufWriter w = io.writerNew(out, 4096)
     io.bufWrite(w, b)
     mem.free(b.ptr, n)

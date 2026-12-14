@@ -1,5 +1,7 @@
 namespace fly.data
 
+import fly.error.RuntimeError
+
 // Map<K, V> — unordered hash map over a RawTable (fly-lang/fly#387). A key is
 // hashed with hash() and told apart with equals(): numbers, bool, pointer,
 // string, enums and plain structs have their own; a class key implements
@@ -27,7 +29,8 @@ public class Map<K : Hashable<K>, V> : Iterable<Entry<K, V>> {
         }
     }
 
-    // get — the value of `key`; the zero value of V when the key is not there.
+    // get — the value of `key`; a key that is not there fails with
+    // DataError.NO_KEY (find answers whether it is there).
     public V get(const K key) {
         return this.table.get(key)
     }
@@ -114,7 +117,7 @@ public class MapIterator<K : Hashable<K>, V> : Iterator<Entry<K, V>> {
         Entry<K, V> e
         RawTable<K, V> t = this.map.table
         if this.at >= t.cap {
-            return e
+            fail DataError.EMPTY, "no more elements"
         }
         K k
         V v
@@ -143,7 +146,7 @@ public class MapIterator<K : Hashable<K>, V> : Iterator<Entry<K, V>> {
     // check — fails when the map changed since this iterator was made.
     private void check() {
         if this.seen != this.map.mods {
-            fail 2988, "container changed during iteration"
+            fail RuntimeError.CONTAINER_CHANGED, "container changed during iteration"
         }
     }
 }

@@ -104,7 +104,7 @@ class Brick {
 
     delete() {
         Tally.wholes = Tally.wholes + 1
-        Tally.order = str.concat(Tally.order, str.convert(this.idx))
+        Tally.order = str.concat(Tally.order, "{this.idx}")
         delete this.part
     }
 }
@@ -119,7 +119,7 @@ class LateBrick {
 
     delete() {
         Tally.wholes = Tally.wholes + 1
-        Tally.order = str.concat(Tally.order, str.convert(this.idx))
+        Tally.order = str.concat(Tally.order, "{this.idx}")
     }
 }
 
@@ -131,7 +131,7 @@ struct Tile {
 
 void failedNewBricks() {
     Brick[3] bs
-    Tally.order = str.concat("reached ", str.convert(bs[0].idx))
+    Tally.order = "reached {bs[0].idx}"
 }
 
 void failedNewReset() {
@@ -228,7 +228,7 @@ suite FailedNewSuite {
             Tally.failAt = 1
             handle {
                 LateBrick[3] ls
-                Tally.order = str.convert(ls[0].idx)
+                Tally.order = "{ls[0].idx}"
             }
             bool caught = error
             assert.assertTrue(caught, 611)
@@ -241,7 +241,7 @@ suite FailedNewSuite {
             Tally.failAt = 0
             handle {
                 Brick[2] bs
-                Tally.order = str.convert(bs[0].idx)
+                Tally.order = "{bs[0].idx}"
             }
             bool caught = error
             assert.assertTrue(caught, 621)

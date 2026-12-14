@@ -1,9 +1,10 @@
 namespace fly.compiler.test.probes
 
+import fly.compiler.basic.quiet
 import fly.os.fs
+import fly.os.fs.DirEntry
 import fly.os.env
 import fly.os.path
-import fly.os.proc
 import fly.os.io
 import fly.str
 import fly.mem
@@ -62,11 +63,13 @@ string flyLib(const string fly) {
 
 // flyUnderTest — $FLY, or the fly of $STAGE (default 2).
 string flyUnderTest() {
-    string f = env.get("FLY")
+    string f = ""
+    _, f = env.find("FLY")
     if str.isEmpty(f) == false {
         return path.absolute(f)
     }
-    string stage = env.get("STAGE")
+    string stage = ""
+    _, stage = env.find("STAGE")
     if str.isEmpty(stage) {
         stage = "2"
     }
@@ -83,7 +86,8 @@ string optimizedOnly(const string src) {
     if fs.exists(marker) == false {
         return ""
     }
-    string stage = env.get("STAGE")
+    string stage = ""
+    _, stage = env.find("STAGE")
     if str.equals(stage, "0") == false && str.equals(stage, "1") == false {
         return ""
     }
@@ -105,31 +109,20 @@ string freshOut(const string family, const string name) {
 }
 
 // entryNames — the names in `dir`, in name order; directories only when
-// `dirs`, files only otherwise (str.fromBytes copies each name).
+// `dirs`, files only otherwise.
 List<string> entryNames(const string dir, const bool dirs) {
     List<string> names = new List<string>()
-    fly.os.fs.DirEntries de = fs.dirRead(dir)
-    pointer items = de.items
-    if items == 0 {
+    List<DirEntry> de = quiet.dirRead(dir)
+    if de == null {
         return names
     }
-    long lenL = (long)de.len
-    int n = 0
-    fly.llvm.longToInt(lenL, n)
-    int i = 0
-    while i < n {
-        int off = i * 56
-        pointer namePtr = mem.readPtr(items, off)
-        int nameLen = mem.readInt(items, off + 8)
-        if nameLen > 0 {
-            string name = str.fromBytes(namePtr, nameLen)
-            if path.isDir(path.join(dir, name)) == dirs {
-                names.add(name)
-            }
+    for e in de {
+        string name = e.name
+        if path.isDir(path.join(dir, name)) == dirs {
+            names.add(name)
         }
-        i = i + 1
     }
-    fs.dirEntriesFree(de)
+    delete de
     return names
 }
 
@@ -145,23 +138,16 @@ void addTarget(List<string> args) {
 // run — `prog` with `args`, stdout and stderr captured into <dir>/<tag>.out
 // and <dir>/<tag>.err. Returns the exit code and the two texts.
 int, string, string run(const string prog, const List<string> args, const string dir, const string tag) {
-    pointer h = proc.argsNew()
-    int i = 0
-    while i < args.size() {
-        proc.argsAdd(h, args.get(i))
-        i = i + 1
-    }
     string outPath = path.join(dir, str.concat(tag, ".out"))
     string errPath = path.join(dir, str.concat(tag, ".err"))
-    int code = proc.execCaptureAll(prog, h, outPath, errPath)
-    proc.argsFree(h)
+    int code = quiet.execTo(prog, args, outPath, errPath)
     return code, readText(outPath), readText(errPath)
 }
 
 // readText — a file's text, or "" when it does not exist.
 string readText(const string p) {
     if fs.exists(p) {
-        return fs.readStr(p)
+        return quiet.readStr(p)
     }
     return ""
 }

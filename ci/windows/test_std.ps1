@@ -75,34 +75,6 @@ if (-not (Test-Path $FLY -PathType Leaf)) {
 }
 $FLY = (Resolve-Path $FLY).Path
 
-# Seed link extras. The self-host driver links these by itself; the reference
-# seed does not know them, so under the seed (stage1's interleaved pass) a
-# suite (TlsSuite, HttpSuite, ...) would not link. Both drivers DO link every
-# archive at the top level of a -L dir, so stage them in a scratch dir:
-#   - fly_tls_stub: tls_* primitives (NOT fly_tls_lib next to it - that is the
-#     real backend with Schannel system deps, and must not race the stub);
-#   - mingw compiler-rt builtins: the stage-1 runtime is gnu-flavoured fly code
-#     (___chkstk_ms, __atomic_*) and the seed links only its MSVC builtins;
-#   - ws2_32/winhttp import libs: runtime net_* landed after the seed's cut.
-$EXTRA_L = @()
-$flyLibDir = Join-Path (Split-Path -Parent $FLY) 'lib'   # <exe>\lib, else <exe>\..\lib (fly-lang/fly#365)
-if (-not (Test-Path $flyLibDir)) { $flyLibDir = Join-Path (Split-Path -Parent $FLY) '..\lib' }
-$extras = @(
-    (Join-Path $flyLibDir 'fly_tls_stub.lib'),
-    (Join-Path $flyLibDir 'fly_tls_stub.a'),
-    '.fly\bootstrap\mingw\builtins\libclang_rt.builtins-x86_64.a',
-    '.fly\bootstrap\mingw\lib\libws2_32.a',
-    '.fly\bootstrap\mingw\lib\libwinhttp.a'
-)
-$extrasDir = "$OUT/_seed_link"
-foreach ($f in $extras) {
-    if (Test-Path $f -PathType Leaf) {
-        New-Item -ItemType Directory -Force $extrasDir | Out-Null
-        Copy-Item $f $extrasDir -Force
-        $EXTRA_L = @('-L', $extrasDir)
-    }
-}
-
 $tests = Get-ChildItem -Recurse -Filter *Suite.fly std/test | Sort-Object FullName
 
 # ── Selector ──────────────────────────────────────────────────────────────────
@@ -146,9 +118,9 @@ if ($oneShot) {
     # mingw sysroot); explicit so the run never depends on the driver's default.
     $log = "$OUT/_std_oneshot.log"
     if ($SEL) {
-        & $FLY --suite=$SEL --target x86_64-w64-windows-gnu --src-dir std -o std_all --out-dir $OUT -L $STD @EXTRA_L *> $log
+        & $FLY --suite=$SEL --target x86_64-w64-windows-gnu --src-dir std -o std_all --out-dir $OUT -L $STD *> $log
     } else {
-        & $FLY --suite --target x86_64-w64-windows-gnu --src-dir std -o std_all --out-dir $OUT -L $STD @EXTRA_L *> $log
+        & $FLY --suite --target x86_64-w64-windows-gnu --src-dir std -o std_all --out-dir $OUT -L $STD *> $log
     }
     $code = $LASTEXITCODE
 
@@ -203,7 +175,7 @@ foreach ($t in $selected) {
     # in std/lib/meta.fly stays pullable (suite names also repeat across trees:
     # ManifestSuite exists in compiler/test too).
     # --target: gnu/UCRT, matching the bootstrap's build steps (see one-shot above).
-    & $FLY --suite=$name --target x86_64-w64-windows-gnu --src-dir std -o "std_$name" --out-dir $OUT -L $STD @EXTRA_L *> $log
+    & $FLY --suite=$name --target x86_64-w64-windows-gnu --src-dir std -o "std_$name" --out-dir $OUT -L $STD *> $log
     if ($LASTEXITCODE -eq 0) {
         Write-Host "  PASS          $name"
         $pass++

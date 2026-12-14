@@ -1,8 +1,11 @@
 import fly.targz
+import fly.targz.TarReader
+import fly.targz.TarGzError
 import fly.hash
 import fly.str
 import fly.mem
 import fly.os.fs
+import fly.os.fs.FsError
 import fly.os.path
 import fly.assert
 
@@ -233,23 +236,26 @@ suite TarGzSuite {
             assert.assertFalse(targz.isGzip("PK"), 105)
             assert.assertFalse(targz.isGzip("not an archive at all"), 106)
         }
-        case "a non-gzip input is error 2, a short one error 1": {
-            int e = 0
-            targz.gunzip("this is plain text, definitely not gzip", e)
-            assert.assertEqI(e, 2, 107)
-            int e2 = 0
-            targz.gunzip("ab", e2)
-            assert.assertEqI(e2, 1, 108)
+        case "a non-gzip input is NOT_GZIP, a short one TRUNCATED": {
+            handle {
+                targz.gunzip("this is plain text, definitely not gzip")
+            }
+            assert.assertTrue(error.code == TarGzError.NOT_GZIP, 107)
+            handle {
+                targz.gunzip("ab")
+            }
+            assert.assertTrue(error.code == TarGzError.TRUNCATED, 108)
         }
-        case "gzip magic with an unknown method is error 3, not error 2": {
+        case "gzip magic with an unknown method is UNSUPPORTED, not NOT_GZIP": {
             // 0x1F 0x8B but CM = 9: it IS gzip, we just cannot read it. The two
             // cases are worth distinguishing — one means "wrong file", the other
             // means "right file, unsupported".
             string raw = fs.readBytes(fixturePath())
             string bad = withByte(raw, 2, 9)
-            int e = 0
-            targz.gunzip(bad, e)
-            assert.assertEqI(e, 3, 109)
+            handle {
+                targz.gunzip(bad)
+            }
+            assert.assertTrue(error.code == TarGzError.UNSUPPORTED, 109)
         }
     }
 
@@ -257,9 +263,7 @@ suite TarGzSuite {
     void inflateTest() {
         case "gunzip produces a well-formed tar image": {
             string raw = fs.readBytes(fixturePath())
-            int e = 0
-            string tarBytes = targz.gunzip(raw, e)
-            assert.assertEqI(e, 0, 201)
+            string tarBytes = targz.gunzip(raw)
             int n = str.len(tarBytes)
             assert.assertTrue(n > 0, 202)
             // A tar image is always a whole number of 512-byte blocks. If the
@@ -270,92 +274,86 @@ suite TarGzSuite {
         }
         case "decompression is deterministic": {
             string raw = fs.readBytes(fixturePath())
-            int e1 = 0
-            int e2 = 0
-            string a = targz.gunzip(raw, e1)
-            string b = targz.gunzip(raw, e2)
-            assert.assertEqI(e1, 0, 205)
-            assert.assertEqI(e2, 0, 206)
+            string a = targz.gunzip(raw)
+            string b = targz.gunzip(raw)
             assert.assertStr(digestOf(a), digestOf(b), 207)
         }
         case "a stored block is copied when NLEN complements LEN": {
             // BFINAL=1 BTYPE=00, LEN=3, NLEN=0xFFFC, then the 3 bytes
             int[] ok = {1, 3, 0, 252, 255, 97, 98, 99}
-            int e = 0
-            string out = targz.inflate(rawBytes(ok), e)
-            assert.assertEqI(e, 0, 208)
+            string out = targz.inflate(rawBytes(ok))
             assert.assertStr(out, "abc", 209)
         }
-        case "a stored block whose NLEN does not complement LEN is error 12": {
+        case "a stored block whose NLEN does not complement LEN is BAD_LENGTH": {
             // fly-lang/fly#344: NLEN was skipped, so these were copied anyway
             int[] zero = {1, 3, 0, 0, 0, 97, 98, 99}
-            int e = 0
-            string out = targz.inflate(rawBytes(zero), e)
-            assert.assertEqI(e, 12, 210)
-            assert.assertEmpty(out, 211)
+            handle {
+                targz.inflate(rawBytes(zero))
+            }
+            assert.assertTrue(error.code == TarGzError.BAD_LENGTH, 210)
             int[] off = {1, 3, 0, 252, 254, 97, 98, 99}
-            int e2 = 0
-            targz.inflate(rawBytes(off), e2)
-            assert.assertEqI(e2, 12, 212)
+            handle {
+                targz.inflate(rawBytes(off))
+            }
+            assert.assertTrue(error.code == TarGzError.BAD_LENGTH, 212)
         }
     }
 
     // ── the output size limit (fly-lang/fly#326) ───────────────────────────────
     void limitTest() {
-        case "inflateMax stops at its limit with error 13": {
+        case "inflateMax stops at its limit with TOO_LARGE": {
             string bomb = bombDeflate(100)              // 25801 bytes of output
-            int e1 = 0
-            string all = targz.inflateMax(bomb, 25801, e1)
-            assert.assertEqI(e1, 0, 801)                // exactly at the limit is fine
+            string all = targz.inflateMax(bomb, 25801)
             assert.assertEqI(str.len(all), 25801, 802)
-            int e2 = 0
-            string cut = targz.inflateMax(bomb, 25800, e2)
-            assert.assertEqI(e2, 13, 803)
-            assert.assertEmpty(cut, 804)
-            int e3 = 0
-            targz.inflateMax(bomb, 0, e3)
-            assert.assertEqI(e3, 13, 805)
+            handle {
+                targz.inflateMax(bomb, 25800)
+            }
+            assert.assertTrue(error.code == TarGzError.TOO_LARGE, 803)
+            handle {
+                targz.inflateMax(bomb, 0)
+            }
+            assert.assertTrue(error.code == TarGzError.TOO_LARGE, 805)
             int[] empty = {1, 0, 0, 255, 255}           // a stored block of 0 bytes
-            int e4 = 0
-            targz.inflateMax(rawBytes(empty), 0, e4)
-            assert.assertEqI(e4, 0, 806)
+            targz.inflateMax(rawBytes(empty), 0)
         }
         case "inflate stops a bomb past 256 MiB": {
             // 1.7 MB that would inflate to 256 MiB + 129 bytes: it used to grow
             // until memory ran out or the size overflowed (error 134)
-            int e = 0
-            string out = targz.inflate(bombDeflate(1040448), e)
-            assert.assertEqI(e, 13, 807)
-            assert.assertEmpty(out, 808)
+            handle {
+                targz.inflate(bombDeflate(1040448))
+            }
+            assert.assertTrue(error.code == TarGzError.TOO_LARGE, 807)
         }
         case "gunzip fails at once when the trailer declares more than the limit": {
             int[] stored = {1, 3, 0, 252, 255, 97, 98, 99}
-            int e1 = 0
-            targz.gunzip(gzipOf(rawBytes(stored), 300000000), e1)
-            assert.assertEqI(e1, 13, 811)
-            int e2 = 0
-            targz.gunzipMax(gzipOf(rawBytes(stored), 300000000), 2147483647, e2)
-            assert.assertEqI(e2, 8, 812)                // within that limit: the size is wrong
-            int e3 = 0
-            targz.gunzipMax(gzipOf(rawBytes(stored), 4), 3, e3)
-            assert.assertEqI(e3, 13, 813)
+            handle {
+                targz.gunzip(gzipOf(rawBytes(stored), 300000000))
+            }
+            assert.assertTrue(error.code == TarGzError.TOO_LARGE, 811)
+            handle {
+                targz.gunzipMax(gzipOf(rawBytes(stored), 300000000), 2147483647)
+            }
+            assert.assertTrue(error.code == TarGzError.BAD_SIZE, 812)                // within that limit: the size is wrong
+            handle {
+                targz.gunzipMax(gzipOf(rawBytes(stored), 4), 3)
+            }
+            assert.assertTrue(error.code == TarGzError.TOO_LARGE, 813)
         }
         case "gunzipMax stops a bomb whose trailer lies": {
-            int e = 0
-            string out = targz.gunzipMax(gzipOf(bombDeflate(100), 10), 1000, e)
-            assert.assertEqI(e, 13, 814)
-            assert.assertEmpty(out, 815)
+            handle {
+                targz.gunzipMax(gzipOf(bombDeflate(100), 10), 1000)
+            }
+            assert.assertTrue(error.code == TarGzError.TOO_LARGE, 814)
         }
         case "extractTarGzMax refuses an archive past its limit": {
             string dest = "fly_tgz_limit"
             fs.dirDeleteAll(dest)
-            int e1 = 0
-            assert.assertFalse(targz.extractTarGzMax(fixturePath(), dest, 512, e1), 821)
-            assert.assertEqI(e1, 13, 822)
+            handle {
+                targz.extractTarGzMax(fixturePath(), dest, 512)
+            }
+            assert.assertTrue(error.code == TarGzError.TOO_LARGE, 822)
             assert.assertFalse(fs.exists(path.join(dest, "pkg")), 823)
-            int e2 = 0
-            assert.assertTrue(targz.extractTarGzMax(fixturePath(), dest, 2147483647, e2), 824)
-            assert.assertEqI(e2, 0, 825)
+            targz.extractTarGzMax(fixturePath(), dest, 2147483647)
             fs.dirDeleteAll(dest)
         }
     }
@@ -364,70 +362,60 @@ suite TarGzSuite {
     void tarReadTest() {
         case "every member is enumerated, files and directories alike": {
             string raw = fs.readBytes(fixturePath())
-            int e = 0
-            string tarBytes = targz.gunzip(raw, e)
-            assert.assertEqI(e, 0, 301)
-            pointer h = targz.tarOpen(tarBytes)
-            assert.assertTrue(h != 0, 302)
-            if h != 0 {
-                int files = 0
-                int dirs = 0
-                int total = 0
-                bool sawLeaf = false
-                bool sawBlob = false
-                while targz.tarNext(h) {
-                    total = total + 1
-                    if targz.tarIsDir(h) {
-                        dirs = dirs + 1
-                    }
-                    if targz.tarIsFile(h) {
-                        files = files + 1
-                    }
-                    string nm = targz.tarName(h)
-                    if str.equals(nm, longLeaf()) {
-                        sawLeaf = true
-                    }
-                    if str.equals(nm, "pkg/src/blob.bin") {
-                        sawBlob = true
-                    }
+            string tarBytes = targz.gunzip(raw)
+            TarReader h = new TarReader(tarBytes)
+            int files = 0
+            int dirs = 0
+            int total = 0
+            bool sawLeaf = false
+            bool sawBlob = false
+            while h.next() {
+                total = total + 1
+                if h.isDir() {
+                    dirs = dirs + 1
                 }
-                assert.assertEqI(targz.tarErr(h), 0, 303)
-                assert.assertEqI(total, 22, 304)
-                assert.assertEqI(files, 5, 305)
-                assert.assertEqI(dirs, 17, 306)
-                assert.assertTrue(sawBlob, 307)
-                // The 101-character path only comes back intact if the ustar
-                // prefix field (or the GNU long-name record) was handled.
-                assert.assertTrue(sawLeaf, 308)
-                targz.tarFree(h)
+                if h.isFile() {
+                    files = files + 1
+                }
+                string nm = h.name()
+                if str.equals(nm, longLeaf()) {
+                    sawLeaf = true
+                }
+                if str.equals(nm, "pkg/src/blob.bin") {
+                    sawBlob = true
+                }
             }
+            assert.assertEqI(total, 22, 304)
+            assert.assertEqI(files, 5, 305)
+            assert.assertEqI(dirs, 17, 306)
+            assert.assertTrue(sawBlob, 307)
+            // The 101-character path only comes back intact if the ustar
+            // prefix field (or the GNU long-name record) was handled.
+            assert.assertTrue(sawLeaf, 308)
+            delete h
         }
         case "sizes come from the header, including the zero-length entry": {
             string raw = fs.readBytes(fixturePath())
-            int e = 0
-            pointer h = targz.tarOpen(targz.gunzip(raw, e))
-            assert.assertTrue(h != 0, 309)
-            if h != 0 {
-                long blobSize = 0 - 1
-                long emptySize = 0 - 1
-                long readmeSize = 0 - 1
-                while targz.tarNext(h) {
-                    string nm = targz.tarName(h)
-                    if str.equals(nm, "pkg/src/blob.bin") {
-                        blobSize = targz.tarSize(h)
-                    }
-                    if str.equals(nm, "pkg/empty") {
-                        emptySize = targz.tarSize(h)
-                    }
-                    if str.equals(nm, "pkg/README.md") {
-                        readmeSize = targz.tarSize(h)
-                    }
+            TarReader h = new TarReader(targz.gunzip(raw))
+            long blobSize = 0 - 1
+            long emptySize = 0 - 1
+            long readmeSize = 0 - 1
+            while h.next() {
+                string nm = h.name()
+                if str.equals(nm, "pkg/src/blob.bin") {
+                    blobSize = h.size()
                 }
-                assert.assertEqL(blobSize, 3000, 310)
-                assert.assertEqL(emptySize, 0, 311)
-                assert.assertEqL(readmeSize, 27, 312)
-                targz.tarFree(h)
+                if str.equals(nm, "pkg/empty") {
+                    emptySize = h.size()
+                }
+                if str.equals(nm, "pkg/README.md") {
+                    readmeSize = h.size()
+                }
             }
+            assert.assertEqL(blobSize, 3000, 310)
+            assert.assertEqL(emptySize, 0, 311)
+            assert.assertEqL(readmeSize, 27, 312)
+            delete h
         }
         case "a pure-ustar archive splits the long path across prefix and name": {
             // The main fixture is GNU-format, so its 101-character path arrives
@@ -439,40 +427,41 @@ suite TarGzSuite {
             // after the first, and nothing else in this suite would notice.
             string raw = fs.readBytes("std/test/fixtures/ustar.tar.gz")
             assert.assertTrue(str.len(raw) > 0, 320)
-            int e = 0
-            pointer h = targz.tarOpen(targz.gunzip(raw, e))
-            assert.assertEqI(e, 0, 321)
-            assert.assertTrue(h != 0, 322)
-            if h != 0 {
-                bool sawLeaf = false
-                bool sawReadme = false
-                string leafBody = ""
-                while targz.tarNext(h) {
-                    string nm = targz.tarName(h)
-                    if str.equals(nm, longLeaf()) {
-                        sawLeaf = true
-                        leafBody = targz.tarData(h)
-                    }
-                    if str.equals(nm, "pkg/README.md") {
-                        sawReadme = true
-                    }
+            TarReader h = new TarReader(targz.gunzip(raw))
+            bool sawLeaf = false
+            bool sawReadme = false
+            string leafBody = ""
+            while h.next() {
+                string nm = h.name()
+                if str.equals(nm, longLeaf()) {
+                    sawLeaf = true
+                    leafBody = h.data()
                 }
-                assert.assertEqI(targz.tarErr(h), 0, 323)
-                assert.assertTrue(sawReadme, 324)
-                assert.assertTrue(sawLeaf, 325)
-                assert.assertStr(digestOf(leafBody), shaLeaf(), 326)
-                targz.tarFree(h)
+                if str.equals(nm, "pkg/README.md") {
+                    sawReadme = true
+                }
             }
+            assert.assertTrue(sawReadme, 324)
+            assert.assertTrue(sawLeaf, 325)
+            assert.assertStr(digestOf(leafBody), shaLeaf(), 326)
+            delete h
         }
-        case "an empty reader and a null handle are safe": {
-            assert.assertEqI((int)targz.tarOpen(""), 0, 313)
-            assert.assertFalse(targz.tarNext(0), 314)
-            assert.assertEmpty(targz.tarName(0), 315)
-            assert.assertEmpty(targz.tarData(0), 316)
-            assert.assertEqL(targz.tarSize(0), 0, 317)
-            assert.assertEqI(targz.tarErr(0), 0, 318)
-            targz.tarFree(0)                            // must not crash
-            assert.assertTrue(true, 319)
+        case "an archive with no header is TRUNCATED": {
+            handle {
+                new TarReader("")
+            }
+            assert.assertTrue(error.code == TarGzError.TRUNCATED, 313)
+        }
+        case "before the first entry there is no name and no data": {
+            TarReader h = new TarReader(tarBlock("a", "00000000002", 48) + dataBlock("xy") + zeroBlock())
+            assert.assertEmpty(h.name(), 314)
+            assert.assertEmpty(h.data(), 315)
+            assert.assertEqL(h.size(), 0, 316)
+            assert.assertTrue(h.next(), 317)
+            assert.assertStr(h.data(), "xy", 318)
+            assert.assertFalse(h.next(), 319)
+            assert.assertFalse(h.next(), 321)               // and it stays the end
+            delete h
         }
     }
 
@@ -484,44 +473,40 @@ suite TarGzSuite {
             // INFLATE, the LZ77 window, the tar offsets and the byte masking are
             // all correct together — a single wrong byte anywhere changes them.
             string raw = fs.readBytes(fixturePath())
-            int e = 0
-            pointer h = targz.tarOpen(targz.gunzip(raw, e))
-            assert.assertTrue(h != 0, 401)
-            if h != 0 {
-                int checked = 0
-                while targz.tarNext(h) {
-                    string nm = targz.tarName(h)
-                    if targz.tarIsFile(h) {
-                        string body = targz.tarData(h)
-                        if str.equals(nm, "pkg/README.md") {
-                            assert.assertStr(digestOf(body), shaReadme(), 402)
-                            checked = checked + 1
-                        }
-                        if str.equals(nm, "pkg/src/main.fly") {
-                            // CRLF and 0x1A intact.
-                            assert.assertStr(digestOf(body), shaMain(), 403)
-                            assert.assertEqI(str.len(body), 41, 404)
-                            checked = checked + 1
-                        }
-                        if str.equals(nm, "pkg/src/blob.bin") {
-                            // 3000 bytes covering every value including ≥ 128.
-                            assert.assertStr(digestOf(body), shaBlob(), 405)
-                            assert.assertEqI(str.len(body), 3000, 406)
-                            checked = checked + 1
-                        }
-                        if str.equals(nm, "pkg/empty") {
-                            assert.assertStr(digestOf(body), shaEmpty(), 407)
-                            checked = checked + 1
-                        }
-                        if str.equals(nm, longLeaf()) {
-                            assert.assertStr(digestOf(body), shaLeaf(), 408)
-                            checked = checked + 1
-                        }
+            TarReader h = new TarReader(targz.gunzip(raw))
+            int checked = 0
+            while h.next() {
+                string nm = h.name()
+                if h.isFile() {
+                    string body = h.data()
+                    if str.equals(nm, "pkg/README.md") {
+                        assert.assertStr(digestOf(body), shaReadme(), 402)
+                        checked = checked + 1
+                    }
+                    if str.equals(nm, "pkg/src/main.fly") {
+                        // CRLF and 0x1A intact.
+                        assert.assertStr(digestOf(body), shaMain(), 403)
+                        assert.assertEqI(str.len(body), 41, 404)
+                        checked = checked + 1
+                    }
+                    if str.equals(nm, "pkg/src/blob.bin") {
+                        // 3000 bytes covering every value including ≥ 128.
+                        assert.assertStr(digestOf(body), shaBlob(), 405)
+                        assert.assertEqI(str.len(body), 3000, 406)
+                        checked = checked + 1
+                    }
+                    if str.equals(nm, "pkg/empty") {
+                        assert.assertStr(digestOf(body), shaEmpty(), 407)
+                        checked = checked + 1
+                    }
+                    if str.equals(nm, longLeaf()) {
+                        assert.assertStr(digestOf(body), shaLeaf(), 408)
+                        checked = checked + 1
                     }
                 }
-                assert.assertEqI(checked, 5, 409)
-                targz.tarFree(h)
             }
+            assert.assertEqI(checked, 5, 409)
+            delete h
         }
     }
 
@@ -554,10 +539,7 @@ suite TarGzSuite {
         case "extractTarGz reproduces the tree byte for byte": {
             string dest = "fly_tgz_out"
             fs.dirDeleteAll(dest)
-            int e = 0
-            bool ok = targz.extractTarGz(fixturePath(), dest, e)
-            assert.assertEqI(e, 0, 601)
-            assert.assertTrue(ok, 602)
+            targz.extractTarGz(fixturePath(), dest)
 
             string readme = path.join(dest, "pkg/README.md")
             string main = path.join(dest, "pkg/src/main.fly")
@@ -591,9 +573,10 @@ suite TarGzSuite {
             fs.dirDeleteAll(dest)
         }
         case "extracting a missing archive fails rather than half-succeeding": {
-            int e = 0
-            assert.assertFalse(targz.extractTarGz("no_such_archive.tar.gz", "fly_tgz_none", e), 616)
-            assert.assertEqI(e, 1, 617)
+            handle {
+                targz.extractTarGz("no_such_archive.tar.gz", "fly_tgz_none")
+            }
+            assert.assertTrue(error.code == FsError.NOT_FOUND, 617)
             assert.assertFalse(fs.exists("fly_tgz_none/pkg"), 618)
         }
     }
@@ -609,9 +592,10 @@ suite TarGzSuite {
             byte cur = str.byteAt(raw, n - 8)
             int flipped = cur
             flipped = (flipped & 255) ^ 1
-            int e = 0
-            targz.gunzip(withByte(raw, n - 8, flipped), e)
-            assert.assertEqI(e, 7, 701)
+            handle {
+                targz.gunzip(withByte(raw, n - 8, flipped))
+            }
+            assert.assertTrue(error.code == TarGzError.BAD_CHECKSUM, 701)
         }
         case "a wrong ISIZE is caught": {
             string raw = fs.readBytes(fixturePath())
@@ -619,109 +603,106 @@ suite TarGzSuite {
             byte cur = str.byteAt(raw, n - 4)
             int flipped = cur
             flipped = (flipped & 255) ^ 1
-            int e = 0
-            targz.gunzip(withByte(raw, n - 4, flipped), e)
-            assert.assertEqI(e, 8, 702)
+            handle {
+                targz.gunzip(withByte(raw, n - 4, flipped))
+            }
+            assert.assertTrue(error.code == TarGzError.BAD_SIZE, 702)
         }
         case "a truncated stream stops instead of looping": {
-            // The bit reader must report error 1 and give up. Getting this wrong
-            // does not produce a wrong answer, it produces a hang.
+            // The last bytes are no trailer, so which error comes first depends on
+            // them. Getting this wrong does not produce a wrong answer, it produces
+            // a hang.
             string raw = fs.readBytes(fixturePath())
             int n = str.len(raw)
             string cut = str.substring(raw, 0, n / 2)
-            int e = 0
-            targz.gunzip(cut, e)
-            assert.assertTrue(e != 0, 703)
+            handle {
+                targz.gunzip(cut)
+            }
+            assert.assertTrue(error, 703)
+            handle {
+                targz.inflate(str.substring(bombDeflate(100), 0, 20))
+            }
+            assert.assertTrue(error.code == TarGzError.TRUNCATED, 709)
         }
-        case "a corrupt tar header is error 9": {
+        case "a corrupt tar header is BAD_HEADER": {
             // Damage the first header's name so its checksum no longer matches.
             string raw = fs.readBytes(fixturePath())
-            int e = 0
-            string tarBytes = targz.gunzip(raw, e)
-            assert.assertEqI(e, 0, 704)
+            string tarBytes = targz.gunzip(raw)
             string broken = withByte(tarBytes, 0, 88)
-            pointer h = targz.tarOpen(broken)
-            assert.assertTrue(h != 0, 705)
-            if h != 0 {
-                assert.assertFalse(targz.tarNext(h), 706)
-                assert.assertEqI(targz.tarErr(h), 9, 707)
-                targz.tarFree(h)
+            TarReader h = new TarReader(broken)
+            handle {
+                h.next()
             }
+            assert.assertTrue(error.code == TarGzError.BAD_HEADER, 707)
+            delete h
         }
         case "a header with an absurd size cannot loop forever": {
             // The size field is 12 ASCII octal digits at offset 124. Filling it
             // with 7s asks for ~8 GB, which overflows the padded-block advance
-            // and would send the cursor backwards. If the guard in tarNext were
+            // and would send the cursor backwards. If the guard in next() were
             // missing this case would HANG rather than fail, which is the whole
             // reason it is pinned.
             string raw = fs.readBytes(fixturePath())
-            int e = 0
-            string t = targz.gunzip(raw, e)
+            string t = targz.gunzip(raw)
             string bad = t
             int i = 0
             while i < 12 {
                 bad = withByte(bad, 124 + i, 55)            // '7'
                 i = i + 1
             }
-            pointer h = targz.tarOpen(bad)
-            assert.assertTrue(h != 0, 710)
-            if h != 0 {
-                // Either the checksum rejects it or the advance guard does; both
-                // are error 9, and either way tarNext must terminate.
-                bool more = targz.tarNext(h)
-                assert.assertFalse(more, 711)
-                assert.assertEqI(targz.tarErr(h), 9, 712)
-                targz.tarFree(h)
+            TarReader h = new TarReader(bad)
+            // Either the checksum rejects it or the advance guard does; both
+            // are BAD_HEADER, and either way next() must terminate.
+            handle {
+                h.next()
             }
+            assert.assertTrue(error.code == TarGzError.BAD_HEADER, 712)
+            delete h
         }
-        case "a GNU long-name record larger than the archive is error 9": {
+        case "a GNU long-name record larger than the archive is BAD_HEADER": {
             // The name is copied out of the record's data, which must lie inside
             // the archive; this one claims megabytes the input does not have.
             string t = tarBlock("././@LongLink", "00077777777", 76) + zeroBlock()
-            pointer h = targz.tarOpen(t)
-            assert.assertTrue(h != 0, 720)
-            if h != 0 {
-                assert.assertFalse(targz.tarNext(h), 721)
-                assert.assertEqI(targz.tarErr(h), 9, 722)
-                targz.tarFree(h)
+            TarReader h = new TarReader(t)
+            handle {
+                h.next()
             }
+            assert.assertTrue(error.code == TarGzError.BAD_HEADER, 722)
+            delete h
         }
-        case "a size beyond the archive is error 9, never an overflow (fly-lang/fly#335)": {
+        case "a size beyond the archive is BAD_HEADER, never an overflow (fly-lang/fly#335)": {
             // 2^31 bytes: the padded-block advance overflowed an int.
             string t = tarBlock("big", "20000000000", 48) + dataBlock("abcd") + zeroBlock()
-            pointer h = targz.tarOpen(t)
-            assert.assertTrue(h != 0, 728)
-            if h != 0 {
-                assert.assertFalse(targz.tarNext(h), 729)
-                assert.assertEqI(targz.tarErr(h), 9, 730)
-                targz.tarFree(h)
+            TarReader h = new TarReader(t)
+            handle {
+                h.next()
             }
-            int e = 0
-            assert.assertFalse(targz.extractTar(t, "fly_tgz_big", e), 731)
-            assert.assertEqI(e, 9, 732)
+            assert.assertTrue(error.code == TarGzError.BAD_HEADER, 730)
+            delete h
+            handle {
+                targz.extractTar(t, "fly_tgz_big")
+            }
+            assert.assertTrue(error.code == TarGzError.BAD_HEADER, 732)
             fs.dirDeleteAll("fly_tgz_big")
         }
         case "an empty long-name record drops the pending name": {
             // A second, EMPTY 'L' freed the first one's name but left the pointer
-            // behind: the next entry adopted freed memory as its name and tarFree
+            // behind: the next entry adopted freed memory as its name and
             // freed it again.
             string t = tarBlock("././@LongLink", "00000000005", 76) + dataBlock("abcd")
             t = t + tarBlock("././@LongLink", "00000000000", 76)
             t = t + tarBlock("short", "00000000000", 48) + zeroBlock() + zeroBlock()
-            pointer h = targz.tarOpen(t)
-            assert.assertTrue(h != 0, 723)
-            if h != 0 {
-                assert.assertTrue(targz.tarNext(h), 724)
-                assert.assertStr(targz.tarName(h), "short", 725)
-                assert.assertFalse(targz.tarNext(h), 726)
-                assert.assertEqI(targz.tarErr(h), 0, 727)
-                targz.tarFree(h)
-            }
+            TarReader h = new TarReader(t)
+            assert.assertTrue(h.next(), 724)
+            assert.assertStr(h.name(), "short", 725)
+            assert.assertFalse(h.next(), 726)
+            delete h
         }
         case "extractTar refuses an archive it cannot read": {
-            int e = 0
-            assert.assertFalse(targz.extractTar("far too short to be a tar", "fly_tgz_bad", e), 708)
-            assert.assertEqI(e, 1, 709)
+            handle {
+                targz.extractTar("far too short to be a tar", "fly_tgz_bad")
+            }
+            assert.assertTrue(error.code == TarGzError.TRUNCATED, 709)
         }
     }
 }

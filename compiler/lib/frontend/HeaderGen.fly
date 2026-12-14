@@ -1,5 +1,6 @@
 namespace fly.compiler.frontend
 
+import fly.compiler.basic.quiet
 import fly.compiler.ast.*
 import fly.compiler.basic.*
 import fly.compiler.sema.SemaBuilder
@@ -231,7 +232,9 @@ public class HeaderGen {
         return ""
     }
 
-    // paramStr — `[const ]<type> <name>`.
+    // paramStr — `[const ]<type> <name>[ = <default value>]`. The default value is
+    // the constant the resolver found (fly-lang/fly#486), an enum's as the type is
+    // spelled.
     public static string paramStr(const ASTParam p) {
         string s = ""
         if HeaderGen.hasModifier(p.getModifiers(), ASTModifierKind.MOD_CONSTANT) {
@@ -240,7 +243,22 @@ public class HeaderGen {
         s = str.concat(s, HeaderGen.typeStr(p.getType()))
         s = str.concat(s, " ")
         s = str.concat(s, p.getName())
+        string dv = HeaderGen.defaultStr(p)
+        if str.isEmpty(dv) == false {
+            s = "{s} = {dv}"
+        }
         return s
+    }
+
+    // defaultStr — the default value of `p` as a header writes it, "" for none: the
+    // constant the resolver found, an enum's constant after the enum as the
+    // parameter's type spells it (ResolverDefault.text gives `.NAME`).
+    public static string defaultStr(const ASTParam p) {
+        string dv = p.getDefaultText()
+        if str.startsWith(dv, ".") {
+            return str.concat(HeaderGen.typeStr(p.getType()), dv)
+        }
+        return dv
     }
 
     // paramListStr — `p0, p1, …` for a function/method signature.
@@ -444,8 +462,8 @@ public class HeaderGen {
     // when it declares something public, naming the first such declaration.
     public static void leaveOut(const ASTModule m, const string hpath, const DiagnosticsEngine diags) {
         // not a header another library shares (writeLibParts)
-        if fs.exists(hpath) && str.contains(fs.readStr(hpath), "\n// fly-lib ") == false {
-            fs.del(hpath)
+        if fs.exists(hpath) && str.contains(quiet.readStr(hpath), "\n// fly-lib ") == false {
+            quiet.del(hpath)
         }
         List<ASTNode> nodes = m.getNodes()
         int i = 0
@@ -482,7 +500,7 @@ public class HeaderGen {
         // the generic methods of a class are shipped whole (fly-lang/fly#385)
         HeaderSource hs = new HeaderSource(hpath, diags)
         if HeaderGen.hasGenericMethod(m) {
-            hs.text = fs.readStr(str.concat(stem, ".fly"))
+            hs.text = quiet.readStr(str.concat(stem, ".fly"))
         }
 
         // structs (before interfaces/classes that use them)
@@ -623,7 +641,7 @@ public class HeaderGen {
         List<string> libs = new List<string>()
         List<string> parts = new List<string>()
         if str.isEmpty(lib) == false && path.isFile(hpath) {
-            List<string> old = HeaderGen.rawParts(fs.readStr(hpath))
+            List<string> old = HeaderGen.rawParts(quiet.readStr(hpath))
             int k = 0
             while k < old.size() {
                 string pl = HeaderGen.partLib(old.get(k))
@@ -690,8 +708,10 @@ public class HeaderGen {
             return text
         }
         string mark = "{HeaderGen.libMarkPrefix()}{lib}\n"
-        int at = str.indexOf(text, "\nnamespace ")
-        if at < 0 {
+        bool hasAt = false
+        int at = 0
+        hasAt, at = str.find(text, "\nnamespace ")
+        if hasAt == false {
             return str.concat(text, mark)
         }
         return str.concat(str.substring(text, 0, at + 1), str.concat(mark, str.substring(text, at + 1, str.len(text))))
@@ -700,8 +720,10 @@ public class HeaderGen {
     // partLib — the library a part of a header is marked with, "" when none.
     public static string partLib(const string part) {
         string key = str.concat("\n", HeaderGen.libMarkPrefix())
-        int at = str.indexOf(part, key)
-        if at < 0 {
+        bool hasAt = false
+        int at = 0
+        hasAt, at = str.find(part, key)
+        if hasAt == false {
             return ""
         }
         int from = at + str.len(key)
@@ -798,8 +820,8 @@ public class HeaderGen {
             string old = olds.get(k)
             // the header it writes now is merged by writeLibParts, not dropped
             bool now = str.equals(path.normalize(old), path.normalize(hpath))
-            if now == false && path.isFile(old) && str.contains(fs.readStr(old), nsLine) {
-                fs.del(old)
+            if now == false && path.isFile(old) && str.contains(quiet.readStr(old), nsLine) {
+                quiet.del(old)
             }
             k = k + 1
         }
@@ -945,7 +967,7 @@ public class HeaderGen {
     // which leaves the header a pure declaration file.
     public static string templatesText(const ASTModule m, const string srcPath, const string outPath, const string lf,
             const DiagnosticsEngine diags) {
-        string src = fs.readStr(srcPath)
+        string src = quiet.readStr(srcPath)
         if str.isEmpty(src) {
             return ""
         }
@@ -1080,8 +1102,10 @@ public class HeaderGen {
         bool go = true
         while go {
             string rest = str.substring(hay, from, hl)
-            int at = str.indexOf(rest, needle)
-            if at < 0 {
+            bool hasAt = false
+            int at = 0
+            hasAt, at = str.find(rest, needle)
+            if hasAt == false {
                 go = false
             } else {
                 int p = from + at
@@ -1140,11 +1164,57 @@ public class HeaderGen {
         int start = HeaderGen.declStart(src, b)
         string text = ""
         if start < 0 {
-            text = str.concat(HeaderGen.modifierPrefix(nd), str.substring(src, b, e + 1))
+            text = str.concat(HeaderGen.modifierPrefix(nd), HeaderGen.sliceDefaults(src, nd, b, e + 1))
         } else { // +1: take the closing brace
-            text = str.substring(src, start, e + 1)
+            text = HeaderGen.sliceDefaults(src, nd, start, e + 1)
         }
         return str.concat(text, str.concat(lf, lf))
+    }
+
+    // sliceDefaults — src[from, to), the text of the declaration `nd`, with the
+    // default values of its parameters written as the constants they stand for: the
+    // reader may not see what the source names (fly-lang/fly#486).
+    public static string sliceDefaults(const string src, const ASTNode nd, const int from, const int to) {
+        List<ASTParam> ps = new List<ASTParam>()
+        HeaderGen.addConstDefaults(nd, ps)
+        string text = ""
+        int at = from
+        int i = 0
+        while i < ps.size() {
+            ASTParam p = ps.get(i)
+            if p.getDefaultBegin() >= at && p.getDefaultEnd() <= to {
+                string written = str.substring(src, p.getDefaultBegin(), p.getDefaultEnd())
+                text += str.substring(src, at, p.getDefaultBegin())
+                text += HeaderGen.defaultStr(p)
+                // the blanks before the `,` or the `)` are not the value's
+                text += str.substring(written, str.len(str.trimRight(written)), str.len(written))
+                at = p.getDefaultEnd()
+            }
+            i = i + 1
+        }
+        delete ps
+        text += str.substring(src, at, to)
+        return text
+    }
+
+    // addConstDefaults — the parameters of `nd`, a function or a class, whose
+    // default value a header writes as a constant, in the order of the source.
+    public static void addConstDefaults(const ASTNode nd, List<ASTParam> into) {
+        ASTFunction f = nd.asFunction()
+        if f != null {
+            for p in f.getParams() {
+                if str.isEmpty(p.getDefaultText()) == false {
+                    into.add(p)
+                }
+            }
+            return
+        }
+        ASTClass c = nd.asClass()
+        if c != null {
+            for m in c.getNodes() {
+                HeaderGen.addConstDefaults(m, into)
+            }
+        }
     }
 
     // lineStartOf — the index just past the newline that precedes `i`, i.e. the
@@ -1153,8 +1223,13 @@ public class HeaderGen {
         if i <= 0 {
             return 0
         }
-        int nl = str.lastIndexOf(str.substring(src, 0, i), "\n")
-        return nl + 1
+        bool hasNl = false
+        int nl = 0
+        hasNl, nl = str.findLast(str.substring(src, 0, i), "\n")
+        if hasNl {
+            return nl + 1
+        }
+        return 0
     }
 
     // declStart — see sliceDecl. Walks back over the modifiers on the declaration's
@@ -1197,9 +1272,11 @@ public class HeaderGen {
             if str.isEmpty(rest) {
                 go = false
             } else {
-                int sp = str.indexOf(rest, " ")
+                bool hasSp = false
+                int sp = 0
+                hasSp, sp = str.find(rest, " ")
                 string w = rest
-                if sp >= 0 {
+                if hasSp {
                     w = str.substring(rest, 0, sp)
                     rest = str.substring(rest, sp, str.len(rest))
                 } else {

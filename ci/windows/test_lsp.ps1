@@ -220,6 +220,8 @@ $bytes += Frame('{"jsonrpc":"2.0","method":"exit"}')
 
 $psi = New-Object System.Diagnostics.ProcessStartInfo
 $psi.FileName = (Resolve-Path $EXE).Path
+# the options an editor adds by itself (fly-lang/fly#460)
+$psi.Arguments = '--stdio --clientProcessId=1'
 $psi.RedirectStandardInput = $true
 $psi.RedirectStandardOutput = $true
 $psi.UseShellExecute = $false

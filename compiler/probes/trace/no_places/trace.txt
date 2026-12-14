@@ -1,0 +1,23 @@
+[TRACE] #0 > app.main()
+[TRACE] #0 start
+[TRACE] #0 > app.Box.Box(this=Box@0x#, v=40)
+[TRACE] #0 < app.Box.Box
+[TRACE] #0 > app.Box.get(this=Box@0x#)
+[TRACE] #0 < app.Box.get = 10
+[TRACE] #0 > app.Box.-Box(this=Box@0x#)
+[TRACE] #0 < app.Box.-Box
+[TRACE] #0 > app.say(what="got 10")
+[DEBUG] #0 got 10
+[TRACE] #0 < app.say
+[TRACE] #0 > app.twice(n=9)
+[TRACE] #0 > app.check(n=9)
+[TRACE] #0 <! app.check fail AppError.TOO_BIG (3): too big
+[TRACE] #0 <! app.twice fail AppError.TOO_BIG (3): too big
+[TRACE] #0 > app.twice(n=2)
+[TRACE] #0 > app.check(n=2)
+[TRACE] #0 < app.check = 2
+[TRACE] #0 < app.twice = 4
+[TRACE] #0 > by hand
+[TRACE] #0 < by hand
+[TRACE] #0 < app.main
+

@@ -2,6 +2,7 @@ import fly.assert
 import fly.str
 import fly.data.List
 import fly.data.Tree
+import fly.data.DataError
 import fly.data.Comparable
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -14,6 +15,8 @@ import fly.data.Comparable
 // place (frees the old value, count unchanged), and every rotation rebalance()
 // makes (single and double, both sides) — ordered inserts force the single ones,
 // the zig-zag sequences of 9xx the double ones.
+// get() of a missing key fails with DataError.NO_KEY (empty tree, off the left,
+// off the right, after a remove).
 // remove() covers: a missing key, the empty tree, a leaf, a node with one child
 // (either side), a node with two children (its right subtree's smallest node is
 // unlinked and takes its place, key and value untouched), the root, and the
@@ -60,7 +63,10 @@ suite TreeSuite {
         }
         case "get / has / remove before any put": {
             Tree<long, long> t = new Tree<long, long>()
-            assert.assertEqL(t.get(5), 0, 102)
+            handle {
+                t.get(5)
+            }
+            assert.assertTrue(error.code == DataError.NO_KEY, 102)
             assert.assertFalse(t.has(5), 103)
             t.remove(5)                                // root == 0 → found false
             assert.assertEqI((int)t.size(), 0, 104)
@@ -78,7 +84,10 @@ suite TreeSuite {
             t.remove(1)
             assert.assertEqI((int)t.size(), 0, 106)
             assert.assertFalse(t.has(1), 107)
-            assert.assertEqL(t.get(1), 0, 108)
+            handle {
+                t.get(1)
+            }
+            assert.assertTrue(error.code == DataError.NO_KEY, 108)
             delete t
         }
     }
@@ -109,13 +118,21 @@ suite TreeSuite {
             assert.assertEqL(t.get(9), 90, 208)
             delete t
         }
-        case "get / has on a missing key": {
+        case "get on a missing key fails with DataError.NO_KEY, has is false": {
             Tree<long, long> t = new Tree<long, long>()
             t.put(5, 50)
             t.put(3, 30)
-            assert.assertEqL(t.get(99), 0, 209)        // falls off the right
-            assert.assertEqL(t.get(0 - 99), 0, 210)    // falls off the left
+            handle {
+                t.get(99)
+            }
+            assert.assertTrue(error.code == DataError.NO_KEY, 209)
+            handle {
+                t.get(0 - 99)
+            }
+            assert.assertTrue(error.code == DataError.NO_KEY, 210)
             assert.assertFalse(t.has(4), 211)
+            assert.assertEqI((int)t.size(), 2, 224)
+            assert.assertEqL(t.get(5), 50, 225)
             delete t
         }
         case "put on an existing key updates in place": {
@@ -478,7 +495,10 @@ suite TreeSuite {
             assert.assertEqI(t.get("cherry"), 3, 604)
             assert.assertTrue(t.has("banana"), 605)
             assert.assertFalse(t.has("durian"), 606)
-            assert.assertEqI(t.get("durian"), 0, 607)
+            handle {
+                t.get("durian")
+            }
+            assert.assertTrue(error.code == DataError.NO_KEY, 607)
             delete t
         }
         case "prefixes order before their extensions": {
@@ -541,14 +561,14 @@ suite TreeSuite {
             Tree<string, int> t = new Tree<string, int>()
             int i = 0
             while i < 60 {
-                t.put(str.concat("key", str.convert(i)), i)
+                t.put("key{i}", i)
                 i = i + 1
             }
             assert.assertEqI((int)t.size(), 60, 629)
             int bad = 0 - 1
             i = 0
             while i < 60 {
-                if t.get(str.concat("key", str.convert(i))) != i {
+                if t.get("key{i}") != i {
                     bad = i
                 }
                 i = i + 1
@@ -588,10 +608,13 @@ suite TreeSuite {
             assert.assertStrNe(t.get(1), "old", 708)
             delete t
         }
-        case "missing key yields the empty string": {
+        case "missing key fails with DataError.NO_KEY": {
             Tree<int, string> t = new Tree<int, string>()
             t.put(1, "here")
-            assert.assertEmpty(t.get(2), 709)
+            handle {
+                t.get(2)
+            }
+            assert.assertTrue(error.code == DataError.NO_KEY, 709)
             delete t
         }
         case "the two-children remove moves the successor's value": {
@@ -609,7 +632,10 @@ suite TreeSuite {
             assert.assertStr(t.get(3), "three", 712)
             assert.assertStr(t.get(8), "eight", 713)
             assert.assertStr(t.get(9), "nine", 714)
-            assert.assertEmpty(t.get(5), 715)
+            handle {
+                t.get(5)
+            }
+            assert.assertTrue(error.code == DataError.NO_KEY, 715)
             delete t
         }
         case "Tree<string,string> frees both sides": {
@@ -622,7 +648,10 @@ suite TreeSuite {
             assert.assertStr(t.get("d"), "dienst", 717)
             t.remove("t")                              // frees key AND value
             assert.assertEqI((int)t.size(), 2, 718)
-            assert.assertEmpty(t.get("t"), 719)
+            handle {
+                t.get("t")
+            }
+            assert.assertTrue(error.code == DataError.NO_KEY, 719)
             delete t
         }
     }
@@ -636,7 +665,10 @@ suite TreeSuite {
             assert.assertTrue(t.get(1), 801)
             assert.assertFalse(t.get(2), 802)
             assert.assertTrue(t.has(2), 803)
-            assert.assertFalse(t.get(3), 804)          // default V
+            handle {
+                t.get(3)
+            }
+            assert.assertTrue(error.code == DataError.NO_KEY, 804)
             delete t
         }
         case "Tree<int,double>": {
@@ -645,14 +677,20 @@ suite TreeSuite {
             t.put(2, 0.0 - 2.5)
             assert.assertApprox(t.get(1), 1.5, 805)
             assert.assertApprox(t.get(2), 0.0 - 2.5, 806)
-            assert.assertApprox(t.get(3), 0.0, 807)
+            handle {
+                t.get(3)
+            }
+            assert.assertTrue(error.code == DataError.NO_KEY, 807)
             delete t
         }
         case "Tree<int,pointer>": {
             Tree<int, pointer> t = new Tree<int, pointer>()
             t.put(1, 4096)
             assert.assertEqP(t.get(1), 4096, 808)
-            assert.assertNull(t.get(2), 809)
+            handle {
+                t.get(2)
+            }
+            assert.assertTrue(error.code == DataError.NO_KEY, 809)
             delete t
         }
     }
@@ -769,7 +807,7 @@ suite TreeSuite {
             Tree<string, int> t = new Tree<string, int>()
             int i = 0
             while i < 2000 {
-                t.put(str.concat("key-", str.padLeft(str.convert(i), 5, "0")), i)
+                t.put(str.concat("key-", str.padLeft("{i}", 5, "0")), i)
                 i = i + 1
             }
             assert.assertTrue(t.height() <= 16, 922)   // 1.44·log2(2002) < 16
@@ -828,7 +866,7 @@ suite TreeSuite {
             assert.assertStr(v1.get(0), "a", 1008)
             int i = 2
             while i <= 64 {
-                t.put(i, str.convert(i))
+                t.put(i, "{i}")
                 i = i + 1
             }
             List<int> ks = t.keys()
@@ -918,7 +956,11 @@ suite TreeSuite {
             Tree<int, int> t = new Tree<int, int>()
             t.put(0, 0)
             t.put(7, 0)
-            assert.assertEqI(t.get(7), t.get(8), 1213)        // get cannot tell them apart
+            assert.assertEqI(t.get(7), 0, 1213)               // get reads the stored zero...
+            handle {
+                t.get(8)                                      // ...and fails on the missing key
+            }
+            assert.assertTrue(error.code == DataError.NO_KEY, 1240)
             bool found = false
             int v = 9
             found, v = t.find(7)

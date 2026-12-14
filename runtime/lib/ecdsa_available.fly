@@ -1,0 +1,39 @@
+namespace fly.runtime
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ecdsa_* with NO backend: a Linux program built without --tls, and a macOS
+// program that names no key of fly.crypto (fly-lang/fly#472). Part of
+// fly_tls_stub on those two systems; on Windows the runtime itself holds the real
+// ones (runtime/lib/windows/ecdsa_load.fly, which documents the seven functions).
+//
+// fly.crypto asks ecdsa_available first and fails with CryptoError.NOT_AVAILABLE,
+// so the others are never reached: they exist because the standard library, which
+// every program takes whole, names them. Their bodies are not empty: an empty
+// body declares a function of C.
+// ─────────────────────────────────────────────────────────────────────────────
+
+public void ecdsa_available(int out) {
+    out = 0
+}
+
+public void ecdsa_free(const pointer h) {
+    if h == 0 {
+        return
+    }
+}
+
+public void ecdsa_generate(const pointer secret, int rc) {
+    rc = 2
+}
+
+public void ecdsa_load(const pointer bytes, const int isSecret, pointer h) {
+    h = 0
+}
+
+public void ecdsa_sign(const pointer h, const pointer digest, const pointer sig, int rc) {
+    rc = 2
+}
+
+public void ecdsa_verify(const pointer h, const pointer digest, const pointer sig, int rc) {
+    rc = 2
+}

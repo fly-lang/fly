@@ -1,5 +1,6 @@
 namespace fly.driver.test
 
+import fly.compiler.basic.quiet
 import fly.compiler.basic.Pool
 import fly.compiler.manifest.*
 import fly.driver.*
@@ -11,7 +12,7 @@ import fly.str
 import fly.os.env
 import fly.os.fs
 import fly.os.path
-import fly.os.proc
+import fly.data.List
 
 // ─────────────────────────────────────────────────────────────────────────────
 // GitFetcherSuite — a git dependency on a repository of this machine
@@ -27,26 +28,27 @@ import fly.os.proc
 // gitIn — run git in `dir` with the space-separated `args` (none holds a
 // space); the exit code.
 int gitIn(const string dir, const string args) {
-    pointer a = proc.argsNew()
-    proc.argsAdd(a, "-C")
-    proc.argsAdd(a, dir)
-    proc.argsAdd(a, "-c")
-    proc.argsAdd(a, "user.name=fly")
-    proc.argsAdd(a, "-c")
-    proc.argsAdd(a, "user.email=fly@localhost")
+    List<string> a = new List<string>()
+    a.add("-C")
+    a.add(dir)
+    a.add("-c")
+    a.add("user.name=fly")
+    a.add("-c")
+    a.add("user.email=fly@localhost")
     int n = str.len(args)
     int pos = 0
     while pos < n {
-        int sp = str.indexOf(str.substring(args, pos, n), " ")
-        int stop = n
-        if sp >= 0 {
-            stop = pos + sp
+        bool more = false
+        int stop = 0
+        more, stop = str.findFrom(args, " ", pos)
+        if more == false {
+            stop = n
         }
-        proc.argsAdd(a, str.substring(args, pos, stop))
+        a.add(str.substring(args, pos, stop))
         pos = stop + 1
     }
     int rc = shell.runArgs("git", a)
-    proc.argsFree(a)
+    delete a
     return rc
 }
 
@@ -116,8 +118,10 @@ suite GitFetcherSuite {
             Pool casePool = new Pool()
             casePool.activate()
             string here = env.cwdGet()
-            string oldTmp = env.get("TMPDIR")
-            string oldCache = env.get("FLYLANG_CACHE")
+            string oldTmp = ""
+            _, oldTmp = env.find("TMPDIR")
+            string oldCache = ""
+            _, oldCache = env.find("FLYLANG_CACHE")
 
             // <scratch>/jsonrepo (the repository), proj (the project), cache, tmp
             string scratch = shell.tmpDir("fly-gitfetch-")
@@ -156,8 +160,8 @@ suite GitFetcherSuite {
             FetchResult r2 = g.fetch("json", relDep)       // again: the cache entry, no leftover clone
             FetchResult r3 = g.fetch("json", fileDep)
             FetchResult r4 = g.fetch("json", fileDep)
-            string m1 = fs.readStr(str.concat(r1.getLocalPath(), "/Manifest.fly"))
-            string m3 = fs.readStr(str.concat(r3.getLocalPath(), "/Manifest.fly"))
+            string m1 = quiet.readStr(str.concat(r1.getLocalPath(), "/Manifest.fly"))
+            string m3 = quiet.readStr(str.concat(r3.getLocalPath(), "/Manifest.fly"))
             string local = path.join(cacheDir, "local")
             bool r1Local = str.startsWith(r1.getLocalPath(), local)
             bool sameRepo = str.equals(path.dirname(r1.getLocalPath()), path.dirname(r3.getLocalPath()))

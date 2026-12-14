@@ -461,6 +461,9 @@ public class LspNavVisitor : ASTVisitor {
             }
         }
         string lineText = str.substring(src, lineStart, j)
+        if fromCol < 1 || fromCol > str.len(lineText) {
+            return fromCol
+        }
         string tail = str.substring(lineText, fromCol - 1, str.len(lineText))
         // Word-boundary search: `int in = 1` must not match the "in" inside
         // "int". Advance past non-boundary hits.
@@ -469,8 +472,10 @@ public class LspNavVisitor : ASTVisitor {
         int from = 0
         while from < tailLen {
             string rest = str.substring(tail, from, tailLen)
-            int rel = str.indexOf(rest, name)
-            if rel < 0 {
+            bool hasRel = false
+            int rel = 0
+            hasRel, rel = str.find(rest, name)
+            if hasRel == false {
                 return fromCol
             }
             int at = from + rel

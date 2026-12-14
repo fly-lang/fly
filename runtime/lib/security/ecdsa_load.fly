@@ -1,0 +1,229 @@
+namespace fly.runtime
+
+import fly.llvm
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ecdsa_* — ECDSA on P-256 with the Security framework of macOS
+// (fly-lang/fly#472), linked in place of the stub when the program names a key
+// of fly.crypto (ToolChain.addTlsArchives). The functions and their formats are
+// documented in runtime/lib/windows/ecdsa_load.fly.
+//
+// SecKeyCopyExternalRepresentation gives a secret key as 97 bytes, the public key
+// and then the secret number: the format of the other systems is this one.
+//
+// The framework names its options through variables (kSecAttrKeyType, ...), which
+// Fly cannot declare: proc_symbol finds their address. A key handle is a
+// SecKeyRef, which does not change once made.
+// ─────────────────────────────────────────────────────────────────────────────
+
+public void CFDataCreate(const pointer alloc, const pointer bytes, const long len, pointer out) {}
+public void CFDataCreateWithBytesNoCopy(const pointer alloc, const pointer bytes, const long len,
+        const pointer dealloc, pointer out) {}
+public void CFDataGetLength(const pointer data, long out) {}
+public void CFDataGetBytePtr(const pointer data, pointer out) {}
+public void CFDictionaryCreateMutable(const pointer alloc, const long cap, const pointer keyCalls,
+        const pointer valueCalls, pointer out) {}
+public void CFDictionarySetValue(const pointer dict, const pointer key, const pointer value) {}
+public void CFNumberCreate(const pointer alloc, const long kind, const pointer value, pointer out) {}
+public void CFErrorGetCode(const pointer err, long out) {}
+public void CFRelease(const pointer ref) {}
+public void SecKeyCreateRandomKey(const pointer options, const pointer errOut, pointer out) {}
+public void SecKeyCreateWithData(const pointer data, const pointer options, const pointer errOut, pointer out) {}
+public void SecKeyCopyExternalRepresentation(const pointer key, const pointer errOut, pointer out) {}
+public void SecKeyCreateSignature(const pointer key, const pointer algorithm, const pointer data,
+        const pointer errOut, pointer out) {}
+public void SecKeyVerifySignature(const pointer key, const pointer algorithm, const pointer data,
+        const pointer sig, const pointer errOut, byte out) {}
+
+// ecdsaConst — the value of a framework variable: `name` is a literal, which ends
+// with a NUL.
+private void ecdsaConst(const string name, pointer out) {
+    pointer cname = 0
+    llvm.strGetPtr(name, cname)
+    pointer addr = 0
+    fly.runtime.proc_symbol(cname, addr)
+    out = 0
+    if addr != 0 {
+        long v = 0
+        llvm.ptrReadLong(addr, 0, v)
+        out = (pointer)v
+    }
+}
+
+// ecdsaOptions — the dictionary that says "an elliptic curve key", with one more
+// entry of the caller's.
+private void ecdsaOptions(const pointer key, const pointer value, pointer out) {
+    pointer cname = 0
+    pointer keyCalls = 0
+    pointer valueCalls = 0
+    llvm.strGetPtr("kCFTypeDictionaryKeyCallBacks", cname)
+    fly.runtime.proc_symbol(cname, keyCalls)
+    llvm.strGetPtr("kCFTypeDictionaryValueCallBacks", cname)
+    fly.runtime.proc_symbol(cname, valueCalls)
+    fly.runtime.CFDictionaryCreateMutable(0, 0, keyCalls, valueCalls, out)
+    pointer kindKey = 0
+    pointer kind = 0
+    ecdsaConst("kSecAttrKeyType", kindKey)
+    ecdsaConst("kSecAttrKeyTypeECSECPrimeRandom", kind)
+    fly.runtime.CFDictionarySetValue(out, kindKey, kind)
+    fly.runtime.CFDictionarySetValue(out, key, value)
+}
+
+// ecdsaErrSlot — room for a CFErrorRef, null.
+private void ecdsaErrSlot(pointer out) {
+    fly.runtime.mem_alloc(8, out)
+    llvm.ptrPokeLong(out, 0, 0)
+}
+
+// ecdsaErrDone — the code of the error in the slot, 2 for none; both released.
+private void ecdsaErrDone(const pointer slot, int sys) {
+    long err = 0
+    llvm.ptrReadLong(slot, 0, err)
+    sys = 2
+    if err != 0 {
+        long code = 0
+        fly.runtime.CFErrorGetCode((pointer)err, code)
+        sys = (int)code
+        if sys == 0 || sys == 1 {
+            sys = 2
+        }
+        fly.runtime.CFRelease((pointer)err)
+    }
+    fly.runtime.mem_free(slot, 8)
+}
+
+public void ecdsa_available(int out) {
+    out = 1
+}
+
+public void ecdsa_free(const pointer h) {
+    if h == 0 {
+        return
+    }
+    fly.runtime.CFRelease(h)
+}
+
+public void ecdsa_generate(const pointer secret, int rc) {
+    rc = 2
+    pointer bits = 0
+    fly.runtime.mem_alloc(4, bits)
+    llvm.ptrPokeInt(bits, 0, 256)
+    pointer size = 0
+    fly.runtime.CFNumberCreate(0, 3, bits, size)            // kCFNumberSInt32Type
+    fly.runtime.mem_free(bits, 4)
+    pointer sizeKey = 0
+    ecdsaConst("kSecAttrKeySizeInBits", sizeKey)
+    pointer options = 0
+    ecdsaOptions(sizeKey, size, options)
+    pointer err = 0
+    ecdsaErrSlot(err)
+    pointer key = 0
+    fly.runtime.SecKeyCreateRandomKey(options, err, key)
+    if key != 0 {
+        pointer data = 0
+        fly.runtime.SecKeyCopyExternalRepresentation(key, err, data)
+        if data != 0 {
+            long n = 0
+            fly.runtime.CFDataGetLength(data, n)
+            if n == 97 {
+                pointer p = 0
+                fly.runtime.CFDataGetBytePtr(data, p)
+                llvm.memcpy(secret, p, 97)
+                fly.runtime.mem_wipe(p, 97)
+                rc = 0
+            }
+            fly.runtime.CFRelease(data)
+        }
+        fly.runtime.CFRelease(key)
+    }
+    int why = 0
+    ecdsaErrDone(err, why)
+    if rc != 0 {
+        rc = why
+    }
+    fly.runtime.CFRelease(options)
+    fly.runtime.CFRelease(size)
+}
+
+public void ecdsa_load(const pointer bytes, const int isSecret, pointer h) {
+    long n = 65
+    pointer side = 0
+    if isSecret != 0 {
+        n = 97
+        ecdsaConst("kSecAttrKeyClassPrivate", side)
+    } else {
+        ecdsaConst("kSecAttrKeyClassPublic", side)
+    }
+    pointer sideKey = 0
+    ecdsaConst("kSecAttrKeyClass", sideKey)
+    pointer options = 0
+    ecdsaOptions(sideKey, side, options)
+    // the caller's bytes, not a copy that nobody clears
+    pointer keep = 0
+    ecdsaConst("kCFAllocatorNull", keep)
+    pointer data = 0
+    fly.runtime.CFDataCreateWithBytesNoCopy(0, bytes, n, keep, data)
+    pointer err = 0
+    ecdsaErrSlot(err)
+    fly.runtime.SecKeyCreateWithData(data, options, err, h)
+    int why = 0
+    ecdsaErrDone(err, why)
+    fly.runtime.CFRelease(data)
+    fly.runtime.CFRelease(options)
+}
+
+public void ecdsa_sign(const pointer h, const pointer digest, const pointer sig, int rc) {
+    rc = 2
+    pointer algorithm = 0
+    ecdsaConst("kSecKeyAlgorithmECDSASignatureDigestX962SHA256", algorithm)
+    pointer data = 0
+    fly.runtime.CFDataCreate(0, digest, 32, data)
+    pointer err = 0
+    ecdsaErrSlot(err)
+    pointer made = 0
+    fly.runtime.SecKeyCreateSignature(h, algorithm, data, err, made)
+    if made != 0 {
+        long n = 0
+        pointer der = 0
+        fly.runtime.CFDataGetLength(made, n)
+        fly.runtime.CFDataGetBytePtr(made, der)
+        int plain = 0
+        fly.runtime.ecdsa_der_read(der, (int)n, sig, plain)
+        if plain == 1 {
+            rc = 0
+        }
+        fly.runtime.CFRelease(made)
+    }
+    int why = 0
+    ecdsaErrDone(err, why)
+    if rc != 0 {
+        rc = why
+    }
+    fly.runtime.CFRelease(data)
+}
+
+public void ecdsa_verify(const pointer h, const pointer digest, const pointer sig, int rc) {
+    pointer algorithm = 0
+    ecdsaConst("kSecKeyAlgorithmECDSASignatureDigestX962SHA256", algorithm)
+    pointer der = 0
+    fly.runtime.mem_alloc(72, der)
+    int n = 0
+    fly.runtime.ecdsa_der_write(sig, der, n)
+    pointer data = 0
+    fly.runtime.CFDataCreate(0, digest, 32, data)
+    pointer given = 0
+    fly.runtime.CFDataCreate(0, der, (long)n, given)
+    pointer err = 0
+    ecdsaErrSlot(err)
+    byte valid = 0
+    fly.runtime.SecKeyVerifySignature(h, algorithm, data, given, err, valid)
+    rc = 1
+    if valid != 0 {
+        rc = 0
+    }
+    int why = 0
+    ecdsaErrDone(err, why)
+    fly.runtime.CFRelease(given)
+    fly.runtime.CFRelease(data)
+    fly.runtime.mem_free(der, 72)
+}

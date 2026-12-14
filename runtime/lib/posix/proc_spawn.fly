@@ -1,0 +1,503 @@
+namespace fly.runtime
+
+import fly.llvm
+
+// ─────────────────────────────────────────────────────────────────────────────
+// proc_* — the child processes of fly.os.proc on Linux and macOS (fly-lang/fly#484).
+// runtime/lib/windows/proc_spawn.fly has the same functions.
+//
+// A child is a RECORD of 160 bytes, zeroed and filled by the caller, the same on
+// every system:
+//     0  its program, a C string           8  its arguments, C strings and a 0
+//    16  its environment, the same; 0 for the one of this process
+//    24  its directory, a C string; 0 for the one of this process
+//    32  its input:  0 as this process, 1 a pipe
+//    36  its output: 0 as this process, 1 a pipe, 2 the file at 48
+//    40  its errors: the same, the file at 56, and 3 where its output goes
+//    64  the process                      72  its job, on Windows
+//    80  our end of its input, of its output at 88, of its errors at 96; -1 for none
+//   104  1 when it has ended             108  its exit code
+//   112  the system's error code, and at 116 what it was about: 0 starting the
+//        program, 1 the file of the output, 2 the file of the errors, 3 the directory
+//   120  the bytes of the last proc_io   128  used on Windows alone
+//
+// Between fork and execv the child calls nothing but the system: other threads of
+// this process may hold the locks of malloc.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// procAlloc — n bytes, all zero; free() releases them.
+public void procAlloc(const int n, pointer out) {
+    fly.runtime.malloc((ulong)n, out)
+    if out == 0 {
+        fly.runtime.mem_oom()
+    }
+    ulong size = (ulong)n
+    llvm.memset(out, 0, size)
+}
+
+// procPipe — a pipe whose ends no other child inherits: `ours` reads when `reads` is
+// 1, and never waits. Both are -1 when the system has none to give; the two numbers
+// go to the ints at `ends`, ours and then the child's.
+private void procPipe(const int reads, const pointer ends) {
+    llvm.ptrPokeInt(ends, 0, 0 - 1)
+    llvm.ptrPokeInt(ends, 4, 0 - 1)
+    pointer fds = 0
+    fly.runtime.procAlloc(8, fds)
+    int rc = 0
+    fly.runtime.procPipeOpen(fds, rc)
+    if rc == 0 {
+        int r = 0
+        int w = 0
+        llvm.ptrReadInt(fds, 0, r)
+        llvm.ptrReadInt(fds, 4, w)
+        if reads == 1 {
+            fly.runtime.procNoWait(r)
+            llvm.ptrPokeInt(ends, 0, r)
+            llvm.ptrPokeInt(ends, 4, w)
+        } else {
+            fly.runtime.procNoWait(w)
+            llvm.ptrPokeInt(ends, 0, w)
+            llvm.ptrPokeInt(ends, 4, r)
+        }
+    }
+    int e = 0
+    fly.runtime.os_error(e)
+    fly.runtime.free(fds)
+    fly.runtime.os_error_set(e)
+}
+
+private void procCloseFd(const int fd) {
+    if fd >= 0 {
+        int r = 0
+        fly.runtime.close(fd, r)
+    }
+}
+
+// procOutput — where an output of the child goes, as `rec` says at `modeAt`: a pipe,
+// whose end of ours is kept at `oursAt`, or the file at `fileAt`. -1 for the one of
+// this process, -2 when it cannot be made.
+private void procOutput(const pointer rec, const int modeAt, const int fileAt, const int oursAt, int out) {
+    out = 0 - 1
+    int mode = 0
+    llvm.ptrReadInt(rec, modeAt, mode)
+    if mode == 1 {
+        pointer ends = 0
+        fly.runtime.procAlloc(8, ends)
+        procPipe(1, ends)
+        int ours = 0
+        llvm.ptrReadInt(ends, 0, ours)
+        llvm.ptrReadInt(ends, 4, out)
+        llvm.ptrPokeLong(rec, oursAt, (long)ours)
+        if ours < 0 {
+            out = 0 - 2
+        }
+        int e = 0
+        fly.runtime.os_error(e)
+        fly.runtime.free(ends)
+        fly.runtime.os_error_set(e)
+    }
+    if mode == 2 {
+        long file = 0
+        llvm.ptrReadLong(rec, fileAt, file)
+        fly.runtime.fs_open(file, 577, 420, out)           // O_WRONLY|O_CREAT|O_TRUNC, 0644
+        if out < 0 {
+            out = 0 - 2
+        } else {
+            pointer at = 0
+            fly.runtime.procAlloc(4, at)
+            llvm.ptrPokeInt(at, 0, out)
+            fly.runtime.procOwn(at)
+            llvm.ptrReadInt(at, 0, out)
+            fly.runtime.free(at)
+        }
+    }
+}
+
+// procFailed — the child was not started: what it was about, and the code.
+private void procFailed(const pointer rec, const int what, const int code) {
+    llvm.ptrPokeInt(rec, 112, code)
+    llvm.ptrPokeInt(rec, 116, what)
+    fly.runtime.proc_close(rec, 0)
+    fly.runtime.proc_close(rec, 1)
+    fly.runtime.proc_close(rec, 2)
+}
+
+// proc_spawn — start the child of `rec` and do not wait: 1, or 0 when it was not
+// started. The pipes it was given belong to `rec`, and proc_free closes them.
+public void proc_spawn(const pointer rec, int out) {
+    out = 0
+    llvm.ptrPokeLong(rec, 80, 0 - 1)
+    llvm.ptrPokeLong(rec, 88, 0 - 1)
+    llvm.ptrPokeLong(rec, 96, 0 - 1)
+    int e = 0
+
+    int cin = 0 - 1
+    int inMode = 0
+    llvm.ptrReadInt(rec, 32, inMode)
+    if inMode == 1 {
+        pointer ends = 0
+        fly.runtime.procAlloc(8, ends)
+        procPipe(0, ends)
+        int ours = 0
+        llvm.ptrReadInt(ends, 0, ours)
+        llvm.ptrReadInt(ends, 4, cin)
+        llvm.ptrPokeLong(rec, 80, (long)ours)
+        fly.runtime.os_error(e)
+        fly.runtime.free(ends)
+        if ours < 0 {
+            procFailed(rec, 0, e)
+            return
+        }
+    }
+    int cout = 0
+    procOutput(rec, 36, 48, 88, cout)
+    if cout == 0 - 2 {
+        fly.runtime.os_error(e)
+        procCloseFd(cin)
+        procFailed(rec, 1, e)
+        return
+    }
+    int cerr = 0
+    procOutput(rec, 40, 56, 96, cerr)
+    if cerr == 0 - 2 {
+        fly.runtime.os_error(e)
+        procCloseFd(cin)
+        procCloseFd(cout)
+        procFailed(rec, 2, e)
+        return
+    }
+
+    // the child says on this pipe why it could not become the program; when it can,
+    // the pipe closes by itself
+    pointer word = 0
+    fly.runtime.procAlloc(16, word)
+    int rc = 0
+    fly.runtime.procPipeOpen(word, rc)
+    int tell = 0 - 1
+    int told = 0 - 1
+    if rc == 0 {
+        llvm.ptrReadInt(word, 0, told)
+        llvm.ptrReadInt(word, 4, tell)
+    }
+    long prog = 0
+    llvm.ptrReadLong(rec, 0, prog)
+    long argv = 0
+    llvm.ptrReadLong(rec, 8, argv)
+    long envp = 0
+    llvm.ptrReadLong(rec, 16, envp)
+    long cwd = 0
+    llvm.ptrReadLong(rec, 24, cwd)
+    int errMode = 0
+    llvm.ptrReadInt(rec, 40, errMode)
+
+    int pid = 0 - 1
+    if rc == 0 {
+        fly.runtime.fork(pid)
+    }
+    if pid == 0 {
+        int what = 0
+        int r = 0
+        if cwd != 0 {
+            fly.runtime.chdir(cwd, r)
+            if r < 0 {
+                what = 3
+            }
+        }
+        if what == 0 {
+            if cin >= 0 {
+                fly.runtime.dup2(cin, 0, r)
+            }
+            if cout >= 0 {
+                fly.runtime.dup2(cout, 1, r)
+            }
+            if cerr >= 0 {
+                fly.runtime.dup2(cerr, 2, r)
+            }
+            if errMode == 3 {
+                fly.runtime.dup2(1, 2, r)
+            }
+            if envp == 0 {
+                fly.runtime.execv(prog, argv, r)           // returns only on failure
+            } else {
+                fly.runtime.execve(prog, argv, envp, r)
+            }
+        }
+        int why = 0
+        fly.runtime.os_error(why)
+        llvm.ptrPokeInt(word, 8, why)
+        llvm.ptrPokeInt(word, 12, what)
+        long sent = 0
+        fly.runtime.write(tell, word + 8, 8, sent)
+        fly.runtime._exit(127)
+    }
+    fly.runtime.os_error(e)
+    procCloseFd(cin)
+    procCloseFd(cout)
+    procCloseFd(cerr)
+    procCloseFd(tell)
+    if pid < 0 {
+        procCloseFd(told)
+        fly.runtime.free(word)
+        procFailed(rec, 0, e)
+        return
+    }
+
+    long got = 0 - 1
+    bool again = true
+    while again {
+        fly.runtime.read(told, word + 8, 8, got)
+        again = false
+        if got < 0 {
+            fly.runtime.os_error(e)
+            again = e == 4                                 // EINTR
+        }
+    }
+    procCloseFd(told)
+    if got == 8 {
+        int what = 0
+        llvm.ptrReadInt(word, 8, e)
+        llvm.ptrReadInt(word, 12, what)
+        int r = 0
+        fly.runtime.waitpid(pid, word, 0, r)
+        fly.runtime.free(word)
+        procFailed(rec, what, e)
+        return
+    }
+    fly.runtime.free(word)
+    llvm.ptrPokeLong(rec, 64, (long)pid)
+    out = 1
+}
+
+// proc_io — one step of what goes to and comes from the child: wait, at most `ms`
+// milliseconds (-1 for ever), until it takes some of the n bytes of `data`, or some
+// of its output or errors is here, which goes to `buf`, of 65536 bytes. The bytes are
+// counted at 120 of `rec`. The result: 0 nothing, 1 output, 2 errors, 3 input, 4 no
+// pipe is left to wait for. 0 bytes of an output are its end, -1 bytes of input mean
+// that the child takes no more: that pipe is then closed.
+public void proc_io(const pointer rec, const pointer data, const int n, const pointer buf, const int ms, int out) {
+    out = 4
+    long fin = 0
+    llvm.ptrReadLong(rec, 80, fin)
+    long fout = 0
+    llvm.ptrReadLong(rec, 88, fout)
+    long ferr = 0
+    llvm.ptrReadLong(rec, 96, ferr)
+    if n == 0 {
+        fin = 0 - 1
+    }
+    if fin < 0 && fout < 0 && ferr < 0 {
+        return
+    }
+    out = 0
+    // struct pollfd { int fd; short events; short revents }: a negative fd is passed over
+    pointer set = 0
+    fly.runtime.procAlloc(24, set)
+    llvm.ptrPokeInt(set, 0, (int)fout)
+    llvm.ptrPokeInt(set, 4, 1)                             // POLLIN
+    llvm.ptrPokeInt(set, 8, (int)ferr)
+    llvm.ptrPokeInt(set, 12, 1)
+    llvm.ptrPokeInt(set, 16, (int)fin)
+    llvm.ptrPokeInt(set, 20, 4)                            // POLLOUT
+    int rc = 0
+    fly.runtime.poll(set, 3, ms, rc)
+    int seenOut = 0
+    llvm.ptrReadInt(set, 4, seenOut)
+    int seenErr = 0
+    llvm.ptrReadInt(set, 12, seenErr)
+    int seenIn = 0
+    llvm.ptrReadInt(set, 20, seenIn)
+    fly.runtime.free(set)
+    if rc <= 0 {
+        return
+    }
+    long got = 0
+    int e = 0
+    if (seenOut >> 16) != 0 || (seenErr >> 16) != 0 {
+        int which = 1
+        int fd = (int)fout
+        if (seenOut >> 16) == 0 {
+            which = 2
+            fd = (int)ferr
+        }
+        fly.runtime.read(fd, buf, 65536, got)
+        if got < 0 {
+            fly.runtime.os_error(e)
+            if e == 4 || e == 11 || e == 35 {              // EINTR, EAGAIN
+                return
+            }
+            got = 0
+        }
+        if got == 0 {
+            fly.runtime.proc_close(rec, which)
+        }
+        llvm.ptrPokeInt(rec, 120, (int)got)
+        out = which
+        return
+    }
+    if (seenIn >> 16) != 0 {
+        fly.runtime.procWrite((int)fin, data, n, got)
+        if got < 0 {
+            fly.runtime.os_error(e)
+            if e == 4 || e == 11 || e == 35 {
+                return
+            }
+            fly.runtime.proc_close(rec, 0)
+        }
+        llvm.ptrPokeInt(rec, 120, (int)got)
+        out = 3
+    }
+}
+
+// proc_close — close our end of the child's input (0), output (1) or errors (2).
+public void proc_close(const pointer rec, const int which) {
+    long fd = 0
+    llvm.ptrReadLong(rec, 80 + which * 8, fd)
+    llvm.ptrPokeLong(rec, 80 + which * 8, 0 - 1)
+    procCloseFd((int)fd)
+}
+
+// procEnded — has the child ended, without waiting: 1, and its code is in `rec`.
+private void procEnded(const pointer rec, const int options, int out) {
+    llvm.ptrReadInt(rec, 104, out)
+    if out != 0 {
+        return
+    }
+    long pid = 0
+    llvm.ptrReadLong(rec, 64, pid)
+    if pid <= 0 {                                          // never started
+        out = 1
+        return
+    }
+    pointer status = 0
+    fly.runtime.procAlloc(4, status)
+    int r = 0 - 1
+    int e = 4
+    while r < 0 && e == 4 {                                // EINTR
+        fly.runtime.waitpid((int)pid, status, options, r)
+        if r < 0 {
+            fly.runtime.os_error(e)
+        }
+    }
+    if r != 0 {
+        int st = 0
+        llvm.ptrReadInt(status, 0, st)
+        int low = st & 127
+        int code = (st >> 8) & 255
+        if low != 0 {
+            code = 128 + low                               // ended by a signal
+        }
+        if r < 0 {
+            code = 0 - 1                                   // somebody else took its code
+        }
+        llvm.ptrPokeInt(rec, 104, 1)
+        llvm.ptrPokeInt(rec, 108, code)
+        out = 1
+    }
+    fly.runtime.free(status)
+}
+
+// proc_wait — wait for the child to end, at most `ms` milliseconds, -1 for ever: 1
+// when it has.
+public void proc_wait(const pointer rec, const int ms, int out) {
+    if ms < 0 {
+        procEnded(rec, 0, out)
+        return
+    }
+    pointer one = 0
+    fly.runtime.procAlloc(8, one)
+    llvm.ptrPokeLong(one, 0, (long)rec)
+    int at = 0
+    fly.runtime.proc_wait_any(one, 1, ms, at)
+    fly.runtime.free(one)
+    out = at + 1
+}
+
+// proc_wait_any — wait for the first of the n children whose records are at `recs` to
+// end, at most `ms` milliseconds, -1 for ever: its index, -1 when none has. Only
+// these are waited for: the other children of this process keep their codes.
+public void proc_wait_any(const pointer recs, const int n, const int ms, int out) {
+    out = 0 - 1
+    long now = 0
+    fly.runtime.time_mono_ns(now)
+    long end = now + (long)ms * 1000000
+    int step = 1
+    while true {
+        int i = 0
+        while i < n {
+            long rec = 0
+            llvm.ptrReadLong(recs, i * 8, rec)
+            int ended = 0
+            procEnded(rec, 1, ended)                       // WNOHANG
+            if ended != 0 {
+                out = i
+                return
+            }
+            i = i + 1
+        }
+        int left = 60000
+        if ms >= 0 {
+            fly.runtime.time_mono_ns(now)
+            long rest = (end - now + 999999) / 1000000
+            if rest <= 0 {
+                return
+            }
+            if rest < 60000 {
+                left = (int)rest
+            }
+        }
+        fly.runtime.procDoze(recs, n, left, step)
+        if step < 10 {
+            step = step + 1
+        }
+    }
+}
+
+// proc_kill — end the child at once, and every process it started that still has its
+// parent: each is stopped first, so that it starts no other while it is looked at. One
+// that cut itself off, as a daemon does, is not found.
+public void proc_kill(const pointer rec) {
+    int done = 0
+    llvm.ptrReadInt(rec, 104, done)
+    if done != 0 {
+        return
+    }
+    long pid = 0
+    llvm.ptrReadLong(rec, 64, pid)
+    if pid <= 1 {                                          // 0 would be every process of ours
+        return
+    }
+    int max = 4096
+    pointer all = 0
+    fly.runtime.procAlloc(max * 4, all)
+    llvm.ptrPokeInt(all, 0, (int)pid)
+    int stop = 0
+    fly.runtime.procStopSignal(stop)
+    int n = 1
+    int i = 0
+    int r = 0
+    while i < n {
+        int p = 0
+        llvm.ptrReadInt(all, i * 4, p)
+        fly.runtime.kill(p, stop, r)
+        int more = 0
+        fly.runtime.procChildren(p, all + n * 4, max - n, more)
+        n = n + more
+        i = i + 1
+    }
+    while i > 0 {
+        i = i - 1
+        int p = 0
+        llvm.ptrReadInt(all, i * 4, p)
+        fly.runtime.kill(p, 9, r)                          // SIGKILL
+    }
+    fly.runtime.free(all)
+}
+
+// proc_free — the pipes are closed, and the child is left to itself if it still runs.
+public void proc_free(const pointer rec) {
+    fly.runtime.proc_close(rec, 0)
+    fly.runtime.proc_close(rec, 1)
+    fly.runtime.proc_close(rec, 2)
+    int ended = 0
+    procEnded(rec, 1, ended)
+}

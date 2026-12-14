@@ -146,6 +146,22 @@ $r = Split-Response (Invoke-Registry (Build-Request 'POST' '/v1/other/9.9.9' @{ 
 Check ($r.Head -match '400') 'a non-gzip publish body is rejected with 400'
 Check (-not (Test-Path (Join-Path $STORAGE 'other/9.9.9.tar.gz'))) 'the rejected upload left nothing on disk'
 
+# 9b. a command line it cannot read stops it before it listens, and the message
+# names the option (fly-lang/fly#460)
+foreach ($bad in @(@('--prot 8080', "unknown option '--prot'"), @('--port', "option '--port' needs a value"),
+                   @('--port abc', "option '--port' needs a number"), @('--once=1', "option '--once' takes no value"),
+                   @('8080', "unexpected argument '8080'"))) {
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $EXE
+    $psi.Arguments = $bad[0]
+    $psi.RedirectStandardError = $true
+    $psi.UseShellExecute = $false
+    $p = [System.Diagnostics.Process]::Start($psi)
+    if (-not $p.WaitForExit(10000)) { $p.Kill(); Check $false "fly-registry $($bad[0]) stops"; continue }
+    $said = $p.StandardError.ReadToEnd()
+    Check ($p.ExitCode -eq 1 -and $said.Contains($bad[1])) "fly-registry $($bad[0]) stops: $($said.Trim())"
+}
+
 # 10. a project fetches its dependency from the registry (fly-lang/fly#300).
 # The registry holds mypkg 1.0.0 and, published here, the free version
 # 1.0.0-RC1. A project names the registry in its manifest (`registries`, and
@@ -188,11 +204,10 @@ class Consumer : fly.meta.Manifest {
     New-Item -ItemType Directory -Force (Join-Path $dir 'src') | Out-Null
     @'
 import fly.os.io
-import fly.str
 import mypkg
 
 void main() {
-    io.printLn(str.concat("mypkg answers ", str.convert(mypkg.answer())))
+    io.printLn("mypkg answers {mypkg.answer()}")
 }
 '@ | Set-Content (Join-Path $dir 'src/main.fly') -Encoding UTF8
     $env:FLYLANG_CACHE = Join-Path $STORAGE "cache_$Name"

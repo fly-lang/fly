@@ -59,14 +59,83 @@ public Map<string, bool> sourceIdentifiers(const string src) {
                 i = i + 1
             }
             i = i + 3
-        } elsif c == 34 || c == 39 {
-            // ordinary literal: to its closing quote; a backslash escapes the next byte
+        } elsif c == 34 {
+            // ordinary literal: to its closing quote; what its `{…}` interpolations
+            // name is code, and counts (fly-lang/fly#470)
+            i = literalIds(src, i + 1, ids)
+        } elsif c == 39 {
+            i = charEnd(src, i)
+        } elsif isIdentStart(c) {
+            int s = i
+            while i < n && isIdentPart(str.byteAt(src, i) & 255) {
+                i = i + 1
+            }
+            ids.put(str.substring(src, s, i), true)
+        } else {
             i = i + 1
-            while i < n && (str.byteAt(src, i) & 255) != c && (str.byteAt(src, i) & 255) != 10 {
-                if (str.byteAt(src, i) & 255) == 92 {
+        }
+    }
+    return ids
+}
+
+// literalIds — an ordinary string literal, `from` just past its opening quote:
+// the identifiers its interpolations write go into `ids`. The index just past
+// its closing quote; the index of the newline when the line ends first.
+int literalIds(const string src, const int from, Map<string, bool> ids) {
+    int n = str.len(src)
+    int i = from
+    while i < n {
+        int c = str.byteAt(src, i) & 255
+        if c == 34 {
+            return i + 1
+        }
+        if c == 10 {
+            return i
+        }
+        if c == 92 {
+            i = escapeEnd(src, i)
+        } elsif c == 123 {
+            i = interpIds(src, i + 1, ids)
+        } else {
+            i = i + 1
+        }
+    }
+    return n
+}
+
+// interpIds — an interpolation, `from` just past its `{`: its identifiers go
+// into `ids`, its own strings and characters are skipped as literals, its
+// braces counted. The index just past its `}`. One that does not end on its
+// line is text: the index is `from` again, and the names read on the way stay
+// in `ids` (the scan may miss a warning, never invent one).
+int interpIds(const string src, const int from, Map<string, bool> ids) {
+    int n = str.len(src)
+    int depth = 1
+    int i = from
+    while i < n {
+        int c = str.byteAt(src, i) & 255
+        if c == 10 {
+            return from
+        }
+        if c == 34 {
+            if isTripleQuote(src, i) {
+                i = i + 3
+                while i < n && isTripleQuote(src, i) == false {
                     i = i + 1
                 }
-                i = i + 1
+                i = i + 3
+            } else {
+                i = literalIds(src, i + 1, ids)
+            }
+        } elsif c == 39 {
+            i = charEnd(src, i)
+        } elsif c == 123 {
+            depth = depth + 1
+            i = i + 1
+        } elsif c == 125 {
+            depth = depth - 1
+            if depth == 0 {
+                return i + 1
             }
             i = i + 1
         } elsif isIdentStart(c) {
@@ -79,7 +148,43 @@ public Map<string, bool> sourceIdentifiers(const string src) {
             i = i + 1
         }
     }
-    return ids
+    return from
+}
+
+// escapeEnd — from a backslash at `i`, the index just past its escape: `\u{…}`
+// up to its `}` (so its braces are not read as an interpolation), any other
+// escape two bytes.
+int escapeEnd(const string src, const int i) {
+    int n = str.len(src)
+    if i + 2 < n && (str.byteAt(src, i + 1) & 255) == 117 && (str.byteAt(src, i + 2) & 255) == 123 {
+        int j = i + 3
+        while j < n && j < i + 11 {
+            int c = str.byteAt(src, j) & 255
+            if c == 125 {
+                return j + 1
+            }
+            if c == 34 || c == 10 {
+                return i + 3
+            }
+            j = j + 1
+        }
+        return i + 3
+    }
+    return i + 2
+}
+
+// charEnd — a character literal, its opening quote at `i`: the index just past
+// its closing quote (or past the end of its line); a backslash escapes the next byte.
+int charEnd(const string src, const int i) {
+    int n = str.len(src)
+    int j = i + 1
+    while j < n && (str.byteAt(src, j) & 255) != 39 && (str.byteAt(src, j) & 255) != 10 {
+        if (str.byteAt(src, j) & 255) == 92 {
+            j = j + 1
+        }
+        j = j + 1
+    }
+    return j + 1
 }
 
 // importDisplayName — the dotted path of an import as written (`fly.str`,

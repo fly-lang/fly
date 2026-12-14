@@ -1,0 +1,135 @@
+namespace fly.runtime
+
+import fly.llvm
+
+// ─────────────────────────────────────────────────────────────────────────────
+// aes_* — authenticated encryption with AES-256-GCM, the backend of fly.crypto's
+// SecretKey (fly-lang/fly#473). Windows: CNG (bcrypt.dll), part of the runtime.
+//
+// The same five functions are defined by runtime/lib/openssl/aes_load.fly (Linux,
+// linked with --tls), runtime/lib/cryptokit/aes_load.fly (macOS) and
+// runtime/lib/aes_available.fly (no backend linked). On
+// every system a key is 32 bytes, a nonce 12 and a tag 16; a sealed text is the
+// encrypted one, as long as the plain one, then the tag. `aad` is what is
+// protected but not hidden.
+//
+// `rc` is 0 when it worked, 1 when aes_open refuses the text, any other number the
+// error of the system.
+//
+// A key handle is a block of 16 bytes: the algorithm provider and the key. A call
+// keeps what it works on in memory of its own, so any number of threads may use a
+// key at once.
+// ─────────────────────────────────────────────────────────────────────────────
+
+public void BCryptSetProperty(const pointer obj, const pointer name, const pointer value, const uint len,
+        const uint flags, int out) {}
+public void BCryptGenerateSymmetricKey(const pointer alg, const pointer keyOut, const pointer obj, const uint objLen,
+        const pointer secret, const uint secretLen, const uint flags, int out) {}
+public void BCryptEncrypt(const pointer key, const pointer text, const uint textLen, const pointer mode,
+        const pointer iv, const uint ivLen, const pointer sealed, const uint cap, const pointer lenOut,
+        const uint flags, int out) {}
+public void BCryptDecrypt(const pointer key, const pointer sealed, const uint sealedLen, const pointer mode,
+        const pointer iv, const uint ivLen, const pointer text, const uint cap, const pointer lenOut,
+        const uint flags, int out) {}
+
+// aesMode — the BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO of one call (88 bytes) and,
+// after it, the length the call writes (4 bytes).
+private void aesMode(const pointer nonce, const pointer aad, const int aadLen, const pointer tag, pointer out) {
+    pointer m = 0
+    fly.runtime.mem_alloc(96, m)
+    llvm.memset(m, 0, 96)
+    llvm.ptrPokeInt(m, 0, 88)
+    llvm.ptrPokeInt(m, 4, 1)
+    llvm.ptrPokeLong(m, 8, (long)nonce)
+    llvm.ptrPokeInt(m, 16, 12)
+    llvm.ptrPokeLong(m, 24, (long)aad)
+    llvm.ptrPokeInt(m, 32, aadLen)
+    llvm.ptrPokeLong(m, 40, (long)tag)
+    llvm.ptrPokeInt(m, 48, 16)
+    out = m
+}
+
+// aes_available — 1 when a backend is linked, 0 otherwise.
+public void aes_available(int out) {
+    out = 1
+}
+
+// aes_free — release a key handle; 0 is ignored. CNG clears its copy of the key.
+public void aes_free(const pointer h) {
+    if h == 0 {
+        return
+    }
+    int status = 0
+    long key = 0
+    llvm.ptrReadLong(h, 8, key)
+    if key != 0 {
+        fly.runtime.BCryptDestroyKey((pointer)key, status)
+    }
+    long alg = 0
+    llvm.ptrReadLong(h, 0, alg)
+    if alg != 0 {
+        fly.runtime.BCryptCloseAlgorithmProvider((pointer)alg, 0, status)
+    }
+    fly.runtime.mem_free(h, 16)
+}
+
+// aes_load — a handle for the key at `bytes` (32 bytes), 0 when the system gives
+// none.
+public void aes_load(const pointer bytes, pointer h) {
+    fly.runtime.mem_alloc(16, h)
+    llvm.memset(h, 0, 16)
+    pointer name = 0
+    fly.runtime.cng_wide("AES", name)
+    int sys = 0
+    fly.runtime.BCryptOpenAlgorithmProvider(h, name, 0, 0, sys)
+    fly.runtime.mem_free(name, 0)
+    long alg = 0
+    llvm.ptrReadLong(h, 0, alg)
+    if sys == 0 {
+        pointer prop = 0
+        pointer value = 0
+        fly.runtime.cng_wide("ChainingMode", prop)
+        fly.runtime.cng_wide("ChainingModeGCM", value)
+        fly.runtime.BCryptSetProperty((pointer)alg, prop, value, 32, 0, sys)
+        fly.runtime.mem_free(prop, 0)
+        fly.runtime.mem_free(value, 0)
+    }
+    if sys == 0 {
+        fly.runtime.BCryptGenerateSymmetricKey((pointer)alg, h + 8, 0, 0, bytes, 32, 0, sys)
+    }
+    if sys != 0 {
+        fly.runtime.aes_free(h)
+        h = 0
+    }
+}
+
+// aes_seal — encrypt the `len` bytes at `text` into the len + 16 at `sealed`.
+public void aes_seal(const pointer h, const pointer nonce, const pointer text, const int len, const pointer aad,
+        const int aadLen, const pointer sealed, int rc) {
+    long key = 0
+    llvm.ptrReadLong(h, 8, key)
+    pointer mode = 0
+    aesMode(nonce, aad, aadLen, sealed + len, mode)
+    uint n = (uint)len
+    fly.runtime.BCryptEncrypt((pointer)key, text, n, mode, 0, 0, sealed, n, mode + 88, 0, rc)
+    fly.runtime.mem_free(mode, 96)
+}
+
+// aes_open — decrypt the len + 16 bytes at `sealed` into the `len` at `text`,
+// which hold nothing of the text when it is refused.
+public void aes_open(const pointer h, const pointer nonce, const pointer sealed, const int len, const pointer aad,
+        const int aadLen, const pointer text, int rc) {
+    long key = 0
+    llvm.ptrReadLong(h, 8, key)
+    pointer mode = 0
+    aesMode(nonce, aad, aadLen, sealed + len, mode)
+    uint n = (uint)len
+    fly.runtime.BCryptDecrypt((pointer)key, sealed, n, mode, 0, 0, text, n, mode + 88, 0, rc)
+    fly.runtime.mem_free(mode, 96)
+    if rc != 0 {
+        fly.runtime.mem_wipe(text, (ulong)len)
+    }
+    if rc == -1073700862 {                                  // STATUS_AUTH_TAG_MISMATCH
+        rc = 1
+    }
+}

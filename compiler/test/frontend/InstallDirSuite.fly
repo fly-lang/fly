@@ -14,9 +14,10 @@ import fly.str
 
 // scratch — a fresh directory `name` under the OS temp dir.
 string scratch(const string name) {
-    string tmp = env.get("TMPDIR")
+    string tmp = ""
+    _, tmp = env.find("TMPDIR")
     if str.isEmpty(tmp) {
-        tmp = env.get("TEMP")
+        _, tmp = env.find("TEMP")
     }
     if str.isEmpty(tmp) {
         tmp = "/tmp"

@@ -1,5 +1,4 @@
 import fly.os.io
-import fly.str
 class P { private int v
  public P() {
      this.v = 3
@@ -45,5 +44,5 @@ void main() {
  }
  P p = new P()
  string c = "a" + "b"
- io.printLn(str.convert(p.get() + n + t + f(1) + f("z")))
+ io.printLn("{p.get() + n + t + f(1) + f("z")}")
 }

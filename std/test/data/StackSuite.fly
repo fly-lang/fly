@@ -1,6 +1,7 @@
 import fly.assert
 import fly.str
 import fly.data.Stack
+import fly.data.DataError
 
 // ─────────────────────────────────────────────────────────────────────────────
 // StackSuite — exhaustive coverage of fly.data.Stack<T> (std/lib/data/Stack.fly),
@@ -8,8 +9,10 @@ import fly.data.Stack
 //
 //   push()    stride-init, first-alloc (items == 0 → mem_alloc), grow
 //             (mem_realloc doubling), no-grow fast path
-//   pop()     non-empty (reads, frees the slot, decrements) and empty → default T
-//   peek()    non-empty (no ownership transfer) and empty → default T
+//   pop()     non-empty (reads, frees the slot, decrements) and empty → fails
+//             with DataError.EMPTY
+//   peek()    non-empty (no ownership transfer) and empty → fails with
+//             DataError.EMPTY
 //   isEmpty() / size() across every transition
 //   clear()   on a never-used stack (items == 0); delete on a populated one
 //
@@ -29,11 +32,17 @@ suite StackSuite {
             assert.assertTrue(s.isEmpty(), 102)
             delete s
         }
-        case "pop / peek on empty yield default T": {
-            // items == 0: both guards must return before touching the buffer.
+        case "pop / peek on empty fail with DataError.EMPTY": {
+            // items == 0: both guards must fail before touching the buffer.
             Stack<long> s = new Stack<long>()
-            assert.assertEqL(s.pop(), 0, 103)
-            assert.assertEqL(s.peek(), 0, 104)
+            handle {
+                s.pop()
+            }
+            assert.assertTrue(error.code == DataError.EMPTY, 103)
+            handle {
+                s.peek()
+            }
+            assert.assertTrue(error.code == DataError.EMPTY, 104)
             assert.assertEqI((int)s.size(), 0, 105)
             delete s
         }
@@ -48,8 +57,15 @@ suite StackSuite {
             s.push(1)
             assert.assertEqL(s.pop(), 1, 107)
             assert.assertTrue(s.isEmpty(), 108)
-            assert.assertEqL(s.pop(), 0, 109)
-            assert.assertEqL(s.peek(), 0, 110)
+            handle {
+                s.pop()
+            }
+            assert.assertTrue(error.code == DataError.EMPTY, 109)
+            handle {
+                s.peek()
+            }
+            assert.assertTrue(error.code == DataError.EMPTY, 110)
+            assert.assertEqI((int)s.size(), 0, 111)
             delete s
         }
     }
@@ -191,17 +207,24 @@ suite StackSuite {
             assert.assertStr(a, "only", 409)
             delete s
         }
-        case "empty pop/peek yield the empty string": {
+        case "empty pop/peek fail with DataError.EMPTY": {
             Stack<string> s = new Stack<string>()
-            assert.assertEmpty(s.pop(), 410)
-            assert.assertEmpty(s.peek(), 411)
+            handle {
+                s.pop()
+            }
+            assert.assertTrue(error.code == DataError.EMPTY, 410)
+            handle {
+                s.peek()
+            }
+            assert.assertTrue(error.code == DataError.EMPTY, 411)
+            assert.assertEqI((int)s.size(), 0, 415)
             delete s
         }
         case "string stack grows and frees the remainder": {
             Stack<string> s = new Stack<string>()
             int i = 0
             while i < 20 {
-                s.push(str.concat("s", str.convert(i)))
+                s.push("s{i}")
                 i = i + 1
             }
             assert.assertEqI((int)s.size(), 20, 412)
@@ -219,7 +242,10 @@ suite StackSuite {
             s.push(false)
             assert.assertFalse(s.pop(), 501)
             assert.assertTrue(s.pop(), 502)
-            assert.assertFalse(s.pop(), 503)          // default T
+            handle {
+                s.pop()
+            }
+            assert.assertTrue(error.code == DataError.EMPTY, 503)
             delete s
         }
         case "Stack<double>": {
@@ -228,7 +254,10 @@ suite StackSuite {
             s.push(0.0 - 1.25)
             assert.assertApprox(s.pop(), 0.0 - 1.25, 504)
             assert.assertApprox(s.pop(), 2.5, 505)
-            assert.assertApprox(s.pop(), 0.0, 506)    // default T
+            handle {
+                s.pop()
+            }
+            assert.assertTrue(error.code == DataError.EMPTY, 506)
             delete s
         }
         case "Stack<pointer>": {
@@ -236,7 +265,10 @@ suite StackSuite {
             s.push(4096)
             assert.assertEqP(s.peek(), 4096, 507)
             assert.assertEqP(s.pop(), 4096, 508)
-            assert.assertNull(s.pop(), 509)           // default T
+            handle {
+                s.pop()
+            }
+            assert.assertTrue(error.code == DataError.EMPTY, 509)
             delete s
         }
     }

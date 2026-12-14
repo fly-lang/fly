@@ -2,6 +2,7 @@ namespace fly.test.lang
 
 import fly.assert
 import fly.json
+import fly.json.JsonValue
 import fly.llvm
 import fly.mem
 import fly.str
@@ -267,17 +268,16 @@ suite SharedStringsSuite {
             string t = s
             assert.assertEqL(countOf(s), 2, 702)
             assert.assertStr(t, "bcd", 703)
-            string n = str.convert(-42)
+            string n = "{-42}"
             assert.assertEqL(countOf(n), 1, 704)
             assert.assertStr(n, "-42", 705)
         }
         case "every kind of std builder gives one counted buffer": {
             // the buffer the std writes is the string's own (fly-lang/fly#368):
             // grown (json), cut to its length (a fixed buffer, env), joined (path)
-            int perr = 0
-            pointer v = json.parse("\{\"k\": [1, 2]\}", perr)
-            string j = json.write(v)
-            json.freeValue(v)
+            JsonValue v = json.parse("\{\"k\": [1, 2]\}")
+            string j = v.write()
+            delete v
             assert.assertEqL(countOf(j), 1, 706)
             string c = env.cwdGet()
             assert.assertEqL(countOf(c), 1, 707)

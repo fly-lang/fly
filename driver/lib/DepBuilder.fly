@@ -1,12 +1,12 @@
 namespace fly.driver
 
+import fly.compiler.basic.quiet
 import fly.compiler.frontend.sourceNamespace
 import fly.compiler.manifest.*
 import fly.driver.shell
 import fly.driver.commands
 import fly.data.List
 import fly.str
-import fly.os.fs
 import fly.os.io
 import fly.os.env
 import fly.os.path
@@ -439,7 +439,7 @@ public class DepBuilder {
             }
             int e = 0
             FlyManifestReader r = new FlyManifestReader()
-            Manifest m = r.read(fs.readStr(mf), e)
+            Manifest m = r.read(quiet.readStr(mf), e)
             if e != 0 {
                 delete m
                 this.missing = p.getName()

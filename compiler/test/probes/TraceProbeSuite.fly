@@ -17,7 +17,12 @@ import fly.data.List
 //   trace.txt    what stderr must be at FLY_LOG_LEVEL=trace, without the date
 //                and time each line starts with and with `@0x#` for the address
 //                of an object;
-//   quiet.txt    what stderr must be without FLY_LOG_LEVEL (absent: nothing).
+//   quiet.txt    what stderr must be without FLY_LOG_LEVEL (absent: nothing);
+//   flags.txt    when present, more options for the compiler, one per line
+//                (`--no-error-trace`);
+//   by-thread.txt  when present, the program starts threads: its lines are
+//                compared thread by thread, in the order of the thread numbers,
+//                since the threads take turns as they like (fly-lang/fly#468).
 // stdout must be the same in both runs. Line endings are ignored.
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -39,8 +44,10 @@ string plainTrace(const string text) {
         }
         string kept = ""
         int from = 0
-        int at = str.indexOfFrom(l, "@0x", 0)
-        while at >= 0 {
+        bool has = false
+        int at = 0
+        has, at = str.find(l, "@0x")
+        while has {
             int end = at + 3
             while end < str.len(l) && isHex(str.byteAt(l, end)) {
                 end = end + 1
@@ -48,7 +55,7 @@ string plainTrace(const string text) {
             kept += str.substring(l, from, at)
             kept += "@0x#"
             from = end
-            at = str.indexOfFrom(l, "@0x", end)
+            has, at = str.findFrom(l, "@0x", end)
         }
         kept += str.substring(l, from, str.len(l))
         if first == false {
@@ -56,6 +63,57 @@ string plainTrace(const string text) {
         }
         first = false
         r += kept
+    }
+    delete ls
+    return r
+}
+
+// threadIn — the thread a line of a trace names (`[TRACE] #3 …`); -1 for a
+// line that names none.
+int threadIn(const string line) {
+    bool has = false
+    int at = 0
+    has, at = str.find(line, "] #")
+    if has == false || str.startsWith(line, "[") == false {
+        return 0 - 1
+    }
+    int i = at + 3
+    int from = i
+    while i < str.len(line) && str.byteAt(line, i) >= 48 && str.byteAt(line, i) <= 57 {
+        i = i + 1
+    }
+    if i == from {
+        return 0 - 1
+    }
+    return str.toInt(str.substring(line, from, i))
+}
+
+// byThread — the lines of `text` thread by thread: those of thread 0 as they
+// came, then those of thread 1, and so on; the lines that name no thread last.
+string byThread(const string text) {
+    List<string> ls = str.split(text, "\n")
+    int top = 0 - 1
+    for l in ls {
+        int t = threadIn(l)
+        if t > top {
+            top = t
+        }
+    }
+    string r = ""
+    bool first = true
+    int want = 0
+    while want <= top + 1 {
+        for l in ls {
+            int t = threadIn(l)
+            if t == want || (want == top + 1 && t < 0) {
+                if first == false {
+                    r += "\n"
+                }
+                first = false
+                r += l
+            }
+        }
+        want = want + 1
     }
     delete ls
     return r
@@ -73,13 +131,12 @@ string traceProbes() {
     for name in names {
         string src = path.join(root, name)
         List<string> want = fileLines(path.join(src, "expect.txt"))
-        int perr = 0
         string ends = str.trim(want.get(0))
         int wantCode = 0
         if str.startsWith(ends, "fail ") {
-            wantCode = failStatus(str.toInt(str.substring(ends, 5, str.len(ends)), perr))
+            wantCode = failStatus(str.toInt(str.substring(ends, 5, str.len(ends))))
         } else {
-            wantCode = exitCode(str.toInt(ends, perr))
+            wantCode = exitCode(str.toInt(ends))
         }
         delete want
         string wantTrace = norm(readText(path.join(src, "trace.txt")))
@@ -89,6 +146,15 @@ string traceProbes() {
         List<string> args = new List<string>()
         addTarget(args)
         args.add("--trace-calls")
+        if fs.exists(path.join(src, "flags.txt")) {
+            List<string> flags = fileLines(path.join(src, "flags.txt"))
+            for flag in flags {
+                if str.isEmpty(str.trim(flag)) == false {
+                    args.add(str.trim(flag))
+                }
+            }
+            delete flags
+        }
         args.add("--debug-prefix-map={src}/=")
         args.add("--src-dir")
         args.add(src)
@@ -108,7 +174,8 @@ string traceProbes() {
             failed = addFail(failed, name)
         } else {
             List<string> none = new List<string>()
-            string was = env.get("FLY_LOG_LEVEL")
+            string was = ""
+            _, was = env.find("FLY_LOG_LEVEL")
             env.set("FLY_LOG_LEVEL", "trace")
             int tcode = 0
             string tout = ""
@@ -124,6 +191,9 @@ string traceProbes() {
             }
             delete none
             string gotTrace = plainTrace(terr)
+            if fs.exists(path.join(src, "by-thread.txt")) {
+                gotTrace = byThread(gotTrace)
+            }
             string gotQuiet = norm(qerr)
             if tcode != wantCode || qcode != wantCode {
                 bad(name, "exit {tcode} traced and {qcode} quiet, expected {wantCode}")

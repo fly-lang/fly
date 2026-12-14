@@ -1,0 +1,59 @@
+namespace app
+
+import fly.log
+
+// fly-lang/fly#468: built with --no-error-trace a line names its thread and no place:
+// the program holds no file names.
+enum AppError {
+    TOO_BIG = 3
+}
+
+class Box {
+
+    int v
+
+    public Box(const int v) {
+        this.v = v
+    }
+
+    public int get() {
+        if this.v > 10 {
+            return 10
+        }
+        return this.v
+    }
+
+    delete() {
+        this.v = 0
+    }
+}
+
+int check(const int n) {
+    if n > 5 {
+        fail AppError.TOO_BIG, "too big"
+    }
+    return n
+}
+
+int twice(const int n) {
+    int c = check(n)
+    return c * 2
+}
+
+void say(const string what) {
+    log.debug(what)
+}
+
+void main() {
+    log.trace("start")
+    Box b = new Box(40)
+    int g = b.get()
+    delete b
+    say("got {g}")
+    handle {
+        int t = twice(9)
+    }
+    int ok = twice(2)
+    log.enter("by hand")
+    log.exit("by hand")
+}

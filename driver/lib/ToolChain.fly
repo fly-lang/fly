@@ -1,11 +1,12 @@
 namespace fly.driver
 
+import fly.compiler.basic.quiet
 import fly.compiler.basic.*
 import fly.compiler.target.*
 import fly.compiler.frontend.FrontendOptions
 import fly.compiler.basic.strlist
 import fly.driver.shell
-import fly.os.proc
+import fly.data.List
 import fly.os.fs
 import fly.os.path
 import fly.os.env
@@ -170,11 +171,11 @@ public string darwinMinVersion(const string os) {
 public string darwinSdkPath() {
     string xcrun = "/usr/bin/xcrun"
     if fs.exists(xcrun) {
-        pointer h = proc.argsNew()
-        proc.argsAdd(h, "--show-sdk-path")
+        List<string> h = new List<string>()
+        h.add("--show-sdk-path")
         int rc = 0
         string out = shell.captureArgs(xcrun, h, rc)
-        proc.argsFree(h)
+        delete h
         string p = str.trim(out)
         if rc == 0 && str.isEmpty(p) == false && fs.exists(p) {
             return p
@@ -194,6 +195,7 @@ public class ToolChain {
     CodeGenOptions codeGenOpts
     string sharedRt     // the shared runtime linked instead of the archives ("": the archives)
     bool linkingRt      // the link in progress builds the shared runtime itself
+    int keys            // macOS: the keys of fly.crypto the program names (namedKeys)
 
     public ToolChain(const DiagnosticsEngine diags, const Triple t, const CodeGenOptions codeGenOpts) {
         this.diags = diags
@@ -201,6 +203,7 @@ public class ToolChain {
         this.codeGenOpts = codeGenOpts
         this.sharedRt = ""
         this.linkingRt = false
+        this.keys = 0
     }
 
     // ── runLinker — exec `prog` (fallback `alt`) with the built ArgList. Returns
@@ -214,7 +217,7 @@ public class ToolChain {
     // lld-link → COFF), so shipping it under `prog` needs no `-flavor` and no custom
     // driver. Falls back to the system linker (prog then alt) when no bundled copy sits
     // beside the binary (the dev build).
-    public bool runLinker(const string prog, const string alt, const pointer h) {
+    public bool runLinker(const string prog, const string alt, const List<string> h) {
         string p = ""
         string exe = env.exePath()
         if str.isEmpty(exe) == false {
@@ -231,11 +234,11 @@ public class ToolChain {
             }
         }
         if str.isEmpty(p) == false {
-            return proc.exec(p, h) == 0
+            return quiet.exec(p, h) == 0
         }
-        int rc = proc.exec(prog, h)
+        int rc = quiet.exec(prog, h)
         if notStarted(rc) {
-            rc = proc.exec(alt, h)
+            rc = quiet.exec(alt, h)
         }
         if notStarted(rc) {
             io.printErrLn("error: linker not found: {prog} / {alt}")
@@ -255,10 +258,10 @@ public class ToolChain {
                 p = bundled
             }
         }
-        pointer h = proc.argsNew()
-        proc.argsAdd(h, outFile)
-        int rc = proc.exec(p, h)
-        proc.argsFree(h)
+        List<string> h = new List<string>()
+        h.add(outFile)
+        int rc = quiet.exec(p, h)
+        delete h
         if notStarted(rc) {
             io.printErrLn("warning: dsymutil not found: the program has no debug information")
         } elsif rc != 0 {
@@ -278,6 +281,9 @@ public class ToolChain {
             // The ToolChain archives nothing: a --lib build is not linked (Driver.run).
             io.printErrLn("error: library archiving (Archiver) not ported in the self-host")
             return false
+        }
+        if this.t.isOSDarwin() {
+            this.keys = this.namedKeys(objFiles)
         }
         if this.prepareSharedRuntime(outFileName) == false {
             return false
@@ -331,8 +337,12 @@ public class ToolChain {
     }
 
     // prepareSharedRuntime — for a dynamic library or a program that links one,
-    // the shared runtime next to the output, linked when it is missing or older
-    // than an archive it is made of; it is then linked instead of the archives.
+    // the shared runtime next to the output, linked when it is missing, older than
+    // an archive it is made of, or without the TLS backend --tls asks for or, on
+    // macOS, the keys of fly.crypto the files to link name; it is
+    // then linked instead of the archives. Programs and libraries share it: the
+    // backend another one asked for stays when it is linked again for one that did
+    // not (fly-lang/fly#478).
     public bool prepareSharedRuntime(const string outFile) {
         bool wants = this.codeGenOpts.getShared() || strlist.segCount(this.codeGenOpts.getDynLibs()) > 0
         if wants == false {
@@ -343,9 +353,18 @@ public class ToolChain {
         }
         string dir = this.sharedRuntimeDir(outFile)
         string rt = this.sharedRuntimePath(dir)
-        if this.runtimeStale(rt) {
+        bool hadTls = this.runtimeHasTls(rt)
+        int wantKeys = this.keys
+        int hadKeys = this.runtimeKeys(rt)
+        if hadKeys > this.keys {
+            this.keys = hadKeys
+        }
+        bool lacksTls = this.wantsTls() && hadTls == false && str.isEmpty(this.GetTlsLibPath()) == false
+        if this.runtimeStale(rt) || lacksTls || wantKeys > hadKeys {
             bool wasShared = this.codeGenOpts.getShared()
+            bool wasTls = this.codeGenOpts.getEnableTls()
             this.codeGenOpts.setShared(true)
+            this.codeGenOpts.setEnableTls(wasTls || hadTls)
             this.linkingRt = true
             string base = this.sharedRuntimeBase(dir)
             bool ok = false
@@ -362,6 +381,7 @@ public class ToolChain {
             }
             this.linkingRt = false
             this.codeGenOpts.setShared(wasShared)
+            this.codeGenOpts.setEnableTls(wasTls)
             if ok == false {
                 io.printErrLn("error: cannot link the shared runtime '{rt}'")
                 return false
@@ -404,10 +424,41 @@ public class ToolChain {
         if fs.exists(rt) == false {
             return true
         }
-        fly.os.fs.Stat rs = fs.stat(rt)
-        fly.os.fs.Stat ss = fs.stat(this.GetStdLibPath())
-        fly.os.fs.Stat us = fs.stat(this.GetRuntimeLibPath())
+        fly.os.fs.Stat rs = quiet.stat(rt)
+        fly.os.fs.Stat ss = quiet.stat(this.GetStdLibPath())
+        fly.os.fs.Stat us = quiet.stat(this.GetRuntimeLibPath())
         return rs.mtime_sec < ss.mtime_sec || rs.mtime_sec < us.mtime_sec
+    }
+
+    // runtimeKeys — macOS: the keys of fly.crypto the shared runtime at `rt` serves, as
+    // namedKeys counts them: it loads the frameworks they need. Like TLS, what one
+    // program asked for stays (fly-lang/fly#474).
+    public int runtimeKeys(const string rt) {
+        if this.t.isOSDarwin() == false || fs.exists(rt) == false {
+            return 0
+        }
+        string bytes = quiet.readBytes(rt)
+        if str.contains(bytes, "/CryptoKit.framework/") {
+            return 2
+        }
+        if str.contains(bytes, "/Security.framework/") {
+            return 1
+        }
+        return 0
+    }
+
+    // runtimeHasTls — does the shared runtime at `rt` hold the real TLS backend? The
+    // file names the functions it takes from the system's library, Schannel on
+    // Windows and OpenSSL elsewhere, and the stub takes none.
+    public bool runtimeHasTls(const string rt) {
+        if fs.exists(rt) == false {
+            return false
+        }
+        string needs = "SSL_CTX_new"
+        if this.t.isOSWindows() {
+            needs = "AcquireCredentialsHandleA"
+        }
+        return str.contains(quiet.readBytes(rt), needs)
     }
 
     // addFlyRuntime — the runtime and the standard library of the link: the
@@ -416,31 +467,80 @@ public class ToolChain {
     // runtime itself takes every member of the two archives (`wholeOn` …
     // `wholeOff`; on Mach-O `-force_load` before each): a program reaches parts
     // of them the runtime alone would not keep.
-    public bool addFlyRuntime(const pointer h, const string wholeOn, const string wholeOff, const bool forceLoad,
+    public bool addFlyRuntime(const List<string> h, const string wholeOn, const string wholeOff, const bool forceLoad,
             const string tls1, const string tls2) {
         if str.isEmpty(this.sharedRt) == false && this.linkingRt == false {
-            proc.argsAdd(h, this.sharedRt)
+            h.add(this.sharedRt)
             return true
         }
         if this.requireFlyArchives() == false {
             return false
         }
         if this.linkingRt && str.isEmpty(wholeOn) == false {
-            proc.argsAdd(h, wholeOn)
+            h.add(wholeOn)
         }
         if this.linkingRt && forceLoad {
-            proc.argsAdd(h, "-force_load")
+            h.add("-force_load")
         }
-        proc.argsAdd(h, this.GetStdLibPath())
+        h.add(this.GetStdLibPath())
         if this.linkingRt && forceLoad {
-            proc.argsAdd(h, "-force_load")
+            h.add("-force_load")
         }
-        proc.argsAdd(h, this.GetRuntimeLibPath())
+        h.add(this.GetRuntimeLibPath())
         if this.linkingRt && str.isEmpty(wholeOff) == false {
-            proc.argsAdd(h, wholeOff)
+            h.add(wholeOff)
         }
         this.addTlsArchives(h, tls1, tls2)
         return true
+    }
+
+    // addUnicodeLib — the library of fly.unicode, when one of the files to link names
+    // the module (fly-lang/fly#459). It is apart from the standard library, which
+    // every program takes whole, so that only a program that uses the module
+    // carries its tables. Never in the shared runtime, for the same reason: what uses
+    // the module gets a copy of its own, and the module keeps no state. An older lib
+    // dir has none.
+    public void addUnicodeLib(const List<string> h, const string inFilesSemi) {
+        if this.linkingRt {
+            return
+        }
+        string lib = this.GetUnicodeLibPath()
+        if str.isEmpty(lib) {
+            return
+        }
+        int n = strlist.segCount(inFilesSemi)
+        for i in 0..n - 1 {
+            // the symbols of a namespace start with its length and its name, and an
+            // object file of any system keeps them as plain text
+            if str.contains(quiet.readBytes(strlist.segAt(inFilesSemi, i)), "_F11fly.unicode") {
+                h.add(lib)
+                return
+            }
+        }
+    }
+
+    // namedKeys — which keys of fly.crypto the files to link name: 0 none, 1 a
+    // signing or a verify key, 2 a secret key. Asked on macOS, where the signatures
+    // need the Security framework and the encryption CryptoKit: a program loads the
+    // ones it uses (fly-lang/fly#472, fly-lang/fly#474). An object file that uses a
+    // class has `fly.crypto.SecretKey` among its symbols, as plain text; the name is
+    // put together here, so that `fly` does not find it in itself.
+    public int namedKeys(const string inFilesSemi) {
+        int found = 0
+        int n = strlist.segCount(inFilesSemi)
+        int i = 0
+        while i < n {
+            string bytes = quiet.readBytes(strlist.segAt(inFilesSemi, i))
+            string module = "fly.crypto"
+            if str.contains(bytes, "{module}.SecretKey") {
+                return 2
+            }
+            if str.contains(bytes, "{module}.SigningKey") || str.contains(bytes, "{module}.VerifyKey") {
+                found = 1
+            }
+            i = i + 1
+        }
+        return found
     }
 
     // dropHeaders — the ";"-list without any generated `.fly.h`. Those are
@@ -462,7 +562,7 @@ public class ToolChain {
 
     // ── LinkLinux — the core ──────────────────────────────────────────────────
     public bool LinkLinux(const string inFilesSemi, const string outFile, const FrontendOptions frontendOpts) {
-        pointer h = proc.argsNew()
+        List<string> h = new List<string>()
 
         this.addLibDirs(h, "-L")
 
@@ -475,74 +575,74 @@ public class ToolChain {
         bool isStatic = this.codeGenOpts.getStatic() && this.codeGenOpts.getStaticPIE() == false
 
         if isPIE {
-            proc.argsAdd(h, "-pie")
+            h.add("-pie")
         }
 
         if isStaticPIE {
-            proc.argsAdd(h, "-static")
-            proc.argsAdd(h, "-pie")
-            proc.argsAdd(h, "--no-dynamic-linker")
-            proc.argsAdd(h, "-z")
-            proc.argsAdd(h, "text")
+            h.add("-static")
+            h.add("-pie")
+            h.add("--no-dynamic-linker")
+            h.add("-z")
+            h.add("text")
         }
 
         if this.codeGenOpts.getRDynamic() {
-            proc.argsAdd(h, "-export-dynamic")
+            h.add("-export-dynamic")
         }
 
         // ARM endianness
         if this.t.isARM() || this.t.isThumb() || this.t.isAArch64() {
             bool isBE = this.isArmBigEndian()
             if isBE {
-                proc.argsAdd(h, "--be8")
+                h.add("--be8")
             }
             bool be2 = isBE || arch == Arch.AARCH64_BE
             if be2 {
-                proc.argsAdd(h, "-EB")
+                h.add("-EB")
             } else {
-                proc.argsAdd(h, "-EL")
+                h.add("-EL")
             }
         }
 
         if isAndroid {
-            proc.argsAdd(h, "--warn-shared-textrel")
+            h.add("--warn-shared-textrel")
         }
 
-        proc.argsAdd(h, "--eh-frame-hdr")
+        h.add("--eh-frame-hdr")
 
         // Hardening (fly-lang/fly#320): full RELRO (the GOT and the other
         // relocated data turn read-only once the loader has bound every symbol,
         // at start-up) and a stack that is never executable, whatever an input
         // object asks for. Both cost nothing once the program runs.
-        proc.argsAdd(h, "-z")
-        proc.argsAdd(h, "relro")
-        proc.argsAdd(h, "-z")
-        proc.argsAdd(h, "now")
-        proc.argsAdd(h, "-z")
-        proc.argsAdd(h, "noexecstack")
+        h.add("-z")
+        h.add("relro")
+        h.add("-z")
+        h.add("now")
+        h.add("-z")
+        h.add("noexecstack")
 
         string ldm = this.getLDMOption()
         if str.isEmpty(ldm) {
             io.printErrLn(str.concat("error: unknown target triple: ", this.t.getTriple()))
-            proc.argsFree(h)
+            delete h
             return false
         }
-        proc.argsAdd(h, "-m")
-        proc.argsAdd(h, ldm)
+        h.add("-m")
+        h.add(ldm)
 
         if isStatic {
             if arch == Arch.ARM || arch == Arch.ARMEB {
-                proc.argsAdd(h, "-Bstatic")
+                h.add("-Bstatic")
             } else {
-                proc.argsAdd(h, "-static")
+                h.add("-static")
             }
         } elsif this.codeGenOpts.getShared() {
-            proc.argsAdd(h, "-shared")
+            h.add("-shared")
         }
 
         if isStatic == false {
             if this.codeGenOpts.getRDynamic() {
-                proc.argsAdd(h, "-export-dynamic")
+                h.add("-export-dynamic")
             }
             if this.codeGenOpts.getShared() == false && isStaticPIE == false {
                 string dynLinker = ""
@@ -556,8 +656,8 @@ public class ToolChain {
                     dynLinker = "/lib/ld-linux-riscv64-lp64d.so.1"
                 }
                 if str.isEmpty(dynLinker) == false && fs.exists(dynLinker) {
-                    proc.argsAdd(h, "-dynamic-linker")
-                    proc.argsAdd(h, dynLinker)
+                    h.add("-dynamic-linker")
+                    h.add(dynLinker)
                 }
             }
         }
@@ -565,14 +665,14 @@ public class ToolChain {
         // Output. A dynamic library carries its file name as SONAME: the program
         // linked against it then asks the loader for that name, not for the path
         // the link step happened to read it from.
-        proc.argsAdd(h, "-o")
+        h.add("-o")
         if this.codeGenOpts.getShared() {
             string soOut = dynLibArtifactPath(outFile, ".so")
-            proc.argsAdd(h, soOut)
-            proc.argsAdd(h, "-soname")
-            proc.argsAdd(h, path.basename(soOut))
+            h.add(soOut)
+            h.add("-soname")
+            h.add(path.basename(soOut))
         } else {
-            proc.argsAdd(h, outFile)
+            h.add(outFile)
         }
         this.addRpaths(h, false)
 
@@ -592,21 +692,21 @@ public class ToolChain {
                 }
             }
             if str.isEmpty(crt1) == false {
-                proc.argsAdd(h, this.GetFilePath(crt1, pathList))
+                h.add(this.GetFilePath(crt1, pathList))
             }
-            proc.argsAdd(h, this.GetFilePath("crti.o", pathList))
+            h.add(this.GetFilePath("crti.o", pathList))
         }
 
         if isVE {
-            proc.argsAdd(h, "-z")
-            proc.argsAdd(h, "max-page-size=0x4000000")
+            h.add("-z")
+            h.add("max-page-size=0x4000000")
         }
 
         // Inputs (the emitted object files, ";"-delimited)
         int ni = strlist.segCount(inFilesSemi)
         int i = 0
         while i < ni {
-            proc.argsAdd(h, strlist.segAt(inFilesSemi, i))
+            h.add(strlist.segAt(inFilesSemi, i))
             i = i + 1
         }
 
@@ -617,7 +717,7 @@ public class ToolChain {
             string inp = frontendOpts.inputAt(j)
             string ex = path.ext(inp)
             if str.equals(ex, ".a") || str.equals(ex, ".lib") {
-                proc.argsAdd(h, inp)
+                h.add(inp)
             }
             j = j + 1
         }
@@ -626,16 +726,17 @@ public class ToolChain {
         // surfaces later as cryptic undefined-symbol errors from ld. Or the shared
         // runtime (addFlyRuntime).
         if this.addFlyRuntime(h, "--whole-archive", "--no-whole-archive", false, "-lssl", "-lcrypto") == false {
-            proc.argsFree(h)
+            delete h
             return false
         }
+        this.addUnicodeLib(h, inFilesSemi)
         this.addDynLibs(h)
 
         // -L for every path in the list
         int np = strlist.segCount(pathList)
         int k = 0
         while k < np {
-            proc.argsAdd(h, str.concat("-L", strlist.segAt(pathList, k)))
+            h.add(str.concat("-L", strlist.segAt(pathList, k)))
             k = k + 1
         }
 
@@ -647,22 +748,22 @@ public class ToolChain {
         // programs don't reference LLVM.
         string llvmLibDir = this.getLLVMLibDir()
         if str.isEmpty(llvmLibDir) == false {
-            proc.argsAdd(h, str.concat("-L", llvmLibDir))
+            h.add(str.concat("-L", llvmLibDir))
         }
 
         if isStatic || isStaticPIE {
-            proc.argsAdd(h, "--start-group")
+            h.add("--start-group")
         }
 
-        proc.argsAdd(h, "-lc")
-        proc.argsAdd(h, "-lm")
+        h.add("-lc")
+        h.add("-lm")
 
         // CLang-bridge libs
         string lo = this.linkerOptions()
         int nl = strlist.segCount(lo)
         int li = 0
         while li < nl {
-            proc.argsAdd(h, strlist.segAt(lo, li))
+            h.add(strlist.segAt(lo, li))
             li = li + 1
         }
 
@@ -670,29 +771,29 @@ public class ToolChain {
         string builtins = this.GetCompilerRTBuiltinsPath()
         if str.isEmpty(builtins) {
             io.printErrLn(str.concat("error: compiler-rt builtins not found for ", this.t.getTriple()))
-            proc.argsFree(h)
+            delete h
             return false
         }
-        proc.argsAdd(h, builtins)
+        h.add(builtins)
 
         if isIAMCU {
-            proc.argsAdd(h, "-lgloss")
+            h.add("-lgloss")
         }
 
         if isStatic || isStaticPIE {
-            proc.argsAdd(h, "--end-group")
+            h.add("--end-group")
         }
 
         if isIAMCU {
-            proc.argsAdd(h, "--as-needed")
-            proc.argsAdd(h, "-lsoftfp")
-            proc.argsAdd(h, "--no-as-needed")
+            h.add("--as-needed")
+            h.add("-lsoftfp")
+            h.add("--no-as-needed")
         }
 
         if isIAMCU == false && isAndroid == false {
             string crtn = this.GetFilePath("crtn.o", pathList)
             if str.isEmpty(crtn) == false {
-                proc.argsAdd(h, crtn)
+                h.add(crtn)
             }
         }
 
@@ -702,7 +803,7 @@ public class ToolChain {
         } else {
             io.printErrLn(str.concat("error: unsupported object format for target ", this.t.getTriple()))
         }
-        proc.argsFree(h)
+        delete h
         return ok
     }
 
@@ -714,38 +815,38 @@ public class ToolChain {
     // the compiler-rt builtins on macOS, so no libclang_rt is linked. On arm64
     // every binary must carry a signature: ld64.lld adds an ad-hoc one itself.
     public bool LinkDarwin(const string inFilesSemi, const string outFile) {
-        pointer h = proc.argsNew()
-        proc.argsAdd(h, "-arch")
-        proc.argsAdd(h, darwinArchName(this.t.getArch()))
+        List<string> h = new List<string>()
+        h.add("-arch")
+        h.add(darwinArchName(this.t.getArch()))
         string minOs = darwinMinVersion(this.t.getOSName())
-        proc.argsAdd(h, "-platform_version")
-        proc.argsAdd(h, "macos")
-        proc.argsAdd(h, minOs)
-        proc.argsAdd(h, minOs)
+        h.add("-platform_version")
+        h.add("macos")
+        h.add(minOs)
+        h.add(minOs)
         string sdk = darwinSdkPath()
         if str.isEmpty(sdk) == false {
-            proc.argsAdd(h, "-syslibroot")
-            proc.argsAdd(h, sdk)
+            h.add("-syslibroot")
+            h.add(sdk)
         } else {
             io.printErrLn("warning: no macOS SDK found (xcode-select --install); linking without -syslibroot")
         }
         // A dynamic library (--lib-dyn) has no entry point.
         if this.codeGenOpts.getShared() {
-            proc.argsAdd(h, "-dylib")
+            h.add("-dylib")
         } else {
-            proc.argsAdd(h, "-e")
-            proc.argsAdd(h, "_main")
+            h.add("-e")
+            h.add("_main")
         }
         // A dynamic library is installed under `@rpath/<file name>`: the program
         // linked against it finds it through its run-time search path.
         string machOut = outFile
         if this.codeGenOpts.getShared() {
             machOut = dynLibArtifactPath(outFile, ".dylib")
-            proc.argsAdd(h, "-install_name")
-            proc.argsAdd(h, str.concat("@rpath/", path.basename(machOut)))
+            h.add("-install_name")
+            h.add(str.concat("@rpath/", path.basename(machOut)))
         }
-        proc.argsAdd(h, "-o")
-        proc.argsAdd(h, machOut)
+        h.add("-o")
+        h.add(machOut)
         this.addRpaths(h, true)
 
         this.addLibDirs(h, "-L")
@@ -754,30 +855,37 @@ public class ToolChain {
         // bundle) or .fly/bootstrap/llvm/lib (dev), as in LinkLinux. Skipped if absent.
         string llvmLibDir = this.getLLVMLibDir()
         if str.isEmpty(llvmLibDir) == false {
-            proc.argsAdd(h, str.concat("-L", llvmLibDir))
+            h.add(str.concat("-L", llvmLibDir))
+        }
+        // An object compiled by swiftc names the Swift libraries it needs, and
+        // leaves their directory to whoever links it (fly-lang/fly#471). They
+        // are part of macOS; the path is looked up in the SDK.
+        if str.isEmpty(sdk) == false && path.isDir(path.join(sdk, "usr/lib/swift")) {
+            h.add("-L/usr/lib/swift")
         }
 
         int ni = strlist.segCount(inFilesSemi)
         int i = 0
         while i < ni {
-            proc.argsAdd(h, strlist.segAt(inFilesSemi, i))
+            h.add(strlist.segAt(inFilesSemi, i))
             i = i + 1
         }
 
         if this.addFlyRuntime(h, "", "", true, "-lssl", "-lcrypto") == false {
-            proc.argsFree(h)
+            delete h
             return false
         }
+        this.addUnicodeLib(h, inFilesSemi)
         this.addDynLibs(h)
 
         string lo = this.linkerOptions()
         int nl = strlist.segCount(lo)
         int li = 0
         while li < nl {
-            proc.argsAdd(h, strlist.segAt(lo, li))
+            h.add(strlist.segAt(lo, li))
             li = li + 1
         }
-        proc.argsAdd(h, "-lSystem")
+        h.add("-lSystem")
 
         bool ok = false
         if this.t.isOSBinFormatMachO() {
@@ -791,13 +899,13 @@ public class ToolChain {
         } else {
             io.printErrLn(str.concat("error: unsupported object format for target ", this.t.getTriple()))
         }
-        proc.argsFree(h)
+        delete h
         return ok
     }
 
     // ── LinkWindows — the -msvc triple (lld-link); SDK discovery stubbed ──────
     public bool LinkWindows(const string inFilesSemi, const string outFile) {
-        pointer h = proc.argsNew()
+        List<string> h = new List<string>()
         // A dynamic library (--lib-dyn) is a .dll produced with /dll — which also
         // yields its import .lib; anything else is an .exe. Without /dll lld-link
         // stops at "subsystem must be defined", which is why a dynamic library never
@@ -805,56 +913,57 @@ public class ToolChain {
         // path never did. windowsArtifactPath applies the extension rule.
         bool buildDll = this.codeGenOpts.getShared()
         string outPath = windowsArtifactPath(outFile, buildDll)
-        proc.argsAdd(h, str.concat("/out:", outPath))
+        h.add(str.concat("/out:", outPath))
         if buildDll {
-            proc.argsAdd(h, "/dll")
+            h.add("/dll")
         } else {
-            proc.argsAdd(h, "/stack:8388608")      // 8 MiB reserved, as in LinkWindowsGNU
+            h.add("/stack:8388608")      // 8 MiB reserved, as in LinkWindowsGNU
         }
 
         // Hardening (fly-lang/fly#320), as in LinkWindowsGNU: ASLR with a 64-bit
         // range, data never executable, CET shadow-stack compatible.
-        proc.argsAdd(h, "/dynamicbase")
-        proc.argsAdd(h, "/highentropyva")
-        proc.argsAdd(h, "/nxcompat")
-        proc.argsAdd(h, "/cetcompat")
+        h.add("/dynamicbase")
+        h.add("/highentropyva")
+        h.add("/nxcompat")
+        h.add("/cetcompat")
         // Control Flow Guard (fly-lang/fly#357): the table of valid indirect-call
         // targets, built from the objects' .gfids sections.
         if this.codeGenOpts.getCfGuard() {
-            proc.argsAdd(h, "/guard:cf")
+            h.add("/guard:cf")
         }
 
         this.addLibDirs(h, "/libpath:")
-        proc.argsAdd(h, "/defaultlib:libcmt")
-        proc.argsAdd(h, "/defaultlib:synchronization")
-        proc.argsAdd(h, "/defaultlib:kernel32")
-        proc.argsAdd(h, "/defaultlib:ws2_32")   // Winsock (runtime net_*)
+        h.add("/defaultlib:libcmt")
+        h.add("/defaultlib:synchronization")
+        h.add("/defaultlib:kernel32")
+        h.add("/defaultlib:ws2_32")   // Winsock (runtime net_*)
 
         // VS toolchain + UCRT + Windows SDK lib paths would be discovered via COM/
         // registry — not expressible in pure Fly, so stubbed (skipped).
         string ucrt = ""
         if this.getUniversalCRTLibraryPath() == true {
-            proc.argsAdd(h, ucrt)
+            h.add(ucrt)
         }
         string sdk = ""
         if this.getWindowsSDKLibraryPath() == true {
-            proc.argsAdd(h, sdk)
+            h.add(sdk)
         }
 
         int ni = strlist.segCount(inFilesSemi)
         int i = 0
         while i < ni {
-            proc.argsAdd(h, strlist.segAt(inFilesSemi, i))
+            h.add(strlist.segAt(inFilesSemi, i))
             i = i + 1
         }
 
         if this.requireFlyArchives() == false {
-            proc.argsFree(h)
+            delete h
             return false
         }
-        proc.argsAdd(h, this.GetStdLibPath())
-        proc.argsAdd(h, this.GetRuntimeLibPath())
+        h.add(this.GetStdLibPath())
+        h.add(this.GetRuntimeLibPath())
         this.addTlsArchives(h, "secur32.lib", "crypt32.lib")
+        this.addUnicodeLib(h, inFilesSemi)
 
         // -lNAME → NAME.lib
         string lo = this.linkerOptions()
@@ -864,9 +973,9 @@ public class ToolChain {
             string flag = strlist.segAt(lo, li)
             if str.len(flag) > 2 && str.startsWith(flag, "-l") {
                 string nm = str.substring(flag, 2, str.len(flag))
-                proc.argsAdd(h, str.concat(nm, ".lib"))
+                h.add(str.concat(nm, ".lib"))
             } else {
-                proc.argsAdd(h, flag)
+                h.add(flag)
             }
             li = li + 1
         }
@@ -877,7 +986,7 @@ public class ToolChain {
         } else {
             io.printErrLn(str.concat("error: unsupported object format for target ", this.t.getTriple()))
         }
-        proc.argsFree(h)
+        delete h
         return ok
     }
 
@@ -910,46 +1019,46 @@ public class ToolChain {
         // ELF/Linux path. --lib-dyn IS honoured: it passes --shared and names the
         // artifact .dll, matching what LinkWindows does with /dll.
         bool buildDll = this.codeGenOpts.getShared()
-        pointer h = proc.argsNew()
+        List<string> h = new List<string>()
         if buildDll {
-            proc.argsAdd(h, "--shared")
+            h.add("--shared")
             // x86_64 PE DLL entry: dllcrt2.o defines DllMainCRTStartup (no
             // underscore); ld's --shared default is the i386 `_`-prefixed
             // spelling, so name it explicitly (what mingw gcc does with -e).
-            proc.argsAdd(h, "--entry")
-            proc.argsAdd(h, "DllMainCRTStartup")
+            h.add("--entry")
+            h.add("DllMainCRTStartup")
         }
-        proc.argsAdd(h, "-m")
-        proc.argsAdd(h, "i386pep")                       // x86_64 PE emulation
+        h.add("-m")
+        h.add("i386pep")                       // x86_64 PE emulation
         // Reproducible output: ld.lld in mingw mode stamps the link time into the
         // PE header unless told not to, so the same program linked twice differed.
-        proc.argsAdd(h, "--no-insert-timestamp")
+        h.add("--no-insert-timestamp")
         // Hardening (fly-lang/fly#320): ASLR with a 64-bit range and data never
         // executable (ld.lld's mingw defaults, stated so a change of default cannot
         // drop them), and the CET shadow-stack compatible flag, which the mingw
         // driver spells only through the COFF linker. None costs anything at run
         // time; the CPU checks every return against its shadow stack.
-        proc.argsAdd(h, "--dynamicbase")
-        proc.argsAdd(h, "--high-entropy-va")
-        proc.argsAdd(h, "--nxcompat")
-        proc.argsAdd(h, "--Xlink=-cetcompat")
+        h.add("--dynamicbase")
+        h.add("--high-entropy-va")
+        h.add("--nxcompat")
+        h.add("--Xlink=-cetcompat")
         // Control Flow Guard (fly-lang/fly#357): the image's table of valid
         // indirect-call targets, built from the objects' .gfids sections (an object
         // without one, as the mingw CRT's, has every address it takes listed), and
         // GUARD_CF in its header. The CRT's load configuration (_load_config_used,
         // libmingwex) carries the pointers the loader fills in.
         if this.codeGenOpts.getCfGuard() {
-            proc.argsAdd(h, "--guard-cf")
+            h.add("--guard-cf")
         }
         // The main thread's stack: 8 MiB reserved, as on Linux and macOS (the PE
         // default is 1 MiB). Reserved only: pages are committed as they are used.
         // A DLL's value is ignored, the executable's applies.
         if buildDll == false {
-            proc.argsAdd(h, "--stack")
-            proc.argsAdd(h, "8388608")
+            h.add("--stack")
+            h.add("8388608")
         }
-        proc.argsAdd(h, str.concat("-L", slib))
-        proc.argsAdd(h, str.concat("-L", builtinsDir))
+        h.add(str.concat("-L", slib))
+        h.add(str.concat("-L", builtinsDir))
         this.addLibDirs(h, "-L")
         // LLVM import-lib dir, so programs using the LLVM C-API (the compiler's own
         // CodeGen/Target test suites reference `libLLVM-22.so` → `-lLLVM-22`) link.
@@ -959,7 +1068,7 @@ public class ToolChain {
         // ordinary user programs don't reference LLVM.
         string llvmLibDir = this.getLLVMLibDir()
         if str.isEmpty(llvmLibDir) == false {
-            proc.argsAdd(h, str.concat("-L", llvmLibDir))
+            h.add(str.concat("-L", llvmLibDir))
         }
 
         // CRT startup objects. `___chkstk_ms` (large-frame stack probe) resolves
@@ -968,25 +1077,26 @@ public class ToolChain {
         // the console-exe stub whose startup calls main/WinMain, which a library
         // does not have.
         if buildDll {
-            proc.argsAdd(h, path.join(slib, "dllcrt2.o"))
+            h.add(path.join(slib, "dllcrt2.o"))
         } else {
-            proc.argsAdd(h, path.join(slib, "crt2.o"))
+            h.add(path.join(slib, "crt2.o"))
         }
-        proc.argsAdd(h, path.join(slib, "crtbegin.o"))
+        h.add(path.join(slib, "crtbegin.o"))
 
         // User objects.
         int ni = strlist.segCount(inFilesSemi)
         int i = 0
         while i < ni {
-            proc.argsAdd(h, strlist.segAt(inFilesSemi, i))
+            h.add(strlist.segAt(inFilesSemi, i))
             i = i + 1
         }
 
         // The Fly std + runtime archives, or the shared runtime (addFlyRuntime).
         if this.addFlyRuntime(h, "--whole-archive", "--no-whole-archive", false, "-lsecur32", "-lcrypt32") == false {
-            proc.argsFree(h)
+            delete h
             return false
         }
+        this.addUnicodeLib(h, inFilesSemi)
         // ld.lld reads a .dll as it is: no import library is written or needed.
         this.addDynLibs(h)
 
@@ -1000,41 +1110,40 @@ public class ToolChain {
         while li < nl {
             string opt = strlist.segAt(lo, li)
             if str.equals(opt, "-lc") == false && str.equals(opt, "-lm") == false {
-                proc.argsAdd(h, opt)
+                h.add(opt)
             }
             li = li + 1
         }
 
         // mingw import libs + compiler-rt builtins (libmingw32 brackets the group).
-        proc.argsAdd(h, "-lmingw32")
+        h.add("-lmingw32")
         if fs.exists(builtinsLib) {
-            proc.argsAdd(h, builtinsLib)
+            h.add(builtinsLib)
         }
-        proc.argsAdd(h, "-lmoldname")
-        proc.argsAdd(h, "-lmingwex")
-        proc.argsAdd(h, "-lmsvcrt")
-        proc.argsAdd(h, "-ladvapi32")
-        proc.argsAdd(h, "-lbcrypt")             // BCryptGenRandom (runtime rand_fill, fly-lang/fly#370)
-        proc.argsAdd(h, "-lshell32")
-        proc.argsAdd(h, "-luser32")
-        proc.argsAdd(h, "-lkernel32")
-        proc.argsAdd(h, "-lntdll")              // RtlGetVersion (runtime env_kernel*)
-        proc.argsAdd(h, "-lws2_32")             // Winsock (runtime net_*)
-        proc.argsAdd(h, "-lwinhttp")            // WinHTTP (runtime net_https_*)
-        proc.argsAdd(h, "-lsynchronization")
-        proc.argsAdd(h, "-lmingw32")
-        proc.argsAdd(h, path.join(slib, "crtend.o"))
+        h.add("-lmoldname")
+        h.add("-lmingwex")
+        h.add("-lmsvcrt")
+        h.add("-ladvapi32")
+        h.add("-lbcrypt")             // BCryptGenRandom (runtime rand_fill, fly-lang/fly#370)
+        h.add("-lshell32")
+        h.add("-luser32")
+        h.add("-lkernel32")
+        h.add("-lntdll")              // RtlGetVersion (runtime env_kernel*)
+        h.add("-lws2_32")             // Winsock (runtime net_*)
+        h.add("-lsynchronization")
+        h.add("-lmingw32")
+        h.add(path.join(slib, "crtend.o"))
 
-        proc.argsAdd(h, "-o")
+        h.add("-o")
         // Same rule as LinkWindows: --lib-dyn builds a .dll (with --shared, the GNU
         // spelling of /dll), everything else an .exe — windowsArtifactPath.
         string gnuOut = windowsArtifactPath(outFile, buildDll)
-        proc.argsAdd(h, gnuOut)
+        h.add(gnuOut)
 
         // Already dispatched here via isOSWindows() → PE/COFF; ld.lld picks the GNU
         // flavour from argv[0] and `-m i386pep` selects x86_64 PE.
         bool ok = this.runLinker("ld.lld", "ld", h)
-        proc.argsFree(h)
+        delete h
         return ok
     }
 
@@ -1113,8 +1222,10 @@ public class ToolChain {
             string rest = this.llvmLibDirCandidates(path.dirname(exe))
             while str.isEmpty(rest) == false {
                 string cand = rest
-                int sep = str.indexOf(rest, ";")
-                if sep >= 0 {
+                bool hasSep = false
+                int sep = 0
+                hasSep, sep = str.find(rest, ";")
+                if hasSep {
                     cand = str.substring(rest, 0, sep)
                     // distinct temp: `x = substring(x, …)` would self-alias
                     string tail = str.substring(rest, sep + 1, str.len(rest))
@@ -1409,7 +1520,7 @@ public class ToolChain {
             list = strlist.segAppend(list, gccBase)
             int gv = 15
             while gv >= 9 {
-                string vdir = path.join(gccBase, str.convert(gv))
+                string vdir = path.join(gccBase, "{gv}")
                 if fs.exists(vdir) {
                     list = strlist.segAppend(list, vdir)
                 }
@@ -1464,6 +1575,20 @@ public class ToolChain {
         return ""
     }
 
+    // GetUnicodeLibPath — the archive of fly.unicode; "" when absent.
+    public string GetUnicodeLibPath() {
+        string base = this.codeGenOpts.getRuntimeLibDir()
+        string p1 = path.join(base, "fly_unicode_lib.a")
+        if fs.exists(p1) {
+            return p1
+        }
+        string p2 = path.join(base, "fly_unicode_lib.lib")
+        if fs.exists(p2) {
+            return p2
+        }
+        return ""
+    }
+
     // GetTlsLibPath / GetTlsStubPath — the two TLS archives. "" when absent, which
     // is tolerated: an older lib dir simply has no TLS.
     //
@@ -1491,6 +1616,24 @@ public class ToolChain {
         return ""
     }
 
+    // wantsTls — does the link take the real TLS backend? On Windows always: Schannel
+    // is part of the system, and https needs nothing installed (fly-lang/fly#482).
+    // Elsewhere it is OpenSSL, which the machine may not have: --tls asks for it.
+    public bool wantsTls() {
+        return this.codeGenOpts.getEnableTls() || this.t.isOSWindows()
+    }
+
+    // GetKeysLibPath — macOS: an archive of the keys of fly.crypto, "" when absent:
+    // "sign" holds the signatures, "keys" the encryption too, "cryptokit" the bridge
+    // the encryption calls.
+    public string GetKeysLibPath(const string part) {
+        string p = path.join(this.codeGenOpts.getRuntimeLibDir(), "fly_tls_lib.{part}.a")
+        if fs.exists(p) {
+            return p
+        }
+        return ""
+    }
+
     public string GetTlsStubPath() {
         string base = this.codeGenOpts.getRuntimeLibDir()
         string p1 = path.join(base, "fly_tls_stub.a")
@@ -1504,8 +1647,8 @@ public class ToolChain {
         return ""
     }
 
-    // addTlsArchives — the real backend (only when --tls asked for it, and only
-    // where one exists) followed by the always-present stub.
+    // addTlsArchives — the real backend (when wantsTls() and only where one exists),
+    // else the stub.
     //
     // `dep1`/`dep2` are the SYSTEM libraries that backend needs, and they differ
     // per platform: OpenSSL wants -lssl -lcrypto, Schannel wants -lsecur32
@@ -1515,12 +1658,12 @@ public class ToolChain {
     // resolves left to right.
     // addLibDirs — one `<prefix><dir>` per -L, in the order given: the linker
     // searches every package dir (fly-lang/fly#287 — only the last one was kept).
-    public void addLibDirs(const pointer h, const string prefix) {
+    public void addLibDirs(const List<string> h, const string prefix) {
         string ld = this.codeGenOpts.getToolchainLibDirs()
         int n = strlist.segCount(ld)
         int i = 0
         while i < n {
-            proc.argsAdd(h, str.concat(prefix, strlist.segAt(ld, i)))
+            h.add(str.concat(prefix, strlist.segAt(ld, i)))
             i = i + 1
         }
     }
@@ -1543,7 +1686,7 @@ public class ToolChain {
     // copy of the standard library and exports it, and the program takes the
     // standard library from the archives (on PE the other order is an error,
     // `crash_init was replaced`).
-    public void addDynLibs(const pointer h) {
+    public void addDynLibs(const List<string> h) {
         if this.linkingRt {
             return
         }
@@ -1551,7 +1694,7 @@ public class ToolChain {
         int n = strlist.segCount(dl)
         int i = 0
         while i < n {
-            proc.argsAdd(h, strlist.segAt(dl, i))
+            h.add(strlist.segAt(dl, i))
             i = i + 1
         }
     }
@@ -1573,7 +1716,7 @@ public class ToolChain {
     // addRpaths — one `-rpath <dir>` per --rpath, for ld.lld (ELF) and ld64.lld
     // (Mach-O). PE/COFF has no run-time search path: a DLL is looked up next to
     // the executable, so Windows ignores the option.
-    public void addRpaths(const pointer h, const bool macho) {
+    public void addRpaths(const List<string> h, const bool macho) {
         // the shared runtime is a dynamic library too: found next to what loads it
         string dl = this.codeGenOpts.getDynLibs()
         if str.isEmpty(this.sharedRt) == false {
@@ -1583,8 +1726,8 @@ public class ToolChain {
         int n = strlist.segCount(rp)
         int i = 0
         while i < n {
-            proc.argsAdd(h, "-rpath")
-            proc.argsAdd(h, this.rpathFor(strlist.segAt(rp, i), macho))
+            h.add("-rpath")
+            h.add(this.rpathFor(strlist.segAt(rp, i), macho))
             i = i + 1
         }
     }
@@ -1599,19 +1742,57 @@ public class ToolChain {
         return dir
     }
 
-    public void addTlsArchives(const pointer h, const string dep1, const string dep2) {
+    public void addTlsArchives(const List<string> h, const string dep1, const string dep2) {
         bool tookReal = false
-        if this.codeGenOpts.getEnableTls() {
+        if this.wantsTls() {
             string real = this.GetTlsLibPath()
             if str.isEmpty(real) == false {
-                proc.argsAdd(h, real)
+                h.add(real)
                 if str.isEmpty(dep1) == false {
-                    proc.argsAdd(h, dep1)
+                    h.add(dep1)
                 }
                 if str.isEmpty(dep2) == false {
-                    proc.argsAdd(h, dep2)
+                    h.add(dep2)
                 }
                 tookReal = true
+            }
+        }
+        // macOS: the signatures of fly.crypto come from the Security framework, the
+        // encryption from CryptoKit. The TLS backend holds them too.
+        if this.t.isOSDarwin() {
+            bool ciphers = tookReal || this.keys == 2
+            if tookReal == false && (ciphers || this.keys == 1) {
+                string part = "sign"
+                if ciphers {
+                    part = "keys"
+                }
+                string lib = this.GetKeysLibPath(part)
+                if str.isEmpty(lib) == false {
+                    h.add(lib)
+                    tookReal = true
+                }
+            }
+            if ciphers && tookReal {
+                // the bridge to CryptoKit, which names its frameworks by itself
+                h.add(this.GetKeysLibPath("cryptokit"))
+            }
+            if tookReal {
+                h.add("-framework")
+                h.add("Security")
+                h.add("-framework")
+                h.add("CoreFoundation")
+            }
+        }
+        // Windows: the time zones, from icu.dll, loaded when they are first asked for
+        // (fly-lang/fly#485). The stub has them too, with no zone in it. The name starts
+        // like fly_tls_lib for the reason the Manifest gives for the keys of macOS.
+        if this.t.isOSWindows() {
+            string zones = path.join(this.codeGenOpts.getRuntimeLibDir(), "fly_tls_lib.zone.lib")
+            if fs.exists(zones) {
+                h.add(zones)
+                h.add("-licu")
+                h.add("-ldelayimp")
+                h.add("--delayload=icu.dll")
             }
         }
         // EITHER the real backend OR the stub — never both.
@@ -1629,7 +1810,7 @@ public class ToolChain {
         if tookReal == false {
             string stub = this.GetTlsStubPath()
             if str.isEmpty(stub) == false {
-                proc.argsAdd(h, stub)
+                h.add(stub)
             }
         }
     }
@@ -1657,8 +1838,10 @@ public class ToolChain {
             string rest = this.builtinsCandidates(path.dirname(exe), major, tripleDir)
             while str.isEmpty(rest) == false {
                 string cand = rest
-                int sep = str.indexOf(rest, ";")
-                if sep >= 0 {
+                bool hasSep = false
+                int sep = 0
+                hasSep, sep = str.find(rest, ";")
+                if hasSep {
                     cand = str.substring(rest, 0, sep)
                     // distinct temp: `x = substring(x, …)` would self-alias
                     string tail = str.substring(rest, sep + 1, str.len(rest))

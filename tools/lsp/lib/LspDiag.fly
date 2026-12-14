@@ -2,6 +2,7 @@ namespace fly.lsp
 
 import fly.str
 import fly.json
+import fly.json.JsonValue
 import fly.codec
 import fly.data.List
 import fly.compiler.sema.SymbolKind
@@ -10,10 +11,9 @@ import fly.compiler.sema.SymbolKind
 // LspDiag — LSP type mapping: URI ↔ path conversion and the builders of
 // the JSON values the server sends.
 //
-// Every builder returns a fly.json node handle (an opaque pointer). Ownership
-// follows fly.json's rule: `put`/`add`
-// take ownership of the child, and freeing the root frees the whole tree — so a
-// node is attached to exactly one parent and only roots are ever freed.
+// Every builder returns a JsonValue. Ownership follows fly.json's rule: `put` and
+// `add` take the child, and deleting the root deletes the whole tree — so a value
+// is in exactly one parent and only roots are deleted.
 //
 // Positions: LSP is 0-based, the compiler is 1-based. The subtraction happens
 // HERE and nowhere else, so a mixed-up caller cannot produce an off-by-one that
@@ -53,10 +53,9 @@ public string uriToPath(const string uri) {
         return ""
     }
     s = str.substring(s, 7, str.len(s))
-    int de = 0
-    string dec = codec.percentDecode(s, de)
-    if de == 0 {
-        s = dec
+    // a URI with a broken escape is taken as it is written
+    handle {
+        s = codec.percentDecode(s)
     }
     // "/c:/x" → "c:/x": the leading slash is URI syntax, not part of the path.
     if str.len(s) >= 3 {
@@ -256,7 +255,7 @@ public class LspText {
 
 // mkPositionIn — the LSP Position of a 1-based site of `text` (null: a text not
 // known, the byte column taken as it is).
-public pointer mkPositionIn(const LspText text, const int line1, const int col1) {
+public JsonValue mkPositionIn(const LspText text, const int line1, const int col1) {
     if text == null {
         return mkPosition(line1, col1)
     }
@@ -264,22 +263,22 @@ public pointer mkPositionIn(const LspText text, const int line1, const int col1)
     if l < 0 {
         l = 0
     }
-    pointer o = json.newObject()
-    json.put(o, "line", json.newInt(l))
-    json.put(o, "character", json.newInt(text.utf16Of(line1, col1)))
+    JsonValue o = json.newObject()
+    o.put("line", l)
+    o.put("character", text.utf16Of(line1, col1))
     return o
 }
 
 // mkRangeIn — the range of `len` bytes at a 1-based site of `text`.
-public pointer mkRangeIn(const LspText text, const int line1, const int col1, const int len) {
-    pointer o = json.newObject()
-    json.put(o, "start", mkPositionIn(text, line1, col1))
-    json.put(o, "end", mkPositionIn(text, line1, col1 + len))
+public JsonValue mkRangeIn(const LspText text, const int line1, const int col1, const int len) {
+    JsonValue o = json.newObject()
+    o.put("start", mkPositionIn(text, line1, col1))
+    o.put("end", mkPositionIn(text, line1, col1 + len))
     return o
 }
 
 // mkPosition — an LSP Position node from 1-based compiler coordinates.
-public pointer mkPosition(const int line1, const int col1) {
+public JsonValue mkPosition(const int line1, const int col1) {
     int l = line1 - 1
     int c = col1 - 1
     if l < 0 {
@@ -288,30 +287,30 @@ public pointer mkPosition(const int line1, const int col1) {
     if c < 0 {
         c = 0
     }
-    pointer o = json.newObject()
-    json.put(o, "line", json.newInt(l))
-    json.put(o, "character", json.newInt(c))
+    JsonValue o = json.newObject()
+    o.put("line", l)
+    o.put("character", c)
     return o
 }
 
 // mkRange — a single-character range at (line1, col1): enough to place the
 // squiggle, which is all the compiler's point locations carry.
-public pointer mkRange(const int line1, const int col1) {
-    pointer o = json.newObject()
-    json.put(o, "start", mkPosition(line1, col1))
+public JsonValue mkRange(const int line1, const int col1) {
+    JsonValue o = json.newObject()
+    o.put("start", mkPosition(line1, col1))
     int endCol = col1 + 1
-    json.put(o, "end", mkPosition(line1, endCol))
+    o.put("end", mkPosition(line1, endCol))
     return o
 }
 
 // mkDiagnostic — one LSP Diagnostic node, its columns converted with the text of
 // its file (null: taken as they are).
-public pointer mkDiagnostic(const LspDiag d, const LspText text) {
-    pointer o = json.newObject()
-    json.put(o, "range", mkRangeIn(text, d.line, d.col, 1))
-    json.put(o, "severity", json.newInt(d.severity))
-    json.put(o, "source", json.newString("fly"))
-    json.put(o, "message", json.newString(d.message))
+public JsonValue mkDiagnostic(const LspDiag d, const LspText text) {
+    JsonValue o = json.newObject()
+    o.put("range", mkRangeIn(text, d.line, d.col, 1))
+    o.put("severity", d.severity)
+    o.put("source", "fly")
+    o.put("message", d.message)
     return o
 }
 
@@ -473,8 +472,10 @@ public LspDiag parseRendered(const string s, const string file) {
         return null
     }
     tail = str.substring(tail, 2, str.len(tail))
-    int lv = str.indexOf(tail, ": ")
-    if lv < 0 {
+    bool hasLv = false
+    int lv = 0
+    hasLv, lv = str.find(tail, ": ")
+    if hasLv == false {
         return null
     }
     string word = str.substring(tail, 0, lv)
@@ -545,12 +546,12 @@ public class LspLink {
 
 // mkDocumentLink — `{"range":…,"target":"file:///…"}`, the columns converted with
 // the text of the file the link is in (null: taken as they are).
-public pointer mkDocumentLink(const LspLink l, const LspText text) {
-    pointer range = json.newObject()
-    json.put(range, "start", mkPositionIn(text, l.line, l.colStart))
-    json.put(range, "end", mkPositionIn(text, l.line, l.colEnd))
-    pointer o = json.newObject()
-    json.put(o, "range", range)
-    json.put(o, "target", json.newString(pathToUri(l.target)))
+public JsonValue mkDocumentLink(const LspLink l, const LspText text) {
+    JsonValue range = json.newObject()
+    range.put("start", mkPositionIn(text, l.line, l.colStart))
+    range.put("end", mkPositionIn(text, l.line, l.colEnd))
+    JsonValue o = json.newObject()
+    o.put("range", range)
+    o.put("target", pathToUri(l.target))
     return o
 }

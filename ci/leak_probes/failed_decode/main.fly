@@ -1,0 +1,42 @@
+import fly.codec
+import fly.json
+import fly.str
+import fly.targz
+
+// A conversion, a decoder and a parser that fail release what they had built: the
+// text, the partial JSON tree, the output of inflate. A failure reads only
+// the code, so nobody else could (fly-lang/fly#448).
+int codeOf(const int which) {
+    handle {
+        switch which {
+            case 0:
+                codec.base64Decode("Zm9vYmFyZm9vYmFyZm9vYmFyZm9vYmFy!")
+            case 1:
+                codec.hexDecode("616263646566616263646566zz")
+            case 2:
+                codec.percentDecode("a%20long%20enough%20text%2")
+            case 3:
+                json.parse("[\{\"name\": \"a value of some length\", \"list\": [1, 2, 3]\}, x]")
+            case 4:
+                json.unescape("a text with an unknown \\q escape")
+            case 5:
+                str.toDouble("1e999")
+            default:
+                targz.inflate("\x01\x03\x00\x00\x00abc")
+        }
+    }
+    if error {
+        return error.code
+    }
+    return 0
+}
+
+void main() {
+    for i in 1..200000 {
+        for which in 0..6 {
+            if codeOf(which) == 0 {
+                fail 1, "a damaged text was read"
+            }
+        }
+    }
+}

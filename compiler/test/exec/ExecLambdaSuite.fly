@@ -1,7 +1,6 @@
 import fly.assert
 import fly.data.List
 import fly.data.Equatable
-import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
 // ExecLambdaSuite — lambdas without captures, EXECUTED (fly-lang/fly#377): a
@@ -178,7 +177,7 @@ suite ExecLambdaSuite {
         case "a lambda with two results": {
             int n = 0
             string s = ""
-            n, s = lmSplit((const int a) { return a, str.convert(a * 100) }, 3)
+            n, s = lmSplit((const int a) { return a, "{a * 100}" }, 3)
             assert.assertEqI(n, 3, 221)
             assert.assertStr(s, "300", 222)
         }

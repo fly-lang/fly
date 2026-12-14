@@ -4,8 +4,12 @@ import fly.mem
 import fly.runtime
 import fly.llvm
 import fly.os.fs
+import fly.os.fs.FsError
 import fly.os.env
+import fly.os.fs.DirEntry
+import fly.data.List
 import fly.os.proc
+import fly.os.proc.ProcError
 import fly.str
 import fly.assert
 
@@ -53,6 +57,17 @@ suite RuntimeLinuxSuite {
             p = mem.realloc(p, 4)
             assert.assertEqI(mem.readInt(p, 0), 424242, 8)
             mem.free(p, 4)
+        }
+        case "mem_wipe zeroes what it is given and no more": {
+            pointer p = mem.alloc(24)
+            mem.writeLong(p, 0, 111)
+            mem.writeLong(p, 8, 222)
+            mem.writeLong(p, 16, 333)
+            runtime.mem_wipe(p, 16)
+            assert.assertEqL(mem.readLong(p, 0), 0, 900)
+            assert.assertEqL(mem.readLong(p, 8), 0, 901)
+            assert.assertEqL(mem.readLong(p, 16), 333, 902)
+            mem.free(p, 24)
         }
         case "copy + compare + zero": {
             pointer a = mem.alloc(16)
@@ -188,9 +203,40 @@ suite RuntimeLinuxSuite {
             fs.dirDeleteAll(dir)
             assert.assertFalse(fs.exists(dir), 62)
         }
-        case "read a nonexistent file returns empty": {
-            string s = fs.readStr("rt_linux_definitely_absent_9z")
-            assert.assertTrue(str.isEmpty(s), 63)
+        case "reading a file that is not there fails with NOT_FOUND": {
+            handle {
+                fs.readStr("rt_linux_definitely_absent_9z")
+            }
+            assert.assertTrue(error.code == FsError.NOT_FOUND, 63)
+        }
+        case "os_error and os_error_kind name the reason of a failed call": {
+            // the primitives behind every failure of the library (fly-lang/fly#450)
+            pointer missing = mem.alloc(32)
+            mem.zero(missing, 32)
+            mem.writeByte(missing, 0, 114)               // "rt_": no such file
+            mem.writeByte(missing, 1, 116)
+            mem.writeByte(missing, 2, 95)
+            int fd = 0
+            runtime.fs_open(missing, 0, 0, fd)
+            int code = 0
+            runtime.os_error(code)
+            int kind = 0
+            runtime.os_error_kind(code, kind)
+            assert.assertTrue(fd < 0, 131)
+            assert.assertTrue(code != 0, 132)
+            assert.assertEqI(kind, 1, 133)               // not found
+            // a directory that exists
+            mem.writeByte(missing, 0, 46)                // "."
+            mem.writeByte(missing, 1, 0)
+            int made = 0
+            runtime.fs_mkdir(missing, 493, made)
+            runtime.os_error(code)
+            runtime.os_error_kind(code, kind)
+            assert.assertTrue(made < 0, 134)
+            assert.assertTrue(kind == 3 || kind == 2, 135)   // already exists (Windows: access denied for ".")
+            runtime.os_error_kind(0, kind)
+            assert.assertEqI(kind, 0, 136)
+            mem.free(missing, 32)
         }
         case "fs_mtime / fs_lmtime return a positive epoch time": {
             string f = "rt_linux_mtime.txt"
@@ -223,10 +269,11 @@ suite RuntimeLinuxSuite {
             fs.dirCreateAll(dir, 493)
             fs.writeStr("rt_linux_dir_list/one.txt", "1", 420)
             fs.writeStr("rt_linux_dir_list/two.txt", "2", 420)
-            fly.os.fs.DirEntries de = fs.dirRead(dir)
-            if de.len < 2 {
+            List<DirEntry> de = fs.dirRead(dir)
+            if de.size() < 2 {
                 assert.errExit(71)
             }
+            delete de
             fs.dirDeleteAll(dir)
         }
     }
@@ -240,12 +287,15 @@ suite RuntimeLinuxSuite {
             env.set("FLY_RT_WIN_VAR", "abc123")
             assert.assertStr(env.get("FLY_RT_WIN_VAR"), "abc123", 82)
             env.del("FLY_RT_WIN_VAR")
-            assert.assertStr(env.get("FLY_RT_WIN_VAR"), "", 83)
+            bool still = true
+            still, _ = env.find("FLY_RT_WIN_VAR")
+            assert.assertFalse(still, 83)
         }
         case "cwd / args / hostname / arch / exe non-empty": {
             assert.assertNotEmpty(env.cwdGet(), 84)
-            fly.os.env.StringArray a = env.argsGet()
-            assert.assertTrue((int)a.count > 0, 85)
+            List<string> a = env.argsGet()
+            assert.assertTrue((int)a.size() > 0, 85)
+            delete a
             assert.assertNotEmpty(env.hostname(), 86)
             assert.assertNotEmpty(env.arch(), 87)
             assert.assertNotEmpty(env.exePath(), 88)
@@ -265,16 +315,20 @@ suite RuntimeLinuxSuite {
         }
     }
 
-    // ── proc_exec: spawn a child + the error path ─────────────────────────────
+    // ── proc_spawn: start a child + the error path ─────────────────────────────
     void procTest() {
-        case "exec a bogus path: fork ok, execv fails, child exits 127": {
-            // POSIX: fork succeeds, the child's execv of a missing binary fails and
-            // the runtime exits it with 127 (WEXITSTATUS). (Windows CreateProcessA
-            // fails up front → -1; that variant is asserted in RuntimeWindowsSuite.)
-            pointer h = proc.argsNew()
-            int rc = proc.exec("rt_linux_no_such_program_zzz", h)
-            proc.argsFree(h)
-            assert.assertEqI(rc, 127, 101)
+        case "a program that is not there is not started": {
+            // the library looks for the program before it forks (fly-lang/fly#450)
+            List<string> h = new List<string>()
+            handle {
+                proc.run("rt_linux_no_such_program_zzz", h)
+            }
+            assert.assertTrue(error.code == ProcError.NOT_STARTED, 101)
+            handle {
+                proc.run("./rt_linux_no_such_program_zzz", h)
+            }
+            delete h
+            assert.assertTrue(error.code == ProcError.NOT_STARTED, 102)
         }
     }
     // ── threads: thread_spawn reserves the stack it is given (fly-lang/fly#350) ──

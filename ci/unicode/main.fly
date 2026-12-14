@@ -1,0 +1,303 @@
+import fly.args.Args
+import fly.assert
+import fly.data.List
+import fly.data.Map
+import fly.os.fs
+import fly.os.io
+import fly.os.path
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// The tables of fly.unicode, written from the data of Unicode (fly-lang/fly#459).
+// Run by hand, from the root of the repository, when Unicode publishes a version:
+//
+//   fly run --src-dir ci/unicode -- <dir>
+//
+// where <dir> holds UnicodeData.txt, SpecialCasing.txt and CaseFolding.txt of that
+// version (https://www.unicode.org/Public/<version>/ucd/). It writes
+//
+//   std/unicode/CaseTables.fly       the tables the module reads
+//   std/test/fixtures/unicode-case.txt   every mapping, one per line, which
+//                                        UnicodeSuite checks one by one
+//
+// Upper and lower case are the simple mappings of UnicodeData.txt, replaced by the
+// ones of SpecialCasing.txt that have no condition; the folding is the full one of
+// CaseFolding.txt (statuses C and F).
+// ─────────────────────────────────────────────────────────────────────────────
+
+// codes — the code points `text` names in base 16, with a blank between two.
+List<int> codes(const string text) {
+    List<int> out = new List<int>()
+    List<string> parts = str.split(str.trim(text), " ")
+    for p in parts {
+        if str.isEmpty(p) == false {
+            out.add(str.toInt(p, 16))
+        }
+    }
+    delete parts
+    return out
+}
+
+// fields — the fields of a line of data, without its comment; none for a line
+// that has no data.
+List<string> fields(const string line) {
+    string data = line
+    bool has = false
+    int at = 0
+    has, at = str.find(line, "#")
+    if has {
+        data = str.substring(line, 0, at)
+    }
+    List<string> out = new List<string>()
+    if str.isEmpty(str.trim(data)) {
+        return out
+    }
+    List<string> parts = str.split(data, ";")
+    for p in parts {
+        out.add(str.trim(p))
+    }
+    delete parts
+    return out
+}
+
+// setText — map `code` to the code points of `text`, or to nothing when that is
+// `code` itself.
+void setText(const Map<int, string> m, const int code, const string text) {
+    List<int> to = codes(text)
+    if to.size() == 1 && to.get(0) == code {
+        if m.has(code) {
+            m.remove(code)
+        }
+    } elsif to.size() > 0 {
+        m.put(code, text)
+    }
+    delete to
+}
+
+// digits — `v` in `n` digits of base 64, from the character `0` on.
+string digits(const int v, const int n) {
+    string out = ""
+    int left = v
+    for i in 1..n {
+        out = str.fromCharCode(48 + left % 64) + out
+        left = left / 64
+    }
+    assert.assertEqI(left, 0, 1)
+    return out
+}
+
+// Table — the rows of one mapping, as the module reads them: start (4 digits), how
+// many code points it spans (2), step (1), value (4). With step 1 or 2 the value is
+// the distance to the new code point, plus 2^23; with step 0 each code point of the
+// row becomes more than one, and the value is the place of the first in `longer`.
+class Table {
+
+    string name
+    List<string> rows
+    // the row being built
+    int start
+    int last
+    int step
+    int value
+
+    public Table(const string name) {
+        this.name = name
+        this.rows = new List<string>()
+        this.start = 0 - 1
+        this.last = 0
+        this.step = 0
+        this.value = 0
+    }
+
+    delete() {
+        delete this.rows
+    }
+
+    // add — the next code point, in order, and what it becomes.
+    public void add(const int code, const string text, const List<string> longer) {
+        List<int> to = codes(text)
+        int gap = code - this.last
+        if to.size() == 1 {
+            int away = to.get(0) - code + 8388608
+            bool same = this.start >= 0 && this.step != 0 && away == this.value
+            if same && this.start == this.last && (gap == 1 || gap == 2) {
+                this.step = gap
+            } elsif same == false || gap != this.step {
+                this.close()
+                this.start = code
+                this.step = 1
+                this.value = away
+            }
+        } else {
+            string entry = ""
+            for i in 0..2 {
+                int part = 0
+                if i < to.size() {
+                    part = to.get(i)
+                }
+                entry += digits(part, 4)
+            }
+            if this.start < 0 || this.step != 0 || gap != 1 {
+                this.close()
+                this.start = code
+                this.step = 0
+                this.value = (int)longer.size()
+            }
+            longer.add(entry)
+        }
+        this.last = code
+        delete to
+    }
+
+    // close — the row being built is complete.
+    public void close() {
+        if this.start >= 0 {
+            int span = this.last - this.start + 1
+            this.rows.add(digits(this.start, 4) + digits(span, 2) + digits(this.step, 1) + digits(this.value, 4))
+        }
+        this.start = 0 - 1
+    }
+}
+
+// textOf — what `code` becomes, "" when it is itself.
+string textOf(const Map<int, string> m, const int code) {
+    bool has = false
+    string text = ""
+    has, text = m.find(code)
+    return text
+}
+
+// tableOf — the table of a mapping, its expansions added to `longer`.
+Table tableOf(const string name, const Map<int, string> m, const List<string> longer) {
+    Table t = new Table(name)
+    for code in 0..1114111 {
+        bool has = false
+        string text = ""
+        has, text = m.find(code)
+        if has {
+            t.add(code, text, longer)
+        }
+    }
+    t.close()
+    return t
+}
+
+// literal — a table as a raw literal, `perLine` entries to a line.
+string literal(const string name, const List<string> entries, const int perLine) {
+    string out = "    static const string {name} = \"\"\""
+    int i = 0
+    for e in entries {
+        if i % perLine == 0 {
+            out += "\n"
+        }
+        out += e
+        i = i + 1
+    }
+    return out + "\"\"\"\n"
+}
+
+void main() {
+    Args args = new Args("unicode", "the tables of fly.unicode, from the directory of the Unicode data")
+    args.parse()
+    string dir = args.rest().get(0)
+    delete args
+    Map<int, string> upper = new Map<int, string>()
+    Map<int, string> lower = new Map<int, string>()
+    Map<int, string> fold = new Map<int, string>()
+
+    List<string> lines = str.split(fs.readStr(path.join(dir, "UnicodeData.txt")), "\n")
+    for line in lines {
+        List<string> f = fields(line)
+        if f.size() > 13 {
+            int code = str.toInt(f.get(0), 16)
+            setText(upper, code, f.get(12))
+            setText(lower, code, f.get(13))
+        }
+        delete f
+    }
+    delete lines
+
+    string version = ""
+    lines = str.split(fs.readStr(path.join(dir, "SpecialCasing.txt")), "\n")
+    for line in lines {
+        if str.startsWith(line, "# SpecialCasing-") {
+            version = str.replace(str.trim(str.substring(line, 16, str.len(line))), ".txt", "")
+        }
+        // code; lower; title; upper; (condition;)
+        List<string> f = fields(line)
+        if f.size() > 3 {
+            bool always = f.size() < 5
+            if always == false {
+                always = str.isEmpty(f.get(4))
+            }
+            if always {
+                int code = str.toInt(f.get(0), 16)
+                setText(lower, code, f.get(1))
+                setText(upper, code, f.get(3))
+            }
+        }
+        delete f
+    }
+    delete lines
+
+    lines = str.split(fs.readStr(path.join(dir, "CaseFolding.txt")), "\n")
+    for line in lines {
+        // code; status; mapping;
+        List<string> f = fields(line)
+        if f.size() > 2 {
+            if f.get(1) == "C" || f.get(1) == "F" {
+                setText(fold, str.toInt(f.get(0), 16), f.get(2))
+            }
+        }
+        delete f
+    }
+    delete lines
+
+    // one table after the other: a row of expansions needs them next to each other
+    List<string> longer = new List<string>()
+    Table up = tableOf("UPPER", upper, longer)
+    Table low = tableOf("LOWER", lower, longer)
+    Table folded = tableOf("FOLD", fold, longer)
+
+    string fixture = "# Unicode {version}: code; upper; lower; folded; empty: itself. GENERATED by ci/unicode\n" +
+            "# The data is (c) Unicode, Inc., under https://www.unicode.org/license.txt\n"
+    for code in 0..1114111 {
+        if upper.has(code) || lower.has(code) || fold.has(code) {
+            fixture += "{code:04X};{textOf(upper, code)};{textOf(lower, code)};{textOf(fold, code)}\n"
+        }
+    }
+    delete upper
+    delete lower
+    delete fold
+
+    string rule = str.repeat("\u{2500}", 77)
+    string out = """namespace fly.unicode
+
+// @rule
+// CaseTables — the case mappings of Unicode @version. GENERATED by ci/unicode from
+// UnicodeData.txt, SpecialCasing.txt and CaseFolding.txt: do not edit. What the
+// digits mean is in unicode.fly (Row) and in ci/unicode/main.fly (Table).
+// The data is (c) Unicode, Inc., under https://www.unicode.org/license.txt.
+// @rule
+
+class CaseTables {
+
+"""
+    out = str.replace(str.replace(str.replace(out, "\r\n", "\n"), "@rule", rule), "@version", version)
+    out += "    static const int UPPER_ROWS = {up.rows.size()}\n"
+    out += "    static const int LOWER_ROWS = {low.rows.size()}\n"
+    out += "    static const int FOLD_ROWS = {folded.rows.size()}\n\n"
+    out += literal("UPPER", up.rows, 10) + "\n"
+    out += literal("LOWER", low.rows, 10) + "\n"
+    out += literal("FOLD", folded.rows, 10) + "\n"
+    out += "    // what becomes two or three code points, of four digits each\n"
+    out += literal("LONGER", longer, 9) + "\}\n"
+    fs.writeBytes("std/unicode/CaseTables.fly", out, 420)
+    fs.writeBytes("std/test/fixtures/unicode-case.txt", fixture, 420)
+    io.printLn("Unicode {version}: {up.rows.size()} + {low.rows.size()} + {folded.rows.size()} rows, " +
+            "{longer.size()} longer")
+    delete longer
+    delete folded
+    delete low
+    delete up
+}

@@ -1,0 +1,14 @@
+// fly-lang/fly#486: up to 0.20.0 this compiled and ran no constructor.
+class A {
+
+    public int v
+
+    public A(const int x) {
+        this.v = x
+    }
+}
+
+void main() {
+    A a = new A()
+    delete a
+}

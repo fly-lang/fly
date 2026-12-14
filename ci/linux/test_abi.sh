@@ -35,10 +35,7 @@
 #   the calling convention across releases. Suspended on the 0.16 line, whose
 #   seed (0.15.2) spelled a symbol without its namespace (fly-lang/fly#283,
 #   fly-lang/fly#288); back from 0.17, whose seed spells them as the tree does
-#   (fly-lang/fly#308). On the 0.20 line a failure carries a descriptor where the
-#   0.19.0 seed puts an object (fly-lang/fly#444): the header of a library the
-#   seed built is REFUSED, and the probe checks that it is, until the seed is 0.20.0
-#   (seedRefused).
+#   (fly-lang/fly#308).
 #
 # STAGE selects the self-host under test (default 2, the compiler that ships).
 # -----------------------------------------------------------------------------
@@ -63,8 +60,6 @@ STDLIB="$(dirname "$(dirname "$FLY")")/lib"
 OUT='.fly/bootstrap/test/abi'
 mkdir -p "$OUT"
 
-# the seed writes the headers of another layout of failures: see above
-seedRefused=1
 failed=0
 passed=0
 for probe in ci/abi_probes/*/; do
@@ -134,17 +129,6 @@ for probe in ci/abi_probes/*/; do
     # (2) the CALLER side, built by the compiler under test, resolving the
     # imports through those .fly.h and linking those archives.
     exe="$dir/$stem"
-    if [ "$seedSide" -eq 1 ] && [ "$seedRefused" -eq 1 ]; then
-        if ! "$FLY" --src-dir "$probe/prog" -o "$stem" --out-dir "$dir" "$@" -L "$STDLIB" \
-                > "$dir/compile.log" 2>&1 && grep -qF 'was written by an older Fly' "$dir/compile.log"; then
-            echo "  ok    $name (refused: a library of the seed has another layout of failures)"
-            passed=$((passed + 1))
-        else
-            echo "  FAIL  $name - a library built by the seed was not refused"
-            failed=$((failed + 1))
-        fi
-        continue
-    fi
     if ! "$FLY" --src-dir "$probe/prog" -o "$stem" --out-dir "$dir" "$@" -L "$STDLIB" \
             > "$dir/compile.log" 2>&1 || [ ! -x "$exe" ]; then
         echo "  FAIL  $name (program)"; tail -n 8 "$dir/compile.log"

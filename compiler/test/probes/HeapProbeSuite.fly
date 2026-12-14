@@ -1,5 +1,6 @@
 namespace fly.compiler.test.probes
 
+import fly.compiler.basic.quiet
 import fly.os.fs
 import fly.os.path
 import fly.str
@@ -48,13 +49,12 @@ string outputProbes(const string family, const string option) {
         string name = names.get(i)
         string src = path.join(root, name)
         List<string> want = fileLines(path.join(src, "expect.txt"))
-        int perr = 0
         string ends = str.trim(want.get(0))
         int wantCode = 0
         if str.startsWith(ends, "fail ") {
-            wantCode = failStatus(str.toInt(str.substring(ends, 5, str.len(ends)), perr))
+            wantCode = failStatus(str.toInt(str.substring(ends, 5, str.len(ends))))
         } else {
-            wantCode = exitCode(str.toInt(ends, perr))
+            wantCode = exitCode(str.toInt(ends))
         }
         delete want
         string wantErr = norm(readText(path.join(src, "stderr.txt")))
@@ -135,8 +135,8 @@ string outputProbes(const string family, const string option) {
             string gotErr = norm(err)
             string gotOut = norm(out)
             if code != wantCode {
-                bad(name, str.concat(str.concat("exit ", str.convert(code)),
-                        str.concat(", expected ", str.convert(wantCode))))
+                bad(name, str.concat("exit {code}",
+                        ", expected {wantCode}"))
                 show(str.concat(out, err), 5)
                 failed = addFail(failed, name)
             } elsif str.equals(gotErr, wantErr) == false {
@@ -165,7 +165,7 @@ string outputProbes(const string family, const string option) {
 // between two NUL bytes, "" for none. (As part of a longer text it does not
 // count: a symbol table spells a function's name inside its symbol.)
 string textHeld(const string file, const string list) {
-    string data = fs.readBytes(file)
+    string data = quiet.readBytes(file)
     string found = ""
     List<string> texts = fileLines(list)
     for t in texts {

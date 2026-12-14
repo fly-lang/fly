@@ -130,7 +130,7 @@ private int wAllowed(List<int> stats, WBox outer) wipe {
     mine.add(a)
     WNode[] batch = {a, new WNode(2)}
     batch[1] = a
-    WNode[2] filled
+    WNode[2] filled = {null, null}
     filled[0] = batch[0]
     stats.add(a.v + (int)mine.size())
     return a.v

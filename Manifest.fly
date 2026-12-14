@@ -16,10 +16,10 @@ import fly.meta.*
 
 class Manifest : fly.meta.Manifest {
     string name = "fly"
-    string version = "0.20.0"
+    string version = "0.21.0"
     string description = "The Fly programming language: compiler, runtime, standard library and tools"
     string license = "Apache-2.0"
-    string flyVersion = "0.19.0"
+    string flyVersion = "0.20.0"
     string homepage = "https://flylang.org"
     string repository = "https://github.com/fly-lang/fly"
 
@@ -73,27 +73,68 @@ class Manifest : fly.meta.Manifest {
         // compiler is compiled (stage 3 rebuilds it over a complete lib/).
         { name = "llvm-header", dir = "lib", copy = { ".fly/bootstrap/stage0/lib/llvm.fly.h" } },
         { name = "runtime-linux", os = "linux", lib = "static", artifact = "fly_runtime_lib", dir = "lib",
-          files = { "runtime/lib/linux/runtime.fly", "runtime/lib/ObjHeapState.fly",
+          files = { "runtime/lib/linux/runtime.fly", "runtime/lib/posix/proc_spawn.fly",
+                    "runtime/lib/zone_table.fly",
+                    "runtime/lib/ObjHeapState.fly",
                     "runtime/lib/HashState.fly", "runtime/lib/suite_case_child.fly",
                     "runtime/lib/err_msg_at.fly", "runtime/lib/ErrTraceState.fly" } },
         { name = "runtime-macos", os = "macos", lib = "static", artifact = "fly_runtime_lib", dir = "lib",
-          files = { "runtime/lib/macos/runtime.fly", "runtime/lib/ObjHeapState.fly",
+          files = { "runtime/lib/macos/runtime.fly", "runtime/lib/posix/proc_spawn.fly",
+                    "runtime/lib/zone_table.fly",
+                    "runtime/lib/ObjHeapState.fly",
                     "runtime/lib/HashState.fly", "runtime/lib/suite_case_child.fly",
                     "runtime/lib/err_msg_at.fly", "runtime/lib/ErrTraceState.fly" } },
         { name = "runtime-windows", os = "windows", lib = "static", artifact = "fly_runtime_lib", dir = "lib",
-          files = { "runtime/lib/windows/runtime.fly", "runtime/lib/ObjHeapState.fly",
+          files = { "runtime/lib/windows/runtime.fly", "runtime/lib/windows/ecdsa_load.fly",
+                    "runtime/lib/windows/aes_load.fly",
+                    "runtime/lib/windows/proc_spawn.fly",
+                    "runtime/lib/ObjHeapState.fly",
                     "runtime/lib/HashState.fly", "runtime/lib/suite_case_child.fly",
                     "runtime/lib/err_msg_at.fly", "runtime/lib/ErrTraceState.fly" } },
-        { name = "tls-stub", lib = "static", artifact = "fly_tls_stub", dir = "lib",
-          files = { "runtime/lib/tls_available.fly" }, libDirs = { "@out/lib" } },
+        // TLS and the keys of fly.crypto, the things only a library of the
+        // system does: one of these archives is linked with the runtime, the stub when
+        // the program wants none of them (ToolChain.addTlsArchives). On Windows the
+        // signatures are in the runtime; on macOS fly_tls_lib.sign has them without TLS
+        // (fly-lang/fly#472). Its name starts like fly_tls_lib so that the previous
+        // release, which builds stage 1, leaves it out of every link, as it does any
+        // `fly_tls_lib.` in a -L directory.
+        { name = "tls-stub-windows", os = "windows", lib = "static", artifact = "fly_tls_stub", dir = "lib",
+          files = { "runtime/lib/tls_available.fly", "runtime/lib/zone_table.fly" }, libDirs = { "@out/lib" } },
+        { name = "tls-stub-linux", os = "linux", lib = "static", artifact = "fly_tls_stub", dir = "lib",
+          files = { "runtime/lib/tls_available.fly", "runtime/lib/ecdsa_available.fly",
+                    "runtime/lib/aes_available.fly" },
+          libDirs = { "@out/lib" } },
+        { name = "tls-stub-macos", os = "macos", lib = "static", artifact = "fly_tls_stub", dir = "lib",
+          files = { "runtime/lib/tls_available.fly", "runtime/lib/ecdsa_available.fly",
+                    "runtime/lib/aes_available.fly" },
+          libDirs = { "@out/lib" } },
+        { name = "sign-macos", os = "macos", lib = "static", artifact = "fly_tls_lib.sign", dir = "lib",
+          files = { "runtime/lib/tls_available.fly", "runtime/lib/security/ecdsa_load.fly",
+                    "runtime/lib/ecdsa_der_read.fly", "runtime/lib/aes_available.fly" }, libDirs = { "@out/lib" } },
+        // with the encryption too (fly-lang/fly#474): it needs the archive beside it,
+        // the bridge to CryptoKit stage 0 compiled
+        { name = "keys-macos", os = "macos", lib = "static", artifact = "fly_tls_lib.keys", dir = "lib",
+          files = { "runtime/lib/tls_available.fly", "runtime/lib/security/ecdsa_load.fly",
+                    "runtime/lib/ecdsa_der_read.fly", "runtime/lib/cryptokit/aes_load.fly" },
+          libDirs = { "@out/lib" } },
+        { name = "cryptokit-macos", os = "macos", dir = "lib",
+          copy = { ".fly/bootstrap/cryptokit/fly_tls_lib.cryptokit.a" } },
         { name = "tls-openssl-linux", os = "linux", lib = "static", artifact = "fly_tls_lib", dir = "lib",
-          files = { "runtime/lib/openssl/tls_connect.fly" }, libDirs = { "@out/lib" } },
+          files = { "runtime/lib/openssl/tls_connect.fly", "runtime/lib/openssl/ecdsa_load.fly",
+                    "runtime/lib/ecdsa_der_read.fly", "runtime/lib/openssl/aes_load.fly" }, libDirs = { "@out/lib" } },
         { name = "tls-openssl-macos", os = "macos", lib = "static", artifact = "fly_tls_lib", dir = "lib",
-          files = { "runtime/lib/openssl/tls_connect.fly" }, libDirs = { "@out/lib" } },
+          files = { "runtime/lib/openssl/tls_connect.fly", "runtime/lib/security/ecdsa_load.fly",
+                    "runtime/lib/ecdsa_der_read.fly", "runtime/lib/cryptokit/aes_load.fly" }, libDirs = { "@out/lib" } },
+        { name = "zone-windows", os = "windows", lib = "static", artifact = "fly_tls_lib.zone", dir = "lib",
+          files = { "runtime/lib/windows/zone_table.fly" }, libDirs = { "@out/lib" } },
         { name = "tls-schannel", os = "windows", lib = "static", artifact = "fly_tls_lib", dir = "lib",
           files = { "runtime/lib/schannel/tls_connect.fly" }, libDirs = { "@out/lib" } },
         { name = "std", lib = "static", artifact = "fly_std_lib", dir = "lib",
           srcDirs = { "std/lib" }, libDirs = { "@out/lib" } },
+        // fly.unicode, an archive of its own: every program is linked with it, and
+        // only one that imports the module takes its tables (fly-lang/fly#459).
+        { name = "unicode", lib = "static", artifact = "fly_unicode_lib", dir = "lib",
+          srcDirs = { "std/unicode" }, libDirs = { "@out/lib" } },
         // The LLVM pieces a release ships, from .fly/bootstrap/ (stage 0). A `*` pattern
         // may match nothing (an optional file); a plain path must exist.
         { name = "llvm-windows", os = "windows",

@@ -1,0 +1,281 @@
+namespace fly.unicode
+
+import fly.llvm
+import fly.runtime
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// fly.unicode — upper and lower case in every script (fly-lang/fly#459), by the
+// mappings of Unicode that hold everywhere: the full ones, so `ß` in upper case is
+// `SS`. Out: the rules of one language (the Turkish `i`), the ones that look at the
+// place in a word (the final sigma), normalization.
+//
+// Only a program that imports this module carries its tables, CaseTables.fly. For
+// names that a protocol or a program defines (headers, options, file extensions)
+// use fly.str: it maps A to Z only, which is their rule. Here the Kelvin sign is
+// a `k`, so two names that differ would become equal.
+//
+// A text of A to Z never touches the tables. A byte that is part of no character
+// is copied as it is, and is equal only to itself.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// toUpper — `s` in upper case: "perché straße" gives "PERCHÉ STRASSE".
+public string toUpper(const string s) {
+    return mapped(s, CaseTables.UPPER, CaseTables.UPPER_ROWS, 97, 224)
+}
+
+// toLower — `s` in lower case: "È" gives "è".
+public string toLower(const string s) {
+    return mapped(s, CaseTables.LOWER, CaseTables.LOWER_ROWS, 65, 32)
+}
+
+// equalsIgnoreCase — are `a` and `b` the same text but for the case? By the case
+// folding of Unicode: "straße" and "STRASSE" are. Nothing is allocated.
+public bool equalsIgnoreCase(const string a, const string b) {
+    int na = 0
+    int nb = 0
+    llvm.strSize(a, na)
+    llvm.strSize(b, nb)
+    int ia = 0
+    int ib = 0
+    // what is left of a character that folds to more than one, 0 for nothing
+    int a1 = 0
+    int a2 = 0
+    int b1 = 0
+    int b2 = 0
+    Row rowA = {from = 0, until = 0, size = 0, step = 0, value = 0}
+    Row rowB = {from = 0, until = 0, size = 0, step = 0, value = 0}
+    while (ia < na || a1 != 0) && (ib < nb || b1 != 0) {
+        int ca = a1
+        int cb = b1
+        if a1 != 0 {
+            a1 = a2
+            a2 = 0
+        } else {
+            byte x = 0
+            llvm.strByteAt(a, ia, x)
+            ca = x & 255
+            if ca < 128 {
+                if ca >= 65 && ca <= 90 {
+                    ca = ca + 32
+                }
+                ia = ia + 1
+            } else {
+                ca, a1, a2, ia = foldedAt(a, ia, rowA)
+            }
+        }
+        if b1 != 0 {
+            b1 = b2
+            b2 = 0
+        } else {
+            byte y = 0
+            llvm.strByteAt(b, ib, y)
+            cb = y & 255
+            if cb < 128 {
+                if cb >= 65 && cb <= 90 {
+                    cb = cb + 32
+                }
+                ib = ib + 1
+            } else {
+                cb, b1, b2, ib = foldedAt(b, ib, rowB)
+            }
+        }
+        if ca != cb {
+            return false
+        }
+    }
+    return ia == na && ib == nb && a1 == 0 && b1 == 0
+}
+
+// foldedAt — the character of `s` at byte `at`, folded: one to three code points (0
+// for one that is not there), then the byte of the next character. A byte that is
+// part of no character is a number below zero. `row` as in mapped.
+private int, int, int, int foldedAt(const string s, const int at, const Row row) {
+    int code = 0
+    int next = 0
+    code, next = str.nextCode(s, at)
+    if next - at == 1 {
+        byte b = 0
+        llvm.strByteAt(s, at, b)
+        return 0 - (b & 255) - 1, 0, 0, next
+    }
+    if code < row.from || code >= row.until {
+        seek(CaseTables.FOLD, CaseTables.FOLD_ROWS, code, row)
+    }
+    int past = code - row.from
+    if past >= row.size || (row.step == 2 && (past & 1) != 0) {
+        return code, 0, 0, next
+    }
+    if row.step != 0 {
+        return code + row.value, 0, 0, next
+    }
+    int e = longerAt(row.value + past)
+    return numberAt(CaseTables.LONGER, e), numberAt(CaseTables.LONGER, e + 4), numberAt(CaseTables.LONGER, e + 8),
+            next
+}
+
+// mapped — `s` with each character as `table` maps it. The 26 letters from
+// `first` get `shift` added to their byte, without a look at the table.
+private string mapped(const string s, const string table, const int rows, const int first, const int shift) {
+    int n = 0
+    llvm.strSize(s, n)
+    pointer buf = 0
+    runtime.str_alloc((ulong)n, buf)
+    int cap = n
+    int o = 0
+    int at = 0
+    // a text stays in one script: the row of the character before is tried first
+    Row row = {from = 0, until = 0, size = 0, step = 0, value = 0}
+    // at every step the room left in `buf` holds at least what is left of `s`
+    while at < n {
+        byte b = 0
+        llvm.strByteAt(s, at, b)
+        int c = b & 255
+        if c < 128 {
+            if c >= first && c < first + 26 {
+                c = (c + shift) & 255
+            }
+            llvm.strPoke(buf, o, (byte)c)
+            o = o + 1
+            at = at + 1
+        } else {
+            int code = 0
+            int next = 0
+            code, next = str.nextCode(s, at)
+            int to = code
+            int longer = -1
+            if next - at > 1 {
+                if code < row.from || code >= row.until {
+                    seek(table, rows, code, row)
+                }
+                int past = code - row.from
+                if past < row.size && (row.step != 2 || (past & 1) == 0) {
+                    if row.step == 0 {
+                        longer = longerAt(row.value + past)
+                    } else {
+                        to = code + row.value
+                    }
+                }
+            }
+            if to == code && longer < 0 {
+                while at < next {
+                    llvm.strByteAt(s, at, b)
+                    llvm.strPoke(buf, o, b)
+                    o = o + 1
+                    at = at + 1
+                }
+            } else {
+                // up to three code points of up to four bytes
+                if cap - o < n - next + 12 {
+                    cap = o + (n - next) + (n - next) / 2 + 24
+                    runtime.str_realloc(buf, (ulong)cap, buf)
+                }
+                if longer < 0 {
+                    o = putCode(buf, o, to)
+                } else {
+                    for k in 0..2 {
+                        int part = numberAt(CaseTables.LONGER, longer + 4 * k)
+                        if part != 0 {
+                            o = putCode(buf, o, part)
+                        }
+                    }
+                }
+                at = next
+            }
+        }
+    }
+    if cap != o {
+        runtime.str_realloc(buf, (ulong)o, buf)
+    }
+    string res = ""
+    llvm.strMake(buf, o, res)
+    return res
+}
+
+// Row — a row of a table, and where the next one starts. Of the code points `from`
+// to `until`, `until` excluded, the first `size` are mapped, one in two of them when
+// `step` is 2: `value` is how far the new code point is. With `step` 0 each becomes
+// more than one, and `value` is the place of the first one's in CaseTables.LONGER.
+private struct Row {
+    int from
+    int until
+    int size
+    int step
+    int value
+}
+
+// seek — make `row` the one that speaks of the code point `code`, which is past
+// ASCII: the last row that starts at or before it.
+private void seek(const string table, const int rows, const int code, const Row row) {
+    int low = 0
+    int high = rows - 1
+    while low < high {
+        int mid = (low + high + 1) / 2
+        if numberAt(table, rowAt(mid)) <= code {
+            low = mid
+        } else {
+            high = mid - 1
+        }
+    }
+    int at = rowAt(low)
+    row.from = numberAt(table, at)
+    row.size = (digitAt(table, at + 4) << 6) | digitAt(table, at + 5)
+    row.step = digitAt(table, at + 6)
+    row.value = numberAt(table, at + 7)
+    if row.step != 0 {
+        row.value = row.value - 8388608
+    }
+    row.until = 1114112
+    if low + 1 < rows {
+        row.until = numberAt(table, rowAt(low + 1))
+    }
+}
+
+// rowAt — where row `r` of a table starts: after a first line end, ten rows of
+// eleven digits to a line.
+private int rowAt(const int r) {
+    return 1 + r * 11 + r / 10
+}
+
+// longerAt — where entry `e` of CaseTables.LONGER starts: nine of twelve digits to
+// a line.
+private int longerAt(const int e) {
+    return 1 + e * 12 + e / 9
+}
+
+// digitAt — the digit at byte `at` of a table, 0 to 63.
+private int digitAt(const string table, const int at) {
+    byte b = 0
+    llvm.strByteAt(table, at, b)
+    return b - 48
+}
+
+// numberAt — the number of four digits at byte `at` of a table.
+private int numberAt(const string table, const int at) {
+    return (digitAt(table, at) << 18) | (digitAt(table, at + 1) << 12) | (digitAt(table, at + 2) << 6) |
+            digitAt(table, at + 3)
+}
+
+// putCode — the UTF-8 bytes of the code point `code` at `buf + at`; the new `at`.
+private int putCode(const pointer buf, const int at, const int code) {
+    if code < 128 {
+        llvm.strPoke(buf, at, (byte)code)
+        return at + 1
+    }
+    if code < 2048 {
+        llvm.strPoke(buf, at, (byte)(192 | (code >> 6)))
+        llvm.strPoke(buf, at + 1, (byte)(128 | (code & 63)))
+        return at + 2
+    }
+    if code < 65536 {
+        llvm.strPoke(buf, at, (byte)(224 | (code >> 12)))
+        llvm.strPoke(buf, at + 1, (byte)(128 | ((code >> 6) & 63)))
+        llvm.strPoke(buf, at + 2, (byte)(128 | (code & 63)))
+        return at + 3
+    }
+    llvm.strPoke(buf, at, (byte)(240 | (code >> 18)))
+    llvm.strPoke(buf, at + 1, (byte)(128 | ((code >> 12) & 63)))
+    llvm.strPoke(buf, at + 2, (byte)(128 | ((code >> 6) & 63)))
+    llvm.strPoke(buf, at + 3, (byte)(128 | (code & 63)))
+    return at + 4
+}

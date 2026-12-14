@@ -1,5 +1,7 @@
 namespace fly.data
 
+import fly.error.RuntimeError
+
 // List<T> — a growable contiguous sequence, indexed from 0, over a RawList
 // (fly-lang/fly#387). Ownership: the list owns what it stores. Owned values
 // (string) are cloned on insert and freed on removal, clear and delete; trivial
@@ -23,12 +25,14 @@ public class List<T> : Iterable<T> {
         this.mods = this.mods + 1
     }
 
-    // get — the element at `idx`; past the end, the zero value of T (0, empty
-    // string, null).
+    // get — the element at `idx`; past the end it fails with RuntimeError.INDEX,
+    // like an array index.
     public T get(const pointer idx) {
         return this.slots.get(idx)
     }
 
+    // set — the element at `idx` becomes `val`; past the end it fails with
+    // RuntimeError.INDEX.
     public void set(const pointer idx, const T val) {
         this.slots.set(idx, val)
     }
@@ -52,7 +56,7 @@ public class List<T> : Iterable<T> {
 
     // insert — `val` becomes the element at `idx`, the ones from `idx` on move up
     // by one (fly-lang/fly#213). insert(size(), val) appends; an index past
-    // size() fails with code 2989, like an array index.
+    // size() fails with RuntimeError.INDEX, like an array index.
     public void insert(const pointer idx, const T val) {
         this.slots.insert(idx, val)
         this.mods = this.mods + 1
@@ -78,41 +82,51 @@ public class List<T> : Iterable<T> {
     }
 
     // map — a new List, the caller's, of `f` applied to each element in order
-    // (fly-lang/fly#387). A `f` that fails fails map with its own failure; the
-    // list built so far is not deleted until a handled failure can be failed
-    // again (fly-lang/fly#428).
+    // (fly-lang/fly#387). A `f` that fails fails map with the same failure, and the
+    // list built so far is deleted.
     public List<R> map<R>(const (R)(const T) f) {
         List<R> out = new List<R>()
-        pointer i = 0
-        while i < this.slots.len {
-            T e = this.slots.get(i)
-            R r = f(e)
-            out.add(r)
-            i = i + 1
+        handle {
+            pointer i = 0
+            while i < this.slots.len {
+                T e = this.slots.get(i)
+                R r = f(e)
+                out.add(r)
+                i = i + 1
+            }
+        }
+        if error {
+            delete out
+            fail error
         }
         return out
     }
 
     // filter — a new List, the caller's, of the elements `keep` is true for, in
-    // order (fly-lang/fly#387). A `keep` that fails fails filter with its own
-    // failure; the list built so far is not deleted until fly-lang/fly#428.
+    // order (fly-lang/fly#387). A `keep` that fails fails filter with the same
+    // failure, and the list built so far is deleted.
     public List<T> filter(const (bool)(const T) keep) {
         List<T> out = new List<T>()
-        pointer i = 0
-        while i < this.slots.len {
-            T e = this.slots.get(i)
-            if keep(e) {
-                out.add(e)
+        handle {
+            pointer i = 0
+            while i < this.slots.len {
+                T e = this.slots.get(i)
+                if keep(e) {
+                    out.add(e)
+                }
+                i = i + 1
             }
-            i = i + 1
+        }
+        if error {
+            delete out
+            fail error
         }
         return out
     }
 
+    // remove — the element at `idx` goes, the ones after it move down by one;
+    // past the end it fails with RuntimeError.INDEX.
     public void remove(const pointer idx) {
-        if idx >= this.slots.len {
-            return
-        }
         this.slots.removeAt(idx)
         this.mods = this.mods + 1
     }
@@ -148,6 +162,9 @@ public class ListIterator<T> : Iterator<T> {
 
     public T next() {
         this.check()
+        if this.at >= this.list.slots.len {
+            fail DataError.EMPTY, "no more elements"
+        }
         T x = this.list.slots.get(this.at)
         this.at = this.at + 1
         return x
@@ -156,7 +173,7 @@ public class ListIterator<T> : Iterator<T> {
     // check — fails when the list changed since this iterator was made.
     private void check() {
         if this.seen != this.list.mods {
-            fail 2988, "container changed during iteration"
+            fail RuntimeError.CONTAINER_CHANGED, "container changed during iteration"
         }
     }
 }

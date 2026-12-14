@@ -1,6 +1,7 @@
 import fly.assert
 import fly.str
 import fly.data.Deque
+import fly.data.DataError
 import fly.data.Comparable
 import fly.data.Equatable
 
@@ -15,7 +16,8 @@ import fly.data.Equatable
 //                fresh deque head is 0, so this relies on UNSIGNED wraparound
 //                (0 - 1 ≡ 2^64-1, masked back to cap-1)
 //   popFront()   / popBack() / peekFront() / peekBack(): non-empty and empty
-//                (→ default T); popBack recomputes `(tail - 1) & (cap - 1)`
+//                (→ fails with DataError.EMPTY); popBack recomputes
+//                `(tail - 1) & (cap - 1)`
 //   isEmpty() / size()
 //   clear()      on a never-used deque; delete with a wrapped live range
 //   sort()       natural and by a comparator, on a wrapped range and on a full
@@ -57,12 +59,24 @@ suite DequeSuite {
             assert.assertTrue(d.isEmpty(), 102)
             delete d
         }
-        case "pop / peek on empty yield default T": {
+        case "pop / peek on empty fail with DataError.EMPTY": {
             Deque<long> d = new Deque<long>()
-            assert.assertEqL(d.popFront(), 0, 103)
-            assert.assertEqL(d.popBack(), 0, 104)
-            assert.assertEqL(d.peekFront(), 0, 105)
-            assert.assertEqL(d.peekBack(), 0, 106)
+            handle {
+                d.popFront()
+            }
+            assert.assertTrue(error.code == DataError.EMPTY, 103)
+            handle {
+                d.popBack()
+            }
+            assert.assertTrue(error.code == DataError.EMPTY, 104)
+            handle {
+                d.peekFront()
+            }
+            assert.assertTrue(error.code == DataError.EMPTY, 105)
+            handle {
+                d.peekBack()
+            }
+            assert.assertTrue(error.code == DataError.EMPTY, 106)
             assert.assertEqI((int)d.size(), 0, 107)
             delete d
         }
@@ -77,8 +91,15 @@ suite DequeSuite {
             d.pushBack(1)
             assert.assertEqL(d.popFront(), 1, 109)
             assert.assertTrue(d.isEmpty(), 110)
-            assert.assertEqL(d.popBack(), 0, 111)
-            assert.assertEqL(d.peekBack(), 0, 112)
+            handle {
+                d.popBack()
+            }
+            assert.assertTrue(error.code == DataError.EMPTY, 111)
+            handle {
+                d.peekBack()
+            }
+            assert.assertTrue(error.code == DataError.EMPTY, 112)
+            assert.assertEqI((int)d.size(), 0, 113)
             delete d
         }
     }
@@ -338,19 +359,32 @@ suite DequeSuite {
             assert.assertStr(k, "back", 509)
             delete d
         }
-        case "empty pops/peeks yield the empty string": {
+        case "empty pops/peeks fail with DataError.EMPTY": {
             Deque<string> d = new Deque<string>()
-            assert.assertEmpty(d.popFront(), 510)
-            assert.assertEmpty(d.popBack(), 511)
-            assert.assertEmpty(d.peekFront(), 512)
-            assert.assertEmpty(d.peekBack(), 513)
+            handle {
+                d.popFront()
+            }
+            assert.assertTrue(error.code == DataError.EMPTY, 510)
+            handle {
+                d.popBack()
+            }
+            assert.assertTrue(error.code == DataError.EMPTY, 511)
+            handle {
+                d.peekFront()
+            }
+            assert.assertTrue(error.code == DataError.EMPTY, 512)
+            handle {
+                d.peekBack()
+            }
+            assert.assertTrue(error.code == DataError.EMPTY, 513)
+            assert.assertEqI((int)d.size(), 0, 520)
             delete d
         }
         case "string deque grows from the front": {
             Deque<string> d = new Deque<string>()
             int i = 0
             while i < 20 {
-                d.pushFront(str.concat("s", str.convert(i)))
+                d.pushFront("s{i}")
                 i = i + 1
             }
             assert.assertEqI((int)d.size(), 20, 514)
@@ -369,7 +403,10 @@ suite DequeSuite {
             d.pushFront(false)
             assert.assertFalse(d.popFront(), 601)
             assert.assertTrue(d.popBack(), 602)
-            assert.assertFalse(d.popFront(), 603)     // default T
+            handle {
+                d.popFront()
+            }
+            assert.assertTrue(error.code == DataError.EMPTY, 603)
             delete d
         }
         case "Deque<double>": {
@@ -380,7 +417,10 @@ suite DequeSuite {
             assert.assertApprox(d.peekBack(), 1.25, 605)
             assert.assertApprox(d.popBack(), 1.25, 606)
             assert.assertApprox(d.popBack(), 0.0 - 4.5, 607)
-            assert.assertApprox(d.popBack(), 0.0, 608)
+            handle {
+                d.popBack()
+            }
+            assert.assertTrue(error.code == DataError.EMPTY, 608)
             delete d
         }
         case "Deque<pointer>": {
@@ -391,7 +431,10 @@ suite DequeSuite {
             assert.assertEqP(d.peekBack(), 1024, 610)
             assert.assertEqP(d.popFront(), 2048, 611)
             assert.assertEqP(d.popFront(), 1024, 612)
-            assert.assertNull(d.popFront(), 613)
+            handle {
+                d.popFront()
+            }
+            assert.assertTrue(error.code == DataError.EMPTY, 613)
             delete d
         }
     }
@@ -531,7 +574,7 @@ suite DequeSuite {
             Deque<string> d = new Deque<string>()
             int i = 0
             while i < 40 {
-                d.pushFront(str.convert(i))
+                d.pushFront("{i}")
                 i = i + 1
             }
             handle {
@@ -546,7 +589,7 @@ suite DequeSuite {
             assert.assertEqI((int)d.size(), 40, 819)
             i = 0
             while i < 40 {
-                assert.assertTrue(d.has(str.convert(i)), 820)
+                assert.assertTrue(d.has("{i}"), 820)
                 i = i + 1
             }
             delete d

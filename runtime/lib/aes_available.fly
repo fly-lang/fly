@@ -1,0 +1,36 @@
+namespace fly.runtime
+
+// ─────────────────────────────────────────────────────────────────────────────
+// aes_* with NO backend: a Linux program built without --tls, and a macOS program
+// that names no SecretKey. runtime/lib/windows/aes_load.fly documents the
+// functions (fly-lang/fly#473).
+//
+// fly.crypto asks aes_available first and fails with CryptoError.NOT_AVAILABLE, so
+// the others are never reached: they exist because the standard library, which
+// every program takes whole, names them. Their bodies are not empty: an empty
+// body declares a function of C.
+// ─────────────────────────────────────────────────────────────────────────────
+
+public void aes_available(int out) {
+    out = 0
+}
+
+public void aes_free(const pointer h) {
+    if h == 0 {
+        return
+    }
+}
+
+public void aes_load(const pointer bytes, pointer h) {
+    h = 0
+}
+
+public void aes_seal(const pointer h, const pointer nonce, const pointer text, const int len, const pointer aad,
+        const int aadLen, const pointer sealed, int rc) {
+    rc = 2
+}
+
+public void aes_open(const pointer h, const pointer nonce, const pointer sealed, const int len, const pointer aad,
+        const int aadLen, const pointer text, int rc) {
+    rc = 2
+}

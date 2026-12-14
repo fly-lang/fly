@@ -1,0 +1,14 @@
+suite PortSuite
+  portTest
+    an empty port ... FAIL(1): PortError.EMPTY: empty port
+          at parsePort          (PortSuite.fly:12:9)
+          at loadConfig         (PortSuite.fly:21:12)
+          at PortSuite.portTest (PortSuite.fly:28:21)
+    a constant with no message ... FAIL(2): PortError.TOO_BIG
+          at parsePort          (PortSuite.fly:15:9)
+          at loadConfig         (PortSuite.fly:21:12)
+          at PortSuite.portTest (PortSuite.fly:32:21)
+    a number of the case itself ... FAIL(7): seven
+          at PortSuite.portTest (PortSuite.fly:36:13)
+    a handled failure leaves no trace ... ok
+suite PortSuite: 4 cases, 1 passed, 3 failed

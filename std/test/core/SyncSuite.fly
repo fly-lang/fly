@@ -1,4 +1,6 @@
 import fly.sync
+import fly.data.DataError
+import fly.data.Iterator
 import fly.str
 import fly.os.time
 import fly.assert
@@ -550,8 +552,21 @@ suite SyncSuite {
             handle {
                 ch.send(1)
             }
-            bool caught = error
+            bool caught = error.code == sync.SyncError.CLOSED
             assert.assertTrue(caught, 521)
+            delete ch
+        }
+        case "next() of a closed and empty channel fails": {
+            sync.Channel<int> ch = new sync.Channel<int>(1)
+            ch.send(7)
+            ch.close()
+            Iterator<int> it = ch.iterator()
+            assert.assertEqI(it.next(), 7, 570)
+            handle {
+                it.next()
+            }
+            assert.assertTrue(error.code == DataError.EMPTY, 572)
+            delete it
             delete ch
         }
         case "a negative capacity fails": {
@@ -559,7 +574,7 @@ suite SyncSuite {
             handle {
                 ch = new sync.Channel<int>(0 - 1)
             }
-            bool caught = error
+            bool caught = error.code == sync.SyncError.BAD_ARGUMENT
             assert.assertTrue(caught, 526)
             assert.assertTrue(ch == null, 527)
         }
@@ -895,7 +910,7 @@ suite SyncSuite {
             handle {
                 s = new sync.Semaphore(0 - 1)
             }
-            bool caught = error
+            bool caught = error.code == sync.SyncError.BAD_ARGUMENT
             assert.assertTrue(caught, 941)
         }
     }

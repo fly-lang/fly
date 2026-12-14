@@ -97,9 +97,7 @@ public class SemaEnumType : SemaType {
 
     public SemaEnumEntry LookupEntry(const string name) {
         SemaEnumEntry r = null
-        if this.entries.has(name) {
-            r = this.entries.get(name)
-        }
+        _, r = this.entries.find(name)
         return r
     }
 

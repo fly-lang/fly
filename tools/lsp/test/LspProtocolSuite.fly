@@ -1,3 +1,4 @@
+import fly.compiler.basic.quiet
 import fly.lsp.LspDiag
 import fly.lsp.uriToPath
 import fly.lsp.pathToUri
@@ -13,6 +14,7 @@ import fly.compiler.sema.SymbolKind
 import fly.str
 import fly.mem
 import fly.json
+import fly.json.JsonValue
 import fly.assert
 import fly.lsp
 import fly.data.List
@@ -53,9 +55,9 @@ string bytes4(const int a, const int b, const int c, const int d) {
 }
 
 // jsonOf — serialize a node and free it; the text is what the assertion reads.
-string jsonOf(const pointer node) {
-    string s = json.write(node)
-    json.freeValue(node)
+string jsonOf(JsonValue node) {
+    string s = node.write()
+    delete node
     return s
 }
 
@@ -63,82 +65,74 @@ string jsonOf(const pointer node) {
 // key path). Assertions go through the PARSED value rather than the text:
 // asserting on structure survives a change in key order or spacing.
 int intAt(const string body, const string key) {
-    int e = 0
-    pointer o = json.parse(body, e)
+    JsonValue o = json.parse(body)
     int v = 0 - 999
-    if e == 0 {
-        pointer n = json.get(o, key)
-        if n != 0 {
-            v = json.asInt(n)
-        }
+    JsonValue n = null
+    _, n = o.find(key)
+    if n != null {
+        v = n.asInt()
     }
-    json.freeValue(o)
+    delete o
     return v
 }
 
 int intAt2(const string body, const string outer, const string inner) {
-    int e = 0
-    pointer o = json.parse(body, e)
+    JsonValue o = json.parse(body)
     int v = 0 - 999
-    if e == 0 {
-        pointer mid = json.get(o, outer)
-        if mid != 0 {
-            pointer n = json.get(mid, inner)
-            if n != 0 {
-                v = json.asInt(n)
-            }
+    JsonValue mid = null
+    _, mid = o.find(outer)
+    if mid != null {
+        JsonValue n = null
+        _, n = mid.find(inner)
+        if n != null {
+            v = n.asInt()
         }
     }
-    json.freeValue(o)
+    delete o
     return v
 }
 
 int intAt3(const string body, const string a, const string b, const string c) {
-    int e = 0
-    pointer o = json.parse(body, e)
+    JsonValue o = json.parse(body)
     int v = 0 - 999
-    if e == 0 {
-        pointer m1 = json.get(o, a)
-        if m1 != 0 {
-            pointer m2 = json.get(m1, b)
-            if m2 != 0 {
-                pointer n = json.get(m2, c)
-                if n != 0 {
-                    v = json.asInt(n)
-                }
+    JsonValue m1 = null
+    _, m1 = o.find(a)
+    if m1 != null {
+        JsonValue m2 = null
+        _, m2 = m1.find(b)
+        if m2 != null {
+            JsonValue n = null
+            _, n = m2.find(c)
+            if n != null {
+                v = n.asInt()
             }
         }
     }
-    json.freeValue(o)
+    delete o
     return v
 }
 
 // strAt — a string field by key, "" when absent.
 string strAt(const string body, const string key) {
-    int e = 0
-    pointer o = json.parse(body, e)
+    JsonValue o = json.parse(body)
     string v = ""
-    if e == 0 {
-        pointer n = json.get(o, key)
-        if n != 0 {
-            if json.isString(n) {
-                v = json.asString(n)
-            }
+    JsonValue n = null
+    _, n = o.find(key)
+    if n != null {
+        if n.isString() {
+            v = n.asString()
         }
     }
-    json.freeValue(o)
+    delete o
     return v
 }
 
 // hasKey — is `key` present at the top level?
 bool hasKey(const string body, const string key) {
-    int e = 0
-    pointer o = json.parse(body, e)
+    JsonValue o = json.parse(body)
     bool h = false
-    if e == 0 {
-        h = json.has(o, key)
-    }
-    json.freeValue(o)
+    h = o.has(key)
+    delete o
     return h
 }
 
@@ -287,10 +281,8 @@ cd")
             string msg = str.concat("say ", str.concat(q, "hi"))
             LspDiag d = new LspDiag(1, 1, 1, msg, "")
             string j = jsonOf(lsp.mkDiagnostic(d, null))
-            int e = 0
-            pointer parsed = json.parse(j, e)
-            assert.assertEqI(e, 0, 310)
-            json.freeValue(parsed)
+            JsonValue parsed = json.parse(j)
+            delete parsed
             // …and the message survives the round trip byte for byte.
             assert.assertStr(strAt(j, "message"), msg, 311)
             delete d

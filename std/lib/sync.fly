@@ -2,10 +2,25 @@ namespace fly.sync
 
 import fly.runtime
 import fly.llvm
+import fly.data.DataError
 import fly.data.List
 import fly.data.Queue
 import fly.data.Iterable
 import fly.data.Iterator
+
+// SyncError — the failures of fly.sync (fly-lang/fly#452).
+public enum SyncError {
+    // the system could not start a thread
+    NOT_STARTED = 1,
+    // send on a closed channel
+    CLOSED = 2,
+    // a value that cannot be: a negative capacity, a negative count
+    BAD_ARGUMENT = 3,
+    // the body of a thread failed, and its own failure could not be carried over
+    THREAD_FAILED = 4,
+    // the system does not have what was asked for
+    NOT_SUPPORTED = 5
+}
 
 // ── internal helpers ──────────────────────────────────────────────────────────
 
@@ -78,7 +93,7 @@ private void endHeld(const pointer slot) {
     // never taken: err_raise gives true. The `fail` stays because it alone tells
     // the compiler that this function can fail (so in Thread.join, Group.wait)
     if raised == false {
-        fail code, "a body failed"
+        fail SyncError.THREAD_FAILED, "a body failed"
     }
 }
 
@@ -111,7 +126,7 @@ public class Thread {
             bool raised = false
             runtime.err_raise(this.state + 16, raised)
             if raised == false {
-                fail 1, "a thread failed"
+                fail SyncError.THREAD_FAILED, "a thread failed"
             }
         }
     }
@@ -181,7 +196,7 @@ public Thread spawn(const (void)() body, const ulong stack) {
         runtime.thread_disown(st)
         llvm.slotFreeT(st, 0, body)
         runtime.mem_free(st, size)
-        fail 1, "the system could not start a thread"
+        fail SyncError.NOT_STARTED, "the system could not start a thread"
     }
     return new Thread(st)
 }
@@ -287,7 +302,7 @@ public class Channel<T> : Iterable<T> {
 
     public Channel(const long capacity) {
         if capacity < 0 {
-            fail 1, "the capacity of a channel cannot be negative"
+            fail SyncError.BAD_ARGUMENT, "the capacity of a channel cannot be negative"
         }
         this.queue = new Queue<T>()
         this.m = new Mutex()
@@ -319,7 +334,7 @@ public class Channel<T> : Iterable<T> {
         }
         if this.closed {
             this.m.unlock()
-            fail 1, "send on a closed channel"
+            fail SyncError.CLOSED, "send on a closed channel"
         }
         this.queue.enqueue(v)
         this.sent = this.sent + 1
@@ -422,8 +437,7 @@ public class ChannelIterator<T> : Iterator<T> {
 
     public T next() {
         if this.hasNext() == false {
-            T none
-            return none
+            fail DataError.EMPTY, "no more elements"
         }
         this.have = false
         return this.value
@@ -574,7 +588,7 @@ public class Group {
                 bool raised = false
                 runtime.err_raise(st + 16, raised)
                 if raised == false {
-                    fail 1, "a thread of the group failed"
+                    fail SyncError.THREAD_FAILED, "a thread of the group failed"
                 }
             }
             runtime.thread_drop(st)
@@ -653,7 +667,7 @@ public class Semaphore {
 
     public Semaphore(const int permits) {
         if permits < 0 {
-            fail 1, "a semaphore cannot start with a negative count"
+            fail SyncError.BAD_ARGUMENT, "a semaphore cannot start with a negative count"
         }
         this.permits = fly.sync.newI32()
         fly.sync.atomicStore(this.permits, permits)

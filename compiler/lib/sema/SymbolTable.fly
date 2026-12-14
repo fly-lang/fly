@@ -107,18 +107,16 @@ public class SymbolTable : Pooled {
     // lookup — symbols for Name in THIS scope only (null if none).
     public List<Symbol> lookup(const string name) {
         List<Symbol> r = null
-        if this.table.has(name) {
-            r = this.table.get(name)
-        }
+        _, r = this.table.find(name)
         return r
     }
 
     // lookupInParents — walk up the scope chain, return the first scope's symbols.
     public List<Symbol> lookupInParents(const string name) {
+        bool here = false
         List<Symbol> r = null
-        if this.table.has(name) {
-            r = this.table.get(name)
-        } elsif this.parent != null {
+        here, r = this.table.find(name)
+        if here == false && this.parent != null {
             r = this.parent.lookupInParents(name)
         }
         return r
@@ -153,10 +151,10 @@ public class SymbolTable : Pooled {
 
     // lookupInChildren — search this scope then recurse into descendant scopes.
     public List<Symbol> lookupInChildren(const string name) {
+        bool here = false
         List<Symbol> r = null
-        if this.table.has(name) {
-            r = this.table.get(name)
-        } else {
+        here, r = this.table.find(name)
+        if here == false {
             int i = 0
             while i < this.children.size() && r == null {
                 SymbolTable c = this.children.get(i)

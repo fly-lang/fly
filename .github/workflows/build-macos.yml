@@ -11,10 +11,9 @@ on:
   workflow_call:
     inputs:
       debug_symbols:
-        description: '"1" embeds DWARF (crash → source line); "0" for lean release artifacts.'
-        required: false
+        description: '"1" embeds DWARF (crash → source line); "0" builds lean, as a release ships.'
+        required: true
         type: string
-        default: "1"
   push:
     paths-ignore:
       - '.github/workflows/**'
@@ -30,7 +29,6 @@ jobs:
     # never exits) must fail the job, not hold the runner for the 6-hour default.
     timeout-minutes: 60
     env:
-      FLY_DEBUG_SYMBOLS: ${{ inputs.debug_symbols == '0' && '0' || '1' }}
       # Everything the release ships targets this macOS version or later.
       MACOSX_DEPLOYMENT_TARGET: '13.0'
     defaults:
@@ -39,6 +37,18 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+
+      # FLY_DEBUG_SYMBOLS for every step below. "1" emits DWARF into every stage, so a
+      # crash symbolizes to a source line. "0" is the lean build a release ships: on the
+      # version commit of a release this run builds the files release.yml publishes.
+      - name: Choose debug symbols or lean
+        id: flavor
+        shell: bash
+        run: |
+          DEBUG=$(bash ./ci/build_flavor.sh "${{ github.event_name }}" "${{ inputs.debug_symbols }}")
+          echo "FLY_DEBUG_SYMBOLS=$DEBUG" >> $GITHUB_ENV
+          echo "debug=$DEBUG" >> $GITHUB_OUTPUT
+          echo "FLY_DEBUG_SYMBOLS=$DEBUG"
 
       # The fork LLVM for macOS arm64 (.fly/bootstrap/llvm). Same rule as Linux: bump the
       # -vN suffix whenever stage0.sh extracts a different file set.
@@ -106,8 +116,11 @@ jobs:
       - name: Set artifact name
         id: artifact
         run: |
+          # macos-lean is what release.yml publishes (ci/find_release_build.sh).
           BRANCH="${{ github.ref_name }}"
-          echo "artifact_name=macos-artifact-${BRANCH//\//-}" >> $GITHUB_OUTPUT
+          NAME="macos-artifact-${BRANCH//\//-}"
+          if [ "${{ steps.flavor.outputs.debug }}" = "0" ]; then NAME="macos-lean"; fi
+          echo "artifact_name=$NAME" >> $GITHUB_OUTPUT
 
       - uses: actions/upload-artifact@v4
         with:

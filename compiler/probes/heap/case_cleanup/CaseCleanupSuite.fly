@@ -56,7 +56,7 @@ suite CaseCleanupSuite {
                 int[] ys = {4}
                 delete c
                 caseCleanupBoom()
-                assert.assertStr(d, str.convert(ys[0]), 2)
+                assert.assertStr(d, "{ys[0]}", 2)
             }
         }
         case "a failing new": {

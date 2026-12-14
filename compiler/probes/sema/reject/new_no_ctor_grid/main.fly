@@ -1,0 +1,9 @@
+class A {
+
+    public A(const int x) {
+    }
+}
+
+void main() {
+    A[2][3] xs
+}

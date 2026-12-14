@@ -1,0 +1,142 @@
+import fly.assert
+import fly.data.Set
+import fly.os.time
+import fly.str
+import fly.uuid
+
+// ─────────────────────────────────────────────────────────────────────────────
+// UuidSuite — fly.uuid (std/lib/uuid.fly, fly-lang/fly#461): the format, the
+// version and the variant, the order of v7 across milliseconds, refused texts.
+//
+// Assert codes: 1xx v4, 2xx v7, 3xx isValid.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// millisOf — the time written in the first 12 digits of a v7 identifier.
+private long millisOf(const string id) {
+    long ms = 0
+    int i = 0
+    while i < 13 {
+        int c = str.byteAt(id, i)
+        if c >= 48 && c <= 57 {
+            ms = ms * 16 + (c - 48)
+        } elsif c >= 97 {
+            ms = ms * 16 + (c - 87)
+        }
+        i = i + 1
+    }
+    return ms
+}
+
+// nextMillis — wait until the system's clock shows a later millisecond.
+private void nextMillis() {
+    long start = time.unixNano(time.now()) / 1000000
+    time.Duration wait
+    wait.nsec = 1000000
+    while time.unixNano(time.now()) / 1000000 <= start {
+        time.sleep(wait)
+    }
+}
+
+suite UuidSuite {
+
+    void v4Test() {
+        case "36 lower-case characters, version 4, the variant of the RFC": {
+            for i in 1..200 {
+                string id = uuid.v4()
+                assert.assertEqI(str.len(id), 36, 101)
+                assert.assertTrue(uuid.isValid(id), 102)
+                assert.assertStr(str.toLower(id), id, 103)
+                assert.assertStr(str.substring(id, 14, 15), "4", 104)
+                assert.assertTrue(str.contains("89ab", str.substring(id, 19, 20)), 105)
+            }
+        }
+        case "the random digits change, all of them": {
+            // over 200 identifiers every position that is not fixed shows more
+            // than one digit (a single one has probability 16^-199)
+            string first = uuid.v4()
+            bool[36] changed
+            for i in 1..200 {
+                string id = uuid.v4()
+                for k in 0..35 {
+                    if str.byteAt(id, k) != str.byteAt(first, k) {
+                        changed[k] = true
+                    }
+                }
+            }
+            for k in 0..35 {
+                bool fixed = k == 8 || k == 13 || k == 14 || k == 18 || k == 23
+                assert.assertTrue(changed[k] != fixed, 106)
+            }
+        }
+        case "a thousand identifiers are all different": {
+            Set<string> seen = new Set<string>()
+            for i in 1..1000 {
+                seen.add(uuid.v4())
+            }
+            int n = (int)seen.size()
+            delete seen
+            assert.assertEqI(n, 1000, 107)
+        }
+    }
+
+    void v7Test() {
+        case "36 lower-case characters, version 7, the variant of the RFC": {
+            for i in 1..200 {
+                string id = uuid.v7()
+                assert.assertTrue(uuid.isValid(id), 201)
+                assert.assertStr(str.toLower(id), id, 202)
+                assert.assertStr(str.substring(id, 14, 15), "7", 203)
+                assert.assertTrue(str.contains("89ab", str.substring(id, 19, 20)), 204)
+            }
+        }
+        case "it starts with the milliseconds of the clock": {
+            long before = time.unixNano(time.now()) / 1000000
+            long ms = millisOf(uuid.v7())
+            long after = time.unixNano(time.now()) / 1000000
+            assert.assertTrue(ms >= before, 205)
+            assert.assertTrue(ms <= after, 206)
+        }
+        case "a later millisecond gives a greater identifier": {
+            string last = uuid.v7()
+            for i in 1..20 {
+                nextMillis()
+                string id = uuid.v7()
+                assert.assertTrue(str.compare(last, id) < 0, 207)
+                last = id
+            }
+        }
+        case "two of the same millisecond differ": {
+            assert.assertStrNe(uuid.v7(), uuid.v7(), 208)
+        }
+    }
+
+    void isValidTest() {
+        case "any version, in either case": {
+            assert.assertTrue(uuid.isValid("c232ab00-9414-11ec-b3c8-9f6bdeced846"), 301)
+            assert.assertTrue(uuid.isValid("919108f7-52d1-4320-9bac-f847db4148a8"), 302)
+            assert.assertTrue(uuid.isValid("017F22E2-79B0-7CC3-98C4-DC0C0C07398F"), 303)
+            assert.assertTrue(uuid.isValid("00000000-0000-0000-0000-000000000000"), 304)
+            assert.assertTrue(uuid.isValid("ffffffff-ffff-ffff-ffff-ffffffffffff"), 305)
+        }
+        case "a wrong length": {
+            assert.assertFalse(uuid.isValid(""), 306)
+            assert.assertFalse(uuid.isValid("919108f7-52d1-4320-9bac-f847db4148a"), 307)
+            assert.assertFalse(uuid.isValid("919108f7-52d1-4320-9bac-f847db4148a80"), 308)
+            assert.assertFalse(uuid.isValid("919108f752d143209bacf847db4148a8"), 309)
+            assert.assertFalse(uuid.isValid("\x7B919108f7-52d1-4320-9bac-f847db4148a8\x7D"), 310)
+        }
+        case "a character that is not a hex digit": {
+            assert.assertFalse(uuid.isValid("g19108f7-52d1-4320-9bac-f847db4148a8"), 311)
+            assert.assertFalse(uuid.isValid("919108f7-52d1-4320-9bac-f847db4148a/"), 312)
+            assert.assertFalse(uuid.isValid("919108f7-52d1-4320-9bac-f847db4148a:"), 313)
+            assert.assertFalse(uuid.isValid("@19108f7-52d1-4320-9bac-f847db4148a8"), 314)
+            assert.assertFalse(uuid.isValid("`19108f7-52d1-4320-9bac-f847db4148a8"), 315)
+            assert.assertFalse(uuid.isValid("919108f7-52d1-4320-9bac-f847db414\u{e9}8"), 316)
+        }
+        case "hyphens out of place": {
+            assert.assertFalse(uuid.isValid("919108f75-2d1-4320-9bac-f847db4148a8"), 317)
+            assert.assertFalse(uuid.isValid("919108f7-52d1-4320-9bac-f847-b4148a8"), 318)
+            assert.assertFalse(uuid.isValid("919108f7052d1-4320-9bac-f847db4148a8"), 319)
+        }
+    }
+}

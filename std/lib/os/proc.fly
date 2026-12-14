@@ -6,74 +6,740 @@ import fly.mem
 import fly.os.env
 import fly.os.path
 import fly.str
+import fly.data.List
+import fly.data.Map
 
-// ── Process spawning ──────────────────────────────────────────────────────────
-//
-// Thin wrapper over the platform-dependent fly.runtime.proc_exec primitive
-// (fork/execve/wait4 on Linux, fork/execve/waitpid on macOS, CreateProcessW on
-// Windows). exec() spawns 'path' with the arguments collected in an ArgList,
-// inheriting the current environment, blocks until it finishes, and returns the
-// child exit code. This unblocks invoking external tools (e.g. the LLVM linker)
-// from Fly.
-//
-// A program name with no directory part is searched in PATH, and only there, with
-// the same rule on every system (programFile, fly-lang/fly#425): "git" never
-// starts a file of the current directory, "./git" does.
-//
-// The argument vector is a non-generic heap "ArgList" handle rather than a
-// fly.data.List<string>: a monomorphized generic instance cannot currently be
-// passed across the std-library compilation-unit boundary (the two units
-// produce structurally-distinct LLVM types for the same List<string>, which the
-// optimizer rejects). The handle API sidesteps that — every parameter here is a
-// plain long/string/int.
-//
-// Usage:
-//     pointer a = fly.os.proc.argsNew()
-//     fly.os.proc.argsAdd(a, "-o")
-//     fly.os.proc.argsAdd(a, "out")
-//     int rc = fly.os.proc.exec("cc", a)   // a may be 0 for no extra args
-//     fly.os.proc.argsFree(a)
+// ProcError — the failures of starting a program and of talking to it
+// (fly-lang/fly#450, fly-lang/fly#484). A program that ends with a code that is not 0
+// is not a failure.
+public enum ProcError {
+    // the program cannot be started: no such program, not a program, a directory or an
+    // output file that cannot be used, or the system refused
+    NOT_STARTED = 1,
+    // any other reason
+    OTHER = 2,
+    // the time given to it ran out: it was stopped
+    TIMED_OUT = 3,
+    // it wrote more than maxOutput: it was stopped
+    TOO_LARGE = 4
+}
 
-// ArgList heap layout (16 bytes):
-//   [0..7]   pointer items   — char** buffer holding 'count' C-string pointers
-//   [8..11]  int  count   — number of args currently stored
-//   [12..15] int  cap     — capacity of 'items' (in pointer slots)
+// ─────────────────────────────────────────────────────────────────────────────
+// fly.os.proc — run other programs (fly-lang/fly#484).
+//
+//     int code = proc.run("git", {"fetch"})
+//     Output o = proc.capture("git", {"status", "-s"})     // o.code, o.out, o.err
+//
+// No shell is involved: each argument reaches the program as it is. A Command says the
+// rest: the directory, the variables, the input, a limit of time. A Process is a program
+// that runs while this one goes on, and can be talked to.
+//
+// A program name with no directory part is searched in PATH, and only there, with the
+// same rule on every system (fly-lang/fly#425): "git" never starts a file of the
+// current directory, "./git" does.
+//
+// What each system does is in runtime/lib/posix/proc_spawn.fly and
+// runtime/lib/windows/proc_spawn.fly.
+// ─────────────────────────────────────────────────────────────────────────────
 
-// Copy a Fly string into a fresh null-terminated C-string buffer.
+// Command — a program and how to run it. It is only data: nothing to delete but the
+// list and the map, which stay the caller's.
+public struct Command {
+    // a name, searched in PATH, or a path, from the current directory of this program
+    string program
+    List<string> args                   // null for none
+    string cwd                          // the directory it runs in; "" for the one of this program
+    Map<string, string> env             // variables to add or change; null for none
+    bool clearEnv                       // only the variables of `env`
+    string input                        // what it reads; "" leaves it the input of this program
+    string outFile                      // its output goes to this file, created or emptied
+    string errFile                      // its errors; the same file as outFile keeps the order
+    int timeoutMs                       // past it the program is stopped; 0 for no limit
+    int maxOutput = 67108864            // the most that is kept of what it writes
+}
+
+// Output — how a program ended, and what it wrote.
+public struct Output {
+    int code
+    string out
+    string err
+}
+
+// run — run a program and wait for it; it uses the input and the output of this one.
+// Its exit code: 128 + the signal when one ended it on Linux and macOS, the code of the
+// exception for a crash on Windows. One that cannot be started fails with
+// ProcError.NOT_STARTED.
+public int run(const string program) {
+    Command c = new Command()
+    c.program = program
+    return run(c)
+}
+
+public int run(const string program, const string[] args) {
+    List<string> list = listOf(args)
+    int code = 0
+    handle {
+        code = run(program, list)
+    }
+    delete list
+    if error {
+        fail error
+    }
+    return code
+}
+
+public int run(const string program, const List<string> args) {
+    Command c = new Command()
+    c.program = program
+    c.args = args
+    return run(c)
+}
+
+public int run(const Command c) {
+    int input = 0
+    if str.isEmpty(c.input) == false {
+        input = 1
+    }
+    Output o = finished(c, input, 0)
+    return o.code
+}
+
+// capture — run a program, wait for it, and give what it wrote. What goes to a file of
+// the Command is not given. It fails as run() does, with ProcError.TIMED_OUT after
+// timeoutMs, and with ProcError.TOO_LARGE past maxOutput; the program, and those it
+// started, are then stopped. It ends when the output does: a program left behind that
+// still holds it is waited for.
+public Output capture(const string program) {
+    Command c = new Command()
+    c.program = program
+    return capture(c)
+}
+
+public Output capture(const string program, const string[] args) {
+    List<string> list = listOf(args)
+    Output o = new Output()
+    handle {
+        o = capture(program, list)
+    }
+    delete list
+    if error {
+        fail error
+    }
+    return o
+}
+
+public Output capture(const string program, const List<string> args) {
+    Command c = new Command()
+    c.program = program
+    c.args = args
+    return capture(c)
+}
+
+public Output capture(const Command c) {
+    int input = 0
+    if str.isEmpty(c.input) == false {
+        input = 1
+    }
+    return finished(c, input, 1)
+}
+
+private List<string> listOf(const string[] args) {
+    List<string> list = new List<string>()
+    for a in args {
+        list.add(a)
+    }
+    return list
+}
+
+// finished — run the command to its end.
+private Output finished(const Command c, const int input, const int output) {
+    Output o = new Output()
+    Child k = new Child(c)
+    handle {
+        k.start(input, output)
+        k.send(c.input)
+        k.closeInput()
+        o.code = k.finish()
+        o.out = k.out.rest()
+        o.err = k.err.rest()
+    }
+    if error {
+        k.stop()
+        delete k
+        fail error
+    }
+    delete k
+    return o
+}
+
+// Process — a program that runs while this one goes on. Its input, and its output and
+// errors unless the Command gives them a file, are read and written here: what it
+// writes is kept until it is read, at most maxOutput bytes.
+//
+// `delete` stops it if it still runs, with every program it started; detach() first
+// leaves it running. The limit of timeoutMs counts from the start: when it has passed,
+// the operation that waits stops the program and fails with ProcError.TIMED_OUT.
+public class Process {
+
+    Child child
+
+    // It fails with ProcError.NOT_STARTED when the program cannot be started.
+    public Process(const Command c) {
+        this.child = opened(c)
+    }
+
+    public Process(const string program, const string[] args) {
+        List<string> list = listOf(args)
+        Command c = new Command()
+        c.program = program
+        c.args = list
+        Child k = null
+        handle {
+            k = opened(c)
+        }
+        delete list
+        if error {
+            fail error
+        }
+        this.child = k
+    }
+
+    // write — give it this text to read. It fails when the program reads no more.
+    public void write(const string text) {
+        if this.child.send(text) == false {
+            fail ProcError.OTHER, "'{this.child.command.program}' reads no more"
+        }
+    }
+
+    // closeInput — it has been given everything: its input ends here.
+    public void closeInput() {
+        this.child.closeInput()
+    }
+
+    // readLine — the next line of its output, without the line break: true and the
+    // line, false when there is none left.
+    public bool, string readLine() {
+        bool more = false
+        string line = ""
+        more, line = this.child.line(this.child.out)
+        return more, line
+    }
+
+    // readErrLine — the same for its errors.
+    public bool, string readErrLine() {
+        bool more = false
+        string line = ""
+        more, line = this.child.line(this.child.err)
+        return more, line
+    }
+
+    // wait — close its input and wait until it ends: its exit code, as run() gives it.
+    // What it wrote can still be read.
+    public int wait() {
+        this.child.closeInput()
+        return this.child.finish()
+    }
+
+    // kill — stop it at once, with every program it started. On Linux and macOS one that
+    // cut itself off from its parent, as a daemon does, goes on.
+    public void kill() {
+        this.child.stop()
+    }
+
+    // detach — leave it running when this object is deleted. Its pipes are closed then:
+    // give it files for what it writes.
+    public void detach() {
+        this.child.detached = true
+    }
+
+    delete() {
+        if this.child.detached == false {
+            this.child.stop()
+        }
+        delete this.child
+    }
+}
+
+private Child opened(const Command c) {
+    Child k = new Child(c)
+    handle {
+        k.start(1, 1)
+        if str.isEmpty(c.input) == false {
+            k.send(c.input)
+        }
+    }
+    if error {
+        k.stop()
+        delete k
+        fail error
+    }
+    return k
+}
+
+// waitAny — wait for the first of these to end: its index in the list, and wait() of it
+// then gives its code. Only these are waited for. An empty list fails with
+// ProcError.OTHER.
+public pointer waitAny(const List<Process> processes) {
+    int n = (int)processes.size()
+    if n == 0 {
+        fail ProcError.OTHER, "no process to wait for"
+    }
+    pointer recs = mem.alloc(n * 8)
+    int at = 0 - 1
+    handle {
+        at = firstEnded(processes, recs, n)
+    }
+    mem.free(recs, n * 8)
+    if error {
+        fail error
+    }
+    return at
+}
+
+private int firstEnded(const List<Process> processes, const pointer recs, const int n) {
+    while true {
+        // what they write is taken meanwhile: one that cannot write would never end
+        bool talking = false
+        int left = 0 - 1
+        for i in 0..n - 1 {
+            Child k = processes.get(i).child
+            mem.writePtr(recs, i * 8, k.rec)
+            k.drain()
+            talking = talking || k.isOpen()
+            int ms = k.remaining()
+            if ms >= 0 && (left < 0 || ms < left) {
+                left = ms
+            }
+        }
+        if talking && (left < 0 || left > 10) {
+            left = 10
+        }
+        int at = 0
+        runtime.proc_wait_any(recs, n, left, at)
+        if at >= 0 {
+            return at
+        }
+    }
+    return 0 - 1
+}
+
+// cpuCount — the processors this process may run on (Linux: its affinity mask;
+// macOS: those online; Windows: every processor group), at least 1.
+public int cpuCount() {
+    int n = 0
+    runtime.cpu_count(n)
+    return n
+}
+
+// ── The child itself ─────────────────────────────────────────────────────────
+
+// Text — what a program wrote and nobody has read yet.
+class Text {
+
+    string data
+    int from                            // what is before it has been read
+    int seen                            // no line break between `from` and here
+
+    int size() {
+        return str.len(this.data) - this.from
+    }
+
+    void add(const pointer buf, const int n) {
+        if this.from > 0 && this.from * 2 > str.len(this.data) {
+            this.data = this.rest()
+            this.seen = this.seen - this.from
+            this.from = 0
+        }
+        this.data += str.fromBytes(buf, n)
+    }
+
+    // rest — all of it.
+    string rest() {
+        if this.from == 0 {
+            return this.data
+        }
+        return str.substring(this.data, this.from, str.len(this.data))
+    }
+
+    // line — the next line, when it is whole, or `last` when nothing more will come.
+    bool, string line(const bool last) {
+        int n = str.len(this.data)
+        while this.seen < n && str.byteAt(this.data, this.seen) != 10 {
+            this.seen = this.seen + 1
+        }
+        if this.seen == n && (last == false || this.from == n) {
+            return false, ""
+        }
+        int end = this.seen
+        if end < n && end > this.from && str.byteAt(this.data, end - 1) == 13 {
+            end = end - 1
+        }
+        string res = str.substring(this.data, this.from, end)
+        if this.seen < n {
+            this.seen = this.seen + 1
+        }
+        this.from = this.seen
+        return true, res
+    }
+}
+
+// Child — a process of the runtime: its record, described in
+// runtime/lib/posix/proc_spawn.fly, and what it wrote.
+class Child {
+
+    static const int RECORD = 160
+
+    Command command
+    pointer rec
+    bool started
+    bool detached
+    long deadline                       // in milliseconds of the monotonic clock, 0 for none
+    Text out
+    Text err
+    pointer buf                         // 65536 bytes, for proc_io
+
+    Child(const Command c) {
+        this.command = c
+        this.rec = mem.alloc(Child.RECORD)
+        mem.zero(this.rec, Child.RECORD)
+        // no pipe yet: 0 would be the input of this program, and delete closes them
+        for i in 0..2 {
+            mem.writeLong(this.rec, 80 + i * 8, 0 - 1)
+        }
+        this.out = new Text()
+        this.err = new Text()
+    }
+
+    // start — `input` and `output` are 1 for a pipe, 0 for those of this program; a
+    // file of the Command comes before.
+    void start(const int input, const int output) {
+        Command c = this.command
+        string file = programFile(c.program)
+        if str.isEmpty(c.cwd) == false {
+            // found from the directory of this program, not from the one it will have
+            file = path.absolute(file)
+        }
+        List<string> argv = new List<string>()
+        argv.add(c.program)
+        if c.args != null {
+            for a in c.args {
+                argv.add(a)
+            }
+        }
+        List<string> vars = this.variables()
+        pointer r = this.rec
+        mem.writePtr(r, 0, strToCstr(file))
+        mem.writePtr(r, 8, strings(argv))
+        if vars != null {
+            mem.writePtr(r, 16, strings(vars))
+        }
+        if str.isEmpty(c.cwd) == false {
+            mem.writePtr(r, 24, strToCstr(c.cwd))
+        }
+        mem.writeInt(r, 32, input)
+        mem.writeInt(r, 36, output)
+        mem.writeInt(r, 40, output)
+        if str.isEmpty(c.outFile) == false {
+            mem.writeInt(r, 36, 2)
+            mem.writePtr(r, 48, strToCstr(c.outFile))
+        }
+        if str.isEmpty(c.errFile) == false {
+            mem.writeInt(r, 40, 2)
+            if c.errFile == c.outFile {
+                mem.writeInt(r, 40, 3)
+            } else {
+                mem.writePtr(r, 56, strToCstr(c.errFile))
+            }
+        }
+        delete argv
+        delete vars
+        if c.timeoutMs > 0 {
+            this.deadline = nowMillis() + c.timeoutMs
+        }
+
+        int ok = 0
+        runtime.proc_spawn(r, ok)
+        if ok == 0 {
+            string how = "cannot start '{c.program}'"
+            int what = mem.readInt(r, 116)
+            if what == 1 {
+                how += " with its output in '{c.outFile}'"
+            } elsif what == 2 {
+                how += " with its errors in '{c.errFile}'"
+            } elsif what == 3 {
+                how += " in '{c.cwd}'"
+            }
+            fail ProcError.NOT_STARTED, "{how} (os error {mem.readInt(r, 112)})"
+        }
+        this.started = true
+        this.buf = mem.alloc(65536)
+    }
+
+    // variables — the environment it gets, as "NAME=value"; null for the one of this
+    // program.
+    private List<string> variables() {
+        Command c = this.command
+        if c.env == null && c.clearEnv == false {
+            return null
+        }
+        List<string> res = new List<string>()
+        bool win = str.equals(env.osname(), "windows")
+        if c.clearEnv == false {
+            List<string> all = env.all()
+            for v in all {
+                if c.env == null || isNamed(v, c.env, win) == false {
+                    res.add(v)
+                }
+            }
+            delete all
+        }
+        if c.env != null {
+            for e in c.env {
+                res.add("{e.key}={e.value}")
+            }
+        }
+        if win {
+            // the order its own programs rely on
+            res.sort((const string a, const string b) {
+                return str.compare(str.toUpper(a), str.toUpper(b))
+            })
+        }
+        return res
+    }
+
+    // isOpen — can something still come from it?
+    bool isOpen() {
+        return mem.readLong(this.rec, 88) != 0 - 1 || mem.readLong(this.rec, 96) != 0 - 1
+    }
+
+    // remaining — the milliseconds it still has, -1 for no limit. When there are none
+    // it is stopped, and this fails with ProcError.TIMED_OUT.
+    int remaining() {
+        if this.deadline == 0 {
+            return 0 - 1
+        }
+        long left = this.deadline - nowMillis()
+        if left <= 0 {
+            this.stop()
+            fail ProcError.TIMED_OUT, "'{this.command.program}' did not end in {this.command.timeoutMs} ms"
+        }
+        return (int)left
+    }
+
+    // step — proc_io, what came being kept: what happened, and how many bytes it took.
+    private int, int step(const pointer data, const int n, const int ms) {
+        int what = 0
+        runtime.proc_io(this.rec, data, n, this.buf, ms, what)
+        int count = 0
+        if what != 0 && what != 4 {
+            count = mem.readInt(this.rec, 120)
+        }
+        if count > 0 && what != 3 {
+            if count > this.command.maxOutput - this.out.size() - this.err.size() {
+                this.stop()
+                int most = this.command.maxOutput
+                fail ProcError.TOO_LARGE, "'{this.command.program}' wrote more than {most} bytes"
+            }
+            if what == 1 {
+                this.out.add(this.buf, count)
+            } else {
+                this.err.add(this.buf, count)
+            }
+        }
+        return what, count
+    }
+
+    // send — give it this text, taking what it writes meanwhile; false when it reads no
+    // more.
+    bool send(const string text) {
+        int n = str.len(text)
+        pointer p = 0
+        llvm.strGetPtr(text, p)
+        int sent = 0
+        while sent < n {
+            if mem.readLong(this.rec, 80) == 0 - 1 {
+                return false
+            }
+            int what = 0
+            int count = 0
+            what, count = this.step(p + sent, n - sent, this.remaining())
+            if what == 3 && count > 0 {
+                sent = sent + count
+            }
+        }
+        return true
+    }
+
+    void closeInput() {
+        if this.started {
+            runtime.proc_close(this.rec, 0)
+        }
+    }
+
+    // drain — take what is already here.
+    void drain() {
+        int what = 1
+        while what == 1 || what == 2 {
+            what, _ = this.step(0, 0, 0)
+        }
+    }
+
+    // line — the next line of `from`.
+    bool, string line(const Text from) {
+        int slot = 88
+        if from == this.err {
+            slot = 96
+        }
+        while true {
+            bool has = false
+            string res = ""
+            bool last = mem.readLong(this.rec, slot) == 0 - 1
+            has, res = from.line(last)
+            if has || last {
+                return has, res
+            }
+            this.step(0, 0, this.remaining())
+        }
+        return false, ""
+    }
+
+    // finish — take all it writes, and wait for its end: its code.
+    int finish() {
+        while this.isOpen() {
+            this.step(0, 0, this.remaining())
+        }
+        int ended = 0
+        while ended == 0 {
+            runtime.proc_wait(this.rec, this.remaining(), ended)
+        }
+        return mem.readInt(this.rec, 108)
+    }
+
+    // stop — end it, with those it started, if it still runs. Nothing more is taken.
+    void stop() nofail {
+        if this.started == false {
+            return
+        }
+        int ended = 0
+        runtime.proc_wait(this.rec, 0, ended)
+        if ended == 0 {
+            runtime.proc_kill(this.rec)
+        }
+        runtime.proc_close(this.rec, 0)
+        runtime.proc_close(this.rec, 1)
+        runtime.proc_close(this.rec, 2)
+        runtime.proc_wait(this.rec, 0 - 1, ended)
+    }
+
+    delete() {
+        runtime.proc_free(this.rec)
+        freeStr(mem.readPtr(this.rec, 0))
+        freeStrings(mem.readPtr(this.rec, 8))
+        freeStrings(mem.readPtr(this.rec, 16))
+        freeStr(mem.readPtr(this.rec, 24))
+        freeStr(mem.readPtr(this.rec, 48))
+        freeStr(mem.readPtr(this.rec, 56))
+        mem.free(this.rec, Child.RECORD)
+        if this.buf != 0 {
+            mem.free(this.buf, 65536)
+        }
+        delete this.out
+        delete this.err
+    }
+}
+
+// isNamed — does `vars` have the variable of `line`, "NAME=value"? On Windows the case
+// of a name does not matter.
+private bool isNamed(const string line, const Map<string, string> vars, const bool win) {
+    for e in vars {
+        string head = "{e.key}="
+        if str.startsWith(line, head) {
+            return true
+        }
+        if win && str.equalsIgnoreCase(str.substring(line, 0, least(str.len(line), str.len(head))), head) {
+            return true
+        }
+    }
+    return false
+}
+
+private int least(const int a, const int b) {
+    if a < b {
+        return a
+    }
+    return b
+}
+
+private long nowMillis() {
+    long ns = 0
+    runtime.time_mono_ns(ns)
+    return ns / 1000000
+}
+
+// strToCstr — a copy of the string that ends with a 0.
 private pointer strToCstr(const string src) {
-    int size = 0
-    llvm.strSize(src, size)
-    int cap = size + 1
-    pointer buf = 0
-    runtime.mem_alloc((ulong)cap, buf)
+    int size = str.len(src)
+    pointer buf = mem.alloc(size + 1)
+    pointer from = 0
+    llvm.strGetPtr(src, from)
+    mem.copy(buf, from, size)
+    mem.writeByte(buf, size, 0)
+    return buf
+}
+
+private void freeStr(const pointer s) {
+    if s != 0 {
+        runtime.mem_free(s, 0)
+    }
+}
+
+// strings — their C strings, and a 0 after the last.
+private pointer strings(const List<string> list) {
+    int n = (int)list.size()
+    pointer res = mem.alloc((n + 1) * 8)
     int i = 0
-    while i < size {
-        byte b = 0
-        llvm.strByteAt(src, i, b)
-        llvm.strPoke(buf, i, b)
+    for s in list {
+        mem.writePtr(res, i * 8, strToCstr(s))
         i = i + 1
     }
-    llvm.strPoke(buf, size, 0)
-    return buf
+    mem.writePtr(res, n * 8, 0)
+    return res
+}
+
+private void freeStrings(const pointer list) {
+    if list == 0 {
+        return
+    }
+    int i = 0
+    while mem.readPtr(list, i * 8) != 0 {
+        runtime.mem_free(mem.readPtr(list, i * 8), 0)
+        i = i + 1
+    }
+    runtime.mem_free(list, 0)
 }
 
 // programFile — the file that starts for the program `name` (fly-lang/fly#425). A
 // name with a directory part ('/'; on Windows also '\\' and a drive's ':') is
 // returned as it is. A bare name is searched in the directories of PATH, in
 // order; an empty entry is skipped, so the current directory is searched only when
-// PATH names it. An empty PATH is /usr/bin:/bin on Linux and macOS. "" when no
-// directory holds the program: an empty name starts nothing, so the caller gets
-// the result of a missing program.
+// PATH names it. An empty PATH is /usr/bin:/bin on Linux and macOS. When no
+// directory holds the program, or the name is empty, it fails with
+// ProcError.NOT_STARTED; so does, on Linux and macOS, a name with a directory
+// part that is not a file that can be executed.
 private string programFile(const string name) {
     bool win = str.equals(env.osname(), "windows")
     if str.contains(name, "/") || (win && (str.contains(name, "\\") || str.contains(name, ":"))) {
+        if win == false && isProgram(name, win) == false {
+            fail ProcError.NOT_STARTED, "cannot start '{name}' (not a program)"
+        }
         return name
     }
     if str.isEmpty(name) {
-        return ""
+        fail ProcError.NOT_STARTED, "cannot start a program with no name"
     }
 
-    string dirs = env.get("PATH")
+    string dirs = ""
+    _, dirs = env.find("PATH")
     byte sep = 58                       // ':'
     if win {
         sep = 59                        // ';'
@@ -104,7 +770,7 @@ private string programFile(const string name) {
         }
         from = end + 1
     }
-    return ""
+    fail ProcError.NOT_STARTED, "cannot start '{name}' (not found in PATH)"
 }
 
 // isProgram — `file` is a regular file (links followed) that can be executed: on
@@ -119,266 +785,4 @@ private bool isProgram(const string file, const bool win) {
         return false
     }
     return win || (mode & 73) != 0                 // 0111
-}
-
-// argsNew — allocate an empty ArgList; returns its handle.
-public pointer argsNew() {
-    pointer h = 0
-    runtime.mem_alloc(16, h)
-    int cap = 4
-    pointer items = 0
-    runtime.mem_alloc((ulong)(cap * 8), items)
-    mem.writePtr(h, 0, items)
-    mem.writeInt(h, 8, 0)
-    mem.writeInt(h, 12, cap)
-    return h
-}
-
-// argsAdd — append a copy of 'a' to the ArgList, growing if needed.
-public void argsAdd(const pointer h, const string a) {
-    if h == 0 {
-        return
-    }
-    pointer items = mem.readPtr(h, 0)
-    int count = mem.readInt(h, 8)
-    int cap = mem.readInt(h, 12)
-    if count == cap {
-        int newCap = cap * 2
-        pointer bigger = 0
-        runtime.mem_realloc(items, (ulong)(newCap * 8), bigger)
-        items = bigger
-        mem.writePtr(h, 0, items)
-        mem.writeInt(h, 12, newCap)
-    }
-    pointer cs = strToCstr(a)
-    mem.writePtr(items, count * 8, cs)
-    mem.writeInt(h, 8, count + 1)
-}
-
-// exec — spawn 'path' with argv[0]=path followed by the ArgList args (h may be
-// 0 for none), inheriting the environment, and wait for it. Returns the child
-// exit code (0..255), 128+signo if killed by a signal, or -1 on spawn failure. A
-// bare name is searched in PATH (programFile), here and in every function below;
-// a program that is not found gives 127 on Linux and macOS, -1 on Windows.
-public int exec(const string path, const pointer h) {
-    int count = 0
-    pointer items = 0
-    if h != 0 {
-        items = mem.readPtr(h, 0)
-        count = mem.readInt(h, 8)
-    }
-
-    // argv = [ path, args..., NULL ] → (count + 2) pointer slots.
-    int slots = count + 2
-    pointer argv = 0
-    runtime.mem_alloc((ulong)(slots * 8), argv)
-
-    pointer cname = strToCstr(path)
-    pointer cpath = strToCstr(programFile(path))
-    mem.writePtr(argv, 0, cname)
-
-    int i = 0
-    while i < count {
-        pointer cs = mem.readPtr(items, i * 8)
-        mem.writePtr(argv, (i + 1) * 8, cs)
-        i = i + 1
-    }
-    mem.writePtr(argv, (count + 1) * 8, 0)
-
-    int code = 0
-    runtime.proc_exec(cpath, argv, code)
-
-    // Free the path C-strings + the argv array. The ArgList's own C-strings stay
-    // owned by the ArgList (released by argsFree); we only borrowed their pointers.
-    runtime.mem_free(cname, 0)
-    runtime.mem_free(cpath, 0)
-    runtime.mem_free(argv, (ulong)(slots * 8))
-
-    return code
-}
-
-// run — convenience: exec 'path' with no extra arguments.
-public int run(const string path) {
-    return exec(path, 0)
-}
-
-// execCapture — exec 'path' with the ArgList args, redirecting the child's STDOUT
-// to outPath (created/truncated), and wait for it. Returns the child exit code
-// (0..255), 128+signo if signalled, or -1 on spawn failure — the same contract as
-// exec(). The caller reads outPath afterwards.
-//
-// This exists because exec() INHERITS stdout, so there was no way to capture a
-// command's output without a shell: the driver used `sh -c "cmd > file"`, which
-// cannot run on Windows at all (no /bin/sh, and arg0's '/'→'\' normalisation
-// turns it into a nonexistent `\bin\sh`). Every capture call site was therefore
-// dead code there.
-//
-// STDERR IS INHERITED, not discarded: a failing command's diagnostics reach the
-// user instead of vanishing, which is a deliberate change from the `2>/dev/null`
-// the shell form used.
-public int execCapture(const string path, const pointer h, const string outPath) {
-    int count = 0
-    pointer items = 0
-    if h != 0 {
-        items = mem.readPtr(h, 0)
-        count = mem.readInt(h, 8)
-    }
-
-    // argv = [ path, args..., NULL ] → (count + 2) pointer slots.
-    int slots = count + 2
-    pointer argv = 0
-    runtime.mem_alloc((ulong)(slots * 8), argv)
-
-    pointer cname = strToCstr(path)
-    pointer cpath = strToCstr(programFile(path))
-    mem.writePtr(argv, 0, cname)
-
-    int i = 0
-    while i < count {
-        pointer cs = mem.readPtr(items, i * 8)
-        mem.writePtr(argv, (i + 1) * 8, cs)
-        i = i + 1
-    }
-    mem.writePtr(argv, (count + 1) * 8, 0)
-
-    pointer cout = strToCstr(outPath)
-    int code = 0
-    runtime.proc_exec_redirect(cpath, argv, cout, code)
-
-    runtime.mem_free(cname, 0)
-    runtime.mem_free(cpath, 0)
-    runtime.mem_free(cout, 0)
-    runtime.mem_free(argv, (ulong)(slots * 8))
-
-    return code
-}
-
-// execCaptureAll — execCapture with the child's STDERR captured too: STDOUT to
-// outPath and STDERR to errPath (each created/truncated; the same path for both
-// is not supported). Returns the child exit code (0..255), 128+signo if
-// signalled, or -1 on spawn failure (on Windows, a process that crashed returns
-// its exception code). For a caller that must tell the two streams apart: a
-// compiler's diagnostics, a program's run-time errors.
-public int execCaptureAll(const string path, const pointer h, const string outPath, const string errPath) {
-    int count = 0
-    pointer items = 0
-    if h != 0 {
-        items = mem.readPtr(h, 0)
-        count = mem.readInt(h, 8)
-    }
-
-    // argv = [ path, args..., NULL ] → (count + 2) pointer slots.
-    int slots = count + 2
-    pointer argv = 0
-    runtime.mem_alloc((ulong)(slots * 8), argv)
-
-    pointer cname = strToCstr(path)
-    pointer cpath = strToCstr(programFile(path))
-    mem.writePtr(argv, 0, cname)
-
-    int i = 0
-    while i < count {
-        pointer cs = mem.readPtr(items, i * 8)
-        mem.writePtr(argv, (i + 1) * 8, cs)
-        i = i + 1
-    }
-    mem.writePtr(argv, (count + 1) * 8, 0)
-
-    pointer cout = strToCstr(outPath)
-    pointer cerr = strToCstr(errPath)
-    int code = 0
-    runtime.proc_exec_redirect2(cpath, argv, cout, cerr, code)
-
-    runtime.mem_free(cname, 0)
-    runtime.mem_free(cpath, 0)
-    runtime.mem_free(cout, 0)
-    runtime.mem_free(cerr, 0)
-    runtime.mem_free(argv, (ulong)(slots * 8))
-
-    return code
-}
-
-// start — spawn 'path' with argv[0]=path followed by the ArgList args (h may be
-// 0 for none), inheriting the environment and STDIN, and do NOT wait for it: its
-// STDOUT and STDERR both go to logPath (created/truncated), in the order it
-// writes them. Returns the process handle for waitAny, 0 when it cannot be
-// started (on Linux and macOS a child whose program or log file cannot be opened
-// starts, and ends with code 127). Every handle started must be waited for.
-public pointer start(const string path, const pointer h, const string logPath) {
-    int count = 0
-    pointer items = 0
-    if h != 0 {
-        items = mem.readPtr(h, 0)
-        count = mem.readInt(h, 8)
-    }
-
-    // argv = [ path, args..., NULL ] → (count + 2) pointer slots.
-    int slots = count + 2
-    pointer argv = 0
-    runtime.mem_alloc((ulong)(slots * 8), argv)
-
-    pointer cname = strToCstr(path)
-    pointer cpath = strToCstr(programFile(path))
-    mem.writePtr(argv, 0, cname)
-
-    int i = 0
-    while i < count {
-        pointer cs = mem.readPtr(items, i * 8)
-        mem.writePtr(argv, (i + 1) * 8, cs)
-        i = i + 1
-    }
-    mem.writePtr(argv, (count + 1) * 8, 0)
-
-    pointer clog = strToCstr(logPath)
-    pointer ph = 0
-    runtime.proc_start_log(cpath, argv, clog, ph)
-
-    runtime.mem_free(cname, 0)
-    runtime.mem_free(cpath, 0)
-    runtime.mem_free(clog, 0)
-    runtime.mem_free(argv, (ulong)(slots * 8))
-
-    if ph == 0 - 1 {
-        return 0
-    }
-    return ph
-}
-
-// waitAny — wait for the first of the n processes whose handles (from start)
-// sit in the 8-byte slots at `handles` to end. Returns its index and writes its
-// exit code into the int at `code` (0..255, 128+signo if killed by a signal on
-// Linux and macOS, the exception code of a crash on Windows); the handle is
-// spent. -1 when there is nothing to wait for (`code` is then left alone). At most
-// 64 handles (the limit of Windows).
-public int waitAny(const pointer handles, const int n, const pointer code) {
-    int idx = 0
-    runtime.proc_wait_any(handles, n, code, idx)
-    return idx
-}
-
-// cpuCount — the processors this process may run on (Linux: its affinity mask;
-// macOS: those online; Windows: every processor group), at least 1.
-public int cpuCount() {
-    int n = 0
-    runtime.cpu_count(n)
-    return n
-}
-
-// argsFree — release an ArgList and every C-string it owns.
-public void argsFree(const pointer h) {
-    if h == 0 {
-        return
-    }
-    pointer items = mem.readPtr(h, 0)
-    int count = mem.readInt(h, 8)
-    int i = 0
-    while i < count {
-        pointer cs = mem.readPtr(items, i * 8)
-        if cs != 0 {
-            runtime.mem_free(cs, 0)
-        }
-        i = i + 1
-    }
-    runtime.mem_free(items, 0)
-    runtime.mem_free(h, 16)
 }

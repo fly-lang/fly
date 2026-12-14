@@ -1,37 +1,45 @@
 import fly.os.proc
+import fly.os.io.Buf
+import fly.mem
+import fly.os.proc.Command
+import fly.os.proc.Output
+import fly.os.proc.ProcError
+import fly.os.proc.Process
 import fly.os.env
 import fly.os.fs
 import fly.os.path
-import fly.mem
+import fly.os.time
+import fly.os.time.Duration
+import fly.os.time.Time
+import fly.data.List
+import fly.data.Map
 import fly.str
+import fly.sync.Group
+import fly.sync.Mutex
 import fly.assert
 
 // ─────────────────────────────────────────────────────────────────────────────
-// OsProcSuite — fly.os.proc (std/lib/os/proc.fly): the ArgList builder and the
-// exec/run process spawner. This module had no test at all before.
+// OsProcSuite — fly.os.proc (std/lib/os/proc.fly).
 //
-// The ArgList is a hand-rolled growable array behind an opaque `pointer` handle
-// — [ items(8) | count(4) | cap(4) ] with an initial capacity of 4 — so the
-// cases push past the doubling boundary and read the header fields back through
-// fly.mem to prove the growth bookkeeping.
+// The children are the host's own shell, so no fixture program is needed; a script
+// that a shell's quoting would spoil is written to a file first. NEVER START
+// env.exePath() HERE without the marker of spawnSuccessTest: inside a suite that is the
+// test program, and it would start itself for ever.
 //
-// Spawning is the platform-sensitive part. The one thing that is portable and
-// worth pinning is that spawning a path that does not exist FAILS, but the code
-// differs by host (memory `runtime-tests-and-rename`): Windows returns -1
-// (CreateProcessA refuses up front) while POSIX returns 127 (fork succeeds, then
-// the child exits 127). Asserted per-platform. Successful spawns use the host's
-// own shell/echo so no fixture binary is needed.
-//
-// Assert codes: 1xx ArgList lifecycle, 2xx growth, 3xx spawn failure,
-// 4xx successful spawn, 5xx capture, 6xx start / waitAny / cpuCount, 7xx PATH search.
+// Assert codes: 1xx capture, 2xx Command, 3xx spawn failure, 4xx the running
+// executable, 5xx time and size, 6xx Process and waitAny, 7xx PATH search.
 // ─────────────────────────────────────────────────────────────────────────────
+
+private bool onWindows() {
+    return str.equals(env.osname(), "windows")
+}
 
 // makeProgram — a program `name` in `dir` that ends with code 7 when run with
 // exitArgs(); returns its path, which has a directory part. A script, or a copy of
 // the shell on Windows, which runs only executables.
 private string makeProgram(const string dir, const string name) {
     string file = "{dir}/{name}"
-    if str.equals(env.osname(), "windows") {
+    if onWindows() {
         file = str.concat(file, ".exe")
         fs.copy(str.concat(env.get("SystemRoot"), "/System32/cmd.exe"), file)
     } else {
@@ -42,341 +50,468 @@ private string makeProgram(const string dir, const string name) {
 }
 
 // exitArgs — the arguments that make makeProgram's program end with code 7.
-private pointer exitArgs() {
-    pointer h = proc.argsNew()
-    proc.argsAdd(h, "/c")
-    proc.argsAdd(h, "exit 7")
-    return h
+private string[] exitArgs() {
+    string[] args = {"/c", "exit 7"}
+    return args
 }
 
-// missingCode — what a program that is not found gives.
-private int missingCode() {
-    if str.equals(env.osname(), "windows") {
-        return -1
+// shell — the command that runs this line in the shell of the system. The caller
+// deletes its `args`.
+private Command shell(const string posix, const string windows) {
+    Command c = {program = "/bin/sh", args = new List<string>()}
+    if onWindows() {
+        c.program = "cmd.exe"
+        c.args.add("/d")
+        c.args.add("/c")
+        c.args.add(windows)
+    } else {
+        c.args.add("-c")
+        c.args.add(posix)
     }
-    return 127
+    return c
+}
+
+private Output captured(const string posix, const string windows) {
+    Command c = shell(posix, windows)
+    Output o = proc.capture(c)
+    delete c.args
+    return o
+}
+
+private long msSince(const Time t) {
+    Time n = time.monotonic()
+    return (n.sec - t.sec) * 1000 + (n.nsec - t.nsec) / 1000000
+}
+
+private void sleepMs(const int ms) {
+    Duration d = {nsec = (long)ms * 1000000}
+    time.sleep(d)
+}
+
+private void drop(const string file) {
+    if fs.exists(file) {
+        fs.del(file)
+    }
+}
+
+// lateScript — start a command that starts another one, which after 1 to 2 seconds
+// writes fly_proc_late.txt, and then goes on for 30 seconds. `delete` its args, and
+// call dropLate().
+private Command lateScript() {
+    drop("fly_proc_late.txt")
+    if onWindows() {
+        fs.writeStr("fly_proc_late1.cmd", "@start /b cmd /c fly_proc_late2.cmd\r\n@ping -n 30 127.0.0.1\r\n", 420)
+        fs.writeStr("fly_proc_late2.cmd", "@ping -n 3 127.0.0.1 >nul\r\n@echo x>fly_proc_late.txt\r\n", 420)
+    }
+    return shell("(sleep 1; echo x > fly_proc_late.txt) & sleep 30", ".\\fly_proc_late1.cmd")
+}
+
+private void dropLate() {
+    drop("fly_proc_late1.cmd")
+    drop("fly_proc_late2.cmd")
+    drop("fly_proc_late.txt")
 }
 
 suite OsProcSuite {
 
-    // ── start / waitAny ──────────────────────────────────────────────────────
-    //
-    // Two children run at once, each with a log of its own holding both of its
-    // streams; waitAny hands them back one at a time with their exit codes
-    // (fly-lang/fly#72). The subject is the platform's shell, as for execCapture.
-    void startTest() {
-        case "children started together are waited for one by one": {
-            string prog = "/bin/sh"
-            string opt = "-c"
-            if str.equals(env.osname(), "windows") {
-                prog = "cmd.exe"
-                opt = "/c"
-            }
-            pointer a = proc.argsNew()
-            proc.argsAdd(a, opt)
-            proc.argsAdd(a, "echo flyfirst&& echo flyerr 1>&2")
-            pointer b = proc.argsNew()
-            proc.argsAdd(b, opt)
-            proc.argsAdd(b, "exit 7")
-            pointer handles = mem.alloc(16)
-            pointer code = mem.alloc(4)
-            mem.writePtr(handles, 0, proc.start(prog, a, "fly_proc_start1.txt"))
-            mem.writePtr(handles, 8, proc.start(prog, b, "fly_proc_start2.txt"))
-            proc.argsFree(a)
-            proc.argsFree(b)
-            assert.assertTrue(mem.readPtr(handles, 0) != 0, 601)
-            assert.assertTrue(mem.readPtr(handles, 8) != 0, 602)
-            // the code each child is to end with, moved along with its handle
-            int[2] want = {0, 7}
-            int sum = 0
-            int left = 2
-            while left > 0 {
-                int i = proc.waitAny(handles, left, code)
-                assert.assertTrue(i >= 0 && i < left, 603)
-                assert.assertEqI(mem.readInt(code, 0), want[i], 604)
-                sum = sum + want[i]
-                left = left - 1
-                mem.writePtr(handles, i * 8, mem.readPtr(handles, left * 8))
-                want[i] = want[left]
-            }
-            assert.assertEqI(sum, 7, 605)
-            assert.assertEqI(proc.waitAny(handles, 0, code), 0 - 1, 606)
-            string log = fs.readStr("fly_proc_start1.txt")
-            assert.assertTrue(str.contains(log, "flyfirst"), 607)
-            assert.assertTrue(str.indexOf(log, "flyerr") > str.indexOf(log, "flyfirst"), 608)
-            fs.del("fly_proc_start1.txt")
-            fs.del("fly_proc_start2.txt")
-            mem.free(code, 4)
-            mem.free(handles, 16)
+    // ── capture ──────────────────────────────────────────────────────────────
+    void captureTest() {
+        case "the code, the output and the errors": {
+            Output o = captured("echo toout; echo toerr >&2; exit 5", "echo toout& echo toerr>&2& exit 5")
+            assert.assertEqI(o.code, 5, 101)
+            assert.assertStr(str.trim(o.out), "toout", 102)
+            assert.assertStr(str.trim(o.err), "toerr", 103)
         }
-        case "there is a processor": {
-            assert.assertTrue(proc.cpuCount() >= 1, 609)
+        case "each argument reaches the program as it is": {
+            if onWindows() == false {
+                string[] args = {"%s|", "one two", "", "a\"b", "$HOME", "*", "è"}
+                Output o = proc.capture("printf", args)
+                assert.assertStr(o.out, "one two||a\"b|$HOME|*|è|", 104)
+            }
+        }
+        case "a child that fills both streams": {
+            string line = str.repeat("x", 100)
+            Output o = captured("i=0; while [ $i -lt 4000 ]; do echo {line}; echo {line} >&2; i=$((i+1)); done",
+                    "for /L %i in (1,1,4000) do @(echo {line}& echo {line}>&2)")
+            assert.assertEqI(o.code, 0, 105)
+            assert.assertEqI(str.count(o.out, line), 4000, 106)
+            assert.assertEqI(str.count(o.err, line), 4000, 107)
+        }
+        case "an input longer than a pipe, given back meanwhile": {
+            string text = str.repeat("0123456789012345678901234567890123456789\n", 30000)
+            Command c = shell("cat", "findstr /r ^^")
+            c.input = text
+            Output o = proc.capture(c)
+            delete c.args
+            assert.assertEqI(o.code, 0, 108)
+            assert.assertEqI(str.count(o.out, "\n"), 30000, 109)
+            assert.assertTrue(str.startsWith(o.out, "0123456789012345678901234567890123456789"), 110)
+        }
+        case "a child that does not read its input": {
+            Command c = shell("exit 3", "exit 3")
+            c.input = str.repeat("x", 1000000)
+            Output o = proc.capture(c)
+            delete c.args
+            assert.assertEqI(o.code, 3, 111)
+        }
+        case "no output at all": {
+            Output o = captured("exit 0", "exit 0")
+            assert.assertEmpty(o.out, 112)
+            assert.assertEmpty(o.err, 113)
+        }
+        case "from several threads at once, each its own": {
+            Group g = new Group()
+            Mutex m = new Mutex()
+            List<int> good = new List<int>()
+            for i in 1..8 {
+                g.spawn(() {
+                    Output o = captured("echo n{i}", "echo n{i}")
+                    m.with(() {
+                        if str.trim(o.out) == "n{i}" {
+                            good.add(i)
+                        }
+                    })
+                })
+            }
+            g.wait()
+            int n = (int)good.size()
+            delete g
+            delete m
+            delete good
+            assert.assertEqI(n, 8, 114)
         }
     }
 
-    // ── execCapture ──────────────────────────────────────────────────────────
-    //
-    // exec() INHERITS stdout, so before execCapture there was no way to capture a
-    // command's output without a shell — and `sh -c` does not exist on Windows,
-    // which made every capture call site in the driver dead code there.
-    //
-    // NEVER USE env.exePath() AS THE SUBJECT HERE. Inside a suite that is the
-    // TEST BINARY, which takes no arguments and always runs every case, so
-    // spawning it forks a suite that forks a suite: the first attempt at these
-    // cases filled the machine with recursive processes rather than failing.
-    // The subject is instead the platform's own echo, which is trivially present
-    // and lets the captured CONTENT be asserted, not just its non-emptiness.
-    void execCaptureTest() {
-        case "the child's stdout is captured into the file": {
-            string outp = "fly_proc_cap1.txt"
-            fs.del(outp)
-            pointer h = proc.argsNew()
-            string prog = "/bin/echo"
-            if str.equals(env.osname(), "windows") {
-                prog = "cmd.exe"
-                proc.argsAdd(h, "/c")
-                proc.argsAdd(h, "echo flycapture")
-            } else {
-                proc.argsAdd(h, "flycapture")
+    // ── Command ──────────────────────────────────────────────────────────────
+    void commandTest() {
+        case "the directory, and a program and a file found from ours": {
+            fs.dirCreateAll("fly_proc_cwd/in", 493)
+            string own = env.cwdGet()
+            Command c = shell("pwd -P", "cd")
+            c.cwd = "fly_proc_cwd/in"
+            c.outFile = "fly_proc_cwd/out.txt"
+            Output o = proc.capture(c)
+            delete c.args
+            string said = str.replace(str.trim(fs.readStr("fly_proc_cwd/out.txt")), "\\", "/")
+            makeProgram("fly_proc_cwd", "fly_proc_rel")
+            Command d = {program = "./fly_proc_cwd/fly_proc_rel", cwd = "fly_proc_cwd/in", args = new List<string>()}
+            for a in exitArgs() {
+                d.args.add(a)
             }
-            int rc = proc.execCapture(prog, h, outp)
-            proc.argsFree(h)
-            assert.assertEqI(rc, 0, 501)
-            assert.assertTrue(fs.exists(outp), 502)
-            // The content itself, which is what proves the redirect worked.
-            assert.assertTrue(str.contains(fs.readStr(outp), "flycapture"), 503)
-            fs.del(outp)
+            int code = proc.run(d)
+            delete d.args
+            fs.dirDeleteAll("fly_proc_cwd")
+            assert.assertEmpty(o.out, 201)
+            assert.assertTrue(str.endsWith(said, "fly_proc_cwd/in"), 202)
+            assert.assertEqI(code, 7, 203)
+            assert.assertStr(env.cwdGet(), own, 204)
         }
-        case "the output file is TRUNCATED, not appended to": {
-            string outp = "fly_proc_cap2.txt"
-            fs.writeStr(outp, str.repeat("X", 5000), 420)
-            pointer h = proc.argsNew()
-            string prog = "/bin/echo"
-            if str.equals(env.osname(), "windows") {
-                prog = "cmd.exe"
-                proc.argsAdd(h, "/c")
-                proc.argsAdd(h, "echo short")
+        case "variables: added, changed, and only these": {
+            env.set("FLY_PROC_OLD", "old")
+            env.set("FLY_PROC_SAME", "same")
+            string posix = "echo $FLY_PROC_NEW,$FLY_PROC_OLD,$FLY_PROC_SAME"
+            string windows = "echo %FLY_PROC_NEW%,%FLY_PROC_OLD%,%FLY_PROC_SAME%"
+            Map<string, string> vars = new Map<string, string>()
+            vars.put("FLY_PROC_NEW", "è new")
+            vars.put("FLY_PROC_OLD", "changed")
+            Command c = shell(posix, "set FLY_PROC_")
+            c.env = vars
+            Output o = proc.capture(c)
+            delete c.args
+            c = shell(posix, windows)
+            c.env = vars
+            c.clearEnv = true
+            Output only = proc.capture(c)
+            delete c.args
+            delete vars
+            string mine = env.get("FLY_PROC_OLD")
+            env.del("FLY_PROC_OLD")
+            env.del("FLY_PROC_SAME")
+            if onWindows() {
+                assert.assertTrue(str.contains(o.out, "FLY_PROC_OLD=changed\r\nFLY_PROC_SAME=same\r\n"), 205)
+                assert.assertTrue(str.contains(only.out, "changed,%FLY_PROC_SAME%"), 206)
             } else {
-                proc.argsAdd(h, "short")
+                assert.assertStr(str.trim(o.out), "è new,changed,same", 205)
+                assert.assertStr(str.trim(only.out), "è new,changed,", 206)
             }
-            proc.execCapture(prog, h, outp)
-            proc.argsFree(h)
-            string body = fs.readStr(outp)
-            // A stale 5000-byte prefix would survive if O_TRUNC / CREATE_ALWAYS
-            // were missing from the redirect.
-            assert.assertFalse(str.startsWith(body, "XXXXX"), 504)
-            assert.assertTrue(str.len(body) < 100, 505)
-            fs.del(outp)
+            assert.assertStr(mine, "old", 207)
         }
-        case "a nonexistent program fails, per platform": {
-            string outp = "fly_proc_cap3.txt"
-            fs.del(outp)
-            int rc = proc.execCapture("fly_no_such_program_xyz", 0, outp)
-            // The same split exec() already documents: -1 from CreateProcessA on
-            // Windows, 127 from the forked child on POSIX.
-            if str.equals(env.osname(), "windows") {
-                assert.assertEqI(rc, 0 - 1, 506)
-            } else {
-                assert.assertEqI(rc, 127, 506)
-            }
-            fs.del(outp)
+        case "files: emptied first, and the same one for both keeps the order": {
+            fs.writeStr("fly_proc_both.txt", str.repeat("X", 5000), 420)
+            Command c = shell("echo a; echo b >&2; echo c", "echo a& echo b>&2& echo c")
+            c.outFile = "fly_proc_both.txt"
+            c.errFile = "fly_proc_both.txt"
+            int code = proc.run(c)
+            c.errFile = "fly_proc_err.txt"
+            proc.run(c)
+            delete c.args
+            string both = str.replace(str.replace(fs.readStr("fly_proc_err.txt"), "\r", ""), " ", "")
+            string out = str.replace(fs.readStr("fly_proc_both.txt"), "\r", "")
+            fs.del("fly_proc_both.txt")
+            fs.del("fly_proc_err.txt")
+            assert.assertEqI(code, 0, 208)
+            assert.assertStr(both, "b\n", 209)
+            assert.assertStr(out, "a\nc\n", 210)
         }
-        case "a non-zero exit code is reported": {
-            if str.equals(env.osname(), "windows") {
-                string outp = "fly_proc_cap4.txt"
-                pointer h = proc.argsNew()
-                proc.argsAdd(h, "/c")
-                proc.argsAdd(h, "exit 3")
-                int rc = proc.execCapture("cmd.exe", h, outp)
-                proc.argsFree(h)
-                assert.assertEqI(rc, 3, 507)
-                fs.del(outp)
-            } else {
-                string outp = "fly_proc_cap4.txt"
-                int rc = proc.execCapture("/bin/false", 0, outp)
-                assert.assertNeI(rc, 0, 507)
-                fs.del(outp)
-            }
+        case "the same file for both": {
+            Command c = shell("echo a; echo b >&2; echo c", "echo a& echo b>&2& echo c")
+            c.outFile = "fly_proc_same.txt"
+            c.errFile = "fly_proc_same.txt"
+            proc.run(c)
+            delete c.args
+            string text = str.replace(str.replace(fs.readStr("fly_proc_same.txt"), "\r", ""), " ", "")
+            fs.del("fly_proc_same.txt")
+            assert.assertStr(text, "a\nb\nc\n", 211)
         }
-        case "several arguments reach the child": {
-            string outp = "fly_proc_cap5.txt"
-            pointer h = proc.argsNew()
-            string prog = "/bin/echo"
-            if str.equals(env.osname(), "windows") {
-                prog = "cmd.exe"
-                proc.argsAdd(h, "/c")
-                proc.argsAdd(h, "echo one two")
-            } else {
-                proc.argsAdd(h, "one")
-                proc.argsAdd(h, "two")
+        case "a directory or a file that cannot be used": {
+            Command c = shell("exit 0", "exit 0")
+            c.cwd = "fly_proc_no_dir"
+            handle {
+                proc.run(c)
             }
-            int rc = proc.execCapture(prog, h, outp)
-            proc.argsFree(h)
-            assert.assertEqI(rc, 0, 508)
-            string body = fs.readStr(outp)
-            assert.assertTrue(str.contains(body, "one"), 509)
-            assert.assertTrue(str.contains(body, "two"), 510)
-            fs.del(outp)
+            assert.assertTrue(error.code == ProcError.NOT_STARTED, 212)
+            assert.assertTrue(str.contains(error.message, "in 'fly_proc_no_dir'"), 213)
+            c.cwd = ""
+            c.outFile = "fly_proc_no_dir/out"
+            handle {
+                proc.run(c)
+            }
+            assert.assertTrue(error.code == ProcError.NOT_STARTED, 214)
+            assert.assertTrue(str.contains(error.message, "output in 'fly_proc_no_dir/out'"), 215)
+            c.outFile = ""
+            c.errFile = "fly_proc_no_dir/err"
+            handle {
+                proc.capture(c)
+            }
+            delete c.args
+            assert.assertTrue(error.code == ProcError.NOT_STARTED, 216)
         }
     }
 
-    // ── execCaptureAll ───────────────────────────────────────────────────────
-    //
-    // stdout and stderr each into its own file (fly-lang/fly#305): the probe
-    // suites read a compiler's diagnostics and a program's run-time errors,
-    // which go to stderr. The subject writes one line to each stream, through
-    // the platform's shell (a test-only dependency, as echo above).
-    void execCaptureAllTest() {
-        case "stdout and stderr land in their own files": {
-            string outp = "fly_proc_all1.out"
-            string errp = "fly_proc_all1.err"
-            fs.del(outp)
-            fs.del(errp)
-            pointer h = proc.argsNew()
-            string prog = "/bin/sh"
-            if str.equals(env.osname(), "windows") {
-                prog = "cmd.exe"
-                proc.argsAdd(h, "/c")
-                proc.argsAdd(h, "echo toout& echo toerr 1>&2")
-            } else {
-                proc.argsAdd(h, "-c")
-                proc.argsAdd(h, "echo toout; echo toerr 1>&2")
+    // ── time and size ────────────────────────────────────────────────────────
+    void limitTest() {
+        case "past the time, the child and those it started are stopped": {
+            Command c = lateScript()
+            c.timeoutMs = 500
+            Time t0 = time.monotonic()
+            handle {
+                proc.capture(c)
             }
-            int rc = proc.execCaptureAll(prog, h, outp, errp)
-            proc.argsFree(h)
-            assert.assertEqI(rc, 0, 511)
-            string o = fs.readStr(outp)
-            string e = fs.readStr(errp)
-            assert.assertTrue(str.contains(o, "toout"), 512)
-            assert.assertFalse(str.contains(o, "toerr"), 513)
-            assert.assertTrue(str.contains(e, "toerr"), 514)
-            assert.assertFalse(str.contains(e, "toout"), 515)
-            fs.del(outp)
-            fs.del(errp)
+            bool late = error.code == ProcError.TIMED_OUT
+            long ms = msSince(t0)
+            sleepMs(2500)
+            bool written = fs.exists("fly_proc_late.txt")
+            delete c.args
+            dropLate()
+            assert.assertTrue(late, 501)
+            assert.assertTrue(ms >= 450 && ms < 5000, 502)
+            assert.assertFalse(written, 503)
         }
-        case "the exit code comes back with both streams captured": {
-            string outp = "fly_proc_all2.out"
-            string errp = "fly_proc_all2.err"
-            pointer h = proc.argsNew()
-            string prog = "/bin/sh"
-            if str.equals(env.osname(), "windows") {
-                prog = "cmd.exe"
-                proc.argsAdd(h, "/c")
-                proc.argsAdd(h, "exit 5")
-            } else {
-                proc.argsAdd(h, "-c")
-                proc.argsAdd(h, "exit 5")
+        case "run() has the same limit": {
+            Command c = shell("sleep 30", "ping -n 30 127.0.0.1 >nul")
+            c.timeoutMs = 300
+            handle {
+                proc.run(c)
             }
-            int rc = proc.execCaptureAll(prog, h, outp, errp)
-            proc.argsFree(h)
-            assert.assertEqI(rc, 5, 516)
-            assert.assertTrue(fs.exists(errp), 517)
-            fs.del(outp)
-            fs.del(errp)
+            delete c.args
+            assert.assertTrue(error.code == ProcError.TIMED_OUT, 504)
+        }
+        case "a child that ends in time": {
+            Command c = shell("echo ok", "echo ok")
+            c.timeoutMs = 20000
+            Output o = proc.capture(c)
+            delete c.args
+            assert.assertStr(str.trim(o.out), "ok", 505)
+        }
+        case "past maxOutput it is stopped": {
+            Command c = shell("while true; do echo 0123456789; done", "for /L %i in (1,0,2) do @echo 0123456789")
+            c.maxOutput = 100000
+            handle {
+                proc.capture(c)
+            }
+            delete c.args
+            assert.assertTrue(error.code == ProcError.TOO_LARGE, 506)
         }
     }
 
-    // ── argsNew / argsAdd / argsFree ─────────────────────────────────────────
-    void argListTest() {
-        case "argsNew returns a handle with an empty list": {
-            pointer h = proc.argsNew()
-            assert.assertNotNull(h, 101)
-            assert.assertEqI(mem.readInt(h, 8), 0, 102)      // count
-            assert.assertEqI(mem.readInt(h, 12), 4, 103)     // initial cap
-            assert.assertNotNull(mem.readPtr(h, 0), 104)     // items
-            proc.argsFree(h)
+    // ── Process ──────────────────────────────────────────────────────────────
+    void processTest() {
+        case "a conversation, line by line": {
+            Command c = {program = "/bin/sh", args = new List<string>()}
+            if onWindows() {
+                c.program = "powershell.exe"
+                c.args.add("-NoProfile")
+                c.args.add("-Command")
+                string loop = "while ($null -ne ($l = [Console]::In.ReadLine()))"
+                loop += " \{ [Console]::Out.WriteLine('got ' + $l) \}"
+                c.args.add("{loop}; [Console]::Error.WriteLine('bye'); exit 4")
+            } else {
+                c.args.add("-c")
+                c.args.add("while read l; do echo \"got $l\"; done; echo bye >&2; exit 4")
+            }
+            Process p = new Process(c)
+            delete c.args
+            string talk = ""
+            bool more = false
+            string line = ""
+            for i in 1..3 {
+                p.write("line {i}\n")
+                more, line = p.readLine()
+                talk += "{line};"
+            }
+            p.closeInput()
+            more, line = p.readLine()
+            bool said = false
+            string bye = ""
+            said, bye = p.readErrLine()
+            int code = p.wait()
+            int again = p.wait()
+            delete p
+            assert.assertStr(talk, "got line 1;got line 2;got line 3;", 601)
+            assert.assertFalse(more, 602)
+            assert.assertTrue(said, 603)
+            assert.assertStr(bye, "bye", 604)
+            assert.assertEqI(code, 4, 605)
+            assert.assertEqI(again, 4, 606)
         }
-        case "argsAdd bumps the count": {
-            pointer h = proc.argsNew()
-            proc.argsAdd(h, "one")
-            assert.assertEqI(mem.readInt(h, 8), 1, 105)
-            proc.argsAdd(h, "two")
-            assert.assertEqI(mem.readInt(h, 8), 2, 106)
-            proc.argsFree(h)
+        case "what it wrote can be read after it ended, the last line too": {
+            Command c = shell("printf 'a\n\nlast'", "echo a& echo.& <nul set /p x=last")
+            Process p = new Process(c)
+            delete c.args
+            p.wait()
+            string all = ""
+            bool more = true
+            string line = ""
+            while more {
+                more, line = p.readLine()
+                all += "[{line}]{more};"
+            }
+            delete p
+            assert.assertStr(all, "[a]true;[]true;[last]true;[]false;", 607)
         }
-        case "each argument is stored as its own C-string": {
-            pointer h = proc.argsNew()
-            proc.argsAdd(h, "abc")
-            pointer items = mem.readPtr(h, 0)
-            pointer cs = mem.readPtr(items, 0)
-            assert.assertNotNull(cs, 107)
-            assert.assertEqI((int)mem.readByte(cs, 0) & 255, 97, 108)   // 'a'
-            assert.assertEqI((int)mem.readByte(cs, 2) & 255, 99, 109)   // 'c'
-            assert.assertEqI((int)mem.readByte(cs, 3) & 255, 0, 110)    // NUL
-            proc.argsFree(h)
+        case "delete stops it, and those it started": {
+            Command c = lateScript()
+            Process p = new Process(c)
+            delete c.args
+            sleepMs(300)
+            Time t0 = time.monotonic()
+            delete p
+            long ms = msSince(t0)
+            sleepMs(2500)
+            bool written = fs.exists("fly_proc_late.txt")
+            dropLate()
+            assert.assertTrue(ms < 5000, 608)
+            assert.assertFalse(written, 609)
         }
-        case "an empty argument is a lone NUL": {
-            pointer h = proc.argsNew()
-            proc.argsAdd(h, "")
-            pointer items = mem.readPtr(h, 0)
-            pointer cs = mem.readPtr(items, 0)
-            assert.assertNotNull(cs, 111)
-            assert.assertEqI((int)mem.readByte(cs, 0) & 255, 0, 112)
-            assert.assertEqI(mem.readInt(h, 8), 1, 113)
-            proc.argsFree(h)
+        case "kill() stops it, and wait() then gives a code": {
+            Command c = shell("sleep 30", "ping -n 30 127.0.0.1 >nul")
+            Process p = new Process(c)
+            delete c.args
+            p.kill()
+            int code = p.wait()
+            delete p
+            assert.assertTrue(code != 0, 610)
         }
-        case "the null handle is tolerated everywhere": {
-            proc.argsAdd(0, "ignored")            // early return, no crash
-            proc.argsFree(0)
-            assert.assertTrue(true, 114)
+        case "detach() leaves it running": {
+            drop("fly_proc_left.txt")
+            Command c = shell("sleep 1; echo x > fly_proc_left.txt",
+                    "ping -n 2 127.0.0.1 >nul& echo x>fly_proc_left.txt")
+            c.outFile = "fly_proc_left.out"
+            c.errFile = "fly_proc_left.out"
+            Process p = new Process(c)
+            delete c.args
+            p.detach()
+            delete p
+            int tries = 0
+            while fs.exists("fly_proc_left.txt") == false && tries < 100 {
+                sleepMs(100)
+                tries = tries + 1
+            }
+            bool written = fs.exists("fly_proc_left.txt")
+            sleepMs(300)
+            drop("fly_proc_left.txt")
+            drop("fly_proc_left.out")
+            assert.assertTrue(written, 611)
         }
-        case "two ArgLists are independent": {
-            pointer a = proc.argsNew()
-            pointer b = proc.argsNew()
-            proc.argsAdd(a, "one")
-            assert.assertEqI(mem.readInt(a, 8), 1, 115)
-            assert.assertEqI(mem.readInt(b, 8), 0, 116)
-            proc.argsFree(a)
-            proc.argsFree(b)
+        case "the time counts from the start, and readLine() tells": {
+            Command c = shell("sleep 30", "ping -n 30 127.0.0.1 >nul")
+            c.timeoutMs = 300
+            Process p = new Process(c)
+            delete c.args
+            handle {
+                p.readLine()
+            }
+            bool late = error.code == ProcError.TIMED_OUT
+            delete p
+            assert.assertTrue(late, 612)
+        }
+        case "a child that reads no more": {
+            Command c = shell("exit 0", "exit 0")
+            Process p = new Process(c)
+            delete c.args
+            p.wait()
+            handle {
+                p.write("x")
+            }
+            bool refused = error.code == ProcError.OTHER
+            delete p
+            assert.assertTrue(refused, 613)
         }
     }
 
-    // ── growth past the initial capacity of 4 ────────────────────────────────
-    void growthTest() {
-        case "the fifth argument doubles the capacity": {
-            pointer h = proc.argsNew()
-            proc.argsAdd(h, "a")
-            proc.argsAdd(h, "b")
-            proc.argsAdd(h, "c")
-            proc.argsAdd(h, "d")
-            assert.assertEqI(mem.readInt(h, 12), 4, 201)     // still at cap
-            proc.argsAdd(h, "e")
-            assert.assertEqI(mem.readInt(h, 8), 5, 202)
-            assert.assertEqI(mem.readInt(h, 12), 8, 203)     // doubled
-            proc.argsFree(h)
-        }
-        case "repeated doubling keeps every argument": {
-            pointer h = proc.argsNew()
-            int i = 0
-            while i < 40 {
-                proc.argsAdd(h, str.concat("arg", str.convert(i)))
-                i = i + 1
+    void waitAnyTest() {
+        case "the first that ends, the others keep their codes": {
+            Command slow = shell("sleep 1; exit 3", "ping -n 3 127.0.0.1 >nul& exit 3")
+            Command quick = shell("exit 4", "exit 4")
+            Process a = new Process(slow)
+            Process b = new Process(quick)
+            Process other = new Process(quick)
+            delete slow.args
+            delete quick.args
+            List<Process> both = new List<Process>()
+            both.add(a)
+            both.add(b)
+            pointer first = proc.waitAny(both)
+            int codeB = b.wait()
+            both.remove(1)
+            pointer second = proc.waitAny(both)
+            int codeA = a.wait()
+            // one that was not in the list ended meanwhile, and its code is still there
+            int codeOther = other.wait()
+            both.clear()
+            bool refused = false
+            handle {
+                proc.waitAny(both)
             }
-            assert.assertEqI(mem.readInt(h, 8), 40, 204)
-            assert.assertGtI(mem.readInt(h, 12), 39, 205)    // cap grew to fit
-            // Every slot must still hold a live C-string, including the first,
-            // which survived several reallocs of the items array.
-            pointer items = mem.readPtr(h, 0)
-            bool allSet = true
-            i = 0
-            while i < 40 {
-                if mem.isNull(mem.readPtr(items, i * 8)) {
-                    allSet = false
-                }
-                i = i + 1
-            }
-            assert.assertTrue(allSet, 206)
-            pointer first = mem.readPtr(items, 0)
-            assert.assertEqI((int)mem.readByte(first, 0) & 255, 97, 207)   // 'a'
-            proc.argsFree(h)
+            refused = error.code == ProcError.OTHER
+            delete both
+            delete a
+            delete b
+            delete other
+            assert.assertTrue(first == 1, 614)
+            assert.assertEqI(codeB, 4, 615)
+            assert.assertTrue(second == 0, 616)
+            assert.assertEqI(codeA, 3, 617)
+            assert.assertEqI(codeOther, 4, 618)
+            assert.assertTrue(refused, 619)
         }
-        case "a fresh list after a freed one": {
-            pointer h = proc.argsNew()
-            proc.argsAdd(h, "x")
-            proc.argsFree(h)
-            pointer h2 = proc.argsNew()
-            assert.assertEqI(mem.readInt(h2, 8), 0, 208)
-            proc.argsFree(h2)
+        case "one that writes a lot ends, though nobody reads": {
+            string line = str.repeat("x", 100)
+            Command c = shell("i=0; while [ $i -lt 3000 ]; do echo {line}; i=$((i+1)); done",
+                    "for /L %i in (1,1,3000) do @echo {line}")
+            Process p = new Process(c)
+            delete c.args
+            List<Process> one = new List<Process>()
+            one.add(p)
+            pointer at = proc.waitAny(one)
+            int code = p.wait()
+            delete one
+            delete p
+            assert.assertTrue(at == 0, 620)
+            assert.assertEqI(code, 0, 621)
+        }
+        case "the processors": {
+            assert.assertTrue(proc.cpuCount() >= 1, 622)
         }
     }
 
@@ -395,33 +530,30 @@ suite OsProcSuite {
                 prog = "cmd"
                 opt = "/c"
             }
-            pointer h = proc.argsNew()
-            proc.argsAdd(h, opt)
-            proc.argsAdd(h, "exit 5")
-            assert.assertEqI(proc.exec(prog, h), 5, 701)
-            assert.assertEqI(proc.execCapture(prog, h, "fly_proc_bare.out"), 5, 702)
-            assert.assertEqI(proc.execCaptureAll(prog, h, "fly_proc_bare.out", "fly_proc_bare.err"), 5, 703)
-            pointer handles = mem.alloc(8)
-            pointer code = mem.alloc(4)
-            mem.writePtr(handles, 0, proc.start(prog, h, "fly_proc_bare.out"))
-            assert.assertEqI(proc.waitAny(handles, 1, code), 0, 704)
-            assert.assertEqI(mem.readInt(code, 0), 5, 705)
+            string[] args = {opt, "exit 5"}
+            assert.assertEqI(proc.run(prog, args), 5, 701)
+            Output o = proc.capture(prog, args)
+            assert.assertEqI(o.code, 5, 702)
+            Process p = new Process(prog, args)
+            int code = p.wait()
+            delete p
+            assert.assertEqI(code, 5, 703)
             if win {
-                assert.assertEqI(proc.exec("cmd.exe", h), 5, 706)
+                assert.assertEqI(proc.run("cmd.exe", args), 5, 706)
             }
-            mem.free(code, 4)
-            mem.free(handles, 8)
-            proc.argsFree(h)
-            fs.del("fly_proc_bare.out")
-            fs.del("fly_proc_bare.err")
         }
         case "a bare name does not start a file of the current directory": {
             string file = makeProgram(".", "fly_proc_here")
-            pointer h = exitArgs()
-            assert.assertEqI(proc.exec("fly_proc_here", h), missingCode(), 707)
-            assert.assertEqI(proc.exec(path.basename(file), h), missingCode(), 708)
-            assert.assertEqI(proc.exec(file, h), 7, 709)
-            proc.argsFree(h)
+            string[] h = exitArgs()
+            handle {
+                proc.run("fly_proc_here", h)
+            }
+            assert.assertTrue(error.code == ProcError.NOT_STARTED, 707)
+            handle {
+                proc.run(path.basename(file), h)
+            }
+            assert.assertTrue(error.code == ProcError.NOT_STARTED, 708)
+            assert.assertEqI(proc.run(file, h), 7, 709)
             fs.del(file)
         }
         case "the directories of PATH are searched in order, however long it is": {
@@ -429,7 +561,8 @@ suite OsProcSuite {
             if str.equals(env.osname(), "windows") {
                 sep = ";"
             }
-            string before = env.get("PATH")
+            string before = ""
+            _, before = env.find("PATH")
             fs.dirCreateAll("fly_proc_path/a", 493)
             fs.dirCreateAll("fly_proc_path/b", 493)
             // the name is a directory in a, which is skipped
@@ -437,27 +570,37 @@ suite OsProcSuite {
             makeProgram("fly_proc_path/b", "fly_proc_there")
             string filler = str.repeat(str.concat("fly_proc_no_dir", sep), 400)
             string root = path.absolute("fly_proc_path")
-            pointer h = exitArgs()
+            string[] h = exitArgs()
+            // each call in a handle of its own: PATH is put back whatever happens
             env.set("PATH", "{filler}{sep}{root}/a{sep}{root}/b")
-            int found = proc.exec("fly_proc_there", h)
+            int found = 0 - 1
+            handle {
+                found = proc.run("fly_proc_there", h)
+            }
             env.set("PATH", "{root}/a{sep}")
-            int missing = proc.exec("fly_proc_there", h)
+            handle {
+                proc.run("fly_proc_there", h)
+            }
+            bool missing = error.code == ProcError.NOT_STARTED
             env.set("PATH", before)
-            proc.argsFree(h)
             fs.dirDeleteAll("fly_proc_path")
             assert.assertEqI(found, 7, 710)
-            assert.assertEqI(missing, missingCode(), 711)
+            assert.assertTrue(missing, 711)
         }
         case "a file that may not be executed is skipped": {
             if str.equals(env.osname(), "windows") == false {
-                string before = env.get("PATH")
+                string before = ""
+                _, before = env.find("PATH")
                 fs.dirCreateAll("fly_proc_exec/a", 493)
                 fs.dirCreateAll("fly_proc_exec/b", 493)
                 fs.writeStr("fly_proc_exec/a/fly_proc_x", "#!/bin/sh\nexit 3\n", 420)
                 makeProgram("fly_proc_exec/b", "fly_proc_x")
                 string root = path.absolute("fly_proc_exec")
                 env.set("PATH", "{root}/a:{root}/b")
-                int code = proc.run("fly_proc_x")
+                int code = 0 - 1
+                handle {
+                    code = proc.run("fly_proc_x")
+                }
                 env.set("PATH", before)
                 fs.dirDeleteAll("fly_proc_exec")
                 assert.assertEqI(code, 7, 712)
@@ -465,45 +608,96 @@ suite OsProcSuite {
         }
         case "an empty PATH is /usr/bin:/bin on Linux and macOS": {
             if str.equals(env.osname(), "windows") == false {
-                string before = env.get("PATH")
+                string before = ""
+                _, before = env.find("PATH")
                 env.set("PATH", "")
-                int code = proc.run("true")
+                int code = 0 - 1
+                handle {
+                    code = proc.run("true")
+                }
                 env.set("PATH", before)
                 assert.assertEqI(code, 0, 713)
             }
         }
-        case "an empty name is a missing program": {
-            assert.assertEqI(proc.run(""), missingCode(), 714)
+        case "an empty name is not started": {
+            handle {
+                proc.run("")
+            }
+            assert.assertTrue(error.code == ProcError.NOT_STARTED, 714)
+            assert.assertTrue(str.contains(error.message, "no name"), 715)
         }
     }
 
-    // ── spawning something that cannot be executed ───────────────────────────
+    // ── a program that cannot be started ─────────────────────────────────────
     void spawnFailureTest() {
-        case "run of a missing path fails": {
-            int code = proc.run("fly_proc_definitely_missing_xyzabc")
-            assert.assertNeI(code, 0, 301)
-            // Windows: CreateProcessA refuses up front → -1.
-            // POSIX:   fork succeeds, the child exec fails and exits 127.
-            if str.equals(env.osname(), "windows") {
-                assert.assertEqI(code, 0 - 1, 302)
-            } else {
-                assert.assertEqI(code, 127, 303)
+        case "run of a program that does not exist is not started": {
+            handle {
+                proc.run("fly_proc_definitely_missing_xyzabc")
             }
+            assert.assertTrue(error.code == ProcError.NOT_STARTED, 301)
+            assert.assertTrue(str.contains(error.message, "cannot start 'fly_proc_definitely_missing_xyzabc'"), 302)
         }
-        case "exec of a missing path fails the same way": {
-            pointer h = proc.argsNew()
-            proc.argsAdd(h, "--version")
-            int code = proc.exec("fly_proc_definitely_missing_xyzabc", h)
-            assert.assertNeI(code, 0, 304)
-            proc.argsFree(h)
+        case "nor with arguments, captured, or as a Process": {
+            string[] args = {"--version"}
+            handle {
+                proc.run("fly_proc_definitely_missing_xyzabc", args)
+            }
+            assert.assertTrue(error.code == ProcError.NOT_STARTED, 304)
+            handle {
+                proc.capture("fly_proc_definitely_missing_xyzabc")
+            }
+            assert.assertTrue(error.code == ProcError.NOT_STARTED, 305)
+            handle {
+                new Process("fly_proc_definitely_missing_xyzabc", args)
+            }
+            assert.assertTrue(error.code == ProcError.NOT_STARTED, 309)
         }
-        case "exec with a null ArgList still fails on a missing path": {
-            assert.assertNeI(proc.exec("fly_proc_definitely_missing_xyzabc", 0), 0, 305)
+        case "a path to a file that does not exist is not started": {
+            handle {
+                proc.run("./fly_proc_definitely_missing_xyzabc")
+            }
+            assert.assertTrue(error.code == ProcError.NOT_STARTED, 303)
+            handle {
+                proc.capture("./fly_proc_definitely_missing_xyzabc")
+            }
+            assert.assertTrue(error.code == ProcError.NOT_STARTED, 307)
         }
-        case "exec of a directory fails": {
+        case "it closes nothing of this program": {
+            // the descriptors of its pipes, never made, were 0: the input of this
+            // program was closed, then the file that took its number
+            int[] sizes = {0, 0, 0}
+            Buf kept = {ptr = mem.alloc(4), size = 4, cap = 4}
+            for i in 0..2 {
+                handle {
+                    proc.run("fly_proc_definitely_missing_xyzabc")
+                }
+                fs.File f = fs.create("fly_proc_kept.txt")
+                handle {
+                    proc.capture("fly_proc_definitely_missing_xyzabc")
+                }
+                handle {
+                    f.write(kept, 4)
+                }
+                delete f
+                sizes[i] = str.len(fs.readStr("fly_proc_kept.txt"))
+            }
+            mem.free(kept.ptr, 4)
+            fs.del("fly_proc_kept.txt")
+            assert.assertEqI(sizes[0] + sizes[1] + sizes[2], 12, 310)
+        }
+        case "a directory is not started, by its name or by its path": {
             fs.dirCreateAll("fly_proc_dir", 493)
-            assert.assertNeI(proc.run("fly_proc_dir"), 0, 306)
+            handle {
+                proc.run("fly_proc_dir")
+            }
+            bool byName = error.code == ProcError.NOT_STARTED
+            handle {
+                proc.run("./fly_proc_dir")
+            }
+            bool byPath = error.code == ProcError.NOT_STARTED
             fs.dirDeleteAll("fly_proc_dir")
+            assert.assertTrue(byName, 306)
+            assert.assertTrue(byPath, 308)
         }
     }
 
@@ -517,26 +711,13 @@ suite OsProcSuite {
             //
             // The recursion is stopped by a marker variable: the child sees it set
             // and skips this case, so exactly one extra process is created.
-            string marker = env.get("FLY_PROC_SUITE_CHILD")
+            string marker = ""
+            _, marker = env.find("FLY_PROC_SUITE_CHILD")
             if str.isEmpty(marker) {
                 env.set("FLY_PROC_SUITE_CHILD", "1")
                 string self = env.exePath()
                 assert.assertNotEmpty(self, 401)
                 assert.assertEqI(proc.run(self), 0, 402)
-                env.del("FLY_PROC_SUITE_CHILD")
-            }
-        }
-        case "exec passes arguments to the child": {
-            // Same trick, with an ArgList: the child ignores argv but the spawn
-            // path with a populated argv must still succeed.
-            string marker = env.get("FLY_PROC_SUITE_CHILD")
-            if str.isEmpty(marker) {
-                env.set("FLY_PROC_SUITE_CHILD", "1")
-                pointer h = proc.argsNew()
-                proc.argsAdd(h, "ignored-a")
-                proc.argsAdd(h, "ignored-b")
-                assert.assertEqI(proc.exec(env.exePath(), h), 0, 403)
-                proc.argsFree(h)
                 env.del("FLY_PROC_SUITE_CHILD")
             }
         }

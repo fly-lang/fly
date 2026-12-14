@@ -143,7 +143,7 @@ public class SourceLocation : Pooled {
     // bare position id; SourceManager.getPresumedLoc decodes it to line:col.
     // fully-qualified: inside a method named `str` the short prefix is shadowed
     public string str() {
-        return fly.str.convert(this.id)
+        return "{this.id}"
     }
 }
 

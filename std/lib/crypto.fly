@@ -1,15 +1,18 @@
 namespace fly.crypto
 
+import fly.hash
 import fly.llvm
 import fly.math
 import fly.mem
 import fly.os.io
 import fly.runtime
 import fly.str
+import fly.error.RuntimeError
 
 // ─────────────────────────────────────────────────────────────────────────────
-// fly.crypto — random bytes for secrets and the comparison of secrets
-// (fly-lang/fly#216). The digests and HMAC are in fly.hash.
+// fly.crypto — random bytes for secrets, the comparison of secrets
+// (fly-lang/fly#216), encryption (fly-lang/fly#473) and signatures
+// (fly-lang/fly#472). The digests and HMAC are in fly.hash.
 //
 // RANDOM BYTES come from the operating system's generator, never from a seed the
 // program chose: getrandom on Linux, getentropy on macOS, BCryptGenRandom on
@@ -51,10 +54,13 @@ private void fillRandom(const pointer p, const int n) {
 }
 
 // randomBytes — n random bytes from the system's generator, as a string of
-// length n; "" when n <= 0.
+// length n; "" when n is 0. A negative n fails with RuntimeError.INDEX.
 public string randomBytes(const int n) {
     string res = ""
-    if n <= 0 {
+    if n < 0 {
+        fail RuntimeError.INDEX, "randomBytes: a negative count"
+    }
+    if n == 0 {
         return res
     }
     pointer p = 0
@@ -75,11 +81,11 @@ private ulong randomULong() {
 }
 
 // randomLong — a random value in [a, b] (both included), every value equally
-// likely; a when a > b. Draws that would favour the low values (the last partial
+// likely. An empty range (a > b) fails with RuntimeError.INDEX. Draws that would favour the low values (the last partial
 // run of 2^64 mod (b - a + 1)) are thrown away and drawn again.
 public long randomLong(const long a, const long b) {
     if a > b {
-        return a
+        fail RuntimeError.INDEX, "randomLong: an empty range"
     }
     ulong span = math.wrapSubUL((ulong)b, (ulong)a)
     long allOnes = -1
@@ -120,4 +126,359 @@ public bool equalsConstantTime(const string a, const string b) {
         i = i + 1
     }
     return diff == 0
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SIGNATURES — a SigningKey signs a message, and whoever holds its public key
+// checks with a VerifyKey that the message is the one that was signed
+// (fly-lang/fly#453, fly-lang/fly#472). ECDSA on the curve P-256, with SHA-256 of
+// the message, from the library of each system: CNG on Windows, the Security
+// framework on macOS, OpenSSL on Linux, where the program is built with --tls.
+// Without it creating a key fails with CryptoError.NOT_AVAILABLE.
+//
+// Keys and signatures are plain bytes, the same on every system:
+//   signature    64 bytes: r, then s
+//   public key   65 bytes: 4, then the x and the y of a point of the curve
+//   secret key   97 bytes: the public key, then the secret number (32 bytes)
+// codec.base64Encode makes them text.
+//
+// THREADS: a key does not change once made. Any number of threads may use one at
+// the same time; delete it when they are all done.
+//
+// SECRETS IN MEMORY: `delete` clears the secret key. The string bytes() returns is
+// an ordinary string: its memory is not cleared when it is released.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// CryptoError — why a key, a signature or a sealed message was refused.
+public enum CryptoError {
+    // no library of the system in this program: on Linux it needs --tls
+    NOT_AVAILABLE = 1,
+    // the bytes of a key have the wrong length, or are not a valid key
+    BAD_KEY = 2,
+    // the signature is not the one of this message by this key
+    BAD_SIGNATURE = 3,
+    // another failure of the system, with its number in the message
+    OTHER = 4,
+    // a sealed message was changed or cut, or the key or the second argument of
+    // open is not the one of seal: the library cannot tell which
+    NOT_AUTHENTIC = 5
+}
+
+// needBackend — fail with CryptoError.NOT_AVAILABLE when the program holds no
+// library to sign with.
+private void needBackend() {
+    int there = 0
+    runtime.ecdsa_available(there)
+    if there == 0 {
+        fail CryptoError.NOT_AVAILABLE, "no signatures in this program: on Linux build it with --tls"
+    }
+}
+
+// needCipher — the same for a library to encrypt with.
+private void needCipher() {
+    int there = 0
+    runtime.aes_available(there)
+    if there == 0 {
+        fail CryptoError.NOT_AVAILABLE, "no encryption in this program: on Linux build it with --tls"
+    }
+}
+
+// loadKey — the system's handle for the key at `bytes` (secret: 97 bytes, else
+// 65), 0 when the system refuses it.
+private pointer loadKey(const pointer bytes, const bool secret) {
+    int isSecret = 0
+    if secret {
+        isSecret = 1
+    }
+    byte first = 0
+    llvm.ptrByteAt(bytes, 0, first)
+    if first != 4 {
+        return 0
+    }
+    pointer h = 0
+    runtime.ecdsa_load(bytes, isSecret, h)
+    return h
+}
+
+// sameKey — do the two halves of a secret key belong together? Windows checks it
+// when the key is read, OpenSSL does not: something signed with the secret must
+// verify with the public key.
+private bool sameKey(const pointer secret, const pointer key) {
+    pointer pub = loadKey(secret, false)
+    if pub == 0 {
+        return false
+    }
+    pointer digest = mem.alloc(32)
+    fillRandom(digest, 32)
+    pointer sig = mem.alloc(64)
+    int rc = 0
+    runtime.ecdsa_sign(key, digest, sig, rc)
+    if rc == 0 {
+        runtime.ecdsa_verify(pub, digest, sig, rc)
+    }
+    mem.free(sig, 64)
+    mem.free(digest, 32)
+    runtime.ecdsa_free(pub)
+    return rc == 0
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ENCRYPTION — a SecretKey hides a message and protects it: `seal` encrypts, and
+// `open` gives the message back or fails (fly-lang/fly#453, fly-lang/fly#473).
+// AES-256-GCM from the library of each system: CNG on Windows, CryptoKit on macOS,
+// OpenSSL on Linux, where the program is built with --tls. Without it creating a
+// key fails with CryptoError.NOT_AVAILABLE.
+//
+//   key              32 random bytes, not a password: a password is too easy to guess
+//   sealed message   the nonce (12 bytes), the encrypted text, the tag (16 bytes)
+//
+// NONCE: seal draws it, 12 random bytes a message. Two messages with the same key
+// and the same nonce would give the key's protection away, and after 2^32 (about
+// 4 billion) messages that is no longer unlikely enough: change the key before.
+//
+// THREADS and SECRETS IN MEMORY: as for the signing keys above. The plain text is
+// an ordinary string, never cleared.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// SecretKey — a secret key, to encrypt and decrypt with.
+public class SecretKey {
+
+    pointer secret      // the 32 bytes of the key
+    pointer key         // the system's key
+
+    // a new random key; fails with CryptoError.NOT_AVAILABLE or OTHER
+    public SecretKey() {
+        needCipher()
+        this.secret = mem.alloc(32)
+        fillRandom(this.secret, 32)
+        runtime.aes_load(this.secret, this.key)
+        if this.key == 0 {
+            runtime.mem_wipe(this.secret, 32)
+            mem.free(this.secret, 32)
+            fail CryptoError.OTHER, "the system made no key"
+        }
+    }
+
+    // the key bytes() gave; fails with CryptoError.BAD_KEY when they are not 32
+    public SecretKey(const string bytes) {
+        needCipher()
+        if str.len(bytes) != 32 {
+            fail CryptoError.BAD_KEY, "a secret key is 32 bytes, not {str.len(bytes)}"
+        }
+        pointer src = 0
+        llvm.strGetPtr(bytes, src)
+        this.secret = mem.alloc(32)
+        mem.copy(this.secret, src, 32)
+        runtime.aes_load(this.secret, this.key)
+        if this.key == 0 {
+            runtime.mem_wipe(this.secret, 32)
+            mem.free(this.secret, 32)
+            fail CryptoError.OTHER, "the system made no key"
+        }
+    }
+
+    // bytes — the 32 bytes of the key, to save it. Whoever has them can read every
+    // message sealed with it.
+    public string bytes() {
+        return str.fromBytes(this.secret, 32)
+    }
+
+    // seal, open — the same two with no context.
+    public string seal(const string text) {
+        return this.seal(text, "")
+    }
+
+    public string open(const string box) {
+        return this.open(box, "")
+    }
+
+    // seal — `text` encrypted, 28 bytes longer. `context` is protected but not
+    // hidden, and not in the result: open needs the same one. Fails with
+    // CryptoError.OTHER.
+    public string seal(const string text, const string context) {
+        int n = str.len(text)
+        if n > 2147483600 {
+            fail CryptoError.OTHER, "a message of {n} bytes is too long"
+        }
+        pointer src = 0
+        llvm.strGetPtr(text, src)
+        pointer also = 0
+        llvm.strGetPtr(context, also)
+        pointer box = 0
+        runtime.str_alloc((ulong)(n + 28), box)
+        fillRandom(box, 12)
+        int rc = 0
+        runtime.aes_seal(this.key, box, src, n, also, str.len(context), box + 12, rc)
+        if rc != 0 {
+            runtime.str_free(box)
+            fail CryptoError.OTHER, "the system did not encrypt (error {rc})"
+        }
+        string res = ""
+        llvm.strMake(box, n + 28, res)
+        return res
+    }
+
+    // open — the text seal encrypted with this key and this `context`. Fails with
+    // CryptoError.NOT_AUTHENTIC when anything is different, and gives nothing of the
+    // text then.
+    public string open(const string box, const string context) {
+        int n = str.len(box) - 28
+        if n < 0 {
+            fail CryptoError.NOT_AUTHENTIC, "a sealed message has 28 bytes at least, not {str.len(box)}"
+        }
+        pointer src = 0
+        llvm.strGetPtr(box, src)
+        pointer also = 0
+        llvm.strGetPtr(context, also)
+        pointer text = 0
+        runtime.str_alloc((ulong)(n + 1), text)
+        int rc = 0
+        runtime.aes_open(this.key, src, src + 12, n, also, str.len(context), text, rc)
+        if rc != 0 {
+            runtime.str_free(text)
+            if rc == 1 {
+                fail CryptoError.NOT_AUTHENTIC, "the message was changed, or the key or the context is another one"
+            }
+            fail CryptoError.OTHER, "the system did not decrypt (error {rc})"
+        }
+        string res = ""
+        if n == 0 {
+            runtime.str_free(text)
+            return res
+        }
+        llvm.strMake(text, n, res)
+        return res
+    }
+
+    delete() {
+        runtime.aes_free(this.key)
+        runtime.mem_wipe(this.secret, 32)
+        mem.free(this.secret, 32)
+    }
+}
+
+// SigningKey — a secret key, to sign with.
+public class SigningKey {
+
+    pointer secret      // the 97 bytes of the key
+    pointer key         // the system's key
+
+    // a new random key; fails with CryptoError.NOT_AVAILABLE or OTHER
+    public SigningKey() {
+        needBackend()
+        this.secret = mem.alloc(97)
+        int rc = 0
+        runtime.ecdsa_generate(this.secret, rc)
+        if rc == 0 {
+            this.key = loadKey(this.secret, true)
+        }
+        if this.key == 0 {
+            runtime.mem_wipe(this.secret, 97)
+            mem.free(this.secret, 97)
+            fail CryptoError.OTHER, "the system made no key (error {rc})"
+        }
+    }
+
+    // the key bytes() gave; fails with CryptoError.BAD_KEY when they are no key
+    public SigningKey(const string bytes) {
+        needBackend()
+        if str.len(bytes) != 97 {
+            fail CryptoError.BAD_KEY, "a signing key is 97 bytes, not {str.len(bytes)}"
+        }
+        pointer src = 0
+        llvm.strGetPtr(bytes, src)
+        this.secret = mem.alloc(97)
+        mem.copy(this.secret, src, 97)
+        this.key = loadKey(this.secret, true)
+        bool good = this.key != 0
+        if good {
+            good = sameKey(this.secret, this.key)
+        }
+        if good == false {
+            runtime.ecdsa_free(this.key)
+            runtime.mem_wipe(this.secret, 97)
+            mem.free(this.secret, 97)
+            fail CryptoError.BAD_KEY, "not a signing key"
+        }
+    }
+
+    // bytes — the 97 bytes of the key, to save it. Whoever has them can sign.
+    public string bytes() {
+        return str.fromBytes(this.secret, 97)
+    }
+
+    // publicKey — the 65 bytes to give to whoever verifies.
+    public string publicKey() {
+        return str.fromBytes(this.secret, 65)
+    }
+
+    // sign — the signature of `message`, 64 bytes. Two signatures of one message
+    // differ, and both are valid. Fails with CryptoError.OTHER.
+    public string sign(const string message) {
+        string digest = hash.sha256Bytes(message)
+        pointer d = 0
+        llvm.strGetPtr(digest, d)
+        pointer sig = mem.alloc(64)
+        int rc = 0
+        runtime.ecdsa_sign(this.key, d, sig, rc)
+        string res = str.fromBytes(sig, 64)
+        mem.free(sig, 64)
+        if rc != 0 {
+            fail CryptoError.OTHER, "the system did not sign (error {rc})"
+        }
+        return res
+    }
+
+    delete() {
+        runtime.ecdsa_free(this.key)
+        runtime.mem_wipe(this.secret, 97)
+        mem.free(this.secret, 97)
+    }
+}
+
+// VerifyKey — a public key, to check signatures with.
+public class VerifyKey {
+
+    pointer key         // the system's key
+
+    // the key publicKey() gave; fails with CryptoError.BAD_KEY when it is no key,
+    // NOT_AVAILABLE when the program holds no library
+    public VerifyKey(const string bytes) {
+        needBackend()
+        if str.len(bytes) != 65 {
+            fail CryptoError.BAD_KEY, "a public key is 65 bytes, not {str.len(bytes)}"
+        }
+        pointer src = 0
+        llvm.strGetPtr(bytes, src)
+        this.key = loadKey(src, false)
+        if this.key == 0 {
+            fail CryptoError.BAD_KEY, "not a public key"
+        }
+    }
+
+    // verify — return when `signature` is the one of `message` by this key; fail
+    // with CryptoError.BAD_SIGNATURE when it is not, OTHER when the system cannot
+    // tell.
+    public void verify(const string message, const string signature) {
+        if str.len(signature) != 64 {
+            fail CryptoError.BAD_SIGNATURE, "a signature is 64 bytes, not {str.len(signature)}"
+        }
+        string digest = hash.sha256Bytes(message)
+        pointer d = 0
+        llvm.strGetPtr(digest, d)
+        pointer sig = 0
+        llvm.strGetPtr(signature, sig)
+        int rc = 0
+        runtime.ecdsa_verify(this.key, d, sig, rc)
+        if rc == 1 {
+            fail CryptoError.BAD_SIGNATURE, "the signature is not valid"
+        }
+        if rc != 0 {
+            fail CryptoError.OTHER, "the system did not check the signature (error {rc})"
+        }
+    }
+
+    delete() {
+        runtime.ecdsa_free(this.key)
+    }
 }

@@ -1,0 +1,10 @@
+class Box {
+}
+
+int f(const Box b = new Box()) {
+    return 1
+}
+
+void main() {
+    int x = f(null)
+}

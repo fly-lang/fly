@@ -1,0 +1,22 @@
+namespace fly.runtime
+
+// ─────────────────────────────────────────────────────────────────────────────
+// zone_* — the time zones asked of a library of the system (fly-lang/fly#485): only
+// Windows has one, and there runtime/lib/windows/zone_table.fly has these functions. On
+// Linux and macOS the zones are files, which fly.os.time reads by itself.
+//
+// On Windows these are linked by a toolchain that does not know the other file: the
+// previous release, which builds stage 1. A program then finds no zone but UTC.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// zone_table — the table of the zone `name`, a C string, as fly.os.time describes it:
+// at most `cap` entries of 12 bytes at `buf`. How many; 0 when there is no such zone.
+public void zone_table(const pointer name, const pointer buf, const int cap, int out) {
+    out = 0
+}
+
+// zone_local — the name of the zone this system is set to, at most `cap` bytes at `buf`.
+// How many; 0 when it is not known.
+public void zone_local(const pointer buf, const int cap, int out) {
+    out = 0
+}

@@ -3,6 +3,8 @@ import fly.log.LogLevel
 import fly.str
 import fly.os.fs
 import fly.os.env
+import fly.sync
+import fly.data.List
 import fly.assert
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -15,13 +17,52 @@ import fly.assert
 // in the CWD (deleted before the asserts would be nice, but the content IS the
 // assertion — deleted right after reading, before reset).
 //
-// Lines are `YYYY-MM-DD HH:MM:SS [LEVEL] msg`; the timestamp is wall-clock so
-// only the ` [LEVEL] ` tag and the message are asserted, never the prefix.
+// Lines are `YYYY-MM-DD HH:MM:SS [LEVEL] #N LogSuite.fly:LINE msg`
+// (fly-lang/fly#468); the timestamp is wall-clock and the line moves with this
+// file, so the tag, the thread, the file and the message are asserted, never the
+// whole line.
 //
 // Assert codes: 1xx enum entries + parseLevel/isLevelName, 2xx level state
 // (setLevel/setLevelName/setOff/env init), 3xx message emission + file sink,
-// 4xx enter/exit/exitFail tracing.
+// 4xx enter/exit/exitFail tracing, 5xx the thread and the position of a line.
 // ─────────────────────────────────────────────────────────────────────────────
+
+// drop — the file `p` is removed, if it is there.
+private void drop(const string p) {
+    if fs.exists(p) {
+        fs.del(p)
+    }
+}
+
+// numberAfter — the number written in `line` right after the first `mark`; -1
+// when there is none.
+private int numberAfter(const string line, const string mark) {
+    bool has = false
+    int at = 0
+    has, at = str.find(line, mark)
+    if has == false {
+        return 0 - 1
+    }
+    int i = at + str.len(mark)
+    int from = i
+    while i < str.len(line) && str.byteAt(line, i) >= 48 && str.byteAt(line, i) <= 57 {
+        i = i + 1
+    }
+    if i == from {
+        return 0 - 1
+    }
+    return str.toInt(str.substring(line, from, i))
+}
+
+// threadOf — the thread a log line names (`] #3 `).
+private int threadOf(const string line) {
+    return numberAfter(line, "] #")
+}
+
+// lineOf — the source line a log line names (`LogSuite.fly:42 `).
+private int lineOf(const string line) {
+    return numberAfter(line, " LogSuite.fly:")
+}
 
 suite LogSuite {
 
@@ -118,35 +159,37 @@ suite LogSuite {
         case "a message at the threshold reaches the file, one below does not": {
             log.reset()
             string p = "log_suite_tmp.txt"
-            fs.del(p)
+            drop(p)
             log.setLevel(LogLevel.INFO)
             log.setFile(p)
             log.info("visible line")
             log.debug("hidden line")
             string content = fs.readStr(p)
-            assert.assertTrue(str.contains(content, "[INFO] visible line"), 301)
+            assert.assertTrue(str.contains(content, "[INFO] #0 LogSuite.fly:"), 301)
+            assert.assertTrue(str.contains(content, " visible line"), 306)
             assert.assertFalse(str.contains(content, "hidden line"), 302)
-            fs.del(p)
+            drop(p)
             log.reset()
         }
         case "err tags the line with ERROR and passes every threshold": {
             log.reset()
             string p = "log_suite_tmp.txt"
-            fs.del(p)
+            drop(p)
             log.setLevel(LogLevel.ERROR)
             log.setFile(p)
             log.err("boom")
             log.warn("quiet")
             string content = fs.readStr(p)
-            assert.assertTrue(str.contains(content, "[ERROR] boom"), 303)
+            assert.assertTrue(str.contains(content, "[ERROR] #0 LogSuite.fly:"), 303)
+            assert.assertTrue(str.contains(content, " boom"), 307)
             assert.assertFalse(str.contains(content, "quiet"), 304)
-            fs.del(p)
+            drop(p)
             log.reset()
         }
         case "when off nothing is written at all": {
             log.reset()
             string p = "log_suite_tmp.txt"
-            fs.del(p)
+            drop(p)
             log.setOff()
             log.setFile(p)
             log.err("nope")
@@ -157,10 +200,10 @@ suite LogSuite {
 
     // ── the trace hooks: enter / exit / exitFail ─────────────────────────────
     void traceHooksTest() {
-        case "enter and exit nest with two-space indentation at TRACE": {
+        case "enter and exit write one line each at TRACE, not indented": {
             log.reset()
             string p = "log_suite_tmp.txt"
-            fs.del(p)
+            drop(p)
             log.setLevelName("trace")
             log.setFile(p)
             log.enter("outer")
@@ -168,35 +211,98 @@ suite LogSuite {
             log.exit("inner")
             log.exit("outer")
             string content = fs.readStr(p)
-            assert.assertTrue(str.contains(content, "[TRACE] > outer"), 401)
-            assert.assertTrue(str.contains(content, "[TRACE]   > inner"), 402)
-            assert.assertTrue(str.contains(content, "[TRACE]   < inner"), 403)
-            assert.assertTrue(str.contains(content, "[TRACE] < outer"), 404)
-            fs.del(p)
+            assert.assertTrue(str.contains(content, "[TRACE] #0 LogSuite.fly:"), 401)
+            assert.assertTrue(str.contains(content, " > outer\n"), 402)
+            assert.assertTrue(str.contains(content, " > inner\n"), 403)
+            assert.assertTrue(str.contains(content, " < inner\n"), 404)
+            assert.assertTrue(str.contains(content, " < outer\n"), 408)
+            assert.assertFalse(str.contains(content, "  "), 407)
+            drop(p)
             log.reset()
         }
         case "exitFail marks the failing exit": {
             log.reset()
             string p = "log_suite_tmp.txt"
-            fs.del(p)
+            drop(p)
             log.setLevelName("trace")
             log.setFile(p)
             log.enter("doomed")
             log.exitFail("doomed")
             string content = fs.readStr(p)
             assert.assertTrue(str.contains(content, "<! doomed"), 405)
-            fs.del(p)
+            drop(p)
             log.reset()
         }
         case "below TRACE the hooks are silent": {
             log.reset()
             string p = "log_suite_tmp.txt"
-            fs.del(p)
+            drop(p)
             log.setLevel(LogLevel.DEBUG)
             log.setFile(p)
             log.enter("quiet")
             log.exit("quiet")
             assert.assertFalse(fs.exists(p), 406)
+            log.reset()
+        }
+    }
+
+    // ── who wrote a line, and where (fly-lang/fly#468) ───────────────────────
+    void threadAndPlaceTest() {
+        case "a line names the line of its call": {
+            log.reset()
+            string p = "log_suite_tmp.txt"
+            drop(p)
+            log.setFile(p)
+            log.warn("first")
+            log.warn("second")
+            List<string> lines = str.split(str.trim(fs.readStr(p)), "\n")
+            assert.assertEqI((int)lines.size(), 2, 501)
+            int a = lineOf(lines.get(0))
+            int b = lineOf(lines.get(1))
+            assert.assertTrue(a > 0, 502)
+            assert.assertEqI(b, a + 1, 503)
+            delete lines
+            drop(p)
+            log.reset()
+        }
+        case "a started thread has a number of its own, the thread of main 0": {
+            log.reset()
+            string p = "log_suite_tmp.txt"
+            drop(p)
+            log.setFile(p)
+            sync.Thread t = sync.spawn(() {
+                log.warn("from a thread")
+            })
+            t.join()
+            delete t
+            sync.Thread u = sync.spawn(() {
+                log.warn("from another")
+            })
+            u.join()
+            delete u
+            log.warn("from main")
+            List<string> lines = str.split(str.trim(fs.readStr(p)), "\n")
+            assert.assertEqI((int)lines.size(), 3, 511)
+            int first = threadOf(lines.get(0))
+            int second = threadOf(lines.get(1))
+            assert.assertTrue(first > 0, 512)
+            // the numbers follow the order of the starts and are not given again
+            assert.assertEqI(second, first + 1, 513)
+            assert.assertEqI(threadOf(lines.get(2)), 0, 514)
+            delete lines
+            drop(p)
+            log.reset()
+        }
+        case "through a function value a line has its thread and no position": {
+            log.reset()
+            string p = "log_suite_tmp.txt"
+            drop(p)
+            log.setFile(p)
+            (void)(const string) say = log.warn
+            say("by value")
+            string content = fs.readStr(p)
+            assert.assertTrue(str.contains(content, "[WARN] #0 by value"), 521)
+            drop(p)
             log.reset()
         }
     }

@@ -26,7 +26,7 @@ public class Conf {
     public static int read() {
         Gate.tries = Gate.tries + 1
         if Gate.tries != 2 {
-            fail 7, str.concat("no port, try ", str.convert(Gate.tries))
+            fail 7, "no port, try {Gate.tries}"
         }
         return 8080
     }
@@ -39,10 +39,10 @@ void main() {
     if error {
         io.printLn("first access failed")
     }
-    io.printLn(str.convert(Conf.port))
+    io.printLn("{Conf.port}")
     io.printLn(Conf.tail)
     Gate.tries = 2
-    io.printLn(str.convert(Later.v))
+    io.printLn("{Later.v}")
     io.printLn("not reached")
 }
 

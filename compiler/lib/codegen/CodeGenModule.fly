@@ -1708,7 +1708,7 @@ public class CodeGenModule {
         if iface {
             kind = "#i"
         }
-        string key = str.concat(CodeGenClass.structName(cls), str.concat(kind, str.convert(slot)))
+        string key = str.concat(CodeGenClass.structName(cls), str.concat(kind, "{slot}"))
         if this.grpMemo.has(key) {
             return this.grpMemo.get(key)
         }
@@ -3048,7 +3048,7 @@ public class CodeGenModule {
         // close the final block with ret void unless the body already terminated it
         // (e.g. an explicit `return` as the last statement).
         if cge.isTerminated() == false {
-            CodeGenTrace.emitExit(cge)
+            CodeGenTrace.emitExit(cge, true)
             pointer ret
             llvm.buildRetVoid(this.builder, ret)
         }
@@ -4013,7 +4013,7 @@ public class CodeGenModule {
         // namespace is `<len><ns>`; the empty-ns case keeps the `0` length prefix.
         string r1 = "_F{str.len(ns)}"
         string r2 = str.concat(r1, ns)
-        string r3 = str.concat(r2, str.convert(str.len(nm)))
+        string r3 = str.concat(r2, "{str.len(nm)}")
         string r = str.concat(r3, nm)
         List<SemaParam> params = fn.getParams()
         int i = 0
@@ -4079,7 +4079,7 @@ public class CodeGenModule {
         string ns = this.fnSymbolNs(fn)
         string r1 = "_F{str.len(ns)}"
         string r2 = str.concat(r1, ns)
-        string r3 = str.concat(r2, str.convert(str.len(nm)))
+        string r3 = str.concat(r2, "{str.len(nm)}")
         string r = str.concat(r3, nm)
         List<SemaParam> params = fn.getParams()
         int n = (int)params.size()
@@ -4131,7 +4131,7 @@ public class CodeGenModule {
     // namedCode — `<code><len><name>` for a class or an enum (mangleType).
     public string namedCode(const string code, const SemaType t) {
         string n = SemaBuilder.typeSymbolName(t)
-        string a = str.concat(code, str.convert(str.len(n)))
+        string a = str.concat(code, "{str.len(n)}")
         return str.concat(a, n)
     }
 
@@ -4232,8 +4232,12 @@ public class CodeGenModule {
         delete args
     }
 
+    // failFile — the module's constant for the name of `file`, 0 before the
+    // first failure in it.
     public pointer failFile(const string file) {
-        return this.failFiles.get(file)
+        pointer g = 0
+        _, g = this.failFiles.find(file)
+        return g
     }
     public void setFailFile(const string file, const pointer g) {
         this.failFiles.put(file, g)
@@ -4243,7 +4247,8 @@ public class CodeGenModule {
     // asks for it. unnamed_addr: the linker may also merge it with the same
     // text of another object.
     public pointer trapStr(const string text) {
-        pointer g = this.trapStrs.get(text)
+        pointer g = 0
+        _, g = this.trapStrs.find(text)
         if g == 0 {
             g = this.cstr(text)
             this.cg.getLLVM().setUnnamedAddress(g, 2)

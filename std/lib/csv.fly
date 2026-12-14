@@ -1,0 +1,214 @@
+namespace fly.csv
+
+import fly.data.List
+import fly.llvm
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// fly.csv — read and write tables of text, by the rules of RFC 4180
+// (fly-lang/fly#462).
+//
+// CsvReader gives a text one row at a time; line() writes a row. A field that
+// holds the separator, a quote or a line break stands between quotes, and a quote
+// in it is doubled: "Rossi, ""Ada""". Spaces belong to the field.
+//
+// Every field is a string: headers by name and conversions are the caller's. The
+// whole text is in memory.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// CsvError — the failures of this module.
+public enum CsvError {
+    // a quote that is never closed, or text after a closing quote
+    BAD_QUOTE = 1,
+    // a separator that is not one character, or is a quote or a line break
+    BAD_SEPARATOR = 2
+}
+
+// byteOf — the byte of `s` at `i`, as 0..255; the caller knows `i` is inside.
+private int byteOf(const string s, const int i) {
+    byte b = 0
+    llvm.strByteAt(s, i, b)
+    int v = b
+    return v & 255
+}
+
+// isAt — do the bytes of `what` stand in `s` at `i`.
+private bool isAt(const string s, const int size, const int i, const string what) {
+    int n = 0
+    llvm.strSize(what, n)
+    if i + n > size {
+        return false
+    }
+    int k = 0
+    while k < n {
+        if byteOf(s, i + k) != byteOf(what, k) {
+            return false
+        }
+        k = k + 1
+    }
+    return true
+}
+
+// checkSeparator — fail unless `sep` can separate two fields.
+private void checkSeparator(const string sep) {
+    bool one = str.charCount(sep) == 1
+    if one == false || sep == "\"" || sep == "\n" || sep == "\r" {
+        fail CsvError.BAD_SEPARATOR, "the separator must be one character, not a quote or a line break"
+    }
+}
+
+// CsvReader — the rows of a text, in order. A row ends with LF or CRLF, the last
+// one also with the text. An empty line is a row of one empty field. The mark that
+// some programs write before UTF-8 text (the bytes EF BB BF) is skipped.
+public class CsvReader {
+    private string text
+    private string sep
+    private int size
+    // the first byte of the next row, and the number of its line, from 1
+    private int at
+    private int line
+
+    public CsvReader(const string text, const string sep) {
+        checkSeparator(sep)
+        this.text = text
+        this.sep = sep
+        this.size = str.len(text)
+        this.at = 0
+        this.line = 1
+        if isAt(text, this.size, 0, "\xEF\xBB\xBF") {
+            this.at = 3
+        }
+    }
+
+    // next — the fields of the next row in `row`, which is emptied first; false
+    // when there are no more rows. Fails with BAD_QUOTE and the number of the line;
+    // `row` is then empty and the reader does not move: called again, it fails again.
+    public bool next(const List<string> row) {
+        row.clear()
+        int n = this.size
+        int i = this.at
+        if i >= n {
+            return false
+        }
+        int line = this.line
+        int sepLen = str.len(this.sep)
+        int sepByte = byteOf(this.sep, 0)
+        bool more = true
+        while more {
+            string field = ""
+            if i < n && byteOf(this.text, i) == 34 {
+                int open = line
+                int from = i + 1
+                bool closed = false
+                i = from
+                while i < n && closed == false {
+                    int c = byteOf(this.text, i)
+                    if c == 10 {
+                        line = line + 1
+                    } elsif c == 34 {
+                        if i + 1 < n && byteOf(this.text, i + 1) == 34 {
+                            // a doubled quote: the field goes on after one of the two
+                            field += str.substring(this.text, from, i + 1)
+                            i = i + 1
+                            from = i + 1
+                        } else {
+                            closed = true
+                        }
+                    }
+                    i = i + 1
+                }
+                if closed == false {
+                    row.clear()
+                    fail CsvError.BAD_QUOTE, "line {open}: the quote is never closed"
+                }
+                string rest = str.substring(this.text, from, i - 1)
+                if field == "" {
+                    field = rest
+                } else {
+                    field += rest
+                }
+                bool ends = i >= n || byteOf(this.text, i) == 10 || isAt(this.text, n, i, "\r\n")
+                if ends == false && isAt(this.text, n, i, this.sep) == false {
+                    row.clear()
+                    fail CsvError.BAD_QUOTE, "line {line}: text after the closing quote"
+                }
+            } else {
+                int from = i
+                bool inside = true
+                while i < n && inside {
+                    int c = byteOf(this.text, i)
+                    if c == sepByte && (sepLen == 1 || isAt(this.text, n, i, this.sep)) {
+                        inside = false
+                    } elsif c == 10 || (c == 13 && i + 1 < n && byteOf(this.text, i + 1) == 10) {
+                        inside = false
+                    } else {
+                        i = i + 1
+                    }
+                }
+                field = str.substring(this.text, from, i)
+            }
+            row.add(field)
+            // a separator, a line break or the end of the text is at i
+            if i >= n {
+                more = false
+            } elsif isAt(this.text, n, i, this.sep) {
+                i = i + sepLen
+            } else {
+                if byteOf(this.text, i) == 13 {
+                    i = i + 1
+                }
+                i = i + 1
+                line = line + 1
+                more = false
+            }
+        }
+        this.at = i
+        this.line = line
+        return true
+    }
+}
+
+// needsQuotes — must `field` stand between quotes to be read back as it is.
+private bool needsQuotes(const string field, const string sep) {
+    int n = str.len(field)
+    int sepByte = byteOf(sep, 0)
+    int i = 0
+    while i < n {
+        int c = byteOf(field, i)
+        if c == 34 || c == 10 || c == 13 {
+            return true
+        }
+        if c == sepByte && isAt(field, n, i, sep) {
+            return true
+        }
+        i = i + 1
+    }
+    return isAt(field, n, 0, "\xEF\xBB\xBF")
+}
+
+// line — the text of a row, without the line break: the fields with `sep` between
+// them, and quotes where they are needed. Fails with BAD_SEPARATOR. CsvReader reads
+// back the same fields; a list with no fields gives the empty text, which is no row.
+public string line(const List<string> row, const string sep) {
+    checkSeparator(sep)
+    string out = ""
+    bool first = true
+    for field in row {
+        if first == false {
+            out += sep
+        }
+        first = false
+        if needsQuotes(field, sep) {
+            out += "\""
+            out += str.replace(field, "\"", "\"\"")
+            out += "\""
+        } else {
+            out += field
+        }
+    }
+    // a lone empty field would be an empty text, which holds no row
+    if first == false && out == "" {
+        return "\"\""
+    }
+    return out
+}

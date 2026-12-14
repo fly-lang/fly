@@ -72,8 +72,10 @@ public class Registry {
     // does not depend on it, "" otherwise.
     public string indirectOwner(const string ns) {
         string key = ";{ns}="
-        int at = str.indexOf(this.indirectNs, key)
-        if at < 0 {
+        bool hasAt = false
+        int at = 0
+        hasAt, at = str.find(this.indirectNs, key)
+        if hasAt == false {
             return ""
         }
         int from = at + str.len(key)
@@ -216,9 +218,7 @@ public class Registry {
             i = i + 1
         }
         SemaNameSpace r = null
-        if this.nsByPath.has(path) {
-            r = this.nsByPath.get(path)
-        }
+        _, r = this.nsByPath.find(path)
         return r
     }
 
@@ -271,9 +271,7 @@ public class Registry {
             i = i + 1
         }
         SemaNameSpace r = null
-        if this.nsByPath.has(path) {
-            r = this.nsByPath.get(path)
-        }
+        _, r = this.nsByPath.find(path)
         return r
     }
 

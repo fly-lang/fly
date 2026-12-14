@@ -2,6 +2,7 @@ import fly.crypto
 import fly.str
 import fly.mem
 import fly.assert
+import fly.error.RuntimeError
 
 // highBytes — a byte string 0x80, 0x81, ... of length n (n <= 128).
 string highBytes(const int n) {
@@ -35,11 +36,14 @@ suite CryptoSuite {
 
     // ── randomBytes ──────────────────────────────────────────────────────────
     void randomBytesTest() {
-        case "the length asked, nothing for zero or less": {
+        case "the length asked, nothing for zero, a failure below it": {
             assert.assertEqI(str.len(crypto.randomBytes(32)), 32, 101)
             assert.assertEqI(str.len(crypto.randomBytes(1)), 1, 102)
             assert.assertStr(crypto.randomBytes(0), "", 103)
-            assert.assertStr(crypto.randomBytes(-5), "", 104)
+            handle {
+                crypto.randomBytes(-5)
+            }
+            assert.assertTrue(error.code == RuntimeError.INDEX, 104)
         }
         case "more than one 256-byte chunk": {
             assert.assertEqI(str.len(crypto.randomBytes(1000)), 1000, 105)
@@ -70,9 +74,12 @@ suite CryptoSuite {
 
     // ── randomLong ───────────────────────────────────────────────────────────
     void randomLongTest() {
-        case "a range of one value, and a > b": {
+        case "a range of one value, and an empty one fails": {
             assert.assertEqL(crypto.randomLong(5, 5), 5, 201)
-            assert.assertEqL(crypto.randomLong(7, 3), 7, 202)
+            handle {
+                crypto.randomLong(7, 3)
+            }
+            assert.assertTrue(error.code == RuntimeError.INDEX, 202)
         }
         case "every value of [0, 9], never outside": {
             bool[10] seen

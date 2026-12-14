@@ -1,6 +1,5 @@
 import fly.assert
 import fly.data.List
-import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
 // ExecMultiReturnSuite — EXECUTED multi-return call-site semantics (bug-hunt
@@ -36,7 +35,7 @@ int,int execMrChained(const int a) {
 }
 
 string, string, int execMrNames(const int n) {
-    return str.concat("first", str.convert(n)), str.concat("second", str.convert(n)), n
+    return "first{n}", "second{n}", n
 }
 
 int, string execMrVia(const (int, string)(const int) f, const int x) {
@@ -48,7 +47,7 @@ int, string execMrVia(const (int, string)(const int) f, const int x) {
 }
 
 int, string execMrLabel(const int x) {
-    return x * 2, str.concat("n", str.convert(x))
+    return x * 2, "n{x}"
 }
 
 T, bool execMrFirst<T>(const List<T> xs, const T none) {
@@ -82,7 +81,7 @@ private class ExecMrNode {
 }
 
 ExecMrNode, ExecMrQ, int[] execMrMixed(const ExecMrNode keep) {
-    ExecMrQ q = {s = str.concat("q", str.convert(keep.id))}
+    ExecMrQ q = {s = "q{keep.id}"}
     int[] xs = {keep.id, keep.id + 1}
     return keep, q, xs
 }

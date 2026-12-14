@@ -71,6 +71,9 @@ class ObjHeapState {
     static int waitState = 0        // the thread-local word of the wait calls: 0 none yet, 1 ready, 2 none to have
     static long waitKey = 0
     static pointer liveCell = 0     // i32: the threads of fly.sync.spawn still running (thread_wait_all)
+    static int numState = 0         // the thread-local word of a thread's number: 0 none yet, 1 ready, 2 none to have
+    static long numKey = 0
+    static pointer numCell = 0      // i32: the threads started so far, the number of the last one
     static long top = 0             // end of the region (state 3: still ours, ignored)
     static long caseLive = 0        // obj_case_begin's snapshot
     static long caseBytes = 0
@@ -123,6 +126,7 @@ public void objHeapThreaded() {
     llvm.ptrPokeInt(cell, 0, 1)
     // what the wait calls and the end of main need, made while there is one thread
     waitKeyMake()
+    numberMake()
     if ObjHeapState.liveCell == 0 {
         pointer live = 0
         fly.runtime.malloc(4, live)
@@ -157,6 +161,7 @@ public void objHeapThreaded() {
 //          8  that wait call has ended
 //         16  the body's failure was taken (by join, a wait call, or the stop
 //             of a thread nobody joined)
+//   44  i32 its number: 1 for the first thread started, never given again (fly-lang/fly#468)
 //   48  the frame of the wait call that holds the block, or 0
 //   56  the next block of that frame
 // The thread starts in the C function thread_entry gives, which calls
@@ -256,6 +261,40 @@ public void waitKeyMake() {
     }
 }
 
+// numberMake — the thread-local word of a thread's number and the count of the
+// threads started, made once (fly-lang/fly#468).
+public void numberMake() {
+    if ObjHeapState.numState != 0 {
+        return
+    }
+    long k = 0
+    fly.runtime.tls_key_new(k)
+    pointer cell = 0
+    fly.runtime.malloc(4, cell)
+    if k < 0 || cell == 0 {
+        ObjHeapState.numState = 2
+        return
+    }
+    llvm.ptrPokeInt(cell, 0, 0)
+    ObjHeapState.numKey = k
+    ObjHeapState.numCell = cell
+    ObjHeapState.numState = 1
+}
+
+// thread_number — the number of the calling thread: 0 for the thread of main,
+// and for every thread while the program has not started one; then 1, 2, … in
+// the order the threads were started (fly-lang/fly#468). A program with one
+// thread reads one word here and nothing of the system's.
+public void thread_number(int out) {
+    out = 0
+    if ObjHeapState.threaded == 0 || ObjHeapState.numState != 1 {
+        return
+    }
+    pointer v = 0
+    fly.runtime.tls_get(ObjHeapState.numKey, v)
+    out = (int)(long)v
+}
+
 // waitLock / waitUnlock — the lock of a wait frame's list: a spin on its word.
 public void waitLock(const pointer frame) {
     if ObjHeapState.threaded == 0 {
@@ -341,6 +380,13 @@ public void thread_wait_leave(const pointer frame, const pointer err) {
 // starting thread, when there is one, holds its block from now on.
 public void thread_adopt(const pointer st) {
     objHeapThreaded()
+    // its number, given by the thread that starts it: the order of the starts,
+    // not of the first lines the threads write
+    if ObjHeapState.numState == 1 {
+        int before = 0
+        fly.runtime.atomic_fetch_add_i32(ObjHeapState.numCell, 1, before)
+        llvm.ptrPokeInt(st, 44, before + 1)
+    }
     int was = 0
     fly.runtime.atomic_fetch_add_i32(ObjHeapState.liveCell, 1, was)
     if ObjHeapState.waitState != 1 {
@@ -402,8 +448,14 @@ public void thread_disown(const pointer st) {
 }
 
 // thread_begin — the first call of a new thread: the wait call its block
-// belongs to is its innermost one.
+// belongs to is its innermost one, and its number is its own.
 public void thread_begin(const pointer st) {
+    int number = 0
+    llvm.ptrReadInt(st, 44, number)
+    if number != 0 && ObjHeapState.numState == 1 {
+        long word = number
+        fly.runtime.tls_set(ObjHeapState.numKey, (pointer)word)
+    }
     long f = 0
     llvm.ptrReadLong(st, 48, f)
     if f != 0 {
@@ -1442,9 +1494,9 @@ public void str_free(const pointer p) {
 // ── numbers as text (fly-lang/fly#390) ─────────────────────────────────────
 // A string literal with interpolations, `"n={n}"`, is built in one buffer
 // sized up front: the compiler writes each number straight into it with these,
-// at the place it goes, and they return how many bytes they wrote. fly.str's
-// convert, convertL and convertD write with them too, so a number reads the
-// same in both. Raw pointers only, as str_release.
+// at the place it goes, and they return how many bytes they wrote. fly.str.format
+// writes with them too, so a number reads the same in both. Raw pointers only, as
+// str_release.
 
 // str_put_long — `v` in decimal at `d`: at most 20 bytes ("-9223372036854775808").
 public void str_put_long(const pointer d, const long v, int out) {
@@ -2220,50 +2272,6 @@ public void obj_check(const pointer p, int out) {
         return
     }
     out = dead
-}
-
-// obj_owned — 1 when `p` is a live object of the heap whose class was built by
-// this compiler: what the code of the 0.19.0 seed deletes as the object of a
-// consumed failure (stage 1 only, as err_take). 0 for anything else (a raw pointer, an object already deleted, a class of
-// another vtable layout).
-public void obj_owned(const pointer p, int out) {
-    out = 0
-    if p == 0 {
-        return
-    }
-    int rc = 0
-    obj_check(p, rc)
-    if rc != 0 || ObjHeapState.state != 1 {
-        return
-    }
-    long a = (long)p
-    pointer cb = ObjHeapState.base
-    long bump = 0
-    llvm.ptrReadLong(cb, 8, bump)
-    if a < (long)cb + 65536 || a >= bump {
-        return
-    }
-    pointer s = a & (0 - 65536)
-    int kind = 0
-    llvm.ptrReadInt(s, 0, kind)
-    if kind == 1 {
-        int idx = 0
-        ohSlot(s, a, idx)
-        int first = 0
-        llvm.ptrReadInt(s, 52, first)
-        int slotSize = 0
-        llvm.ptrReadInt(s, 8, slotSize)
-        if a != (long)s + first + idx * slotSize {
-            return
-        }
-    } elsif a != (long)s + 128 {
-        return
-    }
-    pointer ti = 0
-    ohTypeInfo(p, ti)
-    if ti != 0 {
-        out = 1
-    }
 }
 
 // ── per-case accounting (suites) ─────────────────────────────────────────────
@@ -4001,32 +4009,4 @@ public void err_next(const pointer slot, pointer out) {
         ErrChainState.count = n - 1
     }
     ecUnlock()
-}
-
-// err_rekey, err_take — called by the code the 0.19.0 seed generates at stage 1
-// (with obj_owned and err_print_also); to be removed with the next seed.
-// err_rekey: what is attached to the slot `from` is now attached to `to`.
-public void err_rekey(const pointer from, const pointer to) {
-    if ErrChainState.count == 0 {
-        return
-    }
-    ecLock()
-    ecRekey(from, to)
-    ecUnlock()
-}
-
-// err_take: the first failure attached to `slot` moves into the slot `out`
-// (code, message, object); out's code stays 0 when there is none.
-public void err_take(const pointer slot, const pointer out) {
-    llvm.memset(out, 0, 24)
-    pointer e = 0
-    fly.runtime.err_next(slot, e)
-    if e == 0 {
-        return
-    }
-    int code = 0
-    llvm.ptrReadInt(e, 8, code)
-    llvm.ptrPokeInt(out, 0, code)
-    llvm.memcpy(out + 8, e + 16, 16)
-    fly.runtime.free(e)
 }

@@ -1,3 +1,4 @@
+import fly.compiler.basic.quiet
 import fly.compiler.basic.*
 import fly.compiler.ast.*
 import fly.compiler.parser.*
@@ -17,9 +18,10 @@ import fly.assert
 
 // tmpBase — the OS temp dir (TMPDIR/TEMP, `/tmp` fallback) for scratch files.
 string tmpBase() {
-    string tmp = env.get("TMPDIR")
+    string tmp = ""
+    _, tmp = env.find("TMPDIR")
     if str.isEmpty(tmp) {
-        tmp = env.get("TEMP")
+        _, tmp = env.find("TEMP")
     }
     if str.isEmpty(tmp) {
         tmp = "/tmp"
@@ -41,7 +43,7 @@ string genPath(const string name, const string src) {
     // From 0.15 "\n" in a literal is already a newline, so this replace changes
     // nothing; it dates from when literals were raw.
     fs.writeStr(mpath, src, 420)
-    Parser p = new Parser(fs.readStr(mpath))
+    Parser p = new Parser(quiet.readStr(mpath))
     ASTModule m = p.parseModule(mpath)
     string result = HeaderGen.generate(m, dir, null)
     delete p
@@ -65,13 +67,13 @@ string genInto(const string name, const string src) {
     // generator, kept passing its own removal.
     string stale = str.concat(odir, "/m.fly")
     if fs.exists(stale) {
-        fs.del(stale)
+        quiet.del(stale)
     }
     string staleH = str.concat(odir, "/m.fly.h")
     if fs.exists(staleH) {
-        fs.del(staleH)
+        quiet.del(staleH)
     }
-    Parser p = new Parser(fs.readStr(mpath))
+    Parser p = new Parser(quiet.readStr(mpath))
     ASTModule m = p.parseModule(mpath)
     string written = HeaderGen.generate(m, odir, null)
     delete p
@@ -81,7 +83,7 @@ string genInto(const string name, const string src) {
 // genHeader — genPath plus the file's text, for the declaration-shape cases.
 string genHeader(const string dir, const string src) {
     string pth = genPath(dir, src)
-    return fs.readStr(pth)
+    return quiet.readStr(pth)
 }
 
 // ts — parse `src` as a type and render it.
@@ -182,7 +184,7 @@ suite HeaderGenTypeSuite {
             string src = "namespace hg.gen\n\npublic class Box<T> \{\n    T v\n    public Box() \{ \}\n\}\n"
             string outp = genPath("hg_fx_gen", src)
             assert.assertTrue(str.endsWith(outp, ".fly.h"), 205)
-            assert.assertTrue(str.contains(fs.readStr(outp), "public Box() \{ \}"), 207)
+            assert.assertTrue(str.contains(quiet.readStr(outp), "public Box() \{ \}"), 207)
         }
         // fly-lang/fly#243: an initializer stays in the archive (it may reach
         // private names); `= 0` marks the field, so code creating the type calls
@@ -300,13 +302,13 @@ suite HeaderGenTypeSuite {
 
         case "the template keeps its body": {
             string odir = genInto("hg_fx_split", mixed)
-            string hdr = fs.readStr(str.concat(odir, "/m.fly.h"))
+            string hdr = quiet.readStr(str.concat(odir, "/m.fly.h"))
             assert.assertTrue(str.contains(hdr, "class Box<T>"), 301)
             assert.assertTrue(str.contains(hdr, "this.v = x"), 302)
         }
         case "the non-generic class is declared WITHOUT its body": {
             string odir = genInto("hg_fx_split2", mixed)
-            string hdr = fs.readStr(str.concat(odir, "/m.fly.h"))
+            string hdr = quiet.readStr(str.concat(odir, "/m.fly.h"))
             assert.assertTrue(str.contains(hdr, "class Secret"), 303)
             assert.assertTrue(str.contains(hdr, "public int reveal()"), 304)
             // the implementation must not travel: this is the whole point
@@ -329,12 +331,12 @@ suite HeaderGenTypeSuite {
             // it came out as an empty function.
             string src = "namespace hg.fn\n\npublic T pick<T>(const T a) \{ return a \}\n"
             string odir = genInto("hg_fx_fn", src)
-            assert.assertTrue(str.contains(fs.readStr(str.concat(odir, "/m.fly.h")), "return a"), 310)
+            assert.assertTrue(str.contains(quiet.readStr(str.concat(odir, "/m.fly.h")), "return a"), 310)
         }
         case "a private helper the template calls travels with it": {
             string src = "namespace hg.priv\n\nint scramble(const int x) \{ return x * 3 \}\n\nint unused(const int x) \{ return x \}\n\npublic class Cache<T> \{\n    int tag\n    public Cache() \{ this.tag = scramble(7) \}\n\}\n"
             string odir = genInto("hg_fx_priv", src)
-            string hdr = fs.readStr(str.concat(odir, "/m.fly.h"))
+            string hdr = quiet.readStr(str.concat(odir, "/m.fly.h"))
             assert.assertTrue(str.contains(hdr, "scramble"), 312)
             // reached by nobody generic: it stays out
             assert.assertFalse(str.contains(hdr, "unused"), 313)
@@ -348,7 +350,7 @@ suite HeaderGenTypeSuite {
             src = str.concat(src, "public class Box<T> \{\n    T v\n    Tag tag\n")
             src = str.concat(src, "    public Box() \{ this.tag = new Tag() \}\n\}\n")
             string odir = genInto("hg_fx_tnp", src)
-            string hdr = fs.readStr(str.concat(odir, "/m.fly.h"))
+            string hdr = quiet.readStr(str.concat(odir, "/m.fly.h"))
             assert.assertTrue(str.contains(hdr, "\nprivate class Tag \{\n    public int t\n    public Tag()\n\}\n"), 314)
             assert.assertFalse(str.contains(hdr, "this.t = 3"), 315)
             assert.assertFalse(str.contains(hdr, "Spare"), 316)
@@ -363,7 +365,7 @@ suite HeaderGenTypeSuite {
             fs.dirCreateAll(dir, 493)
             string hp = str.concat(dir, "/rt.fly.h")
             if fs.exists(hp) {
-                fs.del(hp)
+                quiet.del(hp)
             }
             List<string> one = new List<string>()
             one.add("// fly-abi 3
@@ -379,7 +381,7 @@ namespace rt
 public void alloc()
 ")
             HeaderGen.writeLibParts(hp, two, "core")
-            string hdr = fs.readStr(hp)
+            string hdr = quiet.readStr(hp)
             assert.assertTrue(str.contains(hdr, "// fly-lib tls
 namespace rt
 "), 320)
@@ -387,7 +389,11 @@ namespace rt
 namespace rt
 "), 321)
             // grouped by library name: core before tls, whichever wrote first
-            assert.assertTrue(str.indexOf(hdr, "alloc") < str.indexOf(hdr, "tls()"), 322)
+            int core = 0
+            int tls = 0
+            _, core = str.find(hdr, "alloc")
+            _, tls = str.find(hdr, "tls()")
+            assert.assertTrue(core < tls, 322)
             // a rebuild of tls replaces its part alone
             List<string> three = new List<string>()
             three.add("// fly-abi 3
@@ -396,7 +402,7 @@ namespace rt
 public void tls2()
 ")
             HeaderGen.writeLibParts(hp, three, "tls")
-            hdr = fs.readStr(hp)
+            hdr = quiet.readStr(hp)
             assert.assertTrue(str.contains(hdr, "tls2()"), 323)
             assert.assertFalse(str.contains(hdr, "tls()"), 324)
             assert.assertTrue(str.contains(hdr, "alloc()"), 325)

@@ -3,21 +3,21 @@ namespace fly.error
 // ─────────────────────────────────────────────────────────────────────────────
 // RuntimeError — the failures a program raises by itself (fly-lang/fly#444): the
 // enum of `error.code` after an index out of range, a null reference and the other
-// checks of the language. Its numbers are 2988 to 2993, in this order: the compiler
-// gives them, until the release that compiles this file takes them written.
+// checks of the language. The compiler raises these numbers
+// (compiler/lib/codegen, runtime/lib/ErrTraceState.fly).
 // ─────────────────────────────────────────────────────────────────────────────
 
 public enum RuntimeError {
-    // 2988: a container changed while a `for … in` walked it
-    CONTAINER_CHANGED,
-    // 2989: an index out of range, of an array, a container or a string
-    INDEX,
-    // 2990: a shift count below 0 or past the width of the type
-    SHIFT,
-    // 2991: a floating-point value that the integer type cannot hold
-    CONVERSION,
-    // 2992: an array declared with a negative size
-    ARRAY_SIZE,
-    // 2993: a member of a null reference
-    NULL
+    // a container changed while a `for … in` walked it
+    CONTAINER_CHANGED = 2988,
+    // an index out of range, of an array, a container or a string
+    INDEX = 2989,
+    // a shift count below 0 or past the width of the type
+    SHIFT = 2990,
+    // a floating-point value that the integer type cannot hold
+    CONVERSION = 2991,
+    // an array declared with a negative size
+    ARRAY_SIZE = 2992,
+    // a member of a null reference
+    NULL = 2993
 }

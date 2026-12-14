@@ -1,51 +1,52 @@
-[TRACE] > app.main()
-[TRACE]   > app.add(a=1, b=2)
-[TRACE]   < app.add = 3
-[TRACE]   > app.divmod(a=17, b=5)
-[TRACE]   < app.divmod = 3, 2
-[TRACE]   > app.mk(x=1, y=2)
-[TRACE]   < app.mk = {x=1, y=2}
-[TRACE]   > app.span(a={x=1, y=2}, b={x=1, y=2}, label="a \"quoted\"\tline\nwith\\stuff")
-[TRACE]   < app.span = {a={x=1, y=2}, b={x=1, y=2}, label="a \"quoted\"\tline\nwith\\stuff", w=1.5}
-[TRACE]   > app.Sq.Sq(this=Sq@0x#, side=4)
-[TRACE]   < app.Sq.Sq
-[TRACE]   > app.measure(s=Shape@0x#, q=Sq@0x#, m=SLOW)
-[TRACE]     > app.Sq.area(this=Sq@0x#)
-[TRACE]     < app.Sq.area = 16
-[TRACE]   < app.measure = 16
-[TRACE]   > app.measure(s=null, q=null, m=FAST)
-[TRACE]   < app.measure = 0
-[TRACE]   > app.cut(s="0123456789012345678901234567890123456789012345678901234567890123…", b=255, big=18446744073709551615, f=2.5, on=true)
-[TRACE]   < app.cut = "0123456789012345678901234567890123456789012345678901234567890123…"
-[TRACE]   > app.cut(s="àààààààààààààààààààààààààààààààà…", b=0, big=0, f=0.0, on=false)
-[TRACE]   < app.cut = ""
-[TRACE]   > app.apply(f=fn, v=41)
-[TRACE]     > app.lambda(x=41)
-[TRACE]     < app.lambda = 42
-[TRACE]   < app.apply = 42
-[TRACE]   > app.same(v=21)
-[TRACE]   < app.same = 21
-[TRACE]   > app.Sq.twice(n=21)
-[TRACE]   < app.Sq.twice = 42
-[TRACE]   > app.same(v="w")
-[TRACE]   < app.same = "w"
-[TRACE]   > app.same(v="0123456789012345678901234567890123456789012345678901234567890123")
-[TRACE]   < app.same = "0123456789012345678901234567890123456789012345678901234567890123"
-[TRACE]   > app.same(v="bell\x07del\x7fend")
-[TRACE]   < app.same = "bell\x07del\x7fend"
-[TRACE]   > app.count(names=string[2], xs=List@0x#, grid=int[][2])
-[TRACE]   < app.count = 9
-[TRACE]   > app.guarded()
-[TRACE]   < app.guarded
-[TRACE]   > app.load(name="")
-[TRACE]     > app.find(name="")
-[TRACE]     <! app.find fail AppError.NO_USER (1): no user with an empty name
-[TRACE]   <! app.load fail AppError.NO_USER (1): no user with an empty name
-[TRACE]   > app.boom(n=2)
-[TRACE]   <! app.boom fail 9
-[TRACE]   > app.boom(n=3)
-[TRACE]   <! app.boom fail 7: too big: 3
-[TRACE] <! app.main fail 7: too big: 3
+[TRACE] #0 main.fly:129 > app.main()
+[TRACE] #0 main.fly:53 > app.add(a=1, b=2)
+[TRACE] #0 main.fly:54 < app.add = 3
+[TRACE] #0 main.fly:57 > app.divmod(a=17, b=5)
+[TRACE] #0 main.fly:58 < app.divmod = 3, 2
+[TRACE] #0 main.fly:61 > app.mk(x=1, y=2)
+[TRACE] #0 main.fly:63 < app.mk = {x=1, y=2}
+[TRACE] #0 main.fly:66 > app.span(a={x=1, y=2}, b={x=1, y=2}, label="a \"quoted\"\tline\nwith\\stuff")
+[TRACE] #0 main.fly:68 < app.span = {a={x=1, y=2}, b={x=1, y=2}, label="a \"quoted\"\tline\nwith\\stuff", w=1.5}
+[TRACE] #0 main.fly:40 > app.Sq.Sq(this=Sq@0x#, side=4)
+[TRACE] #0 main.fly:42 < app.Sq.Sq
+[TRACE] #0 main.fly:71 > app.measure(s=Shape@0x#, q=Sq@0x#, m=SLOW)
+[TRACE] #0 main.fly:44 > app.Sq.area(this=Sq@0x#)
+[TRACE] #0 main.fly:45 < app.Sq.area = 16
+[TRACE] #0 main.fly:75 < app.measure = 16
+[TRACE] #0 main.fly:71 > app.measure(s=null, q=null, m=FAST)
+[TRACE] #0 main.fly:73 < app.measure = 0
+[TRACE] #0 main.fly:78 > app.cut(s="0123456789012345678901234567890123456789012345678901234567890123…", b=255, big=18446744073709551615, f=2.5, on=true)
+[TRACE] #0 main.fly:80 < app.cut = "0123456789012345678901234567890123456789012345678901234567890123…"
+[TRACE] #0 main.fly:78 > app.cut(s="àààààààààààààààààààààààààààààààà…", b=0, big=0, f=0.0, on=false)
+[TRACE] #0 main.fly:82 < app.cut = ""
+[TRACE] #0 main.fly:85 > app.apply(f=fn, v=41)
+[TRACE] #0 main.fly:142 > app.lambda(x=41)
+[TRACE] #0 main.fly:142 < app.lambda = 42
+[TRACE] #0 main.fly:86 < app.apply = 42
+[TRACE] #0 main.fly:89 > app.same(v=21)
+[TRACE] #0 main.fly:90 < app.same = 21
+[TRACE] #0 main.fly:48 > app.Sq.twice(n=21)
+[TRACE] #0 main.fly:49 < app.Sq.twice = 42
+[TRACE] #0 main.fly:89 > app.same(v="w")
+[TRACE] #0 main.fly:90 < app.same = "w"
+[TRACE] #0 main.fly:89 > app.same(v="0123456789012345678901234567890123456789012345678901234567890123")
+[TRACE] #0 main.fly:90 < app.same = "0123456789012345678901234567890123456789012345678901234567890123"
+[TRACE] #0 main.fly:89 > app.same(v="bell\x07del\x7fend")
+[TRACE] #0 main.fly:90 < app.same = "bell\x07del\x7fend"
+[TRACE] #0 main.fly:93 > app.count(names=string[2], xs=List@0x#, grid=int[][2])
+[TRACE] #0 main.fly:103 < app.count = 9
+[TRACE] #0 main.fly:116 > app.guarded()
+[TRACE] #0 main.fly:120 < app.guarded
+[TRACE] #0 main.fly:112 > app.load(name="")
+[TRACE] #0 main.fly:106 > app.find(name="")
+[TRACE] #0 main.fly:108 <! app.find fail AppError.NO_USER (1): no user with an empty name
+[TRACE] #0 main.fly:113 <! app.load fail AppError.NO_USER (1): no user with an empty name
+[TRACE] #0 main.fly:122 > app.boom(n=2)
+[TRACE] #0 main.fly:126 <! app.boom fail 9
+[TRACE] #0 main.fly:122 > app.boom(n=3)
+[TRACE] #0 main.fly:124 <! app.boom fail 7: too big: 3
+[TRACE] #0 main.fly:165 <! app.main fail 7: too big: 3
 error 7: too big: 3
   at boom (main.fly:124:9)
   at main (main.fly:165:5)
+

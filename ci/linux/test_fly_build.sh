@@ -57,8 +57,10 @@ echo "  ok    the packages' manifests write no version: they take the one of Man
 R=".fly/bootstrap/stage$STAGE"
 WANT="bin/fly bin/fly-lsp bin/fly-registry bin/lldb bin/lldb-dap lib/fly_std_lib.a lib/fly_runtime_lib.a"
 WANT="$WANT lib/fly_tls_stub.a lib/fly_tls_lib.a lib/llvm.fly.h lib/fly/str.fly.h"
+WANT="$WANT lib/fly_unicode_lib.a lib/fly/unicode.fly.h"
 if is_macos; then
     WANT="$WANT bin/ld64.lld lib/libLLVM.dylib lib/fly_compiler.dylib lib/libfly_runtime.dylib"
+    WANT="$WANT lib/fly_tls_lib.sign.a lib/fly_tls_lib.keys.a lib/fly_tls_lib.cryptokit.a"
 else
     WANT="$WANT bin/ld.lld lib/libLLVM.so.22.1 lib/clang/22/lib/x86_64-unknown-linux-gnu/libclang_rt.builtins.a"
     WANT="$WANT lib/fly_compiler.so lib/libfly_runtime.so"
@@ -86,10 +88,9 @@ P="$(cd "$OUT" && pwd)/hello"
 mkdir -p "$P"
 cat > "$P/main.fly" <<'EOF'
 import fly.os.io
-import fly.str
 
 void main() {
-    io.printLn(str.concat("hello ", str.convertD(0.25)))
+    io.printLn("hello {0.25}")
 }
 EOF
 if ! bare "$FLY" --src-dir "$P" -o hello --out-dir "$P" > "$P/compile.log" 2>&1; then
@@ -101,6 +102,35 @@ run="$(bare "$P/hello" 2>&1 || true)"
 [ "$run" = "hello 0.25" ] || { echo "  FAIL  program built by the stage's fly printed: $run"; exit 1; }
 echo "  ok    the stage's fly compiles and runs a program with no options: std, runtime, linker of its own"
 
+# -- 2a. only a program that imports fly.unicode carries its tables (fly-lang/fly#459) -
+# Its archive is apart from the standard library's, which every program takes whole.
+U="$(cd "$OUT" && pwd)/unicode"
+mkdir -p "$U"
+cat > "$U/main.fly" <<'EOF'
+import fly.os.io
+import fly.unicode
+
+void main() {
+    io.printLn(unicode.toUpper("stra\u{DF}e"))
+}
+EOF
+if ! bare "$FLY" --src-dir "$U" -o upper --out-dir "$U" > "$U/compile.log" 2>&1; then
+    echo "  FAIL  the stage's fly compiling a program that imports fly.unicode"
+    tail -10 "$U/compile.log"
+    exit 1
+fi
+run="$(bare "$U/upper" 2>&1 || true)"
+[ "$run" = "STRASSE" ] || { echo "  FAIL  the program that imports fly.unicode printed: $run"; exit 1; }
+# the second line of the first table, as it is in the source
+row="$(sed -n '/UPPER = """/{n;p;}' std/unicode/CaseTables.fly)"
+if ! LC_ALL=C grep -aFq -e "$row" "$U/upper"; then
+    echo "  FAIL  the program that imports fly.unicode does not hold its tables"; exit 1
+fi
+if LC_ALL=C grep -aFq -e "$row" "$P/hello"; then
+    echo "  FAIL  a program that does not import fly.unicode holds its tables"; exit 1
+fi
+echo "  ok    only the program that imports fly.unicode carries its tables"
+
 # -- 2b. -O1..-O3 run LLVM's optimization pipeline (fly-lang/fly#313) ---------------
 # It never ran: -O3 wrote the IR of -O0. A local of a small function is an alloca
 # at -O0 and is gone at -O3 (mem2reg/SROA ran); the program still runs.
@@ -108,7 +138,6 @@ O="$(cd "$OUT" && pwd)/opt"
 mkdir -p "$O"
 cat > "$O/main.fly" <<'EOF'
 import fly.os.io
-import fly.str
 
 int twice(const int x) {
     int y = x * 2
@@ -116,7 +145,7 @@ int twice(const int x) {
 }
 
 void main() {
-    io.printLn(str.concat("twice ", str.convert(twice(21))))
+    io.printLn("twice {twice(21)}")
 }
 EOF
 for lv in 0 3; do
@@ -489,10 +518,9 @@ plen="$(printf '%s' "$deep/p.fly" | wc -c | tr -d ' ')"
 cat > "$L/proj/src/main.fly" <<'EOF'
 import a
 import fly.os.io
-import fly.str
 
 void main() {
-    io.printLn(str.concat("from a long path: ", str.convert(a.fromA())))
+    io.printLn("from a long path: {a.fromA()}")
 }
 EOF
 cat > "$deep/p.fly" <<'EOF'
@@ -632,7 +660,9 @@ esac
 if [ "$(uname -m)" = x86_64 ]; then
     (cd "$C" && "$FLY" -S -o small.s > /dev/null 2>&1 && "$FLY" --mcmodel large -S -o large.s > /dev/null 2>&1) \
         || { echo "  FAIL  --mcmodel large -S"; exit 1; }
-    if ! grep -q movabs "$C/large.s" || grep -q movabs "$C/small.s"; then
+    # movabsq $name is an address; movabsq $123 is a number too long for another form
+    if ! grep -q 'movabsq\{0,1\}[[:space:]]*\$[^0-9-]' "$C/large.s" ||
+        grep -q 'movabsq\{0,1\}[[:space:]]*\$[^0-9-]' "$C/small.s"; then
         echo "  FAIL  --mcmodel large does not change the code"
         exit 1
     fi
@@ -960,6 +990,7 @@ P="$(cd "$OUT" && pwd)/parallel"
 rm -rf "$P"
 mkdir -p "$P/fake" "$P/marks" "$P/proj/a" "$P/proj/b" "$P/proj/app"
 cat > "$P/fake/main.fly" <<'EOF'
+import fly.data.List
 import fly.os.env
 import fly.os.fs
 import fly.os.time
@@ -967,16 +998,16 @@ import fly.os.time
 void main() {
     string marks = env.get("FAKE_MARKS")
     string mine = ""
-    fs.File f = new fs.File()
+    fs.File f = null
     mine, f = fs.tempFile(marks, "run")
-    fs.close(f)
+    delete f
     time.Duration tick = new time.Duration()
     tick.nsec = 100000000
     int waited = 0
     while waited < 100 {
-        fs.DirEntries d = fs.dirRead(marks)
-        ulong n = d.len
-        fs.dirEntriesFree(d)
+        List<fs.DirEntry> d = fs.dirRead(marks)
+        pointer n = d.size()
+        delete d
         if n >= 2 {
             env.exit(0)
         }

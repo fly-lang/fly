@@ -1,0 +1,391 @@
+import fly.assert
+import fly.codec
+import fly.crypto
+import fly.crypto.CryptoError
+import fly.crypto.SigningKey
+import fly.crypto.VerifyKey
+import fly.data.List
+import fly.os.env
+import fly.os.fs
+import fly.str
+import fly.sync
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SignSuite — the signatures of fly.crypto (std/lib/crypto.fly,
+// fly-lang/fly#472): SigningKey, VerifyKey, CryptoError.
+//
+// Windows and macOS always have a backend. On Linux it takes --tls: the suites
+// are built without it, and check that a key fails with NOT_AVAILABLE;
+// ci/linux/test_sign.sh builds this suite with --tls and sets FLY_TEST_SIGN, which
+// makes the backend mandatory.
+//
+// Vectors: RFC 6979 A.2.5 (the key and its two signatures with SHA-256) and the
+// 262 of Project Wycheproof in std/test/fixtures/ecdsa-p256-sha256.txt, 89 of them
+// signatures to refuse. A signature is random, so the ones made here are checked
+// with the public key.
+//
+// Assert codes: 1xx without a backend, 2xx published vectors, 3xx sign and
+// verify, 4xx the bytes of a key, 5xx refused, 6xx threads.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// signMust — must this program have a backend?
+bool signMust() {
+    bool set = false
+    set, _ = env.find("FLY_TEST_SIGN")
+    return set || str.equals(env.osname(), "linux") == false
+}
+
+// signHas — has it one?
+bool signHas() {
+    handle {
+        SigningKey k = new SigningKey()
+        delete k
+    }
+    if error {
+        assert.assertTrue(error.code == CryptoError.NOT_AVAILABLE, 101)
+        return false
+    }
+    return true
+}
+
+string signRfcPublic() {
+    return codec.hexDecode("0460fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb6"
+            + "7903fe1008b8bc99a41ae9e95628bc64f2f1b20c2d7e9f5177a3c294d4462299")
+}
+
+string signRfcSecret() {
+    return signRfcPublic()
+            + codec.hexDecode("c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721")
+}
+
+// signFlip — `s` with the lowest bit of the byte at `at` changed.
+string signFlip(const string s, const int at) {
+    int b = str.byteAt(s, at)
+    int v = (b & 255) ^ 1
+    string digits = "0123456789abcdef"
+    int hi = v / 16
+    int lo = v % 16
+    string one = codec.hexDecode(str.substring(digits, hi, hi + 1) + str.substring(digits, lo, lo + 1))
+    return str.substring(s, 0, at) + one + str.substring(s, at + 1, str.len(s))
+}
+
+// signSecretCode, signPublicCode, signVerifyCode — which failure: 0 none,
+// 1 NOT_AVAILABLE, 2 BAD_KEY, 3 BAD_SIGNATURE, 9 another.
+int signSecretCode(const string bytes) {
+    handle {
+        SigningKey k = new SigningKey(bytes)
+        delete k
+    }
+    if error {
+        if error.code == CryptoError.NOT_AVAILABLE {
+            return 1
+        } elsif error.code == CryptoError.BAD_KEY {
+            return 2
+        } elsif error.code == CryptoError.BAD_SIGNATURE {
+            return 3
+        }
+        return 9
+    }
+    return 0
+}
+
+int signPublicCode(const string bytes) {
+    handle {
+        VerifyKey k = new VerifyKey(bytes)
+        delete k
+    }
+    if error {
+        if error.code == CryptoError.NOT_AVAILABLE {
+            return 1
+        } elsif error.code == CryptoError.BAD_KEY {
+            return 2
+        } elsif error.code == CryptoError.BAD_SIGNATURE {
+            return 3
+        }
+        return 9
+    }
+    return 0
+}
+
+int signVerifyCode(const VerifyKey key, const string message, const string sig) {
+    handle {
+        key.verify(message, sig)
+    }
+    if error {
+        if error.code == CryptoError.NOT_AVAILABLE {
+            return 1
+        } elsif error.code == CryptoError.BAD_KEY {
+            return 2
+        } elsif error.code == CryptoError.BAD_SIGNATURE {
+            return 3
+        }
+        return 9
+    }
+    return 0
+}
+
+// signLoad — sign and verify `rounds` messages of thread `id` with the two keys.
+void signLoad(const SigningKey key, const VerifyKey pub, const int id, const int rounds) {
+    for i in 1..rounds {
+        string m = "thread {id}, message {i}"
+        string sig = key.sign(m)
+        pub.verify(m, sig)
+        if signVerifyCode(pub, "another", sig) == 0 {
+            fail 1, "a signature of another message was accepted"
+        }
+    }
+}
+
+suite SignSuite {
+
+    // ── the backend ──────────────────────────────────────────────────────────
+    void backendTest() {
+        case "there is one where there must be": {
+            bool has = signHas()
+            if signMust() {
+                assert.assertTrue(has, 102)
+            }
+        }
+        case "without one every key fails with NOT_AVAILABLE": {
+            if signHas() == false {
+                int gone = 1
+                assert.assertEqI(signSecretCode(signRfcSecret()), gone, 103)
+                assert.assertEqI(signSecretCode("short"), gone, 104)
+                assert.assertEqI(signPublicCode(signRfcPublic()), gone, 105)
+            }
+        }
+    }
+
+    // ── published vectors ────────────────────────────────────────────────────
+    void vectorsTest() {
+        case "RFC 6979, the two signatures of P-256 with SHA-256": {
+            if signHas() {
+                VerifyKey key = new VerifyKey(signRfcPublic())
+                key.verify("sample", codec.hexDecode("efd48b2aacb6a8fd1140dd9cd45e81d69d2c877b56aaf991c34d0ea84eaf3716"
+                        + "f7cb1c942d657c41d436c7a1b6e29f65f3e900dbb9aff4064dc4ab2f843acda8"))
+                key.verify("test", codec.hexDecode("f1abb023518351cd71d881567b1ea663ed3efcf6c5132b354f28d3b0b7d38367"
+                        + "019f4113742a2b14bd25926b49c649155f267e60d3814b4c0cc84250e46f0083"))
+                delete key
+            }
+        }
+        case "a signature made on another system": {
+            if signHas() {
+                VerifyKey key = new VerifyKey(signRfcPublic())
+                key.verify("made on windows",
+                        codec.hexDecode("0d635d2fb5fee87789298d8c375be4f1e99de5c7f20111ca9024b7038140502a"
+                        + "14cf5d7f43b50e9542d3130ca6c4a7755b39b73bde4551b1278913a6e75219d8"))
+                key.verify("made on linux",
+                        codec.hexDecode("26ac710152b8a78f11d7f9794d25aab8561b67fc6cdbe473b56dbe756cd24496"
+                        + "a8f2167bbf2f813326ad7ade6943aa1ae897e2e5382ab62177a1695672c6f10f"))
+                key.verify("made on macos",
+                        codec.hexDecode("f359c6c44476b68adf8cff056b54cb9d4192c035016bfd92c1395c207c5c2df1"
+                        + "8788efbeac0a90d7eb0705277d763b5fb3ad24a31e8ec8af6dfb1cca464b5d8b"))
+                delete key
+            }
+        }
+        case "Project Wycheproof, 173 valid and 89 to refuse": {
+            if signHas() {
+                string text = fs.readStr("std/test/fixtures/ecdsa-p256-sha256.txt")
+                List<string> lines = str.split(text, "\n")
+                int good = 0
+                int bad = 0
+                for line in lines {
+                    if str.isEmpty(line) || str.startsWith(line, "#") {
+                        continue
+                    }
+                    List<string> part = str.split(str.trim(line), " ")
+                    string message = ""
+                    if str.equals(part.get(3), "-") == false {
+                        message = codec.hexDecode(part.get(3))
+                    }
+                    string sig = ""
+                    if str.equals(part.get(4), "-") == false {
+                        sig = codec.hexDecode(part.get(4))
+                    }
+                    VerifyKey key = new VerifyKey(codec.hexDecode(part.get(2)))
+                    int code = signVerifyCode(key, message, sig)
+                    delete key
+                    if str.equals(part.get(1), "ok") {
+                        if code != 0 {
+                            fail 201, "test {part.get(0)}: a valid signature gave {code}"
+                        }
+                        good = good + 1
+                    } else {
+                        if code != 3 {
+                            fail 202, "test {part.get(0)}: a signature to refuse gave {code}"
+                        }
+                        bad = bad + 1
+                    }
+                    delete part
+                }
+                delete lines
+                assert.assertEqI(good, 173, 203)
+                assert.assertEqI(bad, 89, 204)
+            }
+        }
+    }
+
+    // ── sign and verify ──────────────────────────────────────────────────────
+    void signTest() {
+        case "a new key signs, its public key verifies": {
+            if signHas() {
+                SigningKey key = new SigningKey()
+                string message = "fly-1.0.0.tar.gz"
+                string sig = key.sign(message)
+                assert.assertEqI(str.len(sig), 64, 301)
+                assert.assertEqI(str.len(key.publicKey()), 65, 302)
+                VerifyKey pub = new VerifyKey(key.publicKey())
+                assert.assertEqI(signVerifyCode(pub, message, sig), 0, 303)
+                assert.assertEqI(signVerifyCode(pub, message, key.sign(message)), 0, 304)
+                delete pub
+                delete key
+            }
+        }
+        case "an empty message, a long one, bytes that are no text": {
+            if signHas() {
+                SigningKey key = new SigningKey()
+                VerifyKey pub = new VerifyKey(key.publicKey())
+                string big = crypto.randomBytes(200000)
+                assert.assertEqI(signVerifyCode(pub, "", key.sign("")), 0, 305)
+                assert.assertEqI(signVerifyCode(pub, big, key.sign(big)), 0, 306)
+                delete pub
+                delete key
+            }
+        }
+        // r or s starts with a zero byte once in 128: the conversion to and from
+        // DER is right for every length
+        case "a thousand signatures": {
+            if signHas() {
+                SigningKey key = new SigningKey()
+                VerifyKey pub = new VerifyKey(key.publicKey())
+                for i in 1..1000 {
+                    pub.verify("message {i}", key.sign("message {i}"))
+                }
+                delete pub
+                delete key
+            }
+        }
+        case "two keys differ": {
+            if signHas() {
+                SigningKey a = new SigningKey()
+                SigningKey b = new SigningKey()
+                assert.assertStrNe(a.publicKey(), b.publicKey(), 307)
+                VerifyKey other = new VerifyKey(b.publicKey())
+                assert.assertEqI(signVerifyCode(other, "m", a.sign("m")), 3, 308)
+                delete other
+                delete b
+                delete a
+            }
+        }
+    }
+
+    // ── the bytes of a key ───────────────────────────────────────────────────
+    void bytesTest() {
+        case "a key saved and read back is the same": {
+            if signHas() {
+                SigningKey key = new SigningKey()
+                string saved = key.bytes()
+                string pubBytes = key.publicKey()
+                delete key
+                assert.assertEqI(str.len(saved), 97, 401)
+                assert.assertStr(str.substring(saved, 0, 65), pubBytes, 402)
+                SigningKey again = new SigningKey(saved)
+                assert.assertStr(again.bytes(), saved, 403)
+                VerifyKey pub = new VerifyKey(pubBytes)
+                assert.assertEqI(signVerifyCode(pub, "m", again.sign("m")), 0, 404)
+                delete pub
+                delete again
+            }
+        }
+        case "the key of RFC 6979 signs": {
+            if signHas() {
+                SigningKey key = new SigningKey(signRfcSecret())
+                VerifyKey pub = new VerifyKey(signRfcPublic())
+                assert.assertStr(key.publicKey(), signRfcPublic(), 405)
+                assert.assertEqI(signVerifyCode(pub, "sample", key.sign("sample")), 0, 406)
+                delete pub
+                delete key
+            }
+        }
+    }
+
+    // ── refused ──────────────────────────────────────────────────────────────
+    void refusedTest() {
+        case "one changed bit anywhere in the signature, or in the message": {
+            if signHas() {
+                SigningKey key = new SigningKey()
+                VerifyKey pub = new VerifyKey(key.publicKey())
+                string sig = key.sign("message")
+                int no = 3
+                for i in 0..63 {
+                    assert.assertEqI(signVerifyCode(pub, "message", signFlip(sig, i)), no, 501)
+                }
+                assert.assertEqI(signVerifyCode(pub, "messagf", sig), no, 502)
+                assert.assertEqI(signVerifyCode(pub, "message", str.substring(sig, 0, 63)), no, 503)
+                assert.assertEqI(signVerifyCode(pub, "message", sig + "x"), no, 504)
+                assert.assertEqI(signVerifyCode(pub, "message", ""), no, 505)
+                delete pub
+                delete key
+            }
+        }
+        case "bytes that are no public key": {
+            if signHas() {
+                string pub = signRfcPublic()
+                int no = 2
+                assert.assertEqI(signPublicCode(""), no, 506)
+                assert.assertEqI(signPublicCode(str.substring(pub, 0, 64)), no, 507)
+                assert.assertEqI(signPublicCode(pub + "x"), no, 508)
+                assert.assertEqI(signPublicCode(signFlip(pub, 0)), no, 509)
+                // a point off the curve, and the point 0, 0
+                assert.assertEqI(signPublicCode(signFlip(pub, 64)), no, 510)
+                string zeros = codec.hexDecode(str.repeat("00", 64))
+                assert.assertEqI(signPublicCode(str.substring(pub, 0, 1) + zeros), no, 511)
+            }
+        }
+        case "bytes that are no signing key": {
+            if signHas() {
+                string secret = signRfcSecret()
+                int no = 2
+                assert.assertEqI(signSecretCode(secret), 0, 512)
+                assert.assertEqI(signSecretCode(""), no, 513)
+                assert.assertEqI(signSecretCode(str.substring(secret, 0, 65)), no, 514)
+                assert.assertEqI(signSecretCode(signFlip(secret, 0)), no, 515)
+                // a public key that is not the one of the secret
+                assert.assertEqI(signSecretCode(signFlip(secret, 96)), no, 516)
+                SigningKey other = new SigningKey()
+                string mixed = other.publicKey() + str.substring(secret, 65, 97)
+                assert.assertEqI(signSecretCode(mixed), no, 517)
+                delete other
+                string zeros = codec.hexDecode(str.repeat("00", 64))
+                // no public key, and the secret 0
+                string alone = str.substring(secret, 0, 1) + zeros + str.substring(secret, 65, 97)
+                assert.assertEqI(signSecretCode(alone), no, 518)
+                string none = signRfcPublic() + str.substring(zeros, 0, 32)
+                assert.assertEqI(signSecretCode(none), no, 519)
+            }
+        }
+    }
+
+    // ── threads ──────────────────────────────────────────────────────────────
+    void threadsTest() {
+        case "eight threads sign and verify with the same keys": {
+            if signHas() {
+                SigningKey key = new SigningKey()
+                VerifyKey pub = new VerifyKey(key.publicKey())
+                List<sync.Thread> all = new List<sync.Thread>()
+                for i in 1..8 {
+                    all.add(sync.spawn(() {
+                        signLoad(key, pub, i, 200)
+                    }))
+                }
+                for t in all {
+                    t.join()
+                    delete t
+                }
+                delete all
+                delete pub
+                delete key
+            }
+        }
+    }
+}

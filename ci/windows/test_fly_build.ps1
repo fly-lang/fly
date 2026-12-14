@@ -58,7 +58,8 @@ $R = ".fly/bootstrap/stage$STAGE"
 $want = @('fly.exe', 'fly-lsp.exe', 'fly-registry.exe', 'fly_compiler.dll', 'fly_runtime.dll',
           'LLVM-C.dll', 'ld.lld.exe', 'lldb.exe', 'liblldb.dll',
           'lldb-dap.exe', 'mingw/lib/crt2.o', 'lib/fly_std_lib.lib', 'lib/fly_runtime_lib.lib',
-          'lib/fly_tls_stub.lib', 'lib/fly_tls_lib.lib', 'lib/llvm.fly.h', 'lib/fly/str.fly.h')
+          'lib/fly_tls_stub.lib', 'lib/fly_tls_lib.lib', 'lib/fly_tls_lib.zone.lib', 'lib/llvm.fly.h', 'lib/fly/str.fly.h',
+          'lib/fly_unicode_lib.lib', 'lib/fly/unicode.fly.h')
 foreach ($a in $want) {
     if (-not (Test-Path "$R/$a")) { Write-Host "  FAIL  $R/$a missing"; exit 1 }
 }
@@ -84,10 +85,9 @@ Write-Host "  ok    the stage's fly starts with a bare PATH and reports $version
 $P = (New-Item -ItemType Directory -Force "$OUT/hello").FullName
 @'
 import fly.os.io
-import fly.str
 
 void main() {
-    io.printLn(str.concat("hello ", str.convertD(0.25)))
+    io.printLn("hello {0.25}")
 }
 '@ | Set-Content "$P/main.fly" -Encoding UTF8
 $c = Invoke-Bare "& '$FLY' --src-dir '$P' -o hello --out-dir '$P'"
@@ -96,13 +96,37 @@ $run = Invoke-Bare "& '$P/hello.exe'"
 if ($run -notmatch '(?m)^hello 0\.25\s*$') { Write-Host "  FAIL  program built by the stage's fly printed: $run"; exit 1 }
 Write-Host "  ok    the stage's fly compiles and runs a program with no options: std, runtime, linker, sysroot of its own"
 
+# -- 2a. only a program that imports fly.unicode carries its tables (fly-lang/fly#459) -
+# Its archive is apart from the standard library's, which every program takes whole.
+$U = (New-Item -ItemType Directory -Force "$OUT/unicode").FullName
+@'
+import fly.os.io
+import fly.unicode
+
+void main() {
+    io.printLn(unicode.toUpper("stra\u{DF}e"))
+}
+'@ | Set-Content "$U/main.fly" -Encoding UTF8
+$c = Invoke-Bare "& '$FLY' --src-dir '$U' -o upper --out-dir '$U'"
+if ($c -notmatch 'rc=0') { Write-Host "  FAIL  the stage's fly compiling a program that imports fly.unicode:"; Write-Host $c; exit 1 }
+$run = Invoke-Bare "& '$U/upper.exe'"
+if ($run -notmatch '(?m)^STRASSE\s*$') { Write-Host "  FAIL  the program that imports fly.unicode printed: $run"; exit 1 }
+# the second line of the first table, as it is in the source
+$row = (Select-String -Path 'std/unicode/CaseTables.fly' -Pattern 'UPPER = """' -Context 0, 1).Context.PostContext[0]
+$latin1 = [Text.Encoding]::Latin1
+$with = $latin1.GetString([IO.File]::ReadAllBytes("$U/upper.exe")).Contains($row)
+$without = $latin1.GetString([IO.File]::ReadAllBytes("$P/hello.exe")).Contains($row)
+if (-not $with -or $without) {
+    Write-Host "  FAIL  the tables of fly.unicode: in the program that imports it $with (want True), in the other $without (want False)"; exit 1
+}
+Write-Host '  ok    only the program that imports fly.unicode carries its tables'
+
 # -- 2b. -O1..-O3 run LLVM's optimization pipeline (fly-lang/fly#313) ---------------
 # It never ran: -O3 wrote the IR of -O0. A local of a small function is an alloca
 # at -O0 and is gone at -O3 (mem2reg/SROA ran); the program still runs.
 $O = (New-Item -ItemType Directory -Force "$OUT/opt").FullName
 @'
 import fly.os.io
-import fly.str
 
 int twice(const int x) {
     int y = x * 2
@@ -110,7 +134,7 @@ int twice(const int x) {
 }
 
 void main() {
-    io.printLn(str.concat("twice ", str.convert(twice(21))))
+    io.printLn("twice {twice(21)}")
 }
 '@ | Set-Content "$O/main.fly" -Encoding UTF8
 foreach ($lv in '0', '3') {
@@ -508,10 +532,9 @@ try {
     @'
 import a
 import fly.os.io
-import fly.str
 
 void main() {
-    io.printLn(str.concat("from a long path: ", str.convert(a.fromA())))
+    io.printLn("from a long path: {a.fromA()}")
 }
 '@ | Set-Content "$L\proj\src\main.fly" -Encoding UTF8
     @'
@@ -591,10 +614,9 @@ Remove-Item $TC, $U -Recurse -Force -ErrorAction SilentlyContinue
 $H = (New-Item -ItemType Directory -Force "$OUT/libdir/hello").FullName
 @'
 import fly.os.io
-import fly.str
 
 void main() {
-    io.printLn(str.concat("hello ", str.convertD(0.25)))
+    io.printLn("hello {0.25}")
 }
 '@ | Set-Content "$H/main.fly" -Encoding UTF8
 $TB = (New-Item -ItemType Directory -Force "$OUT/libdir/inbin").FullName
@@ -731,7 +753,9 @@ if (-not $cpuBad.Contains("'banana' is not a recognized processor")) {
 if ($cpuOkRc -ne 0 -or $cpuOk.Contains('not a recognized processor')) {
     Write-Host "  FAIL  --target-cpu x86-64-v3 (exit $cpuOkRc):"; Write-Host $cpuOk; exit 1
 }
-if ($cmRc -ne 0 -or -not (Get-Content "$C/large.s" -Raw).Contains('movabs') -or (Get-Content "$C/small.s" -Raw).Contains('movabs')) {
+# movabsq $name is an address; movabsq $123 is a number too long for another form
+$address = 'movabsq?\s+\$[^0-9-]'
+if ($cmRc -ne 0 -or (Get-Content "$C/large.s" -Raw) -notmatch $address -or (Get-Content "$C/small.s" -Raw) -match $address) {
     Write-Host "  FAIL  --mcmodel large does not change the code (exit $cmRc):"; Write-Host $cm; exit 1
 }
 Write-Host '  ok    --target-cpu and --mcmodel reach the target machine'
@@ -1050,6 +1074,7 @@ $P = Join-Path (Resolve-Path $OUT).Path 'parallel'
 Remove-Item $P -Recurse -Force -ErrorAction SilentlyContinue
 foreach ($d in 'fake', 'marks', 'proj/a', 'proj/b', 'proj/app') { New-Item -ItemType Directory -Force "$P/$d" | Out-Null }
 @'
+import fly.data.List
 import fly.os.env
 import fly.os.fs
 import fly.os.time
@@ -1057,16 +1082,16 @@ import fly.os.time
 void main() {
     string marks = env.get("FAKE_MARKS")
     string mine = ""
-    fs.File f = new fs.File()
+    fs.File f = null
     mine, f = fs.tempFile(marks, "run")
-    fs.close(f)
+    delete f
     time.Duration tick = new time.Duration()
     tick.nsec = 100000000
     int waited = 0
     while waited < 100 {
-        fs.DirEntries d = fs.dirRead(marks)
-        ulong n = d.len
-        fs.dirEntriesFree(d)
+        List<fs.DirEntry> d = fs.dirRead(marks)
+        pointer n = d.size()
+        delete d
         if n >= 2 {
             env.exit(0)
         }

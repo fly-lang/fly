@@ -1549,7 +1549,7 @@ public void checkConstArith(const Resolver r, const ASTBinary node, const SemaBi
             bits = bits + 1
         }
         if count < 0 || count >= bits {
-            r.diagStr2(node.getOpLocation(), DiagID.err_sema_const_shift, str.convertL(count), t.getName())
+            r.diagStr2(node.getOpLocation(), DiagID.err_sema_const_shift, "{count}", t.getName())
         }
         delete f
         return

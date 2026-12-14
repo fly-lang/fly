@@ -1,9 +1,14 @@
 import fly.os.fs
+import fly.os.fs.DirEntry
 import fly.os.fs.File
+import fly.os.fs.FsError
+import fly.os.env
 import fly.os.path
 import fly.os.time
 import fly.os.time.Duration
 import fly.str
+import fly.data.List
+import fly.error.RuntimeError
 import fly.mem
 import fly.assert
 
@@ -16,15 +21,6 @@ int byteOfFile(const string s, const int i) {
     return v & 255
 }
 
-// entryNameAt — a copy of the name of the i-th entry of a directory listing
-// (str.fromBytes copies; the entry keeps its own, dirEntriesFree releases it).
-string entryNameAt(const fly.os.fs.DirEntries es, const int i) {
-    int off = i * 56
-    pointer name = mem.readPtr(es.items, off)
-    int len = mem.readInt(es.items, off + 8)
-    return str.fromBytes(name, len)
-}
-
 // ─────────────────────────────────────────────────────────────────────────────
 // OsFsSuite — fly.os.fs (std/lib/os/fs.fly): files, directories, metadata,
 // copy/move, truncation, symlinks and temp directories.
@@ -33,39 +29,25 @@ string entryNameAt(const fly.os.fs.DirEntries es, const int i) {
 // named fly_fs_*, and deletes what it created — including on the paths that
 // assert a failure, so a red run does not leave the tree dirty.
 //
-// Two things are deliberately conditional rather than asserted outright:
+// An operation that cannot do its work fails with an FsError, the same constant
+// on Windows, Linux and macOS (fly-lang/fly#450): errorTest makes the system give
+// each one it can be made to give, and the other tests keep the cases of their
+// own subject. Only exists, isFile and isDir answer a bool and never fail.
+//
+// Three things are deliberately conditional rather than asserted outright:
 //   * symlinks — creating one needs administrator or Developer Mode on Windows,
-//     so the symlink assertions only run when creation actually succeeded;
-//   * symlinkRead — returns "" where the runtime has no readlink.
+//     so the symlink assertions only run when the link is really there;
+//   * symlinkRead — returns "" where the runtime has no readlink;
+//   * ACCESS_DENIED — on Linux and macOS root may write a read-only file, so the
+//     constant is asserted only when the write did fail.
 //
-// fs.tempFile is the only multi-return function in this namespace and the only one
-// anywhere with a MIXED type list (`string, File`). It is covered below (7xx),
-// unblocked by a seed re-cut — the earlier seed's header writer collapsed the signature to
-// `void tempFile(const string, const string)`, leaving no out slots to pass.
-//
-// An earlier form of this test documented TWO tempFile defects it could not
-// assert. Here:
-//   1. "never appends its unique suffix" — GONE. The suffix vanishes when
-//      `base_ns` comes back negative, i.e. the monotonic-clock int64 overflow
-//      fixed in RuntimeWindows.time_mono_ns; names now come out as
-//      `fly_fs_tmpf_174324704258000`. Asserted below.
-//   2. "the returned File does not carry the descriptor back" — PARTLY gone, and
-//      the remaining half is a COMPILER bug, not an fs one. A single call is fine:
-//      the fd comes back live (fs.seekPos succeeds), fs.close closes it and
-//      fs.del then removes the file. But TWO live results alias: after
-//          fs.tempFile(".", p, n1, f1)
-//          fs.tempFile(".", p, n2, f2)
-//      `f1.fd` has been overwritten by the second call, so f1's descriptor leaks
-//      and n1 can never be deleted. `out[1] = <struct>` inside a multi-return
-//      writes the struct's ADDRESS over the caller's out pointer instead of
-//      copying the contents into the caller's storage — the struct-value fix
-//      (CodeGenIntrinsics.cloneIfStruct) covers local decls and assignments but
-//      not this out-parameter path. Only ONE tempFile is held live below; restore
-//      a two-call case once that is fixed.
+// The number tempFile puts after the pattern comes from the monotonic clock: it
+// once vanished when the clock came back negative.
 //
 // Assert codes: 1xx existence and kind, 2xx read/write, 3xx append/truncate,
 // 4xx copy/move/rename/delete, 5xx directories, 6xx stat/size, 7xx symlinks and
-// temp dirs, 8xx File handles and seeking.
+// temp dirs, 8xx open Files and seeking, 9xx binary I/O. The failures of
+// errorTest take the upper half of the block of their function (250…, 350…).
 // ─────────────────────────────────────────────────────────────────────────────
 
 suite OsFsSuite {
@@ -164,6 +146,9 @@ suite OsFsSuite {
         }
         case "append to a missing file creates it": {
             string f = "fly_fs_app_new.txt"
+            if fs.exists(f) {
+                fs.del(f)
+            }
             fs.appendStr(f, "created", 420)
             assert.assertTrue(fs.exists(f), 303)
             assert.assertStr(fs.readStr(f), "created", 304)
@@ -325,9 +310,10 @@ suite OsFsSuite {
             fs.dirCreateAll(dir, 493)
             fs.writeStr("fly_fs_read_dir/x.txt", "x", 420)
             fs.writeStr("fly_fs_read_dir/y.txt", "y", 420)
-            fly.os.fs.DirEntries es = fs.dirRead(dir)
-            assert.assertEqL((long)es.len, 2, 510)          // exactly the two files
-            assert.assertNotNull(es.items, 511)
+            List<DirEntry> es = fs.dirRead(dir)
+            assert.assertEqL((long)es.size(), 2, 510)          // exactly the two files
+            assert.assertEqL((long)es.get(1).stat.size, 1, 511)
+            delete es
             fs.dirDeleteAll(dir)
         }
         case "dirRead returns the entries sorted by name": {
@@ -343,15 +329,15 @@ suite OsFsSuite {
             fs.writeStr(path.join(dir, "a.txt"), "x", 420)
             fs.dirCreate(path.join(dir, "a"), 493)
             fs.writeStr(path.join(dir, "B.txt"), "x", 420)
-            fly.os.fs.DirEntries es = fs.dirRead(dir)
-            assert.assertEqL((long)es.len, 6, 514)
-            assert.assertStr(entryNameAt(es, 0), "B.txt", 515)
-            assert.assertStr(entryNameAt(es, 1), "a", 516)
-            assert.assertStr(entryNameAt(es, 2), "a.txt", 517)
-            assert.assertStr(entryNameAt(es, 3), "ab", 518)
-            assert.assertStr(entryNameAt(es, 4), "m.txt", 519)
-            assert.assertStr(entryNameAt(es, 5), "z.txt", 520)
-            fs.dirEntriesFree(es)
+            List<DirEntry> es = fs.dirRead(dir)
+            assert.assertEqL((long)es.size(), 6, 514)
+            assert.assertStr(es.get(0).name, "B.txt", 515)
+            assert.assertStr(es.get(1).name, "a", 516)
+            assert.assertStr(es.get(2).name, "a.txt", 517)
+            assert.assertStr(es.get(3).name, "ab", 518)
+            assert.assertStr(es.get(4).name, "m.txt", 519)
+            assert.assertStr(es.get(5).name, "z.txt", 520)
+            delete es
             fs.dirDeleteAll(dir)
         }
         case "dirRead sorts a directory of many entries": {
@@ -366,18 +352,18 @@ suite OsFsSuite {
                 string units = str.substring(digits, i % 10, i % 10 + 1)
                 fs.writeStr(path.join(dir, str.concat("f", str.concat(tens, units))), "x", 420)
             }
-            fly.os.fs.DirEntries es = fs.dirRead(dir)
-            assert.assertEqL((long)es.len, 40, 521)
+            List<DirEntry> es = fs.dirRead(dir)
+            assert.assertEqL((long)es.size(), 40, 521)
             bool sorted = true
             for int k = 0; k < 40; k++ {
                 string tens = str.substring(digits, k / 10, k / 10 + 1)
                 string units = str.substring(digits, k % 10, k % 10 + 1)
-                if entryNameAt(es, k) != str.concat("f", str.concat(tens, units)) {
+                if es.get(k).name != str.concat("f", str.concat(tens, units)) {
                     sorted = false
                 }
             }
             assert.assertTrue(sorted, 522)
-            fs.dirEntriesFree(es)
+            delete es
             fs.dirDeleteAll(dir)
         }
         case "long entry names are listed and deleted": {
@@ -389,8 +375,9 @@ suite OsFsSuite {
             string name = str.repeat("n", 150)
             fs.writeStr(path.join(dir, name), "x", 420)
             fs.writeStr(path.join(dir, "short.txt"), "y", 420)
-            fly.os.fs.DirEntries es = fs.dirRead(dir)
-            assert.assertEqL((long)es.len, 2, 512)
+            List<DirEntry> es = fs.dirRead(dir)
+            assert.assertEqL((long)es.size(), 2, 512)
+            delete es
             fs.dirDeleteAll(dir)
             assert.assertFalse(fs.exists(dir), 513)
         }
@@ -468,22 +455,44 @@ suite OsFsSuite {
     void symlinkAndTempTest() {
         case "symlinks, when the host allows creating them": {
             // Creating a symlink needs administrator or Developer Mode on Windows;
-            // if it silently fails there is nothing to assert, so gate on exists().
+            // where it is refused there is nothing to assert. The gate is the link
+            // itself and not only the failure of symlinkCreate: on Windows a refused
+            // creation is not reported as a failure yet.
             string dir = "fly_fs_sym_dir"
             fs.dirCreateAll(dir, 493)
-            string target = "fly_fs_sym_dir/target.txt"
+            // The target of a link is read from the directory of the link: named
+            // with the directory in front it would point nowhere, and exists()
+            // follows the link.
+            string target = "target.txt"
             string link = "fly_fs_sym_dir/link.txt"
-            fs.writeStr(target, "pointed-to", 420)
-            fs.symlinkCreate(target, link)
-            if fs.exists(link) {
-                assert.assertTrue(path.isSym(link), 701)
-                string read = fs.symlinkRead(link)
-                // symlinkRead returns "" where the runtime has no readlink.
+            fs.writeStr("fly_fs_sym_dir/target.txt", "pointed-to", 420)
+            handle {
+                fs.symlinkCreate(target, link)
+            }
+            bool made = error == false
+            bool isSym = false
+            bool follows = false
+            string through = ""
+            string read = ""
+            if made {
+                isSym = path.isSym(link)
+                follows = fs.exists(link)
+                handle {
+                    through = fs.readStr(link)
+                }
+                // symlinkRead fails, or returns "", where the runtime has no readlink.
+                handle {
+                    read = fs.symlinkRead(link)
+                }
+            }
+            fs.dirDeleteAll(dir)
+            if made && isSym {
+                assert.assertTrue(follows, 701)
+                assert.assertStr(through, "pointed-to", 718)
                 if str.len(read) > 0 {
                     assert.assertStr(read, target, 702)
                 }
             }
-            fs.dirDeleteAll(dir)
         }
         case "tempDir creates a real directory": {
             string tmp = fs.tempDir(".", "fly_fs_tmpd_")
@@ -501,94 +510,350 @@ suite OsFsSuite {
             fs.dirDelete(a)
             fs.dirDelete(b)
         }
-        // ── tempFile: the mixed `string, File` multi-return ──────────────────
-        // Out slots supplied as trailing arguments — the lowered ABI, and the only
-        // form that reaches the second result. See the header note: both defects
-        // that earlier test recorded here are gone.
         case "tempFile appends a unique suffix to the pattern": {
             string n = ""
-            File f = new File()
-            fs.tempFile(".", "fly_fs_tmpf_", n, f)
-            assert.assertNotEmpty(n, 709)
-            // A bare prefix would mean the suffix never got appended — the shape
-            // the earlier test reported, caused by a negative monotonic clock.
-            assert.assertStrNe(n, "./fly_fs_tmpf_", 710)
-            assert.assertStrNe(n, "fly_fs_tmpf_", 711)
-            assert.assertTrue(str.len(n) > str.len("fly_fs_tmpf_"), 712)
+            File f = null
+            n, f = fs.tempFile(".", "fly_fs_tmpf_")
+            assert.assertTrue(str.startsWith(n, "./fly_fs_tmpf_"), 709)
+            assert.assertTrue(str.len(n) > str.len("./fly_fs_tmpf_"), 712)
             assert.assertTrue(fs.exists(n), 713)
-            fs.close(f)
+            delete f
             fs.del(n)
         }
-        case "the File out-slot carries a usable descriptor back": {
-            // A struct out-parameter reaching the caller: the earlier test reported
-            // the name coming back while the File still held an invalid fd.
-            string n = ""
-            File f = new File()
-            fs.tempFile(".", "fly_fs_tmpf2_", n, f)
-            assert.assertGtI(f.fd, 0, 714)
-            fs.close(f)
-            fs.del(n)
-        }
-        case "two tempFile calls give distinct NAMES": {
-            // Only the names are compared, and each handle is closed and deleted
-            // before the next call: holding two File results live at once trips the
-            // struct out-slot aliasing described in the header note, which leaks the
-            // first descriptor and leaves its file undeletable.
+        case "two temporary files are open at once": {
             string n1 = ""
-            File f1 = new File()
-            fs.tempFile(".", "fly_fs_tmpf3_", n1, f1)
-            fs.close(f1)
-            fs.del(n1)
-
             string n2 = ""
-            File f2 = new File()
-            fs.tempFile(".", "fly_fs_tmpf3_", n2, f2)
-            fs.close(f2)
-            fs.del(n2)
-
+            File f1 = null
+            File f2 = null
+            n1, f1 = fs.tempFile(".", "fly_fs_tmpf3_")
+            n2, f2 = fs.tempFile(".", "fly_fs_tmpf3_")
             assert.assertStrNe(n1, n2, 715)
+            assert.assertEqL(f1.seekPos(), 0, 714)
+            assert.assertEqL(f2.seekPos(), 0, 718)
+            delete f1
+            delete f2
+            fs.del(n1)
+            fs.del(n2)
             assert.assertFalse(fs.exists(n1), 716)
             assert.assertFalse(fs.exists(n2), 717)
         }
     }
 
-    // ── File handles: open / create / close / seek ───────────────────────────
-    void handleTest() {
-        case "create returns a usable handle": {
+    // ── File: open / create / seek / delete ──────────────────────────────────
+    void fileTest() {
+        case "create makes the file, delete closes it": {
             string f = "fly_fs_handle.txt"
             File h = fs.create(f)
-            assert.assertGtI(h.fd, 0 - 1, 801)
-            fs.close(h)
             assert.assertTrue(fs.exists(f), 802)
+            delete h
             fs.del(f)
+            assert.assertFalse(fs.exists(f), 801)
         }
-        case "open an existing file": {
+        case "a File that is deleted is null": {
             string f = "fly_fs_handle.txt"
-            fs.writeStr(f, "0123456789", 420)
-            File h = fs.open(f)
-            assert.assertGtI(h.fd, 0 - 1, 803)
-            fs.close(h)
+            File h = fs.create(f)
+            delete h
+            handle {
+                h.seekPos()
+            }
+            assert.assertTrue(error.code == RuntimeError.NULL, 803)
             fs.del(f)
         }
-        case "seekTo and seekPos track the offset": {
+        case "seekTo and seekPos track the position": {
             string f = "fly_fs_seek.txt"
             fs.writeStr(f, "0123456789", 420)
             File h = fs.open(f)
-            assert.assertEqL(fs.seekPos(h), 0, 804)
-            fs.seekTo(h, 4, 0)                              // SEEK_SET
-            assert.assertEqL(fs.seekPos(h), 4, 805)
-            fs.seekTo(h, 0, 2)                              // SEEK_END
-            assert.assertEqL(fs.seekPos(h), 10, 806)
-            fs.close(h)
+            assert.assertEqL(h.seekPos(), 0, 804)
+            assert.assertEqL(h.seekTo(4, 0), 4, 811)
+            assert.assertEqL(h.seekPos(), 4, 805)
+            assert.assertEqL(h.seekTo(0, 2), 10, 806)
+            handle {
+                h.seekTo(-1, 0)
+            }
+            bool refused = error
+            delete h
             fs.del(f)
+            assert.assertTrue(refused, 812)
         }
-        case "sync on an open handle is harmless": {
+        case "open of a missing file fails, and so does openOpts": {
+            handle {
+                fs.open("fly_fs_no_handle.txt")
+            }
+            assert.assertTrue(error.code == FsError.NOT_FOUND, 808)
+            handle {
+                fs.openOpts("fly_fs_no_handle.txt", 0, 0)      // O_RDONLY: nothing is created
+            }
+            assert.assertTrue(error.code == FsError.NOT_FOUND, 809)
+            assert.assertFalse(fs.exists("fly_fs_no_handle.txt"), 810)
+        }
+        case "sync of an open File": {
             string f = "fly_fs_sync.txt"
             File h = fs.create(f)
-            fs.sync(h)
-            fs.close(h)
+            h.sync()
+            delete h
             assert.assertTrue(fs.exists(f), 807)
             fs.del(f)
+        }
+    }
+
+    // ── failures: one FsError for each reason, on every system ───────────────
+    //
+    // fly-lang/fly#450. Each call that must fail is a statement in a handle of
+    // its own, and error.code is read right after it. The scratch files and
+    // directories are removed after the last handle of the case, so a failure
+    // that is the wrong one, or missing, still leaves the tree clean.
+    void errorTest() {
+        case "a missing file is NOT_FOUND for what reads it": {
+            string f = "fly_no_such_file.txt"
+            handle {
+                fs.readStr(f)
+            }
+            assert.assertTrue(error.code == FsError.NOT_FOUND, 250)
+            assert.assertTrue(str.contains(error.message, "cannot read 'fly_no_such_file.txt' (os error "), 251)
+            handle {
+                fs.readBytes(f)
+            }
+            assert.assertTrue(error.code == FsError.NOT_FOUND, 252)
+            handle {
+                fs.read(f)
+            }
+            assert.assertTrue(error.code == FsError.NOT_FOUND, 253)
+            handle {
+                fs.size(f)
+            }
+            assert.assertTrue(error.code == FsError.NOT_FOUND, 650)
+            handle {
+                fs.stat(f)
+            }
+            assert.assertTrue(error.code == FsError.NOT_FOUND, 651)
+            handle {
+                fs.lstat(f)
+            }
+            assert.assertTrue(error.code == FsError.NOT_FOUND, 652)
+            handle {
+                fs.open(f)
+            }
+            assert.assertTrue(error.code == FsError.NOT_FOUND, 850)
+        }
+        case "a missing file is NOT_FOUND for what changes it": {
+            string f = "fly_no_such_file.txt"
+            handle {
+                fs.del(f)
+            }
+            assert.assertTrue(error.code == FsError.NOT_FOUND, 450)
+            assert.assertTrue(str.contains(error.message, "cannot delete 'fly_no_such_file.txt' (os error "), 451)
+            handle {
+                fs.truncate(f, 0)
+            }
+            assert.assertTrue(error.code == FsError.NOT_FOUND, 350)
+            handle {
+                fs.chmod(f, 420)
+            }
+            assert.assertTrue(error.code == FsError.NOT_FOUND, 653)
+            handle {
+                fs.move(f, "fly_no_such_file2.txt")
+            }
+            assert.assertTrue(error.code == FsError.NOT_FOUND, 452)
+            handle {
+                fs.copy(f, "fly_no_such_file2.txt")
+            }
+            assert.assertTrue(error.code == FsError.NOT_FOUND, 453)
+            assert.assertFalse(fs.exists(f), 454)               // nothing was created
+            assert.assertFalse(fs.exists("fly_no_such_file2.txt"), 455)
+        }
+        case "a missing directory is NOT_FOUND for dirRead and dirDelete": {
+            handle {
+                fs.dirRead("fly_no_such_dir")
+            }
+            assert.assertTrue(error.code == FsError.NOT_FOUND, 550)
+            handle {
+                fs.dirDelete("fly_no_such_dir")
+            }
+            assert.assertTrue(error.code == FsError.NOT_FOUND, 551)
+        }
+        case "dirDeleteAll of a path that does not exist is accepted": {
+            handle {
+                fs.dirDeleteAll("fly_no_such_dir")
+            }
+            assert.assertFalse(error, 552)
+        }
+        case "writing into a missing directory is NOT_FOUND": {
+            string f = "fly_no_such_dir/report.txt"
+            handle {
+                fs.writeStr(f, "x", 420)
+            }
+            assert.assertTrue(error.code == FsError.NOT_FOUND, 254)
+            assert.assertTrue(str.contains(error.message, "cannot write 'fly_no_such_dir/report.txt' (os error "), 255)
+            handle {
+                fs.writeBytes(f, "x", 420)
+            }
+            assert.assertTrue(error.code == FsError.NOT_FOUND, 256)
+            handle {
+                fs.appendStr(f, "x", 420)
+            }
+            assert.assertTrue(error.code == FsError.NOT_FOUND, 351)
+            handle {
+                fs.create(f)
+            }
+            assert.assertTrue(error.code == FsError.NOT_FOUND, 851)
+            handle {
+                fs.dirCreate("fly_no_such_dir/sub", 493)
+            }
+            assert.assertTrue(error.code == FsError.NOT_FOUND, 553)
+            handle {
+                fs.tempFile("fly_no_such_dir", "fly_fs_tmpf_")
+            }
+            assert.assertTrue(error.code == FsError.NOT_FOUND, 750)
+            handle {
+                fs.tempDir("fly_no_such_dir", "fly_fs_tmpd_")
+            }
+            assert.assertTrue(error.code == FsError.NOT_FOUND, 751)
+            assert.assertFalse(fs.exists("fly_no_such_dir"), 257)   // no directory was made on the way
+        }
+        case "dirCreate of a name that is taken is ALREADY_EXISTS": {
+            string dir = "fly_fs_err_taken"
+            fs.dirDeleteAll(dir)
+            fs.dirCreate(dir, 493)
+            string f = path.join(dir, "file.txt")
+            fs.writeStr(f, "x", 420)
+            handle {
+                fs.dirCreate(dir, 493)
+            }
+            bool forDir = error.code == FsError.ALREADY_EXISTS
+            handle {
+                fs.dirCreate(f, 493)
+            }
+            bool forFile = error.code == FsError.ALREADY_EXISTS
+            // dirCreateAll accepts the directory that exists
+            handle {
+                fs.dirCreateAll(dir, 493)
+            }
+            bool allFailed = error
+            fs.dirDeleteAll(dir)
+            assert.assertTrue(forDir, 554)
+            assert.assertTrue(forFile, 555)
+            assert.assertFalse(allFailed, 556)
+        }
+        case "a directory in the place of a file is IS_A_DIRECTORY": {
+            string dir = "fly_fs_err_isdir"
+            fs.dirCreateAll(dir, 493)
+            handle {
+                fs.readStr(dir)
+            }
+            bool forRead = error.code == FsError.IS_A_DIRECTORY
+            handle {
+                fs.readBytes(dir)
+            }
+            bool forReadBytes = error.code == FsError.IS_A_DIRECTORY
+            handle {
+                fs.writeStr(dir, "x", 420)
+            }
+            bool forWrite = error.code == FsError.IS_A_DIRECTORY
+            handle {
+                fs.appendStr(dir, "x", 420)
+            }
+            bool forAppend = error.code == FsError.IS_A_DIRECTORY
+            handle {
+                fs.del(dir)
+            }
+            bool forDel = error.code == FsError.IS_A_DIRECTORY
+            bool still = fs.isDir(dir)
+            fs.dirDeleteAll(dir)
+            assert.assertTrue(forRead, 258)
+            assert.assertTrue(forReadBytes, 259)
+            assert.assertTrue(forWrite, 260)
+            assert.assertTrue(forAppend, 352)
+            assert.assertTrue(forDel, 456)
+            assert.assertTrue(still, 457)                       // del left the directory alone
+        }
+        case "a file in the place of a directory is NOT_A_DIRECTORY": {
+            string f = "fly_fs_err_notdir.txt"
+            fs.writeStr(f, "x", 420)
+            string under = "fly_fs_err_notdir.txt/x"
+            handle {
+                fs.dirRead(f)
+            }
+            bool forList = error.code == FsError.NOT_A_DIRECTORY
+            handle {
+                fs.dirDelete(f)
+            }
+            bool forDirDelete = error.code == FsError.NOT_A_DIRECTORY
+            handle {
+                fs.writeStr(under, "y", 420)
+            }
+            bool forWrite = error.code == FsError.NOT_A_DIRECTORY
+            handle {
+                fs.readStr(under)
+            }
+            bool forRead = error.code == FsError.NOT_A_DIRECTORY
+            handle {
+                fs.dirCreate(under, 493)
+            }
+            bool forDirCreate = error.code == FsError.NOT_A_DIRECTORY
+            string kept = fs.readStr(f)
+            fs.del(f)
+            assert.assertTrue(forList, 557)
+            assert.assertTrue(forDirDelete, 558)
+            assert.assertTrue(forWrite, 261)
+            assert.assertTrue(forRead, 262)
+            assert.assertTrue(forDirCreate, 559)
+            assert.assertStr(kept, "x", 263)                    // the file is as it was
+        }
+        case "dirDelete of a directory with an entry is NOT_EMPTY": {
+            string dir = "fly_fs_err_full"
+            fs.dirCreateAll(dir, 493)
+            fs.writeStr(path.join(dir, "entry.txt"), "x", 420)
+            handle {
+                fs.dirDelete(dir)
+            }
+            bool notEmpty = error.code == FsError.NOT_EMPTY
+            bool kept = fs.isFile(path.join(dir, "entry.txt"))
+            fs.dirDeleteAll(dir)
+            assert.assertTrue(notEmpty, 560)
+            assert.assertTrue(kept, 561)
+        }
+        case "writing a read-only file is ACCESS_DENIED": {
+            // root, on Linux and macOS, may write it: the constant is asserted
+            // only when the write did fail. Windows refuses every user.
+            string f = "fly_fs_err_readonly.txt"
+            fs.writeStr(f, "before", 420)
+            fs.chmod(f, 292)                                // 0444
+            handle {
+                fs.writeStr(f, "after", 420)
+            }
+            bool writeFailed = error
+            bool writeDenied = error.code == FsError.ACCESS_DENIED
+            handle {
+                fs.appendStr(f, "+", 420)
+            }
+            bool appendFailed = error
+            bool appendDenied = error.code == FsError.ACCESS_DENIED
+            fs.chmod(f, 420)                                // 0644, so that it can be deleted
+            string body = fs.readStr(f)
+            fs.del(f)
+            if writeFailed {
+                assert.assertTrue(writeDenied, 264)
+                assert.assertTrue(appendFailed, 353)
+                assert.assertTrue(appendDenied, 354)
+                assert.assertStr(body, "before", 265)       // a refused write changes nothing
+            }
+            if str.equals(env.osname(), "windows") {
+                assert.assertTrue(writeFailed, 266)
+            }
+        }
+        case "the questions never fail": {
+            // a missing path, a path under a file, an empty path
+            fs.writeStr("fly_fs_err_q.txt", "x", 420)
+            bool any = true
+            handle {
+                any = fs.exists("fly_no_such_dir/x") || fs.isFile("fly_no_such_dir/x") || fs.isDir("fly_no_such_dir/x")
+                any = any || fs.exists("fly_fs_err_q.txt/x") || fs.isFile("fly_fs_err_q.txt/x")
+                any = any || fs.isDir("fly_fs_err_q.txt/x") || fs.exists("") || fs.isFile("") || fs.isDir("")
+            }
+            bool failed = error
+            fs.del("fly_fs_err_q.txt")
+            assert.assertFalse(failed, 150)
+            assert.assertFalse(any, 151)
         }
     }
 
@@ -664,8 +929,11 @@ suite OsFsSuite {
             assert.assertStr(back, big, 912)
             fs.del(p)
         }
-        case "reading a missing or empty file is empty, not an error": {
-            assert.assertEmpty(fs.readBytes("fly_fs_bin_absent.bin"), 913)
+        case "reading a missing file fails with NOT_FOUND, an empty one is empty": {
+            handle {
+                fs.readBytes("fly_fs_bin_absent.bin")
+            }
+            assert.assertTrue(error.code == FsError.NOT_FOUND, 913)
             string p = "fly_fs_bin4.bin"
             fs.writeBytes(p, "", 420)
             assert.assertEmpty(fs.readBytes(p), 914)

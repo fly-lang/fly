@@ -79,11 +79,7 @@ public class SemVer : Pooled {
         if this.isFree() {
             return this.free
         }
-        string a = fly.str.convert(this.major)
-        string b = fly.str.concat(a, ".")
-        string c = fly.str.concat(b, fly.str.convert(this.minor))
-        string d = fly.str.concat(c, ".")
-        string s = fly.str.concat(d, fly.str.convert(this.patch))
+        string s = "{this.major}.{this.minor}.{this.patch}"
         int i = 0
         while i < this.more.size() {
             s += ".{this.more.get(i)}"
@@ -398,7 +394,8 @@ public void rangeAddAtom(const SemVerRange range, const string tok) {
     }
     // wildcard shorthand: 1.x or 1.*
     if str.contains(tok, ".x") || str.contains(tok, ".*") {
-        int dot = str.lastIndexOf(tok, ".")
+        int dot = 0
+        _, dot = str.findLast(tok, ".")
         SemVer base = semverParse(str.substring(tok, 0, dot))
         range.add(new Atom(3, base))
         range.add(new Atom(4, new SemVer(base.getMajor() + 1, 0, 0)))

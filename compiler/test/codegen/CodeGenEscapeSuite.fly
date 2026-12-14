@@ -401,9 +401,12 @@ suite CodeGenEscapeSuite {
 // mainIR — the IR of `main` in the module generated for `src`.
 string mainIR(const string src) {
     string ir = cgIR(src)
-    int at = str.indexOf(ir, "4main(ptr")
-    assert.assertTrue(at >= 0, 91)
-    int end = str.indexOfFrom(ir, "\n\}\n", at)
-    assert.assertTrue(end > at, 92)
+    bool has = false
+    int at = 0
+    has, at = str.find(ir, "4main(ptr")
+    assert.assertTrue(has, 91)
+    int end = 0
+    has, end = str.findFrom(ir, "\n\}\n", at)
+    assert.assertTrue(has, 92)
     return str.substring(ir, at, end)
 }

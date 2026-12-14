@@ -1,5 +1,6 @@
 namespace fly.driver
 
+import fly.compiler.basic.quiet
 import fly.compiler.manifest.*
 import fly.str
 import fly.os.env
@@ -7,14 +8,14 @@ import fly.os.path
 import fly.os.fs
 import fly.os.io
 import fly.os.proc
+import fly.os.proc.Process
 import fly.data.List
-import fly.mem
 
 // ─────────────────────────────────────────────────────────────────────────────
 // BuildQueue — the targets of a `fly build`, of one package or of every package
 // of a workspace, built with as many compiler runs at once as `--jobs` allows
 // (fly-lang/fly#72). Each compiler run is a process of its own, started without
-// waiting (proc.start); no thread is involved.
+// waiting (proc.Process); no thread is involved.
 //
 // The order is the one the manifests imply, read from the output directories:
 // a target waits for every target listed before it that writes a directory it
@@ -39,7 +40,7 @@ public class BuildQueue {
     List<BuildJob> jobs
     int maxRuns                           // compiler runs at the same time
     bool ok
-    pointer handles                       // the running processes, 8 bytes each
+    List<Process> running
     List<int> slotJob                     // the job of each running process
     List<Builder> owned                   // the builders the queue deletes
 
@@ -56,7 +57,7 @@ public class BuildQueue {
         }
         this.maxRuns = n
         this.ok = true
-        this.handles = 0
+        this.running = new List<Process>()
         this.slotJob = new List<int>()
         this.owned = new List<Builder>()
     }
@@ -74,6 +75,7 @@ public class BuildQueue {
             i = i + 1
         }
         delete this.jobs
+        delete this.running
         delete this.slotJob
         i = 0
         while i < this.owned.size() {
@@ -120,8 +122,6 @@ public class BuildQueue {
 
     // run — build every target; false when one failed or was skipped for one.
     public bool run() {
-        ulong room = (ulong)(MAX_JOBS * 8)
-        this.handles = mem.alloc(room)
         int printed = 0
         bool going = true
         while going {
@@ -134,8 +134,6 @@ public class BuildQueue {
             }
         }
         printed = this.flush(printed)
-        mem.free(this.handles, room)
-        this.handles = 0
         return this.ok
     }
 
@@ -222,7 +220,7 @@ public class BuildQueue {
     void startRun(const int i) {
         BuildJob j = this.jobs.get(i)
         string bin = j.runBins.get(j.nextRun)
-        pointer args = j.runArgs.get(j.nextRun)
+        List<string> args = j.runArgs.get(j.nextRun)
         string label = j.runLabels.get(j.nextRun)
         string back = env.cwdGet()
         env.cwdSet(j.pkgDir)
@@ -230,11 +228,11 @@ public class BuildQueue {
         fs.dirCreateAll(dir, 493)
         string log = path.join(dir, "{j.key}.{j.nextRun}.log")
         j.outLine(str.concat("  fly ", label))
-        pointer h = proc.start(bin, args, log)
+        Process p = quiet.start(bin, args, log)
         env.cwdSet(back)
-        proc.argsFree(args)
+        delete args
         j.nextRun = j.nextRun + 1
-        if h == 0 {
+        if p == null {
             j.errLine(str.concat("error: cannot start ", bin))
             j.dropRuns()
             j.state = FAILED
@@ -242,39 +240,20 @@ public class BuildQueue {
             return
         }
         j.logFile(log)
-        int n = (int)this.slotJob.size()
-        mem.writePtr(this.handles, n * 8, h)
+        this.running.add(p)
         this.slotJob.add(i)
     }
 
     // waitOne — wait for a compiler run to end, then start the next run of its
     // target or finish it.
     void waitOne() {
-        int n = (int)this.slotJob.size()
-        pointer codep = mem.alloc(4)
-        mem.writeInt(codep, 0, 0)
-        int idx = proc.waitAny(this.handles, n, codep)
-        int code = mem.readInt(codep, 0)
-        mem.free(codep, 4)
-        if idx < 0 {
-            // the wait itself failed: what still runs is lost
-            int s = 0
-            while s < n {
-                BuildJob lost = this.jobs.get(this.slotJob.get(s))
-                lost.errLine(str.concat("error: lost the compiler run of ", lost.key))
-                lost.dropRuns()
-                lost.state = FAILED
-                s = s + 1
-            }
-            this.slotJob.clear()
-            this.ok = false
-            return
-        }
+        pointer idx = proc.waitAny(this.running)
+        Process p = this.running.get(idx)
+        int code = p.wait()
+        delete p
         int i = this.slotJob.get(idx)
-        int last = n - 1
-        mem.writePtr(this.handles, idx * 8, mem.readPtr(this.handles, last * 8))
-        this.slotJob.set(idx, this.slotJob.get(last))
-        this.slotJob.remove(last)
+        this.running.remove(idx)
+        this.slotJob.remove(idx)
         BuildJob j = this.jobs.get(i)
         if code != 0 {
             j.dropRuns()
@@ -322,11 +301,11 @@ public class BuildQueue {
                 } elsif str.startsWith(e, "e") {
                     io.printErrLn(body)
                 } else {
-                    string text = fs.readStr(body)
+                    string text = quiet.readStr(body)
                     if str.isEmpty(text) == false {
                         io.printErr(text)
                     }
-                    fs.del(body)
+                    quiet.del(body)
                 }
                 k = k + 1
             }

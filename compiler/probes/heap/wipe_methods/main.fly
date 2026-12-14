@@ -1,7 +1,6 @@
 // Methods and nofail functions marked wipe (fly-lang/fly#430): the object of
 // the method lives on, what the call created goes.
 import fly.os.io
-import fly.str
 
 public class Tag {
 
@@ -39,8 +38,8 @@ int twice(const int n) nofail wipe {
 void main() {
     Server s = new Server()
     int r = s.serve(4)
-    io.printLn(str.convert(r))
-    io.printLn(str.convert(twice(3)))
-    io.printLn(str.convert(s.served))
+    io.printLn("{r}")
+    io.printLn("{twice(3)}")
+    io.printLn("{s.served}")
     delete s
 }

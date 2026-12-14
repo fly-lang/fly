@@ -1771,7 +1771,7 @@ public class CodeGenClass {
             body.accept(cge)
         }
         if cge.isTerminated() == false {
-            CodeGenTrace.emitExit(cge)
+            CodeGenTrace.emitExit(cge, true)
             pointer ret
             llvm.buildRetVoid(b, ret)
         }

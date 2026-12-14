@@ -1,19 +1,21 @@
 namespace fly.registry
 
+import fly.args.Args
 import fly.str
-import fly.mem
-import fly.llvm
 import fly.net
+import fly.net.Address
+import fly.data.List
 import fly.net.http
+import fly.net.http.Request
+import fly.net.http.Server
 import fly.os.io
 import fly.os.env
 import fly.os.path
 import fly.registry.RegistryHandler
-import fly.registry.RegResponse
 
 // ─────────────────────────────────────────────────────────────────────────────
 // fly-registry — minimal REST package registry for Fly: the command line, the
-// listener and the accept loop around RegistryHandler.fly.
+// server around RegistryHandler.fly.
 //
 //   GET  /v1/{name}                    → JSON array of available versions
 //   GET  /v1/{name}/{version}          → package metadata (Manifest.fly)
@@ -21,114 +23,108 @@ import fly.registry.RegResponse
 //   POST /v1/{name}/{version}          → upload a source tarball
 //   GET  /v1/search?q={query}          → JSON array of matching package names
 //
-//   fly-registry [--storage DIR] [--port PORT] [--host HOST] [--token TOK]
+//   fly-registry [--storage DIR] [--port PORT] [--host HOST] [--token TOK] [--once]
 //
-// Socket setup and request parsing both come from std: fly.net for the
-// listener and fly.net.http for parsing (method, path, headers,
-// Content-Length framing). Single-threaded and one request per
-// connection — a package registry serving a build is not a
-// throughput problem, and threads would need a runtime primitive that does not
-// exist yet.
+// An option it does not know, a missing value, a port that is not a number or a
+// stray argument stops it with exit code 1 before it listens (fly-lang/fly#460).
+//
+// The server is fly.net.http.Server: a client that is slow, or sends nothing, holds
+// nobody (fly-lang/fly#483). The handler runs on one thread, so two uploads never
+// write at once.
 //
 // --token, or FLY_REGISTRY_TOKEN, guards POST only; GET is always public.
 // ─────────────────────────────────────────────────────────────────────────────
 
-// argAt — argv[i] as a string of its own (str.fromBytes copies the slot, which
-// the StringArray keeps).
-string argAt(const fly.os.env.StringArray args, const int i) {
-    pointer base = args.items
-    pointer ptr = mem.readPtr(base, i * 16)
-    int len = mem.readInt(base, i * 16 + 8)
-    if len <= 0 {
-        return ""
-    }
-    return str.fromBytes(ptr, len)
+// options — the command line of fly-registry.
+Args options() {
+    Args a = new Args("fly-registry", "Serves Fly packages over HTTP")
+    a.option("storage", "", "", "where the packages are kept (default: registry in $FLY_HOME, or in ~/.fly)")
+    a.option("host", "", "0.0.0.0", "address to listen on")
+    a.option("port", "p", "5000", "TCP port, 0 for any free one")
+    a.option("token", "", "", "token that uploads must carry (default: $FLY_REGISTRY_TOKEN)")
+    a.flag("once", "", "serve one request and stop")
+    a.flag("help", "h", "show this text and stop")
+    return a
 }
 
-// argValue — the value of `--name` (either "--name V" or "--name=V"), "" absent.
-string argValue(const string name) {
-    fly.os.env.StringArray args = env.argsGet()
-    long cntL = (long)args.count
-    int n = 0
-    llvm.longToInt(cntL, n)
-    string eq = str.concat(name, "=")
-    int i = 0
-    while i < n {
-        string a = argAt(args, i)
-        if str.equals(a, name) {
-            if i + 1 < n {
-                return argAt(args, i + 1)
-            }
-            // A flag with no value: report presence with a sentinel so callers
-            // that only test presence (--once) still see it.
-            return "1"
-        }
-        if str.startsWith(a, eq) {
-            return str.substring(a, str.len(eq), str.len(a))
-        }
-        i = i + 1
+// problemIn — read the arguments of the program into `a`: what is wrong with them,
+// "" when nothing is.
+string problemIn(const Args a) {
+    string problem = ""
+    handle {
+        a.parse()
     }
-    return ""
+    if error {
+        problem = error.message
+    }
+    if problem == "" && a.rest().size() > 0 {
+        problem = "unexpected argument '{a.rest().get(0)}'"
+    }
+    return problem
 }
 
-// parseInt — a non-negative decimal, or `dflt` when the text is not one.
-int parseInt(const string s, const int dflt) {
-    int n = str.len(s)
-    if n == 0 {
-        return dflt
+// portOf — the port written in `text`, -1 when it is not one.
+int portOf(const string text) {
+    int port = -1
+    handle {
+        port = str.toInt(text)
     }
-    int v = 0
-    int i = 0
-    while i < n {
-        byte b = str.byteAt(s, i)
-        int c = b
-        c = c & 255
-        bool digit = c >= 48 && c <= 57
-        if digit == false {
-            return dflt
-        }
-        v = v * 10 + (c - 48)
-        i = i + 1
+    if error || port < 0 || port > 65535 {
+        return -1
     }
-    return v
+    return port
 }
 
-// readRequest — read one complete HTTP request off `s`. Headers first, then
-// exactly Content-Length more bytes; http.isComplete knows both framings, so
-// this is the same "read until the message ends" loop the client side uses.
-// "" on a closed or malformed connection.
-string readRequest(const long s) {
-    string raw = ""
-    bool go = true
-    int guard = 0
-    while go {
-        string chunk = net.recvStr(s, 8192)
-        if str.isEmpty(chunk) {
-            go = false
-        } else {
-            raw = str.concat(raw, chunk)
-            if http.isComplete(raw) {
-                go = false
-            }
-        }
-        guard = guard + 1
-        if guard > 4096 {
-            go = false
-        }
-    }
-    return raw
+// addressOf — the address `host` is, or is the name of.
+Address addressOf(const string host) {
+    List<Address> found = net.resolve(host)
+    Address address = found.get(0)
+    delete found
+    return address
+}
+
+// Door — the server, for the function that has to stop it.
+class Door {
+    Server server
 }
 
 void main() {
-    string storage = argValue("--storage")
+    Args a = options()
+    string problem = problemIn(a)
+    string usage = a.help()
+    if problem != "" {
+        delete a
+        io.printErrLn("error: {problem} (see fly-registry --help)")
+        env.exit(1)
+        return
+    }
+    bool help = a.has("help")
+    bool once = a.has("once")
+    string storage = a.get("storage")
+    string host = a.get("host")
+    string token = a.get("token")
+    string portText = a.get("port")
+    delete a
+    if help {
+        io.printLn(usage)
+        return
+    }
+    int port = portOf(portText)
+    if port < 0 {
+        io.printErrLn("error: option '--port' needs a number from 0 to 65535")
+        env.exit(1)
+        return
+    }
     if str.isEmpty(storage) {
-        string home = env.get("FLY_HOME")
+        string home = ""
+        _, home = env.find("FLY_HOME")
         if str.isEmpty(home) == false {
             storage = path.join(home, "registry")
         } else {
-            string h = env.get("HOME")
+            string h = ""
+            _, h = env.find("HOME")
             if str.isEmpty(h) {
-                h = env.get("USERPROFILE")
+                _, h = env.find("USERPROFILE")
             }
             if str.isEmpty(h) {
                 h = "."
@@ -136,20 +132,11 @@ void main() {
             storage = path.join(path.join(h, ".fly"), "registry")
         }
     }
-    int port = parseInt(argValue("--port"), 5000)
-    if port == 5000 {
-        string p2 = argValue("-p")
-        if str.isEmpty(p2) == false {
-            port = parseInt(p2, 5000)
-        }
-    }
-    string host = argValue("--host")
     if str.isEmpty(host) {
         host = "0.0.0.0"
     }
-    string token = argValue("--token")
     if str.isEmpty(token) {
-        token = env.get("FLY_REGISTRY_TOKEN")
+        _, token = env.find("FLY_REGISTRY_TOKEN")
     }
 
     RegistryHandler handler = new RegistryHandler(storage, token)
@@ -163,58 +150,32 @@ void main() {
     io.printLn("  listen  : {host}:{port}")
     io.printLn(str.concat("  auth    : ", auth))
 
-    int addr = net.anyAddr()
-    if str.equals(host, "0.0.0.0") == false {
-        addr = net.parseIp(host)
-        if addr == 0 {
-            addr = net.resolve(host)
+    Door door = new Door()
+    Server server = new Server((const Request q) {
+        string given = ""
+        _, given = http.findHeader(q, "Authorization")
+        if once {
+            // --once serves a single request and exits: that is what makes an
+            // end-to-end test end without signals
+            door.server.stop()
         }
-        if addr == 0 {
-            io.printErrLn(str.concat("error: cannot resolve host: ", host))
-            delete handler
-            return
-        }
+        return handler.route(q.method, q.path, q.query, given, q.body)
+    })
+    door.server = server
+    // a package is sent whole: as long as gunzip takes, and the time for it
+    server.maxBody = 268435456
+    server.timeoutMs = 300000
+    handle {
+        server.listen(addressOf(host), port)
     }
-    long server = net.listenOn(addr, port, 16)
-    if server < 0 {
-        io.printErrLn("error: bind/listen failed")
-        delete handler
-        return
+    if error {
+        io.printErrLn("error: cannot listen on {host}:{port}: {error.message}")
+    } else {
+        // Port 0 asks the OS to choose; report it so a caller (a test) can find us.
+        io.printLn("  ready   : port {server.port()}")
+        server.run()
     }
-    // Port 0 asks the OS to choose; report it so a caller (a test) can find us.
-    int bound = net.localPort(server)
-    io.printLn("  ready   : port {bound}")
-
-    // --once serves a single request and exits: that is what makes an
-    // end-to-end test terminate without signals.
-    bool once = str.isEmpty(argValue("--once")) == false
-    bool serving = true
-    while serving {
-        long client = net.accept(server)
-        if client < 0 {
-            serving = false
-        } else {
-            // A client that opens a connection and stalls would otherwise hold
-            // this single-threaded server forever.
-            net.setRecvTimeout(client, 15000)
-            string raw = readRequest(client)
-            if str.isEmpty(raw) == false {
-                string method = http.method(raw)
-                string path = http.path(raw)
-                string query = http.query(raw)
-                string authHdr = http.header(raw, "Authorization")
-                string body = http.body(raw)
-                RegResponse resp = handler.route(method, path, query, authHdr, body)
-                net.sendStr(client, resp.toHttp())
-                delete resp
-            }
-            net.shutdownWrite(client)
-            net.close(client)
-            if once {
-                serving = false
-            }
-        }
-    }
-    net.close(server)
+    delete server
+    delete door
     delete handler
 }

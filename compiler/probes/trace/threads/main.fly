@@ -1,0 +1,51 @@
+namespace app
+
+import fly.log
+import fly.sync
+import fly.os.time
+
+// fly-lang/fly#468: every line names its thread. The threads take turns as they
+// like, so the trace is compared thread by thread (by-thread.txt).
+void nap() {
+    time.Duration d = new time.Duration()
+    d.nsec = 2000000
+    time.sleep(d)
+}
+
+int step(const int n) {
+    nap()
+    log.trace("step {n}")
+    return n * 2
+}
+
+int work(const int n) {
+    nap()
+    return step(n) + 1
+}
+
+// a thread started by a thread: the next number
+void outer() {
+    sync.Thread inner = sync.spawn(() {
+        int z = work(3)
+    })
+    inner.join()
+    delete inner
+}
+
+void main() {
+    log.trace("before any thread")
+    sync.Thread a = sync.spawn(() {
+        int x = work(1)
+    })
+    sync.Thread b = sync.spawn(() {
+        int y = work(2)
+    })
+    a.join()
+    b.join()
+    delete a
+    delete b
+    sync.Thread c = sync.spawn(outer)
+    c.join()
+    delete c
+    log.trace("after the threads")
+}

@@ -1,4 +1,5 @@
 namespace fly.driver.format
+import fly.compiler.basic.quiet
 import fly.driver.*
 
 import fly.compiler.basic.*
@@ -6,9 +7,9 @@ import fly.compiler.ast.*
 import fly.compiler.basic.strlist
 import fly.data.List
 import fly.os.fs
+import fly.os.fs.DirEntry
 import fly.os.path
 import fly.os.io
-import fly.mem
 import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -74,7 +75,7 @@ public int cmdFmt(const string pathsSemi, const bool check) {
         // what the walk could not read (collectFlyFiles) is not a file
         bool readable = path.isFile(f)
         if readable {
-            src = fs.readBytes(f)
+            src = quiet.readBytes(f)
         }
         Formatter fm = new Formatter()
         // the parse errors name the file (`f:line:col: error: …`)
@@ -124,33 +125,24 @@ public void collectFlyFiles(const string p, const List<string> out) {
         }
         return
     }
-    fly.os.fs.DirEntries de = fs.dirRead(p)
-    pointer items = de.items
-    if items == 0 {
+    List<DirEntry> de = quiet.dirRead(p)
+    if de == null {
         // a directory that cannot be listed: handed to cmdFmt, which reports it
         out.add(p)
         return
     }
-    long lenL = (long)de.len
-    int n = 0
-    fly.llvm.longToInt(lenL, n)
-    int i = 0
-    while i < n {
-        int off = i * 56
-        pointer namePtr = mem.readPtr(items, off)
-        int nameLen = mem.readInt(items, off + 8)
-        string entry = str.fromBytes(namePtr, nameLen)
+    for e in de {
+        string entry = e.name
         string full = path.join(p, entry)
         // mode 0: the listing names the entry and its lstat failed — reported
         // by cmdFmt too
-        if mem.readInt(items, off + 40) == 0 {
+        if e.stat.mode == 0 {
             out.add(full)
         } elsif path.isDir(full) == false || discoverySkipsDir(entry) == false {
             collectFlyFiles(full, out)
         }
-        i = i + 1
     }
-    fs.dirEntriesFree(de)
+    delete de
 }
 
 // wrapParamList — the breaks for the parameters starts[from..to) (see wrapPass).
@@ -302,7 +294,8 @@ public string lineIndent(const string src, const int off) {
 // lineEnding — CRLF when the file uses it, else LF.
 public string lineEnding(const string src) {
     string lf = "\n"
-    int at = str.indexOf(src, lf)
+    int at = 0
+    _, at = str.find(src, lf)
     if at > 0 && (str.byteAt(src, at - 1) & 255) == 13 {
         return "\r\n"
     }

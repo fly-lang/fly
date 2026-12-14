@@ -3,6 +3,20 @@ namespace fly.str
 import fly.llvm
 import fly.runtime
 import fly.data.List
+import fly.error.RuntimeError
+
+// StrError — the failures of the conversions from and to text (fly-lang/fly#448).
+// An index out of range is fly.error.RuntimeError.INDEX, as in an array.
+public enum StrError {
+    // the text does not spell a number
+    NOT_A_NUMBER = 1,
+    // the number, or the length of the result, does not fit its type
+    OUT_OF_RANGE = 2,
+    // the base of a number is not 2 to 36
+    BAD_BASE = 3,
+    // the format is not one format can write the value with
+    BAD_FORMAT = 4
+}
 
 // ── Query functions ────────────────────────────────────────────────────────
 
@@ -14,12 +28,12 @@ public int len(const string src) {
 
 // byteAt — the i-th byte of a string. Public wrapper over the LLVM intrinsic so
 // non-std code reads string bytes without calling fly.llvm directly. An index
-// outside 0 <= i < len fails with 2989, like an array index.
+// outside 0 <= i < len fails with RuntimeError.INDEX, like an array index.
 public byte byteAt(const string s, const int i) {
     int n = 0
     llvm.strSize(s, n)
     if i < 0 || i >= n {
-        fail 2989, "string index out of range"
+        fail RuntimeError.INDEX, "string index out of range"
     }
     byte b = 0
     llvm.strByteAt(s, i, b)
@@ -133,114 +147,82 @@ public bool endsWith(const string src, const string suffix) {
     return eq
 }
 
-public int indexOf(const string src, const string sub) {
+// find — is `sub` in `src`, and the byte index of its first occurrence (0 when it
+// is not). The empty string is found at 0.
+public bool, int find(const string src, const string sub) {
+    int at = indexFrom(src, sub, 0)
+    if at < 0 {
+        return false, 0
+    }
+    return true, at
+}
+
+// findFrom — as find, for the first occurrence at or after byte `from` (a
+// negative `from` counts as 0). An empty `sub` is found at `from`, when that is
+// inside the string or at its end.
+public bool, int findFrom(const string src, const string sub, const int from) {
+    int at = indexFrom(src, sub, from)
+    if at < 0 {
+        return false, 0
+    }
+    return true, at
+}
+
+// findLast — as find, for the last occurrence. The empty string is found at the
+// end (fly-lang/fly#344).
+public bool, int findLast(const string src, const string sub) {
     int ss = 0
     int ns = 0
     llvm.strSize(src, ss)
     llvm.strSize(sub, ns)
-    if ns == 0 {
-        return 0
-    }
-    if ns > ss {
-        return 0 - 1
-    }
-    int limit = ss - ns
-    int found = 0 - 1
-    int i = 0
-    while i <= limit {
-        bool match = true
-        int j = 0
-        while j < ns {
-            byte bh = 0
-            byte bn = 0
-            llvm.strByteAt(src, i + j, bh)
-            llvm.strByteAt(sub, j, bn)
-            if bh != bn {
-                match = false
-                j = ns
-            }
-            j = j + 1
+    int i = ss - ns
+    while i >= 0 {
+        if matchesAt(src, sub, ns, i) {
+            return true, i
         }
-        if match {
-            found = i
-            i = limit + 1
+        i = i - 1
+    }
+    return false, 0
+}
+
+// indexFrom — the byte index behind find and findFrom, -1 when there is none.
+private int indexFrom(const string src, const string sub, const int from) {
+    int ss = 0
+    int ns = 0
+    llvm.strSize(src, ss)
+    llvm.strSize(sub, ns)
+    int i = from
+    if i < 0 {
+        i = 0
+    }
+    while i <= ss - ns {
+        if matchesAt(src, sub, ns, i) {
+            return i
         }
         i = i + 1
     }
-    return found
+    return -1
 }
 
-public int lastIndexOf(const string src, const string sub) {
-    int ss = 0
-    int ns = 0
-    llvm.strSize(src, ss)
-    llvm.strSize(sub, ns)
-    if ns == 0 {
-        // the empty string is found at the end, as indexOf finds it at 0
-        // (it was -1 before fly-lang/fly#344)
-        return ss
-    }
-    if ns > ss {
-        return 0 - 1
-    }
-    int limit = ss - ns
-    int found = 0 - 1
-    for i in 0..limit {
-        bool match = true
-        int j = 0
-        while j < ns {
-            byte bh = 0
-            byte bn = 0
-            llvm.strByteAt(src, i + j, bh)
-            llvm.strByteAt(sub, j, bn)
-            if bh != bn {
-                match = false
-                j = ns
-            }
-            j = j + 1
+// matchesAt — are the `ns` bytes of `src` at `at` the bytes of `sub`? The caller
+// has checked that they are inside `src`.
+private bool matchesAt(const string src, const string sub, const int ns, const int at) {
+    int j = 0
+    while j < ns {
+        byte bh = 0
+        byte bn = 0
+        llvm.strByteAt(src, at + j, bh)
+        llvm.strByteAt(sub, j, bn)
+        if bh != bn {
+            return false
         }
-        if match {
-            found = i
-        }
+        j = j + 1
     }
-    return found
+    return true
 }
 
 public bool contains(const string src, const string sub) {
-    int ss = 0
-    int ns = 0
-    llvm.strSize(src, ss)
-    llvm.strSize(sub, ns)
-    if ns == 0 {
-        return true
-    }
-    if ns > ss {
-        return false
-    }
-    int limit = ss - ns
-    bool found = false
-    int i = 0
-    while i <= limit {
-        bool match = true
-        int j = 0
-        while j < ns {
-            byte bh = 0
-            byte bn = 0
-            llvm.strByteAt(src, i + j, bh)
-            llvm.strByteAt(sub, j, bn)
-            if bh != bn {
-                match = false
-                j = ns
-            }
-            j = j + 1
-        }
-        if match {
-            found = true
-            i = limit + 1
-        }
-        i = i + 1
-    }
-    return found
+    return indexFrom(src, sub, 0) >= 0
 }
 
 public int count(const string src, const string sub) {
@@ -422,28 +404,23 @@ public string trimRight(const string src) {
     return res
 }
 
+// substring — the bytes of `src` from `start` up to `end`, `end` excluded. A range
+// that is not inside the string (start < 0, end > len, start > end) fails with
+// RuntimeError.INDEX.
 public string substring(const string src, const int start, const int end) {
     string res = ""
     int size = 0
     llvm.strSize(src, size)
-    int s = start
-    int e = end
-    if s < 0 {
-        s = 0
+    if start < 0 || end > size || start > end {
+        fail RuntimeError.INDEX, "string index out of range"
     }
-    if e > size {
-        e = size
-    }
-    if s > e {
-        s = e
-    }
-    int len = e - s
+    int len = end - start
     pointer buf = 0
     runtime.str_alloc((ulong)len, buf)
     byte b = 0
     int i = 0
     while i < len {
-        llvm.strByteAt(src, s + i, b)
+        llvm.strByteAt(src, start + i, b)
         llvm.strPoke(buf, i, b)
         i = i + 1
     }
@@ -455,6 +432,8 @@ public string concat(const string a, const string b) {
     return a + b
 }
 
+// repeat — `src`, `count` times; "" when `count` is 0 or less. A result too long
+// for a string fails with StrError.OUT_OF_RANGE.
 public string repeat(const string src, const int count) {
     string res = ""
     int size = 0
@@ -464,10 +443,10 @@ public string repeat(const string src, const int count) {
     }
     // A string's size is an int: a product past that is not representable, and
     // computed in int it wrapped to a small or negative size — a short buffer
-    // the copy loop below then overran. Empty is the answer, not a crash.
+    // the copy loop below then overran.
     long total = (long)size * (long)count
     if total > 2147483647 {
-        return res
+        fail StrError.OUT_OF_RANGE, "text too long for a string"
     }
     int newSize = (int)total
     pointer buf = 0
@@ -575,35 +554,10 @@ public string replace(const string src, const string from, const string to) {
     return res
 }
 
-// ── Conversion ─────────────────────────────────────────────────────────────
-
-// convert / convertL — the decimal text of an int / a long. The runtime writes
-// the digits straight into the string's buffer (str_put_long), as it does for a
-// number in an interpolated string literal (fly-lang/fly#390).
-public string convert(const int src) {
-    string res = ""
-    pointer buf = 0
-    runtime.str_alloc(12, buf)                    // "-2147483648" is 11 bytes
-    int len = 0
-    runtime.str_put_long(buf, (long)src, len)
-    llvm.strMake(buf, len, res)
-    return res
-}
-
-public string convertL(const long src) {
-    string res = ""
-    pointer buf = 0
-    runtime.str_alloc(21, buf)                    // "-9223372036854775808" is 20 bytes
-    int len = 0
-    runtime.str_put_long(buf, src, len)
-    llvm.strMake(buf, len, res)
-    return res
-}
-
 // ── Characters (UTF-8) ─────────────────────────────────────────────────────
 //
 // Fly has no character type: a character is a string of one character. A string
-// is a sequence of BYTES (len, byteAt, substring, indexOf count bytes); its text
+// is a sequence of BYTES (len, byteAt, substring, find count bytes); its text
 // is UTF-8, and the functions below count CHARACTERS — Unicode code points, 1 to
 // 4 bytes each. A byte that does not start a valid sequence (a stray
 // continuation byte, an overlong form, a surrogate, a value past 10FFFF, a
@@ -710,12 +664,12 @@ public int charCount(const string s) {
 }
 
 // charAt — character `i` of `s` (counted in characters, from 0) as a string of
-// one character; "" when there is no such character. It scans the string from
-// the start: to visit every character, use chars().
+// one character; with no such character it fails with RuntimeError.INDEX. It scans
+// the string from the start: to visit every character, use chars().
 public string charAt(const string s, const int i) {
     int at = fly.str.charOffset(s, i)
     if at < 0 {
-        return ""
+        fail RuntimeError.INDEX, "character index out of range"
     }
     return fly.str.substring(s, at, at + fly.str.utf8LenAt(s, at))
 }
@@ -733,14 +687,63 @@ public List<string> chars(const string s) {
     return res
 }
 
-// charCode — the code point of character `i` (U+FFFD for an invalid byte); -1
-// when there is no such character.
+// charCode — the code point of character `i` (U+FFFD for an invalid byte); with no
+// such character it fails with RuntimeError.INDEX.
 public int charCode(const string s, const int i) {
     int at = fly.str.charOffset(s, i)
     if at < 0 {
-        return -1
+        fail RuntimeError.INDEX, "character index out of range"
     }
     return fly.str.utf8CodeAt(s, at, fly.str.utf8LenAt(s, at))
+}
+
+// nextCode — the code point of the character that starts at byte `at`, and the
+// byte where the next one starts: the way through a text one character at a time,
+// with no allocation (fly-lang/fly#458). A byte that starts no valid sequence is
+// one character, U+FFFD. An `at` outside the string fails with RuntimeError.INDEX.
+public int, int nextCode(const string s, const int at) {
+    int n = 0
+    llvm.strSize(s, n)
+    if at < 0 || at >= n {
+        fail RuntimeError.INDEX, "string index out of range"
+    }
+    byte b = 0
+    llvm.strByteAt(s, at, b)
+    int b0 = b & 255
+    if b0 < 128 {
+        return b0, at + 1
+    }
+    // the rules of utf8LenAt, in one pass
+    int left = n - at
+    if b0 >= 194 && b0 <= 223 && left > 1 {
+        llvm.strByteAt(s, at + 1, b)
+        int b1 = b & 255
+        if (b1 & 192) == 128 {
+            return ((b0 & 31) << 6) | (b1 & 63), at + 2
+        }
+    } elsif b0 >= 224 && b0 <= 239 && left > 2 {
+        llvm.strByteAt(s, at + 1, b)
+        int b1 = b & 255
+        llvm.strByteAt(s, at + 2, b)
+        int b2 = b & 255
+        int cp = ((b0 & 15) << 12) | ((b1 & 63) << 6) | (b2 & 63)
+        if (b1 & 192) == 128 && (b2 & 192) == 128 && cp >= 2048 && (cp < 55296 || cp > 57343) {
+            return cp, at + 3
+        }
+    } elsif b0 >= 240 && b0 <= 244 && left > 3 {
+        llvm.strByteAt(s, at + 1, b)
+        int b1 = b & 255
+        llvm.strByteAt(s, at + 2, b)
+        int b2 = b & 255
+        llvm.strByteAt(s, at + 3, b)
+        int b3 = b & 255
+        int cp = ((b0 & 7) << 18) | ((b1 & 63) << 12) | ((b2 & 63) << 6) | (b3 & 63)
+        bool follow = (b1 & 192) == 128 && (b2 & 192) == 128 && (b3 & 192) == 128
+        if follow && cp >= 65536 && cp <= 1114111 {
+            return cp, at + 4
+        }
+    }
+    return 65533, at + 1
 }
 
 // fromCharCode — the character with code point `cp`, UTF-8 encoded (1 to 4
@@ -855,11 +858,11 @@ public List<string> split(const string s, const string sep) {
     int n = fly.str.len(s)
     int sl = fly.str.len(sep)
     int start = 0
-    int at = fly.str.indexOfFrom(s, sep, 0)
+    int at = fly.str.indexFrom(s, sep, 0)
     while at >= 0 {
         res.add(fly.str.substring(s, start, at))
         start = at + sl
-        at = fly.str.indexOfFrom(s, sep, start)
+        at = fly.str.indexFrom(s, sep, start)
     }
     res.add(fly.str.substring(s, start, n))
     return res
@@ -906,43 +909,13 @@ public int compare(const string a, const string b) {
     return 0
 }
 
-// indexOfFrom — the byte index of the first occurrence of `sub` at or after
-// byte `from`, or -1. An empty `sub` is found at `from` (when it is inside the
-// string or at its end).
-public int indexOfFrom(const string src, const string sub, const int from) {
-    int n = fly.str.len(src)
-    int m = fly.str.len(sub)
-    int start = from
-    if start < 0 {
-        start = 0
-    }
-    if start > n {
-        return -1
-    }
-    if m == 0 {
-        return start
-    }
-    int i = start
-    while i + m <= n {
-        int j = 0
-        while j < m && (fly.str.byteAt(src, i + j) & 255) == (fly.str.byteAt(sub, j) & 255) {
-            j = j + 1
-        }
-        if j == m {
-            return i
-        }
-        i = i + 1
-    }
-    return -1
-}
-
 // replaceFirst — `src` with its first occurrence of `from` replaced by `to`;
 // `src` unchanged when `from` is empty or absent.
 public string replaceFirst(const string src, const string from, const string to) {
     if fly.str.isEmpty(from) {
         return fly.str.concat(src, "")
     }
-    int at = fly.str.indexOf(src, from)
+    int at = fly.str.indexFrom(src, from, 0)
     if at < 0 {
         return fly.str.concat(src, "")
     }
@@ -953,66 +926,210 @@ public string replaceFirst(const string src, const string from, const string to)
 
 // ── Parsing ────────────────────────────────────────────────────────────────
 
-// toLong — the decimal integer `s` spells: an optional sign, then digits, and
-// nothing else (no blanks). errOut: 0 ok, 1 not a number, 2 out of the range of
-// a long; the result is then 0.
-public long toLong(const string s, int errOut) {
-    errOut = 0
-    int n = fly.str.len(s)
+// The integers: an optional sign, then digits, and nothing else (no blanks, no
+// prefix such as 0x). The base is 10, or the second argument, from 2 to 36; the
+// digits past 9 are the letters, in either case. What is not such a text fails
+// with StrError.NOT_A_NUMBER, a number beyond the type with StrError.OUT_OF_RANGE,
+// a base out of 2 to 36 with StrError.BAD_BASE.
+
+// toInt — the int `s` spells.
+public int toInt(const string s) {
+    bool ok = false
+    long v = 0
+    ok, v = fly.str.quickDecimal(s)
+    if ok && v <= 2147483647 && v >= -2147483648 {
+        return (int)v
+    }
+    return (int)fly.str.signedOf(s, 10, 2147483647, "an int")
+}
+
+public int toInt(const string s, const int base) {
+    return (int)fly.str.signedOf(s, base, 2147483647, "an int")
+}
+
+// toLong — the long `s` spells.
+public long toLong(const string s) {
+    bool ok = false
+    long v = 0
+    ok, v = fly.str.quickDecimal(s)
+    if ok {
+        return v
+    }
+    return fly.str.signedOf(s, 10, 9223372036854775807, "a long")
+}
+
+public long toLong(const string s, const int base) {
+    return fly.str.signedOf(s, base, 9223372036854775807, "a long")
+}
+
+// toUInt — the uint `s` spells; a '-' is not part of one: NOT_A_NUMBER.
+public uint toUInt(const string s) {
+    return (uint)fly.str.unsignedOf(s, 10, 4294967295, "a uint")
+}
+
+public uint toUInt(const string s, const int base) {
+    return (uint)fly.str.unsignedOf(s, base, 4294967295, "a uint")
+}
+
+// toULong — the ulong `s` spells; a '-' is not part of one: NOT_A_NUMBER.
+public ulong toULong(const string s) {
+    return fly.str.unsignedOf(s, 10, 18446744073709551615, "a ulong")
+}
+
+public ulong toULong(const string s, const int base) {
+    return fly.str.unsignedOf(s, base, 18446744073709551615, "a ulong")
+}
+
+// quickDecimal — the number a text of at most 18 bytes spells in base 10, which
+// always fits a long: nearly every number a program reads. false for
+// anything else, which signedOf reads, or refuses.
+private bool, long quickDecimal(const string s) {
+    int n = 0
+    llvm.strSize(s, n)
+    if n == 0 || n > 18 {
+        return false, 0
+    }
+    byte b = 0
+    llvm.strByteAt(s, 0, b)
+    bool neg = b == 45
     int i = 0
-    bool neg = false
-    if n > 0 {
-        int c0 = fly.str.byteAt(s, 0) & 255
-        if c0 == 45 {
-            neg = true
-            i = 1
-        } elsif c0 == 43 {
-            i = 1
+    if neg || b == 43 {
+        if n == 1 {
+            return false, 0
         }
+        i = 1
     }
-    if i >= n {
-        errOut = 1
-        return 0
-    }
-    long minL = 0 - 9223372036854775807 - 1
     long v = 0
     while i < n {
-        int c = fly.str.byteAt(s, i) & 255
-        if c < 48 || c > 57 {
-            errOut = 1
-            return 0
+        llvm.strByteAt(s, i, b)
+        if b < 48 || b > 57 {
+            return false, 0
         }
-        long d = c - 48
-        // accumulate NEGATIVE (the range reaches one further below zero), and
-        // check before each step: an overflow would trap
-        if v < (minL + d) / 10 {
-            errOut = 2
-            return 0
-        }
-        v = v * 10 - d
+        v = v * 10 + (b - 48)
         i = i + 1
     }
     if neg {
-        return v
+        return true, 0 - v
     }
-    if v == minL {
-        errOut = 2
-        return 0
-    }
-    return 0 - v
+    return true, v
 }
 
-// toInt — as toLong, for the range of an int (errOut 2 beyond it).
-public int toInt(const string s, int errOut) {
-    long v = fly.str.toLong(s, errOut)
-    if errOut != 0 {
-        return 0
+// signedOf — the number `s` spells in `base`, of a type (`what`, for the message)
+// that holds `max` and one more below zero.
+private long signedOf(const string s, const int base, const ulong max, const string what) {
+    int n = 0
+    llvm.strSize(s, n)
+    int from = 0
+    ulong low = 0               // 1 for a negative number: one more fits
+    if n > 0 {
+        byte sign = 0
+        llvm.strByteAt(s, 0, sign)
+        if sign == 45 {
+            from = 1
+            low = 1
+        } elsif sign == 43 {
+            from = 1
+        }
     }
-    if v > 2147483647 || v < 0 - 2147483647 - 1 {
-        errOut = 2
-        return 0
+    ulong m = fly.str.magnitude(s, from, base, max + low, what)
+    if low == 0 || m == 0 {
+        return (long)m
     }
-    return (int)v
+    // the lowest long has no positive counterpart
+    return 0 - (long)(m - 1) - 1
+}
+
+// unsignedOf — the number `s` spells in `base`, at most `max`.
+private ulong unsignedOf(const string s, const int base, const ulong max, const string what) {
+    int n = 0
+    llvm.strSize(s, n)
+    int from = 0
+    if n > 0 {
+        byte sign = 0
+        llvm.strByteAt(s, 0, sign)
+        if sign == 43 {
+            from = 1
+        }
+    }
+    return fly.str.magnitude(s, from, base, max, what)
+}
+
+// magnitude — the number the digits of `s` from byte `from` to its end spell.
+private ulong magnitude(const string s, const int from, const int base, const ulong max, const string what) {
+    if base < 2 || base > 36 {
+        fail StrError.BAD_BASE, "the base of a number goes from 2 to 36"
+    }
+    int n = 0
+    llvm.strSize(s, n)
+    if from >= n {
+        fail StrError.NOT_A_NUMBER, "not a number"
+    }
+    // this many digits always fit a ulong: no check at each step
+    int sure = from + 12
+    if base <= 10 {
+        sure = from + 19
+    }
+    if sure > n {
+        sure = n
+    }
+    ulong v = 0
+    int i = from
+    while i < sure {
+        byte b = 0
+        llvm.strByteAt(s, i, b)
+        int d = fly.str.digitOf(b & 255)
+        if d >= base {
+            fail StrError.NOT_A_NUMBER, "not a number"
+        }
+        v = v * (ulong)base + (ulong)d
+        i = i + 1
+    }
+    bool over = v > max
+    while i < n {
+        byte b = 0
+        llvm.strByteAt(s, i, b)
+        int d = fly.str.digitOf(b & 255)
+        if d >= base {
+            fail StrError.NOT_A_NUMBER, "not a number"
+        }
+        if over == false {
+            over = v > (max - (ulong)d) / (ulong)base
+            if over == false {
+                v = v * (ulong)base + (ulong)d
+            }
+        }
+        i = i + 1
+    }
+    if over {
+        fail StrError.OUT_OF_RANGE, "out of the range of {what}"
+    }
+    return v
+}
+
+// digitOf — the value of the digit `c`, 0 to 35; 36 when it is none.
+private int digitOf(const int c) {
+    if c >= 48 && c <= 57 {
+        return c - 48
+    }
+    if c >= 97 && c <= 122 {
+        return c - 87
+    }
+    if c >= 65 && c <= 90 {
+        return c - 55
+    }
+    return 36
+}
+
+// byteOr — byte `i` of `s`, -1 past its end.
+private int byteOr(const string s, const int i) {
+    int n = 0
+    llvm.strSize(s, n)
+    if i >= n {
+        return -1
+    }
+    byte b = 0
+    llvm.strByteAt(s, i, b)
+    return b & 255
 }
 
 // digitAt — is byte i of s (of length n) a decimal digit? False past the end.
@@ -1026,11 +1143,11 @@ private bool digitAt(const string s, const int i, const int n) {
 
 // toDouble — the decimal number `s` spells: an optional sign, digits with an
 // optional fraction ("1.5", ".5", "5.") and an optional exponent ("1e-3", "2E+8"),
-// and nothing else (no blanks, no "inf" or "nan"). errOut: 0 ok, 1 not a number,
-// 2 out of the range of a double (beyond about 1.8e308); the result is then 0.0.
-// A value nearer to zero than the smallest double reads as 0.0.
-public double toDouble(const string s, int errOut) {
-    errOut = 0
+// and nothing else (no blanks, no "inf" or "nan"). Anything else fails with
+// StrError.NOT_A_NUMBER, a number beyond the range of a double (about 1.8e308)
+// with StrError.OUT_OF_RANGE. A value nearer to zero than the smallest double
+// reads as 0.0.
+public double toDouble(const string s) {
     int n = fly.str.len(s)
     int i = 0
     if n > 0 {
@@ -1054,8 +1171,7 @@ public double toDouble(const string s, int errOut) {
         }
     }
     if mant == 0 {
-        errOut = 1
-        return 0.0
+        fail StrError.NOT_A_NUMBER, "not a number"
     }
     if i < n {
         int ce = fly.str.byteAt(s, i) & 255
@@ -1068,8 +1184,7 @@ public double toDouble(const string s, int errOut) {
                 }
             }
             if fly.str.digitAt(s, i, n) == false {
-                errOut = 1
-                return 0.0
+                fail StrError.NOT_A_NUMBER, "not a number"
             }
             while fly.str.digitAt(s, i, n) {
                 i = i + 1
@@ -1077,8 +1192,7 @@ public double toDouble(const string s, int errOut) {
         }
     }
     if i != n {
-        errOut = 1
-        return 0.0
+        fail StrError.NOT_A_NUMBER, "not a number"
     }
     // The syntax is checked: the C library does the correctly rounded conversion.
     pointer buf = 0
@@ -1093,8 +1207,7 @@ public double toDouble(const string s, int errOut) {
     runtime.num_strtod(buf, v)
     runtime.mem_free(buf, 0)
     if fly.str.isInfD(v) {
-        errOut = 2
-        return 0.0
+        fail StrError.OUT_OF_RANGE, "out of the range of a double"
     }
     return v
 }
@@ -1106,18 +1219,262 @@ private bool isInfD(const double x) {
     return s && nz
 }
 
-// convertD — the SHORTEST decimal text that reads back (toDouble) as exactly `v`:
-// "0.1", "1.0", "-2.5", "123456.789". Positional while the decimal exponent is in
-// -4..15, else scientific with a signed exponent of at least two digits: "1e+16",
-// "1.5e-05", "5e-324". Non-finite values: "inf", "-inf", "nan". The runtime lays
-// the text out in the string's buffer (str_put_double), as it does for a number
-// in an interpolated string literal (fly-lang/fly#390).
-public string convertD(const double v) {
-    string res = ""
+// ── Formatting ─────────────────────────────────────────────────────────────
+//
+// format — the text of ONE value written with a format of printf, `"%08d"`: text,
+// with exactly one mark for the value, and `%%` for a percent sign. A mark is
+//     %[0|-][width][.decimals]letter
+//   d       an integer                 x X b   an integer in base 16 or 2, a
+//   f       a float or a double                negative one as the bits of its type
+//           (6 decimals unless said)   s       any value, the text of "{value}"
+// `0` fills with zeros after the sign, `-` writes to the left; both need a width,
+// 1 to 1000 characters; the decimals go from 0 to 100. Anything else, and a mark
+// that does not fit the value, fails with StrError.BAD_FORMAT: the format may come
+// from outside the program. When it is known while the program is written,
+// `"{n:08}"` is faster: the compiler has read it already (fly-lang/fly#456).
+
+public string format(const string format, const byte value) {
+    return fly.str.formatInt(format, value, (ulong)(value & 255), false)
+}
+
+public string format(const string format, const short value) {
+    return fly.str.formatInt(format, value, (ulong)(ushort)value, false)
+}
+
+public string format(const string format, const ushort value) {
+    return fly.str.formatInt(format, 0, value, true)
+}
+
+public string format(const string format, const int value) {
+    return fly.str.formatInt(format, value, (ulong)(uint)value, false)
+}
+
+public string format(const string format, const uint value) {
+    return fly.str.formatInt(format, 0, value, true)
+}
+
+public string format(const string format, const long value) {
+    return fly.str.formatInt(format, value, (ulong)value, false)
+}
+
+public string format(const string format, const ulong value) {
+    return fly.str.formatInt(format, 0, value, true)
+}
+
+public string format(const string format, const float value) {
+    return fly.str.formatDouble(format, (double)value)
+}
+
+public string format(const string format, const double value) {
+    return fly.str.formatDouble(format, value)
+}
+
+public string format(const string format, const bool value) {
+    if value {
+        return fly.str.formatText(format, "true")
+    }
+    return fly.str.formatText(format, "false")
+}
+
+public string format(const string format, const string value) {
+    return fly.str.formatText(format, value)
+}
+
+// Mark — the mark of a format that takes the value.
+private struct Mark {
+    int at              // its first byte, the percent sign; -1: none read
+    int end             // the byte after its letter
+    int letter
+    int width           // 0: none
+    int decimals        // -1: none
+    int fill            // as fly.runtime.str_pad: 0 spaces before, 1 after, 2 zeros
+}
+
+// markOf — the one mark of `format`, whose letter is one of `letters`. Every
+// byte of the format is checked here, before any room is taken.
+private Mark markOf(const string format, const string letters) {
+    Mark m = {at = -1, end = 0, letter = 0, width = 0, decimals = -1, fill = 0}
+    int n = fly.str.len(format)
+    int i = 0
+    while i < n {
+        if fly.str.byteOr(format, i) != 37 {
+            i = i + 1
+        } elsif fly.str.byteOr(format, i + 1) == 37 {
+            i = i + 2
+        } elsif m.at >= 0 {
+            fail StrError.BAD_FORMAT, "a format with more than one mark for the value"
+        } else {
+            m.at = i
+            i = i + 1
+            int c = fly.str.byteOr(format, i)
+            if c == 48 || c == 45 {
+                m.fill = 1
+                if c == 48 {
+                    m.fill = 2
+                }
+                i = i + 1
+            }
+            if fly.str.byteOr(format, i) == 48 {
+                fail StrError.BAD_FORMAT, "a width of a format that starts with a zero"
+            }
+            int width = 0
+            width, i = fly.str.countAt(format, i)
+            if width > 1000 || (width < 0 && m.fill != 0) {
+                fail StrError.BAD_FORMAT, "the width of a format goes from 1 to 1000"
+            }
+            if width > 0 {
+                m.width = width
+            }
+            c = fly.str.byteOr(format, i)
+            if c == 46 {
+                int decimals = 0
+                decimals, i = fly.str.countAt(format, i + 1)
+                if decimals < 0 || decimals > 100 {
+                    fail StrError.BAD_FORMAT, "the decimals of a format go from 0 to 100"
+                }
+                m.decimals = decimals
+                c = fly.str.byteOr(format, i)
+            }
+            m.letter = c
+            if fly.str.hasByte(letters, c) == false {
+                fail StrError.BAD_FORMAT, "a format with a mark that does not fit the value"
+            }
+            if (m.decimals >= 0 && c != 102) || (m.fill == 2 && c == 115) {
+                fail StrError.BAD_FORMAT, "a format with a mark that does not fit the value"
+            }
+            i = i + 1
+            m.end = i
+        }
+    }
+    if m.at < 0 {
+        fail StrError.BAD_FORMAT, "a format with no mark for the value"
+    }
+    return m
+}
+
+// countAt — the number the digits of `s` at byte `at` spell, held at 10000, and
+// the byte after them; -1 when there is none.
+private int, int countAt(const string s, const int at) {
+    int v = -1
+    int i = at
+    int c = fly.str.byteOr(s, i)
+    while c >= 48 && c <= 57 {
+        if v < 0 {
+            v = 0
+        }
+        v = v * 10 + (c - 48)
+        if v > 10000 {
+            v = 10000
+        }
+        i = i + 1
+        c = fly.str.byteOr(s, i)
+    }
+    return v, i
+}
+
+// hasByte — is the byte `c` in `s`?
+private bool hasByte(const string s, const int c) {
+    for i in 0..fly.str.len(s) - 1 {
+        if fly.str.byteOr(s, i) == c {
+            return true
+        }
+    }
+    return false
+}
+
+// formatInt — an integer in decimal as the signed `v`, or as `bits` when its type
+// is unsigned; in base 16 and 2 always `bits`.
+private string formatInt(const string format, const long v, const ulong bits, const bool unsigned) {
+    Mark m = fly.str.markOf(format, "dxXbs")
     pointer buf = 0
-    runtime.str_alloc(32, buf)                    // the runtime's scratch: 32 bytes
-    int len = 0
-    runtime.str_put_double(buf, v, len)
-    llvm.strMake(buf, len, res)
+    runtime.str_alloc((ulong)(fly.str.len(format) + 64 + m.width), buf)    // 64: the digits in base 2
+    int at = fly.str.putFormatText(format, 0, m.at, buf, 0)
+    int n = 0
+    if m.letter == 120 {
+        runtime.str_put_base(buf + at, bits, 4, 0, n)
+    } elsif m.letter == 88 {
+        runtime.str_put_base(buf + at, bits, 4, 1, n)
+    } elsif m.letter == 98 {
+        runtime.str_put_base(buf + at, bits, 1, 0, n)
+    } elsif unsigned {
+        runtime.str_put_ulong(buf + at, bits, n)
+    } else {
+        runtime.str_put_long(buf + at, v, n)
+    }
+    return fly.str.formatEnd(format, m, buf, at, n, 0)
+}
+
+// formatDouble — a double with its decimals, or as the shortest text that reads
+// back (%s).
+private string formatDouble(const string format, const double v) {
+    Mark m = fly.str.markOf(format, "fs")
+    int room = 32                                  // the scratch of str_put_double
+    if m.letter == 102 {
+        if m.decimals < 0 {
+            m.decimals = 6
+        }
+        runtime.str_fixed_size(v, m.decimals, room)
+        if room < 32 {
+            room = 32                              // "inf" and "nan" go through it too
+        }
+    }
+    pointer buf = 0
+    runtime.str_alloc((ulong)(fly.str.len(format) + room + m.width), buf)
+    int at = fly.str.putFormatText(format, 0, m.at, buf, 0)
+    int n = 0
+    if m.letter == 102 {
+        runtime.str_put_fixed(buf + at, v, m.decimals, n)
+    } else {
+        runtime.str_put_double(buf + at, v, n)
+    }
+    return fly.str.formatEnd(format, m, buf, at, n, 0)
+}
+
+// formatText — a text, whose characters (not bytes) make the width.
+private string formatText(const string format, const string value) {
+    Mark m = fly.str.markOf(format, "s")
+    int n = fly.str.len(value)
+    long room = (long)fly.str.len(format) + n + m.width
+    if room > 2147483647 {
+        fail StrError.OUT_OF_RANGE, "text too long for a string"
+    }
+    pointer buf = 0
+    runtime.str_alloc((ulong)room, buf)
+    int at = fly.str.putFormatText(format, 0, m.at, buf, 0)
+    for i in 0..n - 1 {
+        byte b = 0
+        llvm.strByteAt(value, i, b)
+        llvm.strPoke(buf, at + i, b)
+    }
+    return fly.str.formatEnd(format, m, buf, at, n, 1)
+}
+
+// formatEnd — the string in `buf`, once the value, `n` bytes at `at`, is brought
+// to its width and the rest of the format follows it. `text`: count characters.
+private string formatEnd(const string format, const Mark m, const pointer buf, const int at, const int n,
+        const int text) {
+    int w = 0
+    runtime.str_pad(buf + at, n, m.width, m.fill, text, w)
+    int end = fly.str.putFormatText(format, m.end, fly.str.len(format), buf, at + w)
+    string res = ""
+    llvm.strMake(buf, end, res)
     return res
+}
+
+// putFormatText — the bytes `from`..`to` of a format written at `buf + at`, each
+// `%%` as one percent sign; the new `at`.
+private int putFormatText(const string format, const int from, const int to, const pointer buf, const int at) {
+    int o = at
+    int i = from
+    while i < to {
+        byte b = 0
+        llvm.strByteAt(format, i, b)
+        llvm.strPoke(buf, o, b)
+        o = o + 1
+        if b == 37 {
+            i = i + 1
+        }
+        i = i + 1
+    }
+    return o
 }

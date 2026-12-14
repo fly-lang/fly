@@ -1,4 +1,5 @@
 namespace fly.driver.workspace
+import fly.compiler.basic.quiet
 import fly.driver.*
 
 import fly.compiler.manifest.*
@@ -45,7 +46,7 @@ public string fileIn(const string dir) {
 // fly.meta.Workspace, 212 not the schema); each issue is printed as
 // `<file>:<line>:<col>: error: <what>`, then a line naming the file.
 public List<string> readFile(const string file, int errOut) {
-    string src = fs.readStr(file)
+    string src = quiet.readStr(file)
     int e = 0
     FlyManifestReader r = new FlyManifestReader()
     List<string> pkgs = r.readWorkspace(src, e)
@@ -91,7 +92,7 @@ public string enclosing() {
 public bool listsPackage(const string wf, const string wsDir, const string pkg) {
     int e = 0
     FlyManifestReader r = new FlyManifestReader()
-    List<string> pkgs = r.readWorkspace(fs.readStr(wf), e)
+    List<string> pkgs = r.readWorkspace(quiet.readStr(wf), e)
     delete r
     bool found = false
     if e == 0 {

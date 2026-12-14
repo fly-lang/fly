@@ -168,7 +168,7 @@ suite ExecClosureSuite {
         case "a struct is copied when the lambda is created": {
             CsPoint p = {x = 7, name = "p" + "t"}
             (string)() f = () {
-                return p.name + str.convert(p.x)
+                return p.name + "{p.x}"
             }
             p.x = 100
             p.name = "changed"
@@ -318,7 +318,7 @@ suite ExecClosureSuite {
             string tag = "t"
             ((string)(const int))() mk = () {
                 return (const int n) {
-                    return tag + str.convert(n)
+                    return tag + "{n}"
                 }
             }
             (string)(const int) f = mk()
@@ -503,7 +503,7 @@ int csDeep(const int n, const (int)(const int) f) {
 }
 
 string csTag(const int i) {
-    return "t" + str.convert(i)
+    return "t{i}"
 }
 
 int csLen(const string s) {

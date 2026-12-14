@@ -9,6 +9,7 @@ import fly.os.io.Reader
 import fly.os.io.Writer
 import fly.os.io.Buf
 import fly.os.fs.File
+import fly.os.fs.FsError
 import fly.os.fs
 import fly.os.env
 import fly.str
@@ -23,12 +24,12 @@ import fly.llvm
 //
 // Beyond the behaviour, several cases here are CODEGEN regressions kept from the
 // original os_io test and worth preserving verbatim:
-//   * cross-namespace class instantiation (`new FileWriter()` from another
+//   * cross-namespace class instantiation (`new FileWriter(file)` from another
 //     namespace) used to crash CodeGen via the isExternal bug — external classes
 //     must declare init_ctor extern, skip vtable emission and skip method-body
 //     scheduling, letting the linker resolve them from fly_lib;
-//   * FileWriter.write reading `this->fd` (the class-method attribute-access fix),
-//     exercised by direct dispatch rather than through writeString;
+//   * FileWriter.write reading a field of its object, by direct dispatch rather than
+//     through writeString;
 //   * io.fileReader / io.fileWriter returning an INTERFACE — without that fix the
 //     post-call load produced garbage.
 //
@@ -36,7 +37,7 @@ import fly.llvm
 //
 // Assert codes: 1xx round-trip through fs, 2xx handle construction,
 // 3xx direct writer dispatch, 4xx interface returns, 5xx readAll/writeString,
-// 6xx buffered wrappers, 7xx copy.
+// 6xx readLine / bufReadLine, 7xx copy, 8xx readExact / standard streams, 9xx errors.
 // ─────────────────────────────────────────────────────────────────────────────
 
 // bufOf — pack a string into a Buf over a FRESH copy of its bytes.
@@ -74,11 +75,11 @@ Buf bufOf(const string s) {
     return b
 }
 
-// FailReader — every read reports an error (-1). readAll and friends took the
-// -1 for data: as a ulong it became an enormous byte count.
+// FailReader — every read fails, as a Reader does on an error (fly-lang/fly#450):
+// the helpers built on read must fail with it, not take it for the end of the data.
 class FailReader : Reader {
     public long read(Buf buf, const ulong n) {
-        return 0 - 1
+        fail FsError.OTHER, "cannot read (FailReader)"
     }
     public void close() { }
 }
@@ -109,52 +110,75 @@ suite OsIoSuite {
         }
     }
 
-    // ── cross-namespace class instantiation (the isExternal CodeGen fix) ─────
+    // ── the File under a Reader or a Writer ──────────────────────────────────
     void handleTest() {
-        case "FileWriter is constructible from another namespace": {
-            FileWriter fw = new FileWriter()
-            fw.fd = 42
-            assert.assertEqI(fw.fd, 42, 201)
+        case "FileWriter and FileReader are constructible from another namespace": {
+            string p = "fly_io_new.txt"
+            File out = fs.create(p)
+            FileWriter fw = new FileWriter(out)
+            io.writeString(fw, "new")
             delete fw
-        }
-        case "FileReader is constructible from another namespace": {
-            FileReader fr = new FileReader()
-            fr.fd = 7
-            assert.assertEqI(fr.fd, 7, 202)
+            delete out
+            File back = fs.open(p)
+            FileReader fr = new FileReader(back)
+            Buf all = io.readAll(fr)
+            assert.assertEqL((long)all.size, 3, 201)
+            io.bufFree(all)
             delete fr
+            delete back
+            fs.del(p)
         }
-        case "fs.File is constructible from another namespace": {
-            File f = new File()
-            f.fd = 99
-            assert.assertEqI(f.fd, 99, 203)
-        }
-        case "handles are independent instances": {
-            FileWriter a = new FileWriter()
-            FileWriter b = new FileWriter()
-            a.fd = 1
-            b.fd = 2
-            assert.assertEqI(a.fd, 1, 204)
-            assert.assertEqI(b.fd, 2, 205)
-            delete b
+        case "deleting or closing a writer leaves its File open": {
+            string p = "fly_io_keep.txt"
+            File out = fs.create(p)
+            Writer a = io.fileWriter(out)
+            io.writeString(a, "one ")
+            a.close()
             delete a
+            Writer b = io.fileWriter(out)
+            io.writeString(b, "two")
+            delete b
+            assert.assertEqL(out.seekPos(), 7, 202)
+            delete out
+            assert.assertStr(fs.readStr(p), "one two", 203)
+            fs.del(p)
+        }
+        case "the bytes of a File are the same on every system": {
+            // on Windows a file opened in text mode writes \n as \r\n, and reads
+            // \r\n as \n and nothing after a 0x1A byte
+            string text = "a\nb\r\nc\x1Ad\n"
+            string p = "fly_io_exact.txt"
+            File out = fs.create(p)
+            Writer w = io.fileWriter(out)
+            io.writeString(w, text)
+            delete w
+            delete out
+            assert.assertEqL((long)fs.size(p), 9, 204)
+            File back = fs.open(p)
+            Reader r = io.fileReader(back)
+            Buf all = io.readAll(r)
+            assert.assertStr(str.fromBytes(all.ptr, (int)all.size), text, 205)
+            io.bufFree(all)
+            delete r
+            delete back
+            fs.del(p)
         }
     }
 
-    // ── direct FileWriter.write dispatch (the this->fd attribute fix) ────────
+    // ── direct FileWriter.write dispatch ────────
     void directWriteTest() {
-        case "FileWriter.write reads its own fd": {
+        case "FileWriter.write writes to its own File": {
             // Direct method dispatch, bypassing writeString and interface
             // coercion, so the fix is isolated.
             string p = "fly_io_direct.txt"
             File file = fs.create(p)
-            FileWriter fw = new FileWriter()
-            fw.fd = file.fd
+            FileWriter fw = new FileWriter(file)
             string data = "hello_fw"
             Buf buf = bufOf(data)
             long nw = fw.write(buf, buf.size)
             assert.assertTrue(nw >= 0, 301)
             assert.assertEqL(nw, 8, 302)
-            fw.close()
+            delete file
             assert.assertStr(fs.readStr(p), "hello_fw", 303)
             fs.del(p)
             delete fw
@@ -165,8 +189,7 @@ suite OsIoSuite {
             // second bufOf() overwrote the first result's storage.
             string p = "fly_io_direct2.txt"
             File file = fs.create(p)
-            FileWriter fw = new FileWriter()
-            fw.fd = file.fd
+            FileWriter fw = new FileWriter(file)
             string a = "abc"
             string b = "defgh"
             Buf ba = bufOf(a)
@@ -175,7 +198,7 @@ suite OsIoSuite {
             assert.assertEqL((long)bb.size, 5, 308)
             assert.assertEqL(fw.write(ba, ba.size), 3, 304)
             assert.assertEqL(fw.write(bb, bb.size), 5, 305)
-            fw.close()
+            delete file
             assert.assertStr(fs.readStr(p), "abcdefgh", 306)
             fs.del(p)
             delete fw
@@ -188,11 +211,11 @@ suite OsIoSuite {
             string p = "fly_io_r.txt"
             fs.writeStr(p, "hello_r7", 420)
             File file = fs.open(p)
-            Reader r = io.fileReader(file.fd)
+            Reader r = io.fileReader(file)
             Buf all = io.readAll(r)
             assert.assertTrue(all.size > 0, 401)
             assert.assertEqL((long)all.size, 8, 402)
-            r.close()          // the reader keeps the file open; fs.del no-ops otherwise
+            delete file
             fs.del(p)
             delete r
         }
@@ -200,21 +223,21 @@ suite OsIoSuite {
             string p = "fly_io_r_empty.txt"
             fs.writeStr(p, "", 420)
             File file = fs.open(p)
-            Reader r = io.fileReader(file.fd)
+            Reader r = io.fileReader(file)
             Buf all = io.readAll(r)
             assert.assertEqL((long)all.size, 0, 403)
-            r.close()          // the reader keeps the file open; fs.del no-ops otherwise
+            delete file
             fs.del(p)
             delete r
         }
         case "fileWriter yields a Writer that writes through": {
             string p = "fly_io_w.txt"
             File file = fs.create(p)
-            Writer w = io.fileWriter(file.fd)
+            Writer w = io.fileWriter(file)
             string data = "hello_w8"
             Buf buf = bufOf(data)
             w.write(buf, buf.size)
-            w.close()
+            delete file
             assert.assertStr(fs.readStr(p), "hello_w8", 404)
             fs.del(p)
             delete w
@@ -224,10 +247,10 @@ suite OsIoSuite {
             string payload = str.repeat("xy", 5000)          // 10000 bytes
             fs.writeStr(p, payload, 420)
             File file = fs.open(p)
-            Reader r = io.fileReader(file.fd)
+            Reader r = io.fileReader(file)
             Buf all = io.readAll(r)
             assert.assertEqL((long)all.size, 10000, 405)
-            r.close()          // the reader keeps the file open; fs.del no-ops otherwise
+            delete file
             fs.del(p)
             delete r
         }
@@ -238,9 +261,9 @@ suite OsIoSuite {
         case "writeString writes the whole string": {
             string p = "fly_io_ws.txt"
             File file = fs.create(p)
-            Writer w = io.fileWriter(file.fd)
-            assert.assertTrue(io.writeString(w, "written via helper"), 501)
-            w.close()
+            Writer w = io.fileWriter(file)
+            io.writeString(w, "written via helper")
+            delete file
             assert.assertStr(fs.readStr(p), "written via helper", 502)
             fs.del(p)
             delete w
@@ -248,9 +271,9 @@ suite OsIoSuite {
         case "writeString of the empty string writes nothing": {
             string p = "fly_io_ws_empty.txt"
             File file = fs.create(p)
-            Writer w = io.fileWriter(file.fd)
+            Writer w = io.fileWriter(file)
             io.writeString(w, "")
-            w.close()
+            delete file
             assert.assertEqL((long)fs.size(p), 0, 503)
             fs.del(p)
             delete w
@@ -258,11 +281,11 @@ suite OsIoSuite {
         case "writeAll writes a whole Buf": {
             string p = "fly_io_wa.txt"
             File file = fs.create(p)
-            Writer w = io.fileWriter(file.fd)
+            Writer w = io.fileWriter(file)
             string data = "buffered payload"
             Buf buf = bufOf(data)
-            assert.assertTrue(io.writeAll(w, buf), 504)
-            w.close()
+            io.writeAll(w, buf)
+            delete file
             assert.assertStr(fs.readStr(p), "buffered payload", 505)
             fs.del(p)
             delete w
@@ -270,13 +293,13 @@ suite OsIoSuite {
         case "repeated writeString calls append": {
             string p = "fly_io_ws_rep.txt"
             File file = fs.create(p)
-            Writer w = io.fileWriter(file.fd)
+            Writer w = io.fileWriter(file)
             int i = 0
             while i < 10 {
                 io.writeString(w, "ab")
                 i = i + 1
             }
-            w.close()
+            delete file
             assert.assertEqL((long)fs.size(p), 20, 506)
             fs.del(p)
             delete w
@@ -285,7 +308,7 @@ suite OsIoSuite {
 
     // ── the buffered wrappers ────────────────────────────────────────────────
     //
-    // NOT COVERED HERE — BufReader / BufWriter are now IMPLEMENTED in
+    // NOT COVERED HERE, but for bufReadLine (lineTest) — BufReader / BufWriter are IMPLEMENTED in
     // std/lib/os/io.fly (readerNew, writerNew, fill, peek, bufRead, bufAvailable,
     // bufReadLine, bufWrite, bufFlush, bufClose, bufWriterClose) and were verified
     // by hand against a real file: refill/available/peek/chunked writes all behave.
@@ -302,6 +325,127 @@ suite OsIoSuite {
     //     the Buf dangles. It looks fine for literal sources and corrupts for
     //     heap-built ones (str.repeat(…)). Copy the bytes, or keep the owner live.
 
+    // ── readLine / bufReadLine: a bool says whether there was a line ─────────
+    //
+    // true and the line, or false when there is no more line (fly-lang/fly#450):
+    // a blank line is `true, ""`, which the end of the data used to look like.
+    // The files are written byte for byte (writeBytes), so the newlines on disk
+    // are the ones written here on every system.
+    void lineTest() {
+        case "readLine gives each line, a blank one included, then false": {
+            string p = "fly_io_rl.txt"
+            fs.writeBytes(p, "one\n\ntwo\n", 420)
+            File file = fs.open(p)
+            Reader r = io.fileReader(file)
+            bool more = false
+            string line = ""
+            more, line = io.readLine(r)
+            assert.assertTrue(more, 601)
+            assert.assertStr(line, "one", 602)
+            more, line = io.readLine(r)
+            assert.assertTrue(more, 603)                 // the blank line is a line
+            assert.assertEmpty(line, 604)
+            more, line = io.readLine(r)
+            assert.assertTrue(more, 605)
+            assert.assertStr(line, "two", 606)
+            more, line = io.readLine(r)
+            assert.assertFalse(more, 607)                // the end, not a blank line
+            assert.assertEmpty(line, 608)
+            more, _ = io.readLine(r)
+            assert.assertFalse(more, 609)                // and it stays the end
+            delete file
+            fs.del(p)
+            delete r
+        }
+        case "readLine gives a last line that has no newline": {
+            string p = "fly_io_rl2.txt"
+            fs.writeBytes(p, "head\ntail", 420)
+            File file = fs.open(p)
+            Reader r = io.fileReader(file)
+            bool more = false
+            string line = ""
+            more, line = io.readLine(r)
+            assert.assertTrue(more, 610)
+            assert.assertStr(line, "head", 611)
+            more, line = io.readLine(r)
+            assert.assertTrue(more, 612)
+            assert.assertStr(line, "tail", 613)
+            more, line = io.readLine(r)
+            assert.assertFalse(more, 614)
+            delete file
+            fs.del(p)
+            delete r
+        }
+        case "readLine of an empty file is false at once": {
+            string p = "fly_io_rl3.txt"
+            fs.writeBytes(p, "", 420)
+            File file = fs.open(p)
+            Reader r = io.fileReader(file)
+            bool more = true
+            string line = "untouched"
+            more, line = io.readLine(r)
+            assert.assertFalse(more, 615)
+            assert.assertEmpty(line, 616)
+            delete file
+            fs.del(p)
+            delete r
+        }
+        case "bufReadLine gives each line, a blank one included, then false": {
+            // a 4-byte buffer: the lines span refills
+            string p = "fly_io_brl.txt"
+            fs.writeBytes(p, "first line\n\nlast\n", 420)
+            File file = fs.open(p)
+            Reader r = io.fileReader(file)
+            BufReader br = io.readerNew(r, 4)
+            bool more = false
+            string line = ""
+            more, line = io.bufReadLine(br)
+            assert.assertTrue(more, 620)
+            assert.assertStr(line, "first line", 621)
+            more, line = io.bufReadLine(br)
+            assert.assertTrue(more, 622)                 // the blank line is a line
+            assert.assertEmpty(line, 623)
+            more, line = io.bufReadLine(br)
+            assert.assertTrue(more, 624)
+            assert.assertStr(line, "last", 625)
+            more, line = io.bufReadLine(br)
+            assert.assertFalse(more, 626)                // the end, not a blank line
+            assert.assertEmpty(line, 627)
+            more, _ = io.bufReadLine(br)
+            assert.assertFalse(more, 628)
+            io.bufClose(br)
+            delete file
+            fs.del(p)
+            delete br
+            delete r
+        }
+        case "bufReadLine drops the CR of a CRLF line and keeps a blank CRLF line": {
+            string p = "fly_io_brl2.txt"
+            fs.writeBytes(p, "a\r\n\r\nb", 420)
+            File file = fs.open(p)
+            Reader r = io.fileReader(file)
+            BufReader br = io.readerNew(r, 0)
+            bool more = false
+            string line = ""
+            more, line = io.bufReadLine(br)
+            assert.assertTrue(more, 629)
+            assert.assertStr(line, "a", 630)
+            more, line = io.bufReadLine(br)
+            assert.assertTrue(more, 631)
+            assert.assertEmpty(line, 632)
+            more, line = io.bufReadLine(br)
+            assert.assertTrue(more, 633)
+            assert.assertStr(line, "b", 634)
+            more, line = io.bufReadLine(br)
+            assert.assertFalse(more, 635)
+            io.bufClose(br)
+            delete file
+            fs.del(p)
+            delete br
+            delete r
+        }
+    }
+
     // ── copy / copyN between a Reader and a Writer ───────────────────────────
     void copyTest() {
         case "copy moves the whole stream, and nothing more": {
@@ -314,11 +458,11 @@ suite OsIoSuite {
             fs.writeStr(src, "copy me across", 420)
             File fin = fs.open(src)
             File fout = fs.create(dst)
-            Reader r = io.fileReader(fin.fd)
-            Writer w = io.fileWriter(fout.fd)
+            Reader r = io.fileReader(fin)
+            Writer w = io.fileWriter(fout)
             assert.assertEqL(io.copy(r, w), 14, 701)
-            w.close()
-            r.close()          // the reader keeps the SOURCE open; fs.del silently no-ops otherwise
+            delete fout
+            delete fin
             assert.assertEqL((long)fs.size(dst), 14, 710)
             assert.assertStr(fs.readStr(dst), "copy me across", 711)
             fs.del(src)
@@ -335,11 +479,11 @@ suite OsIoSuite {
             fs.writeStr(src, payload, 420)
             File fin = fs.open(src)
             File fout = fs.create(dst)
-            Reader r = io.fileReader(fin.fd)
-            Writer w = io.fileWriter(fout.fd)
+            Reader r = io.fileReader(fin)
+            Writer w = io.fileWriter(fout)
             assert.assertEqL(io.copy(r, w), 20000, 712)
-            w.close()
-            r.close()          // the reader keeps the SOURCE open; fs.del silently no-ops otherwise
+            delete fout
+            delete fin
             assert.assertEqL((long)fs.size(dst), 20000, 713)
             assert.assertTrue(str.startsWith(fs.readStr(dst), "0123456789"), 714)
             assert.assertTrue(str.endsWith(fs.readStr(dst), "0123456789"), 715)
@@ -354,11 +498,11 @@ suite OsIoSuite {
             fs.writeStr(src, "", 420)
             File fin = fs.open(src)
             File fout = fs.create(dst)
-            Reader r = io.fileReader(fin.fd)
-            Writer w = io.fileWriter(fout.fd)
+            Reader r = io.fileReader(fin)
+            Writer w = io.fileWriter(fout)
             assert.assertEqL(io.copy(r, w), 0, 702)
-            w.close()
-            r.close()          // the reader keeps the SOURCE open; fs.del silently no-ops otherwise
+            delete fout
+            delete fin
             assert.assertEqL((long)fs.size(dst), 0, 703)   // nothing read, nothing written
             fs.del(src)
             fs.del(dst)
@@ -373,11 +517,11 @@ suite OsIoSuite {
             fs.writeStr(src, "0123456789", 420)
             File fin = fs.open(src)
             File fout = fs.create(dst)
-            Reader r = io.fileReader(fin.fd)
-            Writer w = io.fileWriter(fout.fd)
+            Reader r = io.fileReader(fin)
+            Writer w = io.fileWriter(fout)
             assert.assertEqL(io.copyN(r, w, 4), 4, 704)
-            w.close()
-            r.close()          // the reader keeps the SOURCE open; fs.del silently no-ops otherwise
+            delete fout
+            delete fin
             assert.assertStr(fs.readStr(dst), "0123", 705)
             fs.del(src)
             fs.del(dst)
@@ -390,11 +534,11 @@ suite OsIoSuite {
             fs.writeStr(src, "0123456789", 420)
             File fin = fs.open(src)
             File fout = fs.create(dst)
-            Reader r = io.fileReader(fin.fd)
-            Writer w = io.fileWriter(fout.fd)
+            Reader r = io.fileReader(fin)
+            Writer w = io.fileWriter(fout)
             assert.assertEqL(io.copyN(r, w, 10), 10, 706)
-            w.close()
-            r.close()          // the reader keeps the SOURCE open; fs.del silently no-ops otherwise
+            delete fout
+            delete fin
             assert.assertStr(fs.readStr(dst), "0123456789", 707)
             fs.del(src)
             fs.del(dst)
@@ -407,11 +551,11 @@ suite OsIoSuite {
             fs.writeStr(src, "0123456789", 420)
             File fin = fs.open(src)
             File fout = fs.create(dst)
-            Reader r = io.fileReader(fin.fd)
-            Writer w = io.fileWriter(fout.fd)
+            Reader r = io.fileReader(fin)
+            Writer w = io.fileWriter(fout)
             assert.assertEqL(io.copyN(r, w, 0), 0, 708)
-            w.close()
-            r.close()          // the reader keeps the SOURCE open; fs.del silently no-ops otherwise
+            delete fout
+            delete fin
             assert.assertEqL((long)fs.size(dst), 0, 709)
             fs.del(src)
             fs.del(dst)
@@ -420,7 +564,7 @@ suite OsIoSuite {
         }
     }
 
-    // ── readExact / setBinaryMode ────────────────────────────────────────────
+    // ── readExact / the standard streams ────────────────────────────────────────
     //
     // readExact is what frames a length-delimited message on a stream that never
     // reaches EOF — neither readAll (waits for EOF) nor read() (may return
@@ -431,7 +575,7 @@ suite OsIoSuite {
             string p = "fly_io_rx.txt"
             fs.writeStr(p, "0123456789", 420)
             File f = fs.open(p)
-            Reader r = io.fileReader(f.fd)
+            Reader r = io.fileReader(f)
             Buf b = io.readExact(r, 4)
             assert.assertEqL((long)b.size, 4, 801)
             byte b0 = 0
@@ -440,7 +584,7 @@ suite OsIoSuite {
             llvm.ptrByteAt(b.ptr, 3, b3)
             assert.assertEqI(b0 & 255, 48, 802)
             assert.assertEqI(b3 & 255, 51, 803)
-            r.close()
+            delete f
             fs.del(p)
             delete r
         }
@@ -448,7 +592,7 @@ suite OsIoSuite {
             string p = "fly_io_rx2.txt"
             fs.writeStr(p, "0123456789", 420)
             File f = fs.open(p)
-            Reader r = io.fileReader(f.fd)
+            Reader r = io.fileReader(f)
             Buf first = io.readExact(r, 4)
             assert.assertEqL((long)first.size, 4, 804)
             Buf second = io.readExact(r, 3)
@@ -456,7 +600,7 @@ suite OsIoSuite {
             byte s0 = 0
             llvm.ptrByteAt(second.ptr, 0, s0)
             assert.assertEqI(s0 & 255, 52, 806)          // '4'
-            r.close()
+            delete f
             fs.del(p)
             delete r
         }
@@ -464,10 +608,10 @@ suite OsIoSuite {
             string p = "fly_io_rx3.txt"
             fs.writeStr(p, "abc", 420)
             File f = fs.open(p)
-            Reader r = io.fileReader(f.fd)
+            Reader r = io.fileReader(f)
             Buf b = io.readExact(r, 100)
             assert.assertEqL((long)b.size, 3, 807)
-            r.close()
+            delete f
             fs.del(p)
             delete r
         }
@@ -475,14 +619,14 @@ suite OsIoSuite {
             string p = "fly_io_rx4.txt"
             fs.writeStr(p, "xy", 420)
             File f = fs.open(p)
-            Reader r = io.fileReader(f.fd)
+            Reader r = io.fileReader(f)
             Buf all = io.readExact(r, 2)
             assert.assertEqL((long)all.size, 2, 808)
             Buf past = io.readExact(r, 2)
             assert.assertEqL((long)past.size, 0, 809)
             Buf none = io.readExact(r, 0)
             assert.assertEqL((long)none.size, 0, 810)
-            r.close()
+            delete f
             fs.del(p)
             delete r
         }
@@ -491,58 +635,97 @@ suite OsIoSuite {
             string payload = str.repeat("abcdefghij", 40)      // 400 bytes
             fs.writeStr(p, payload, 420)
             File f = fs.open(p)
-            Reader r = io.fileReader(f.fd)
+            Reader r = io.fileReader(f)
             Buf b = io.readExact(r, 400)
             assert.assertEqL((long)b.size, 400, 811)
             string got = str.fromBytes(b.ptr, 400)
             mem.free(b.ptr, b.cap)
             assert.assertStr(got, payload, 812)
-            r.close()
+            delete f
             fs.del(p)
             delete r
         }
-        case "setBinaryMode succeeds on stdin and stdout": {
-            // A NO-OP on POSIX; on Windows it takes the fd out of the UCRT's
-            // TEXT mode. Either way it must report success — the LSP calls it
-            // on fd 0 and 1 before reading a single byte.
-            assert.assertTrue(io.setBinaryMode(0), 813)
-            assert.assertTrue(io.setBinaryMode(1), 814)
-        }
-        case "setBinaryMode on a closed descriptor fails on Windows only": {
-            // fd 9999 is never open. Windows' _setmode reports EBADF; POSIX has
-            // nothing to translate and the no-op still reports success, so this
-            // case pins the documented platform difference rather than a value.
-            bool r = io.setBinaryMode(9999)
-            if str.equals(env.osname(), "windows") {
-                assert.assertFalse(r, 815)
-            } else {
-                assert.assertTrue(r, 815)
-            }
+        case "the standard streams are there, as bytes": {
+            // The language server takes them before it reads a single byte.
+            Reader input = io.stdin()
+            delete input
+            Writer output = io.stdout()
+            output.flush()
+            delete output
+            Writer errors = io.stderr()
+            errors.flush()
+            delete errors
         }
     }
 
     // ── errors are errors, not data ──────────────────────────────────────────
     void errorTest() {
-        case "a failing Reader ends every reader helper cleanly": {
+        case "a failing Reader fails every reader helper, with its own error": {
             FailReader fr = new FailReader()
-            Buf all = io.readAll(fr)
-            assert.assertEqL((long)all.size, 0, 901)
-            io.bufFree(all)
-            assert.assertEmpty(io.readLine(fr), 902)
-            fly.os.env.StringArray lines = io.readLines(fr)
-            assert.assertEqL((long)lines.count, 0, 903)
-            env.stringArrayFree(lines)
-            Writer sink = io.fileWriter(1)
-            assert.assertEqL(io.copy(fr, sink), 0, 904)
+            handle {
+                io.readAll(fr)
+            }
+            assert.assertTrue(error.code == FsError.OTHER, 901)
+            assert.assertStr(error.message, "cannot read (FailReader)", 909)
+            bool more = true
+            string line = ""
+            handle {
+                more, line = io.readLine(fr)
+            }
+            assert.assertTrue(error.code == FsError.OTHER, 902)
+            handle {
+                io.readExact(fr, 4)
+            }
+            assert.assertTrue(error.code == FsError.OTHER, 910)
+            handle {
+                io.readLines(fr)
+            }
+            assert.assertTrue(error.code == FsError.OTHER, 903)
+            Writer sink = io.stdout()
+            handle {
+                io.copy(fr, sink)
+            }
+            assert.assertTrue(error.code == FsError.OTHER, 904)
+            handle {
+                io.copyN(fr, sink, 4)
+            }
+            assert.assertTrue(error.code == FsError.OTHER, 911)
             delete sink
             delete fr
         }
-        case "a write that fails reports failure": {
+        case "a failing Reader fails bufReadLine": {
+            FailReader fr = new FailReader()
+            BufReader br = io.readerNew(fr, 16)
+            bool more = true
+            string line = ""
+            handle {
+                more, line = io.bufReadLine(br)
+            }
+            assert.assertTrue(error.code == FsError.OTHER, 912)
+            io.bufClose(br)
+            delete br
+            delete fr
+        }
+        case "a write that fails is a failure of writeString and writeAll": {
             // FileWriter.write turned a failed write into 0, which writeString
-            // and writeAll read as success
-            Writer w = io.fileWriter(9999)
-            assert.assertFalse(io.writeString(w, "x"), 905)
+            // and writeAll read as success; this File is open for reading only
+            string p = "fly_io_ro.txt"
+            fs.writeStr(p, "x", 420)
+            File file = fs.open(p)
+            Writer w = io.fileWriter(file)
+            handle {
+                io.writeString(w, "x")
+            }
+            assert.assertTrue(error, 905)
+            Buf buf = bufOf("y")
+            handle {
+                io.writeAll(w, buf)
+            }
+            assert.assertTrue(error, 908)
+            io.bufFree(buf)
             delete w
+            delete file
+            fs.del(p)
         }
         case "bufFree empties the Buf and tolerates a second call": {
             Buf b = bufOf("abc")

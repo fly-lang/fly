@@ -38,7 +38,7 @@ public class Logger {
     }
 
     public void attrInt(const string key, const int val) {
-        this.attrStr(key, str.convert(val))
+        this.attrStr(key, "{val}")
     }
 
     // End the record: append "}" and return the built string.

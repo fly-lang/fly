@@ -1,0 +1,7 @@
+import lib.defaults
+
+// No constructor of Strict takes no arguments: an error here, not of the linker.
+void main() {
+    defaults.Strict s = new defaults.Strict()
+    delete s
+}

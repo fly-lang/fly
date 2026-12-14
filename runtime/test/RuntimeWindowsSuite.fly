@@ -4,8 +4,14 @@ import fly.mem
 import fly.runtime
 import fly.llvm
 import fly.os.fs
+import fly.os.fs.FsError
 import fly.os.env
+import fly.os.fs.DirEntry
+import fly.data.List
 import fly.os.proc
+import fly.os.proc.Command
+import fly.os.proc.Output
+import fly.os.proc.ProcError
 import fly.str
 import fly.assert
 
@@ -22,6 +28,13 @@ import fly.assert
 // Test rules: `case` only in a *Test method; NO `this.<method>()` in a suite;
 // never call proc_exit/errExit on a success path.
 // ─────────────────────────────────────────────────────────────────────────────
+
+// dropFile — the file `p` is removed, if it is there.
+private void dropFile(const string p) {
+    if fs.exists(p) {
+        fs.del(p)
+    }
+}
 
 suite RuntimeWindowsSuite {
 
@@ -53,6 +66,17 @@ suite RuntimeWindowsSuite {
             p = mem.realloc(p, 4)
             assert.assertEqI(mem.readInt(p, 0), 424242, 8)
             mem.free(p, 4)
+        }
+        case "mem_wipe zeroes what it is given and no more": {
+            pointer p = mem.alloc(24)
+            mem.writeLong(p, 0, 111)
+            mem.writeLong(p, 8, 222)
+            mem.writeLong(p, 16, 333)
+            runtime.mem_wipe(p, 16)
+            assert.assertEqL(mem.readLong(p, 0), 0, 900)
+            assert.assertEqL(mem.readLong(p, 8), 0, 901)
+            assert.assertEqL(mem.readLong(p, 16), 333, 902)
+            mem.free(p, 24)
         }
         case "copy + compare + zero": {
             pointer a = mem.alloc(16)
@@ -201,9 +225,40 @@ suite RuntimeWindowsSuite {
             fs.dirDeleteAll(dir)
             assert.assertFalse(fs.exists(dir), 62)
         }
-        case "read a nonexistent file returns empty": {
-            string s = fs.readStr("rt_win_definitely_absent_9z")
-            assert.assertTrue(str.isEmpty(s), 63)
+        case "reading a file that is not there fails with NOT_FOUND": {
+            handle {
+                fs.readStr("rt_win_definitely_absent_9z")
+            }
+            assert.assertTrue(error.code == FsError.NOT_FOUND, 63)
+        }
+        case "os_error and os_error_kind name the reason of a failed call": {
+            // the primitives behind every failure of the library (fly-lang/fly#450)
+            pointer missing = mem.alloc(32)
+            mem.zero(missing, 32)
+            mem.writeByte(missing, 0, 114)               // "rt_": no such file
+            mem.writeByte(missing, 1, 116)
+            mem.writeByte(missing, 2, 95)
+            int fd = 0
+            runtime.fs_open(missing, 0, 0, fd)
+            int code = 0
+            runtime.os_error(code)
+            int kind = 0
+            runtime.os_error_kind(code, kind)
+            assert.assertTrue(fd < 0, 131)
+            assert.assertTrue(code != 0, 132)
+            assert.assertEqI(kind, 1, 133)               // not found
+            // a directory that exists
+            mem.writeByte(missing, 0, 46)                // "."
+            mem.writeByte(missing, 1, 0)
+            int made = 0
+            runtime.fs_mkdir(missing, 493, made)
+            runtime.os_error(code)
+            runtime.os_error_kind(code, kind)
+            assert.assertTrue(made < 0, 134)
+            assert.assertTrue(kind == 3 || kind == 2, 135)   // already exists (Windows: access denied for ".")
+            runtime.os_error_kind(0, kind)
+            assert.assertEqI(kind, 0, 136)
+            mem.free(missing, 32)
         }
         case "fs_mtime / fs_lmtime return a positive epoch time": {
             string f = "rt_win_mtime.txt"
@@ -263,10 +318,11 @@ suite RuntimeWindowsSuite {
             fs.move(f, m)
             assert.assertTrue(fs.exists(m), 74)
             assert.assertFalse(fs.exists(f), 75)
-            fly.os.fs.DirEntries de = fs.dirRead(dir)
-            if de.len != 1 {
+            List<DirEntry> de = fs.dirRead(dir)
+            if de.size() != 1 {
                 assert.errExit(76)
             }
+            delete de
             fs.del(m)
             assert.assertFalse(fs.exists(m), 77)
 
@@ -282,10 +338,11 @@ suite RuntimeWindowsSuite {
             fs.dirCreateAll(dir, 493)
             fs.writeStr("rt_win_dir_list/one.txt", "1", 420)
             fs.writeStr("rt_win_dir_list/two.txt", "2", 420)
-            fly.os.fs.DirEntries de = fs.dirRead(dir)
-            if de.len < 2 {
+            List<DirEntry> de = fs.dirRead(dir)
+            if de.size() < 2 {
                 assert.errExit(71)
             }
+            delete de
             fs.dirDeleteAll(dir)
         }
     }
@@ -299,12 +356,15 @@ suite RuntimeWindowsSuite {
             env.set("FLY_RT_WIN_VAR", "abc123")
             assert.assertStr(env.get("FLY_RT_WIN_VAR"), "abc123", 82)
             env.del("FLY_RT_WIN_VAR")
-            assert.assertStr(env.get("FLY_RT_WIN_VAR"), "", 83)
+            bool still = true
+            still, _ = env.find("FLY_RT_WIN_VAR")
+            assert.assertFalse(still, 83)
         }
         case "cwd / args / hostname / arch / exe non-empty": {
             assert.assertNotEmpty(env.cwdGet(), 84)
-            fly.os.env.StringArray a = env.argsGet()
-            assert.assertTrue((int)a.count > 0, 85)
+            List<string> a = env.argsGet()
+            assert.assertTrue((int)a.size() > 0, 85)
+            delete a
             assert.assertNotEmpty(env.hostname(), 86)
             assert.assertStr(env.arch(), "x86_64", 87)
             assert.assertNotEmpty(env.exePath(), 88)
@@ -324,13 +384,15 @@ suite RuntimeWindowsSuite {
         }
     }
 
-    // ── proc_exec: spawn a child + the error path ─────────────────────────────
+    // ── proc_spawn: start a child + the error path ─────────────────────────────
     void procTest() {
-        case "exec a bogus path returns -1": {
-            pointer h = proc.argsNew()
-            int rc = proc.exec("rt_win_no_such_program_zzz.exe", h)
-            proc.argsFree(h)
-            assert.assertEqI(rc, 0 - 1, 101)
+        case "a program that is not there is not started": {
+            List<string> h = new List<string>()
+            handle {
+                proc.run("rt_win_no_such_program_zzz.exe", h)
+            }
+            delete h
+            assert.assertTrue(error.code == ProcError.NOT_STARTED, 101)
         }
         // The command line was assembled in 8192 bytes with no bound: a longer one
         // wrote past the buffer (fly-lang/fly#293). The child is PowerShell because
@@ -338,28 +400,25 @@ suite RuntimeWindowsSuite {
         case "an argument of 16 KB reaches the child": {
             string ps = str.concat(env.get("SystemRoot"), "/System32/WindowsPowerShell/v1.0/powershell.exe")
             string big = str.repeat("a", 16384)
-            pointer h = proc.argsNew()
-            proc.argsAdd(h, "-NoProfile")
-            proc.argsAdd(h, "-Command")
-            proc.argsAdd(h, str.concat(str.concat("exit('", big), "'.Length-16377)"))
-            int rc = proc.exec(ps, h)
-            proc.argsFree(h)
+            List<string> h = new List<string>()
+            h.add("-NoProfile")
+            h.add("-Command")
+            h.add(str.concat(str.concat("exit('", big), "'.Length-16377)"))
+            int rc = proc.run(ps, h)
+            delete h
             assert.assertEqI(rc, 7, 102)
         }
         case "an argument of 16 KB is read back from the captured output": {
             string ps = str.concat(env.get("SystemRoot"), "/System32/WindowsPowerShell/v1.0/powershell.exe")
             string big = str.repeat("a", 16384)
-            string outp = "rt_win_proc_big.txt"
-            fs.del(outp)
-            pointer h = proc.argsNew()
-            proc.argsAdd(h, "-NoProfile")
-            proc.argsAdd(h, "-Command")
-            proc.argsAdd(h, str.concat(str.concat("[Console]::Out.Write('", big), "')"))
-            int rc = proc.execCapture(ps, h, outp)
-            proc.argsFree(h)
-            assert.assertEqI(rc, 0, 103)
-            assert.assertStr(fs.readStr(outp), big, 104)
-            fs.del(outp)
+            List<string> h = new List<string>()
+            h.add("-NoProfile")
+            h.add("-Command")
+            h.add(str.concat(str.concat("[Console]::Out.Write('", big), "')"))
+            Output o = proc.capture(ps, h)
+            delete h
+            assert.assertEqI(o.code, 0, 103)
+            assert.assertStr(o.out, big, 104)
         }
         // Windows takes 32767 UTF-16 units, the NUL included: the longest line
         // starts the child, one character more is a failed start, not a crash.
@@ -370,53 +429,63 @@ suite RuntimeWindowsSuite {
             string close = "'.Length-00000)"
             int fixed = 2 + str.len(ps) + 1 + 10 + 1 + 8 + 1 + str.len(open) + str.len(close)
             int pad = 32766 - fixed
-            string tail = str.concat(str.concat("'.Length-", str.convert(pad - 7)), ")")
+            string tail = "'.Length-{pad - 7})"
             assert.assertEqI(str.len(tail), str.len(close), 105)
 
-            pointer h = proc.argsNew()
-            proc.argsAdd(h, "-NoProfile")
-            proc.argsAdd(h, "-Command")
-            proc.argsAdd(h, str.concat(str.concat(open, str.repeat("a", pad)), tail))
-            int rc = proc.exec(ps, h)
-            proc.argsFree(h)
+            List<string> h = new List<string>()
+            h.add("-NoProfile")
+            h.add("-Command")
+            h.add(str.concat(str.concat(open, str.repeat("a", pad)), tail))
+            int rc = proc.run(ps, h)
+            delete h
             assert.assertEqI(rc, 7, 106)
 
-            pointer h2 = proc.argsNew()
-            proc.argsAdd(h2, "-NoProfile")
-            proc.argsAdd(h2, "-Command")
-            proc.argsAdd(h2, str.concat(str.concat(open, str.repeat("a", pad + 1)), tail))
-            int rc2 = proc.exec(ps, h2)
-            proc.argsFree(h2)
-            assert.assertEqI(rc2, 0 - 1, 107)
+            List<string> h2 = new List<string>()
+            h2.add("-NoProfile")
+            h2.add("-Command")
+            h2.add(str.concat(str.concat(open, str.repeat("a", pad + 1)), tail))
+            handle {
+                proc.run(ps, h2)
+            }
+            delete h2
+            assert.assertTrue(error.code == ProcError.NOT_STARTED, 107)
+            assert.assertTrue(str.contains(error.message, "(os error 206)"), 137)
         }
         case "a command line past the limit fails to start": {
             string ps = str.concat(env.get("SystemRoot"), "/System32/WindowsPowerShell/v1.0/powershell.exe")
             string huge = str.repeat("a", 40000)
-            pointer h = proc.argsNew()
-            proc.argsAdd(h, "-NoProfile")
-            proc.argsAdd(h, "-Command")
-            proc.argsAdd(h, str.concat(str.concat("exit('", huge), "'.Length)"))
-            int rc = proc.exec(ps, h)
-            assert.assertEqI(rc, 0 - 1, 108)
+            List<string> h = new List<string>()
+            h.add("-NoProfile")
+            h.add("-Command")
+            h.add(str.concat(str.concat("exit('", huge), "'.Length)"))
+            handle {
+                proc.run(ps, h)
+            }
+            assert.assertTrue(error.code == ProcError.NOT_STARTED, 108)
 
             // Captured: the same answer, and the output file is not created.
             string outp = "rt_win_proc_huge.txt"
-            fs.del(outp)
-            int rc2 = proc.execCapture(ps, h, outp)
-            proc.argsFree(h)
-            assert.assertEqI(rc2, 0 - 1, 109)
+            dropFile(outp)
+            handle {
+                Command c = {program = ps, args = h, outFile = outp}
+                proc.capture(c)
+            }
+            delete h
+            assert.assertTrue(error.code == ProcError.NOT_STARTED, 109)
             assert.assertFalse(fs.exists(outp), 110)
 
             // Far past it: the size of the line does not fit the first check.
-            pointer h3 = proc.argsNew()
+            List<string> h3 = new List<string>()
             int k = 0
             while k < 8 {
-                proc.argsAdd(h3, huge)
+                h3.add(huge)
                 k = k + 1
             }
-            int rc3 = proc.exec(ps, h3)
-            proc.argsFree(h3)
-            assert.assertEqI(rc3, 0 - 1, 111)
+            handle {
+                proc.run(ps, h3)
+            }
+            delete h3
+            assert.assertTrue(error.code == ProcError.NOT_STARTED, 111)
         }
         // Every argument is quoted with the rules of the Microsoft C runtime, so the
         // child reads back what was given: spaces, tabs, quotes, backslashes, UTF-8
@@ -430,22 +499,22 @@ suite RuntimeWindowsSuite {
                 "for ($i = 1; $i -lt $args.Count; $i++) \{ $o.Write('[' + $args[$i] + ']') \}\n"),
                 "$o.Close()\n"), 420)
             string outp = "rt_win_args \u{e0}\u{e9}.txt"
-            pointer h = proc.argsNew()
-            proc.argsAdd(h, "-NoProfile")
-            proc.argsAdd(h, "-ExecutionPolicy")
-            proc.argsAdd(h, "Bypass")
-            proc.argsAdd(h, "-File")
-            proc.argsAdd(h, script)
-            proc.argsAdd(h, outp)
+            List<string> h = new List<string>()
+            h.add("-NoProfile")
+            h.add("-ExecutionPolicy")
+            h.add("Bypass")
+            h.add("-File")
+            h.add(script)
+            h.add(outp)
             string expect = ""
             int k = 0
             while k < 14 {
-                proc.argsAdd(h, trickyArg(k))
+                h.add(trickyArg(k))
                 expect = str.concat(expect, str.concat(str.concat("[", trickyArg(k)), "]"))
                 k = k + 1
             }
-            int rc = proc.exec(ps, h)
-            proc.argsFree(h)
+            int rc = proc.run(ps, h)
+            delete h
             assert.assertEqI(rc, 0, 112)
             assert.assertStr(fs.readStr(outp), expect, 113)
             fs.del(outp)
@@ -461,14 +530,10 @@ suite RuntimeWindowsSuite {
             string dir = "rt_win_sp \u{e9}\u{65e5}\u{672c}"
             fs.dirCreateAll(dir, 493)
             fs.writeStr(str.concat(dir, "/f\u{f6}.txt"), "x", 420)
-            fly.os.fs.DirEntries de = fs.dirRead(dir)
-            assert.assertEqL((long)de.len, 1, 114)
-            int nameLen = mem.readInt(de.items, 8)          // the first DirEntry: name {ptr, len}
-            pointer name = mem.alloc((ulong)nameLen)
-            mem.copy(name, mem.readPtr(de.items, 0), (ulong)nameLen)
-            fs.dirEntriesFree(de)
-            assert.assertStr(str.fromBytes(name, nameLen), "f\u{f6}.txt", 115)
-            mem.free(name, 0)
+            List<DirEntry> de = fs.dirRead(dir)
+            assert.assertEqL((long)de.size(), 1, 114)
+            assert.assertStr(de.get(0).name, "f\u{f6}.txt", 115)
+            delete de
             string back = env.cwdGet()
             env.cwdSet(dir)
             assert.assertTrue(str.endsWith(env.cwdGet(), dir), 116)
@@ -484,21 +549,23 @@ suite RuntimeWindowsSuite {
                 "$o = New-Object IO.StreamWriter($args[0], $false, (New-Object Text.UTF8Encoding($false)))\n"),
                 "$o.Write((Get-ChildItem -LiteralPath $d -Name) + '|' + $env:FLY_RT_WIN_U)\n$o.Close()\n"), 420)
             string ps = str.concat(env.get("SystemRoot"), "/System32/WindowsPowerShell/v1.0/powershell.exe")
-            pointer h = proc.argsNew()
-            proc.argsAdd(h, "-NoProfile")
-            proc.argsAdd(h, "-ExecutionPolicy")
-            proc.argsAdd(h, "Bypass")
-            proc.argsAdd(h, "-File")
-            proc.argsAdd(h, script)
-            proc.argsAdd(h, "rt_win_sys.txt")
-            int rc = proc.exec(ps, h)
-            proc.argsFree(h)
+            List<string> h = new List<string>()
+            h.add("-NoProfile")
+            h.add("-ExecutionPolicy")
+            h.add("Bypass")
+            h.add("-File")
+            h.add(script)
+            h.add("rt_win_sys.txt")
+            int rc = proc.run(ps, h)
+            delete h
             assert.assertEqI(rc, 0, 120)
             assert.assertStr(fs.readStr("rt_win_sys.txt"), "f\u{f6}.txt|\u{e0} \u{65e5}\u{672c}", 121)
             fs.del("rt_win_sys.txt")
             fs.del(script)
             env.del("FLY_RT_WIN_U")
-            assert.assertStr(env.get("FLY_RT_WIN_U"), "", 122)
+            bool stillU = true
+            stillU, _ = env.find("FLY_RT_WIN_U")
+            assert.assertFalse(stillU, 122)
 
             fs.dirDeleteAll(dir)
             assert.assertFalse(fs.exists(dir), 118)

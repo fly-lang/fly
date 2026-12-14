@@ -43,6 +43,12 @@ export STAGE=2
 # test_oom: a program that runs out of memory (string, objects, a container,
 # under ulimit -v) stops with "fatal error: out of memory" (fly-lang/fly#359);
 # a --tls program links (fly-lang/fly#363).
+# test_swift: macOS only - a Fly program calls Swift code (CryptoKit) through C
+# functions, linked by Fly's own linker (fly-lang/fly#471).
+# test_sign: the signatures of fly.crypto with OpenSSL (--tls) on Linux; on macOS,
+# that only a program that signs loads the Security framework (fly-lang/fly#472).
+# test_shared_tls: a program built with --tls finds TLS in the runtime it shares
+# with its dynamic libraries, whoever built it (fly-lang/fly#478).
 # What the compiler must refuse, the run-time traps, the object report and the
 # library boundary are the probe suites of compiler/test/probes (fly-lang/fly#305),
 # run by test_compiler with the compiler's suites.
@@ -56,6 +62,9 @@ export STAGE=2
 ./ci/linux/test_dbg.sh
 ./ci/linux/test_hardening.sh
 ./ci/linux/test_oom.sh
+./ci/linux/test_swift.sh
+./ci/linux/test_sign.sh
+./ci/linux/test_shared_tls.sh
 bash ./ci/linux/test_fly_build.sh
 
 echo "stage2: done — .fly/bootstrap/stage2/bin/fly"

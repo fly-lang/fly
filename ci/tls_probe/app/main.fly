@@ -1,0 +1,8 @@
+import fly.net.tls
+import fly.os.io
+import probe.greet
+
+// A program that links a Fly dynamic library: is TLS in the runtime they share?
+void main() {
+    io.printLn("{greet.hello()}, tls {tls.available()}")
+}

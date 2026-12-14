@@ -7,7 +7,6 @@
 // (fly-lang/fly#255: they run the struct's initializers). The destructor prints, so the output shows what ran and in
 // which order; nothing is left for the end-of-main report.
 import fly.os.io
-import fly.str
 
 public class Count {
     public static int made = 0
@@ -45,11 +44,11 @@ public class Flaky {
 
     public Flaky() {
         this.idx = nextIndex()
-        this.part = new Part(str.concat("part ", str.convert(this.idx)))
+        this.part = new Part("part {this.idx}")
     }
 
     delete() {
-        io.printLn(str.concat("flaky free ", str.convert(this.idx)))
+        io.printLn("flaky free {this.idx}")
         delete this.part
     }
 }
@@ -63,7 +62,7 @@ public class Unready {
     }
 
     delete() {
-        io.printLn(str.concat("unready free ", str.convert(this.idx)))
+        io.printLn("unready free {this.idx}")
     }
 }
 
@@ -80,19 +79,19 @@ void start(const int failAt) {
 
 void buildFlaky() {
     Flaky[3] fs
-    io.printLn(str.concat("not reached ", str.convert(fs[0].idx)))
+    io.printLn("not reached {fs[0].idx}")
 }
 
 void main() {
     start(2)
     handle {
         Flaky[4] fs
-        io.printLn(str.concat("not reached ", str.convert(fs[0].idx)))
+        io.printLn("not reached {fs[0].idx}")
     }
     start(1)
     handle {
         Unready[3] us
-        io.printLn(str.concat("not reached ", str.convert(us[0].idx)))
+        io.printLn("not reached {us[0].idx}")
     }
     start(1)
     handle {
@@ -101,12 +100,12 @@ void main() {
     start(2)
     handle {
         Cell[3] cs
-        io.printLn(str.concat("not reached ", str.convert(cs[0].idx)))
+        io.printLn("not reached {cs[0].idx}")
     }
     start(0)
     handle {
         Flaky[2] none
-        io.printLn(str.concat("not reached ", str.convert(none[0].idx)))
+        io.printLn("not reached {none[0].idx}")
     }
     start(99)
     Flaky[2] ok

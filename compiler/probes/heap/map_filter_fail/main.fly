@@ -1,0 +1,45 @@
+import fly.data.List
+import fly.os.io
+
+// List.map and List.filter delete the list they were building when the function
+// they call fails, and the failure goes on as it is (fly-lang/fly#449): nothing
+// is left for the report at the end of main.
+public enum PickError {
+    ODD = 5
+}
+
+int twice(const int x) {
+    if x == 3 {
+        fail PickError.ODD, "three"
+    }
+    return x * 2
+}
+
+bool small(const int x) {
+    if x == 3 {
+        fail PickError.ODD, "three"
+    }
+    return x < 3
+}
+
+void main() {
+    List<int> xs = new List<int>()
+    for i in 1..4 {
+        xs.add(i)
+    }
+    handle {
+        List<int> doubled = xs.map(twice)
+        delete doubled
+    }
+    if error.code == PickError.ODD {
+        io.printLn("map: {error.message}")
+    }
+    handle {
+        List<int> kept = xs.filter(small)
+        delete kept
+    }
+    if error.code == PickError.ODD {
+        io.printLn("filter: {error.message}")
+    }
+    delete xs
+}

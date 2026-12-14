@@ -2,9 +2,14 @@ namespace fly.os.path
 
 import fly.llvm
 import fly.runtime
-import fly.os.env
-import fly.mem
 import fly.str
+import fly.data.List
+
+// PathError — the failures of fly.os.path (fly-lang/fly#452).
+public enum PathError {
+    // rel of two paths with no relative path between them
+    NO_RELATIVE_PATH = 1
+}
 
 // ── Private helpers ───────────────────────────────────────────────────────────
 
@@ -184,29 +189,16 @@ public string join(const string rawBase, const string rawComp) {
     return res
 }
 
-// joinN joins the segments of a StringArray left to right with join(), so
-// joinN of {"a", "b", "c"} is join(join("a", "b"), "c"). An empty array gives "".
-// The array is only READ: each segment is copied, never adopted — the slots
-// stay the caller's to release.
-public string joinN(const fly.os.env.StringArray parts) {
+// joinN joins the parts left to right with join(), so joinN of {"a", "b", "c"} is
+// join(join("a", "b"), "c"). An empty list gives "".
+public string joinN(const List<string> parts) {
     string res = ""
-    pointer base = parts.items
-    int count = (int)parts.count
     int i = 0
-    while i < count {
-        pointer sp = 0
-        int size = 0
-        runtime.str_slot_ptr(base, i, sp)
-        runtime.str_slot_size(base, i, size)
-        pointer cp = 0
-        runtime.str_alloc((ulong)(size + 1), cp)
-        mem.copy(cp, sp, size)
-        string part
-        llvm.strMake(cp, size, part)             // part owns the copy
+    while i < parts.size() {
         if i == 0 {
-            res = part
+            res = parts.get(0)
         } else {
-            res = join(res, part)
+            res = join(res, parts.get(i))
         }
         i = i + 1
     }
@@ -723,7 +715,7 @@ public string rel(const string base, const string target) {
     // "../../D:/b".
     string root = rootOf(nb)
     if str.equals(root, rootOf(nt)) == false {
-        fail 1, "rel: no relative path from '{base}' to '{target}': different roots"
+        fail PathError.NO_RELATIVE_PATH, "rel: no relative path from '{base}' to '{target}': different roots"
     }
     // a drive letter is one drive in either case: `C:` and `c:` match
     bool drive = str.len(root) == 2
@@ -793,7 +785,7 @@ public string rel(const string base, const string target) {
     // leads to, which the strings do not hold: rel("../a", "b") is not
     // "../../b" (fly-lang/fly#344).
     if hasDotDot(nb, b_start, blen) {
-        fail 1, "rel: no relative path from '{base}' to '{target}': the base climbs out of '..'"
+        fail PathError.NO_RELATIVE_PATH, "rel: no relative path from '{base}' to '{target}': the base climbs out of '..'"
     }
 
     int dotdot_count = 0
@@ -911,15 +903,13 @@ public bool isSym(const string path) {
 
 // glob returns all filesystem paths matching the shell glob pattern.
 // Supports '*' (any sequence of non-'/' bytes) and '?' (any single byte).
-// Results are stored in a StringArray; callers must import fly.os.env to use it.
-public fly.os.env.StringArray glob(const string rawPattern) {
+// The caller deletes the list.
+public List<string> glob(const string rawPattern) {
     string pattern = slashed(rawPattern)
-    fly.os.env.StringArray res
+    List<string> res = new List<string>()
     int plen = 0
     llvm.strSize(pattern, plen)
     if plen == 0 {
-        res.items = 0
-        res.count = 0
         return res
     }
 
@@ -950,8 +940,6 @@ public fly.os.env.StringArray glob(const string rawPattern) {
     }
     int pat_len = plen - pat_start
     if pat_len <= 0 {
-        res.items = 0
-        res.count = 0
         return res
     }
 
@@ -992,15 +980,8 @@ public fly.os.env.StringArray glob(const string rawPattern) {
     runtime.dir_open(cdir, dh)
     cstrFree(cdir)
     if dh == 0 {
-        res.items = 0
-        res.count = 0
         return res
     }
-
-    int cap = 8
-    pointer arr = 0
-    runtime.mem_alloc((ulong)(cap * 16), arr)
-    int count = 0
 
     int gbuf_cap = 4096
     pointer gbuf = 0
@@ -1075,47 +1056,11 @@ public fly.os.env.StringArray glob(const string rawPattern) {
                         bool matched = match(name_pat, entry_name)
 
                         if matched {
-                            int full_len = dir_len + need_sep + name_len
-                            pointer fbuf = 0
-                            runtime.mem_alloc((ulong)(full_len + 1), fbuf)
-                            int fi = 0
-                            while fi < dir_len {
-                                byte b = 0
-                                llvm.strByteAt(dir_str, fi, b)
-                                llvm.strPoke(fbuf, fi, b)
-                                fi = fi + 1
-                            }
                             if need_sep == 1 {
-                                llvm.strPoke(fbuf, dir_len, 47)
+                                res.add("{dir_str}/{entry_name}")
+                            } else {
+                                res.add(str.concat(dir_str, entry_name))
                             }
-                            int ni2 = 0
-                            while ni2 < name_len {
-                                byte nb = 0
-                                llvm.ptrByteAt(gbuf, pos + 19 + ni2, nb)
-                                llvm.strPoke(fbuf, dir_len + need_sep + ni2, nb)
-                                ni2 = ni2 + 1
-                            }
-                            llvm.strPoke(fbuf, full_len, 0)
-
-                            if count >= cap {
-                                cap = cap * 2
-                                pointer new_arr = 0
-                                runtime.mem_alloc((ulong)(cap * 16), new_arr)
-                                int ci = 0
-                                while ci < count {
-                                    pointer ptri = 0
-                                    int sizei = 0
-                                    runtime.str_slot_ptr(arr, ci, ptri)
-                                    runtime.str_slot_size(arr, ci, sizei)
-                                    runtime.str_slot_set(new_arr, ci, ptri, sizei)
-                                    ci = ci + 1
-                                }
-                                runtime.mem_free(arr, 0)
-                                arr = new_arr
-                            }
-
-                            runtime.str_slot_set(arr, count, fbuf, full_len)
-                            count = count + 1
                         }
                     }
 
@@ -1127,13 +1072,10 @@ public fly.os.env.StringArray glob(const string rawPattern) {
 
     runtime.dir_close(dh)
     runtime.mem_free(gbuf, (ulong)gbuf_cap)
-    res.items = arr
-    res.count = count
     return res
 }
 
-// globCount counts files matching the glob pattern without building a StringArray.
-// Useful when only the count is needed and the struct limitation applies.
+// globCount counts files matching the glob pattern without building the list.
 public int globCount(const string rawPattern) {
     string pattern = slashed(rawPattern)
     int plen = 0
@@ -1360,100 +1302,23 @@ public bool match(const string pattern, const string name) {
     return true
 }
 
-// comp splits path into its individual component strings and returns them
-// as a StringArray (callers must import fly.os.env).
-// Leading '/' is skipped; consecutive '/' are treated as a single separator.
-public fly.os.env.StringArray comp(const string rawPath) {
+// comp — the components of a path: a leading '/' is skipped, and consecutive ones
+// count as one. The caller deletes the list.
+public List<string> comp(const string rawPath) {
     string path = slashed(rawPath)
-    fly.os.env.StringArray res
-    int plen = 0
-    llvm.strSize(path, plen)
-    if plen == 0 {
-        res.items = 0
-        res.count = 0
-        return res
-    }
-
-    int count = 0
+    List<string> res = new List<string>()
+    int n = str.len(path)
     int start = 0
-    if plen > 0 {
-        byte fb = 0
-        llvm.strByteAt(path, 0, fb)
-        if fb == 47 {
-            start = 1
-        }
-    }
-    bool in_comp = false
-    int i = start
-    while i < plen {
-        byte b = 0
-        llvm.strByteAt(path, i, b)
-        if b == 47 {
-            if in_comp {
-                count = count + 1
+    int i = 0
+    while i <= n {
+        if i == n || str.byteAt(path, i) == 47 {
+            if i > start {
+                res.add(str.substring(path, start, i))
             }
-            in_comp = false
-        } else {
-            in_comp = true
+            start = i + 1
         }
         i = i + 1
     }
-    if in_comp {
-        count = count + 1
-    }
-
-    if count == 0 {
-        res.items = 0
-        res.count = 0
-        return res
-    }
-
-    pointer arr = 0
-    runtime.mem_alloc((ulong)(count * 16), arr)
-
-    i = start
-    int ci = 0
-    int comp_start = start
-    bool in_comp2 = false
-    while i <= plen {
-        byte b = 0
-        bool at_sep = i == plen
-        if at_sep == false {
-            llvm.strByteAt(path, i, b)
-        }
-        bool is_sep_or_end = at_sep
-        if b == 47 {
-            is_sep_or_end = true
-        }
-        if is_sep_or_end {
-            if in_comp2 {
-                int clen = i - comp_start
-                pointer cbuf = 0
-                runtime.mem_alloc((ulong)(clen + 1), cbuf)
-                int k = 0
-                while k < clen {
-                    byte bk = 0
-                    llvm.strByteAt(path, comp_start + k, bk)
-                    llvm.strPoke(cbuf, k, bk)
-                    k = k + 1
-                }
-                llvm.strPoke(cbuf, clen, 0)
-                runtime.str_slot_set(arr, ci, cbuf, clen)
-                ci = ci + 1
-            }
-            in_comp2 = false
-            comp_start = i + 1
-        } else {
-            if in_comp2 == false {
-                comp_start = i
-                in_comp2 = true
-            }
-        }
-        i = i + 1
-    }
-
-    res.items = arr
-    res.count = ci
     return res
 }
 
