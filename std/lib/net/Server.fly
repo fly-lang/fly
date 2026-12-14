@@ -265,6 +265,8 @@ private class Loop {
     int busy                                // requests the threads have
     bool open                               // is the listener watched?
     bool full                               // no connection can be taken for now
+    int most                                // the clients there is room for, 0 when not known
+    long mostUntil                          // when to ask the system again
 
     Loop(const Server server, const Listener listener, const Channel<Guest> jobs) {
         this.server = server
@@ -344,6 +346,21 @@ private class Loop {
     private void welcome() {
         // some at a time: the clients already here have their turn too
         for i in 1..64 {
+            if this.most > 0 && this.guests.size() >= this.most {
+                // room is made before taking the next one: where there is none, macOS
+                // closes the connection it was about to give
+                if i > 1 {
+                    return
+                }
+                if nowMillis() >= this.mostUntil {
+                    this.most = 0
+                }
+                while this.most > 0 && this.guests.size() >= this.most {
+                    if this.makeRoom() == false {
+                        return
+                    }
+                }
+            }
             Connection c = null
             handle {
                 c = this.listener.accept()
@@ -354,6 +371,13 @@ private class Loop {
                 bool none = error.code == NetError.OTHER
                 delete c
                 if none {
+                    // the function needs files of its own to answer
+                    int n = (int)this.guests.size()
+                    this.most = n - 8 - this.server.threads
+                    if this.most < n / 2 {
+                        this.most = n / 2
+                    }
+                    this.mostUntil = nowMillis() + 60000
                     this.makeRoom()
                 }
                 return
@@ -367,8 +391,8 @@ private class Loop {
 
     // makeRoom — the system gives no more connections, and some wait: the client that
     // has been here the longest with no whole request leaves. When there is none the
-    // listener rests for a moment.
-    private void makeRoom() {
+    // listener rests for a moment, and the answer is false.
+    private bool makeRoom() {
         // one that has just come may be about to ask
         long oldest = nowMillis() + this.server.timeoutMs - 1000
         int out = -1
@@ -382,10 +406,11 @@ private class Loop {
         }
         if out >= 0 {
             this.part(out)
-            return
+            return true
         }
         this.full = true
         this.set.set(this.listener, 0)
+        return false
     }
 
     // collect — the responses the threads have made start to be sent.
