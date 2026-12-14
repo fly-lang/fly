@@ -378,6 +378,7 @@ public class CodeGenError {
             }
         }
         cge.emitFailReturnCleanup()
+        CodeGenTrace.noteFailAt(cge, true)
         pointer exitBB = cge.getFailExit()
         if exitBB == 0 || cge.getFailExitSlot() != cge.getErrPtr() {
             // the one way out the failures of this function share
@@ -409,6 +410,7 @@ public class CodeGenError {
         }
         cge.emitFailReturnCleanup()
         CodeGenError.releaseReturned(cge)
+        CodeGenTrace.noteFailAt(cge, false)
         CodeGenTrace.emitExitFail(cge)
         pointer r
         cge.getLLVM().buildRetVoid(cge.getBuilder(), r)

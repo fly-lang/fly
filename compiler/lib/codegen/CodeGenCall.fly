@@ -8,6 +8,7 @@ import fly.compiler.codegen.CodeGenIntrinsics
 import fly.compiler.codegen.CodeGenError
 import fly.compiler.codegen.CodeGenClosure
 import fly.compiler.codegen.CodeGenEscape
+import fly.compiler.codegen.CodeGenTrace
 import llvm.api.*
 import fly.data.List
 import fly.str
@@ -40,6 +41,12 @@ public class CodeGenCall {
         }
         if str.equals(fn.getNamespaceName(), "fly.runtime") {
             CodeGenIntrinsics.genRuntime(cge, node)
+            return
+        }
+
+        // a line of fly.log is written with the position of this call
+        // (fly-lang/fly#468)
+        if CodeGenTrace.logCall(cge, node, fn) {
             return
         }
 
@@ -147,6 +154,7 @@ public class CodeGenCall {
         }
 
         List<pointer> argAddrs = new List<pointer>()
+        pointer extraArg = cge.takeExtraArg()
 
         // (1) error pointer — forward the current function's param-0 handler.
         pointer err = cge.getErrPtr()
@@ -272,6 +280,11 @@ public class CodeGenCall {
                 }
             }
             i = i + 1
+        }
+
+        // (2b) the position of the call, for a function of fly.log (CodeGenTrace.logCall)
+        if extraArg != 0 {
+            argAddrs.add(extraArg)
         }
 
         // (3) out pointer for a non-void return. For a CLASS-kind result the

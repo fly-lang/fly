@@ -1,7 +1,12 @@
 namespace fly.compiler.codegen
 
 import fly.compiler.sema.*
+import fly.compiler.ast.ASTFunction
 import fly.compiler.basic.CodeGenOptions
+import fly.compiler.basic.SourceLocation
+import fly.compiler.basic.SourceManager
+import fly.compiler.codegen.CodeGenCall
+import fly.compiler.codegen.CodeGenFailInfo
 import fly.compiler.codegen.CodeGenModule
 import fly.compiler.codegen.CodeGenExpr
 import fly.compiler.codegen.CodeGenInterp
@@ -18,18 +23,29 @@ import fly.str
 // The hooks are fly.log std functions called by their MANGLED symbols
 // (fly_std_lib is linked into every program, so they always resolve — no import
 // needed in user code). The symbols are ABI, pinned by CodeGenTraceSuite:
-//   tracing() bool                             → _F7fly.log7tracing_b
-//   enterWith(const string, const string)      → _F7fly.log9enterWith_Ss_Ss
-//   exit(const string)                         → _F7fly.log4exit_Ss
-//   exitWith(const string, const string)       → _F7fly.log8exitWith_Ss_Ss
-//   exitFailWith(const string, const string)   → _F7fly.log12exitFailWith_Ss_Ss
-//   quoted(const string) string                → _F7fly.log6quoted_Ss_Ss
-//   ref(const string, const pointer) string    → _F7fly.log3ref_Ss_pz_Ss
+//   tracing() bool                                         → _F7fly.log7tracing_b
+//   enterWith(const string, const string, const string)    → _F7fly.log9enterWith_Ss_Ss_Ss
+//   exit(const string, const string)                       → _F7fly.log4exit_Ss_Ss
+//   exitWith(const string, const string, const string)     → _F7fly.log8exitWith_Ss_Ss_Ss
+//   exitFailWith(const string, const string, const string) → _F7fly.log12exitFailWith_Ss_Ss_Ss
+//   quoted(const string) string                            → _F7fly.log6quoted_Ss_Ss
+//   ref(const string, const pointer) string                → _F7fly.log3ref_Ss_pz_Ss
 //
 // A line carries the values of the call (fly-lang/fly#236):
 //   > app.add(a=1, b=2)          the parameters, `this` first in a method
 //   < app.add = 3                the returned values (`< app.run` for none)
 //   <! app.find fail AppError.NO_USER (1): no such user
+// and, last argument of each hook, where it is written (fly-lang/fly#468):
+// `main.fly:7`, the file without its directory and the line — of the function for
+// `>`, of the `return` or of the closing brace for `<`, of the `fail` or of the
+// call that failed for `<!`. A failure leaves through an exit its function shares
+// (CodeGenError.returnFailing), so each place it leaves from stores its position
+// in a slot of the function (noteFailAt) and the exit reads it. A module built
+// with --no-error-trace holds no file names: the position is "".
+//
+// logCall gives the same position to the lines a program writes itself:
+// `log.info(msg)` becomes a call to the overload of fly.log that takes it,
+// `info(msg, at)` → _F7fly.log4info_Ss_Ss.
 // A string is quoted and cut (fly.log.quoted), a struct shows its fields, an
 // array its length (`int[3]`), an object its class and address (fly.log.ref).
 // The text is built only when fly.log.tracing() says a TRACE line would print:
@@ -104,6 +120,12 @@ public class CodeGenTrace {
         }
         string name = prettyName(cls, fn)
         cge.setTraceName(name)
+        // where a failure leaves from: "" until a place stores its own
+        pointer atSlot
+        cge.getLLVM().buildAlloca(cge.getBuilder(), cgm.getStringTy(), "tr.at", atSlot)
+        cge.getLLVM().buildStore(cge.getBuilder(), cgm.constStr(""), atSlot)
+        cge.setTraceAt(atSlot)
+        pointer at = cgm.constStr(declPlace(cge, false))
         List<SemaParam> params = fn.getParams()
         bool hasThis = false
         if cls != null {
@@ -122,7 +144,7 @@ public class CodeGenTrace {
         }
         if hasThis == false && shown == 0 {
             // nothing to format: the hook checks the level itself
-            callHook(cgm, "_F7fly.log9enterWith_Ss_Ss", name, cgm.constStr(""))
+            callHook(cgm, "_F7fly.log9enterWith_Ss_Ss_Ss", name, cgm.constStr(""), at)
             return
         }
         pointer cont = openTraced(cge)
@@ -151,19 +173,28 @@ public class CodeGenTrace {
         }
         pointer text = build(cge, tt)
         delete tt
-        callHook(cgm, "_F7fly.log9enterWith_Ss_Ss", name, text)
+        callHook(cgm, "_F7fly.log9enterWith_Ss_Ss_Ss", name, text, at)
         releaseText(cge, text)
         closeTraced(cge, cont)
     }
 
     // emitExit — a normal return: `< name = values`, or `< name` when the
     // function returns none. A no-op unless emitEnter armed this function.
-    public static void emitExit(const CodeGenExpr cge) {
+    // `atEnd`: the body ran to its closing brace; else a `return`, the statement
+    // being generated.
+    public static void emitExit(const CodeGenExpr cge, const bool atEnd) {
         string name = cge.getTraceName()
         if str.isEmpty(name) {
             return
         }
         CodeGenModule cgm = cge.getCgm()
+        string where = ""
+        if atEnd {
+            where = declPlace(cge, true)
+        } else {
+            where = stmtPlaceText(cge)
+        }
+        pointer at = cgm.constStr(where)
         SemaFunctionBase fn = cge.getFunction()
         List<SemaParam> params = fn.getParams()
         int returned = 0
@@ -175,7 +206,7 @@ public class CodeGenTrace {
             i = i + 1
         }
         if returned == 0 {
-            callExit(cgm, name)
+            callExit(cgm, name, at)
             return
         }
         pointer cont = openTraced(cge)
@@ -195,7 +226,7 @@ public class CodeGenTrace {
         }
         pointer text = build(cge, tt)
         delete tt
-        callHook(cgm, "_F7fly.log8exitWith_Ss_Ss", name, text)
+        callHook(cgm, "_F7fly.log8exitWith_Ss_Ss_Ss", name, text, at)
         releaseText(cge, text)
         closeTraced(cge, cont)
     }
@@ -233,7 +264,9 @@ public class CodeGenTrace {
         delete tys
         pointer text
         llvm.buildLoad2(b, strTy, out, "tr.failtext", text)
-        callHook(cgm, "_F7fly.log12exitFailWith_Ss_Ss", name, text)
+        pointer at
+        llvm.buildLoad2(b, strTy, cge.getTraceAt(), "tr.atv", at)
+        callHook(cgm, "_F7fly.log12exitFailWith_Ss_Ss_Ss", name, text, at)
         releaseText(cge, text)
         closeTraced(cge, cont)
     }
@@ -299,26 +332,154 @@ public class CodeGenTrace {
         return slot
     }
 
-    // callExit — `call void @fly.log.exit(ptr err, ptr name)`.
-    static void callExit(const CodeGenModule cgm, const string name) {
+    // noteFailAt — a failure is about to leave the traced function from here: the
+    // position its `<!` line shows, of the call that failed (`ofCall`) or of the
+    // statement being generated (a `fail`, a check).
+    public static void noteFailAt(const CodeGenExpr cge, const bool ofCall) {
+        if str.isEmpty(cge.getTraceName()) || cge.getTraceAt() == 0 {
+            return
+        }
+        string where = ""
+        if ofCall {
+            int line = 0
+            int col = 0
+            line, col = cge.callPlace()
+            where = place(cge.getCgm(), cge.sourceFile(), line)
+        } else {
+            where = stmtPlaceText(cge)
+        }
+        cge.getLLVM().buildStore(cge.getBuilder(), cge.getCgm().constStr(where), cge.getTraceAt())
+    }
+
+    // place — `file.fly:line` for a line of `file`, the file without its
+    // directory; "" without a file or a line, and in a module built without the
+    // trace of failures, which holds no file names (--no-error-trace).
+    public static string place(const CodeGenModule cgm, const string file, const int line) {
+        if CodeGenFailInfo.traceOn(cgm) == false || str.isEmpty(file) || line <= 0 {
+            return ""
+        }
+        string name = file
+        bool has = false
+        int at = 0
+        has, at = str.findLast(name, "/")
+        if has {
+            name = str.substring(name, at + 1, str.len(name))
+        }
+        has, at = str.findLast(name, "\\")
+        if has {
+            name = str.substring(name, at + 1, str.len(name))
+        }
+        return "{name}:{line}"
+    }
+
+    // placeOf — place() of the location `loc`.
+    public static string placeOf(const CodeGenModule cgm, const SourceLocation loc) {
+        if loc == null {
+            return ""
+        }
+        if loc.isInvalid() {
+            return ""
+        }
+        SourceManager sm = loc.getSourceManager()
+        if sm == null {
+            return ""
+        }
+        return place(cgm, sm.getFilename(), sm.getLineNumber(loc))
+    }
+
+    // declPlace — where the function being generated is declared, its name; with
+    // `end`, where its body ends, the closing brace.
+    static string declPlace(const CodeGenExpr cge, const bool end) {
+        SemaFunctionBase fn = cge.getFunction()
+        if fn == null {
+            return ""
+        }
+        ASTFunction af = fn.getAST()
+        if af == null {
+            return ""
+        }
+        if end {
+            return placeOf(cge.getCgm(), af.getEndLoc())
+        }
+        return placeOf(cge.getCgm(), af.getNameLoc())
+    }
+
+    // stmtPlaceText — place() of the statement being generated.
+    static string stmtPlaceText(const CodeGenExpr cge) {
+        string file = ""
+        int line = 0
+        int col = 0
+        file, line, col = cge.stmtPlace()
+        return place(cge.getCgm(), file, line)
+    }
+
+    // logCall — a call to a function of fly.log that writes a line (`log.info(msg)`,
+    // `log.enter(name)`): it is emitted as a call to the overload that also takes
+    // the position of the call, a function of the same name that is not public
+    // (std/lib/log.fly). False, and nothing emitted, for any other call, and when
+    // there is no position to give (--no-error-trace).
+    public static bool logCall(const CodeGenExpr cge, const SemaCall node, const SemaFunctionBase fn) {
+        if str.equals(fn.getNamespaceName(), "fly.log") == false || fn.asFunction() == null {
+            return false
+        }
+        string n = fn.getName()
+        bool writes = str.equals(n, "trace") || str.equals(n, "debug") || str.equals(n, "info") ||
+                str.equals(n, "warn") || str.equals(n, "err") || str.equals(n, "enter") ||
+                str.equals(n, "exit") || str.equals(n, "exitFail")
+        if writes == false || node.getArgs().size() != 1 || fn.getParams().size() != 1 {
+            return false
+        }
+        CodeGenModule cgm = cge.getCgm()
+        string where = placeOf(cgm, node.getAST().getLoc())
+        if str.isEmpty(where) {
+            return false
+        }
+        LLVM llvm = cge.getLLVM()
+        pointer ptrTy = cge.ptrType()
+        List<pointer> ptys = new List<pointer>()
+        ptys.add(ptrTy)
+        ptys.add(ptrTy)
+        ptys.add(ptrTy)
+        pointer voidTy
+        llvm.voidTypeInContext(cgm.getCtx(), voidTy)
+        pointer fnTy
+        cgm.getCg().functionTypeN(voidTy, ptys, false, fnTy)
+        delete ptys
+        string sym = "_F7fly.log{str.len(n)}{n}_Ss_Ss"
+        pointer target
+        llvm.getNamedFunction(cgm.getModule(), sym, target)
+        if target == 0 {
+            llvm.addFunction(cgm.getModule(), sym, fnTy, target)
+        }
+        cge.setExtraArg(strSlot(cgm, cgm.constStr(where)))
+        CodeGenCall.emit(cge, node, fn, fnTy, target, false)
+        return true
+    }
+
+    // callExit — `call void @fly.log.exit(ptr err, ptr name, ptr at)`.
+    static void callExit(const CodeGenModule cgm, const string name, const pointer at) {
         pointer ptrTy = cgm.getTypes().ptrType()
         List<pointer> ptys = new List<pointer>()
+        ptys.add(ptrTy)
         ptys.add(ptrTy)
         ptys.add(ptrTy)
         List<pointer> args = new List<pointer>()
         args.add(freshErr(cgm))
         args.add(strSlot(cgm, cgm.constStr(name)))
-        cgm.callVoidRt("_F7fly.log4exit_Ss", ptys, args)
+        args.add(strSlot(cgm, at))
+        cgm.callVoidRt("_F7fly.log4exit_Ss_Ss", ptys, args)
         delete args
         delete ptys
     }
 
-    // callHook — `call void @sym(ptr err, ptr name, ptr text)` with the Fly ABI:
-    // params by pointer. The name is a constant %string (same lowering as a
-    // string literal), `text` the %string of the values.
-    static void callHook(const CodeGenModule cgm, const string sym, const string name, const pointer text) {
+    // callHook — `call void @sym(ptr err, ptr name, ptr text, ptr at)` with the Fly
+    // ABI: params by pointer. The name is a constant %string (same lowering as a
+    // string literal), `text` the %string of the values, `at` that of the position.
+    static void callHook(const CodeGenModule cgm, const string sym, const string name, const pointer text,
+            const pointer at) {
         pointer ptrTy = cgm.getTypes().ptrType()
         List<pointer> ptys = new List<pointer>()
+        ptys.add(ptrTy)
         ptys.add(ptrTy)
         ptys.add(ptrTy)
         ptys.add(ptrTy)
@@ -326,6 +487,7 @@ public class CodeGenTrace {
         args.add(freshErr(cgm))
         args.add(strSlot(cgm, cgm.constStr(name)))
         args.add(strSlot(cgm, text))
+        args.add(strSlot(cgm, at))
         cgm.callVoidRt(sym, ptys, args)
         delete args
         delete ptys

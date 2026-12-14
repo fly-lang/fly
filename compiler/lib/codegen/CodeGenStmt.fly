@@ -519,7 +519,7 @@ public class CodeGenStmt {
         // the one moved.
         cge.emitReturnCleanup()
         cge.setMovedVar(null)
-        CodeGenTrace.emitExit(cge)
+        CodeGenTrace.emitExit(cge, false)
         LLVM llvm = cge.getLLVM()
         pointer r
         llvm.buildRetVoid(cge.getBuilder(), r)

@@ -173,20 +173,66 @@ suite CodeGenTraceSuite {
             string ir = cgIR("
                 namespace fly.log
                 public void exit(const string name) \{ \}
+                void exit(const string name, const string at) \{ \}
                 bool tracing() \{ return false \}
-                void enterWith(const string name, const string args) \{ \}
-                void exitWith(const string name, const string value) \{ \}
-                void exitFailWith(const string name, const string what) \{ \}
+                void enterWith(const string name, const string args, const string at) \{ \}
+                void exitWith(const string name, const string value, const string at) \{ \}
+                void exitFailWith(const string name, const string what, const string at) \{ \}
                 string quoted(const string s) \{ return s \}
                 string ref(const string typeName, const pointer p) \{ return typeName \}
             ")
             assert.assertTrue(str.contains(ir, "define void @_F7fly.log4exit_Ss("), 502)
+            assert.assertTrue(str.contains(ir, "define void @_F7fly.log4exit_Ss_Ss("), 503)
             assert.assertTrue(str.contains(ir, "define void @_F7fly.log7tracing_b("), 504)
-            assert.assertTrue(str.contains(ir, "define void @_F7fly.log9enterWith_Ss_Ss("), 505)
-            assert.assertTrue(str.contains(ir, "define void @_F7fly.log8exitWith_Ss_Ss("), 506)
-            assert.assertTrue(str.contains(ir, "define void @_F7fly.log12exitFailWith_Ss_Ss("), 507)
+            assert.assertTrue(str.contains(ir, "define void @_F7fly.log9enterWith_Ss_Ss_Ss("), 505)
+            assert.assertTrue(str.contains(ir, "define void @_F7fly.log8exitWith_Ss_Ss_Ss("), 506)
+            assert.assertTrue(str.contains(ir, "define void @_F7fly.log12exitFailWith_Ss_Ss_Ss("), 507)
             assert.assertTrue(str.contains(ir, "define void @_F7fly.log6quoted_Ss_Ss("), 508)
             assert.assertTrue(str.contains(ir, "define void @_F7fly.log3ref_Ss_pz_Ss("), 509)
+        }
+    }
+
+    // ── the position of a line (fly-lang/fly#468) ────────────────────────────
+    void placeTest() {
+        case "every hook takes the position as its last argument": {
+            string ir = cgIRTrace("
+                int square(const int n) \{ return n * n \}
+                void idle() \{ \}
+                void risky(const int n) \{ if n > 0 \{ fail 7 \} \}
+            ")
+            assert.assertTrue(str.contains(ir, "call void @_F7fly.log9enterWith_Ss_Ss_Ss(ptr"), 701)
+            assert.assertTrue(str.contains(ir, "call void @_F7fly.log8exitWith_Ss_Ss_Ss(ptr"), 702)
+            assert.assertTrue(str.contains(ir, "call void @_F7fly.log4exit_Ss_Ss(ptr"), 703)
+            assert.assertTrue(str.contains(ir, "call void @_F7fly.log12exitFailWith_Ss_Ss_Ss(ptr"), 704)
+            // a failure leaves through one exit: its position is read from a slot
+            assert.assertTrue(str.contains(ir, "%tr.at = alloca"), 705)
+            assert.assertTrue(str.contains(ir, "%tr.atv = load"), 706)
+        }
+        case "a line a program writes goes to the function of fly.log that takes its position": {
+            string ir = cgIR("
+                namespace fly.log
+                public void info(const string msg) \{ \}
+                void info(const string msg, const string at) \{ \}
+                public void setOff() \{ \}
+                void user() \{
+                    info(\"x\")
+                    setOff()
+                \}
+            ")
+            assert.assertTrue(str.contains(ir, "define void @_F7fly.log4info_Ss_Ss("), 711)
+            assert.assertEqI(str.count(ir, "call void @_F7fly.log4info_Ss_Ss("), 1, 712)
+            assert.assertEqI(str.count(ir, "call void @_F7fly.log4info_Ss("), 0, 713)
+            // any other function of fly.log is called as it is
+            assert.assertEqI(str.count(ir, "call void @_F7fly.log6setOff("), 1, 714)
+        }
+        case "place: the file without its directory and the line": {
+            CodeGenModule cgm = new CodeGenModule("t")
+            assert.assertStr(CodeGenTrace.place(cgm, "src/app/main.fly", 7), "main.fly:7", 721)
+            assert.assertStr(CodeGenTrace.place(cgm, "C:\\src\\main.fly", 12), "main.fly:12", 722)
+            assert.assertStr(CodeGenTrace.place(cgm, "main.fly", 1), "main.fly:1", 723)
+            assert.assertStr(CodeGenTrace.place(cgm, "", 4), "", 724)
+            assert.assertStr(CodeGenTrace.place(cgm, "main.fly", 0), "", 725)
+            delete cgm
         }
     }
 

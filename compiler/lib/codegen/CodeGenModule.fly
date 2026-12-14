@@ -3048,7 +3048,7 @@ public class CodeGenModule {
         // close the final block with ret void unless the body already terminated it
         // (e.g. an explicit `return` as the last statement).
         if cge.isTerminated() == false {
-            CodeGenTrace.emitExit(cge)
+            CodeGenTrace.emitExit(cge, true)
             pointer ret
             llvm.buildRetVoid(this.builder, ret)
         }
