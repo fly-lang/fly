@@ -13,6 +13,7 @@ import fly.net
 import fly.net.Address
 import fly.net.Connection
 import fly.net.Listener
+import fly.net.NetError
 import fly.net.PollSet
 import fly.net.UdpSocket
 
@@ -83,6 +84,11 @@ public class Server {
     // the time a client has to send a request, 408 past it, and to take its response;
     // a connection with nothing to say is closed after it
     public int timeoutMs = 30000
+    // asked when the head of a request is here and its body is not: 0 to go on, or the
+    // status that refuses it. A client that may not send a body is so refused before
+    // sending it. The request has no body yet, and `admit` runs on the thread of run()
+    // whatever the number of threads. Until it is given, every request goes on
+    public (int)(const Request) admit
 
     (Response)(const Request) answer
     int threads
@@ -107,6 +113,9 @@ public class Server {
 
     private void setUp(const (Response)(const Request) answer, const int threads) {
         this.answer = answer
+        this.admit = (const Request q) {
+            return 0
+        }
         this.threads = threads
         if threads < 1 {
             this.threads = 1
@@ -207,6 +216,19 @@ public class Server {
         }
     }
 
+    // judge — what `admit` says of a request. One that fails gives 500, as respond().
+    int judge(const Request q) {
+        int status = 0
+        handle {
+            status = this.admit(q)
+        }
+        if error {
+            log.err("http: {q.method} {q.path} failed: {error.message}")
+            return 500
+        }
+        return status
+    }
+
     // respond — the response to the request of `g`. A function that fails gives a 500
     // that says nothing of the reason, which goes to the log.
     void respond(const Guest g) {
@@ -242,6 +264,7 @@ private class Loop {
     Queue<Guest> waiting                    // whole requests no thread is free for
     int busy                                // requests the threads have
     bool open                               // is the listener watched?
+    bool full                               // no connection can be taken for now
 
     Loop(const Server server, const Listener listener, const Channel<Guest> jobs) {
         this.server = server
@@ -269,6 +292,12 @@ private class Loop {
                 }
             }
             this.set.wait(this.patience())
+            if this.full {
+                this.full = false
+                if this.open {
+                    this.set.set(this.listener, PollSet.READ)
+                }
+            }
             if this.set.isReady(this.server.bell, PollSet.READ) {
                 this.silence()
             }
@@ -284,6 +313,9 @@ private class Loop {
     private int patience() {
         long now = nowMillis()
         long first = now + 60000
+        if this.full {
+            first = now + 100
+        }
         for g in this.guests {
             if g.state != Guest.READY && g.deadline < first {
                 first = g.deadline
@@ -319,7 +351,11 @@ private class Loop {
                 c.setNoDelay(true)
             }
             if error {
+                bool none = error.code == NetError.OTHER
                 delete c
+                if none {
+                    this.makeRoom()
+                }
                 return
             }
             Guest g = new Guest(c, this.server.maxHeaders)
@@ -327,6 +363,29 @@ private class Loop {
             this.guests.add(g)
             this.set.add(c, PollSet.READ)
         }
+    }
+
+    // makeRoom — the system gives no more connections, and some wait: the client that
+    // has been here the longest with no whole request leaves. When there is none the
+    // listener rests for a moment.
+    private void makeRoom() {
+        // one that has just come may be about to ask
+        long oldest = nowMillis() + this.server.timeoutMs - 1000
+        int out = -1
+        for i in 0..(int)this.guests.size() - 1 {
+            Guest g = this.guests.get(i)
+            bool idle = g.state == Guest.HEAD || g.state == Guest.BODY
+            if idle && g.deadline <= oldest {
+                oldest = g.deadline
+                out = i
+            }
+        }
+        if out >= 0 {
+            this.part(out)
+            return
+        }
+        this.full = true
+        this.set.set(this.listener, 0)
     }
 
     // collect — the responses the threads have made start to be sent.
@@ -520,6 +579,10 @@ private class Loop {
         }
         if length > this.server.maxBody {
             return 413
+        }
+        int refused = this.server.judge(g.q)
+        if refused != 0 {
+            return refused
         }
         g.body = new Sink(this.server.maxBody)
         g.state = Guest.BODY

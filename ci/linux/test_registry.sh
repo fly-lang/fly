@@ -23,6 +23,7 @@ D=".fly/bootstrap/stage$STAGE/registry_test"
 rm -rf "$D"; mkdir -p "$D"
 STORAGE="$(cd "$D" && pwd)"
 TOKEN="secret-token"
+HOST=127.0.0.1
 TMP="$D/tmp"; mkdir -p "$TMP"
 
 failed=0
@@ -34,7 +35,7 @@ serve_one() {
     local reqf="$1" respf="$2"
     local outf="$TMP/server.out"
     rm -f "$outf"
-    "$EXE" --storage "$STORAGE" --host 127.0.0.1 --port 0 --token "$TOKEN" --once > "$outf" 2>&1 &
+    "$EXE" --storage "$STORAGE" --host "$HOST" --port 0 --token "$TOKEN" --once > "$outf" 2>&1 &
     local pid=$!
     local port=0 tries=0
     while [ "$port" -eq 0 ] && [ "$tries" -lt 200 ]; do
@@ -91,7 +92,9 @@ REQ="$TMP/req.bin"; RESP="$TMP/resp.bin"; BODY="$TMP/body.bin"
 build_request GET /v1/mypkg - - "$REQ"; serve_one "$REQ" "$RESP"
 check "$(head -c 32 "$RESP" | grep -q '404' && echo 1 || echo 0)" "GET an unknown package answers 404"
 
-# 2. publish WITHOUT the token
+# 2. publish WITHOUT the token: refused from the headers alone, the body never comes
+printf 'POST /v1/mypkg/1.0.0 HTTP/1.1\r\nHost: x\r\nContent-Length: 50000000\r\n\r\n' > "$REQ"; serve_one "$REQ" "$RESP"
+check "$(head -c 32 "$RESP" | grep -q '401' && echo 1 || echo 0)" "a POST without the token is refused before its body"
 build_request POST /v1/mypkg/1.0.0 - "$FIXABS" "$REQ"; serve_one "$REQ" "$RESP"
 check "$(head -c 32 "$RESP" | grep -q '401' && echo 1 || echo 0)" "POST without a Bearer token answers 401"
 
@@ -138,6 +141,7 @@ refuses() {
 refuses "unknown option '--prot'" --prot 8080
 refuses "option '--port' needs a value" --port
 refuses "option '--port' needs a number" --port abc
+refuses "option '--max-upload' needs a number" --max-upload 0
 refuses "option '--once' takes no value" --once=1
 refuses "unexpected argument '8080'" 8080
 
@@ -149,6 +153,12 @@ refuses "unexpected argument '8080'" 8080
 # `1.0.0-RC1`, written in full, takes that one.
 build_request POST /v1/mypkg/1.0.0-RC1 "$TOKEN" "$FIXABS" "$REQ"; serve_one "$REQ" "$RESP"
 check "$(head -c 32 "$RESP" | grep -q '201' && echo 1 || echo 0)" "a free version (1.0.0-RC1) is published"
+
+# 10a. with no token, a server the network reaches takes no uploads
+HOST=0.0.0.0; KEEP="$TOKEN"; TOKEN=""
+build_request POST /v1/mypkg/3.0.0 - "$FIXABS" "$REQ"; serve_one "$REQ" "$RESP"
+check "$(head -c 32 "$RESP" | grep -q '403' && echo 1 || echo 0)" "with no token, an upload from the network is refused"
+HOST=127.0.0.1; TOKEN="$KEEP"
 
 FLYBIN="$(dirname "$EXE")/fly"
 SRVOUT="$TMP/serve.out"
@@ -162,6 +172,29 @@ while [ "$PORT" -eq 0 ] && [ "$tries" -lt 200 ]; do
     tries=$((tries+1))
 done
 check "$([ "$PORT" -ne 0 ] && echo 1 || echo 0)" "the registry serves on a port ($PORT)"
+
+# 10b. uploads of one version at once, each its own file (the time in the gzip
+# header differs): one is published, the others are told it is there already
+if [ "$PORT" -ne 0 ]; then
+    ncq="-q1"; [ "$(uname -s)" = "Darwin" ] && ncq=""
+    ups=""
+    for i in 1 2 3 4 5 6; do
+        cp "$FIXABS" "$TMP/up$i.tgz"
+        printf "\\$i" | dd of="$TMP/up$i.tgz" bs=1 seek=4 conv=notrunc 2>/dev/null
+        build_request POST /v1/race/1.0.0 "$TOKEN" "$TMP/up$i.tgz" "$TMP/up$i.req"
+        nc $ncq 127.0.0.1 "$PORT" < "$TMP/up$i.req" > "$TMP/up$i.resp" &
+        ups="$ups $!"
+    done
+    wait $ups
+    won=0; lost=0; winner=""
+    for i in 1 2 3 4 5 6; do
+        case "$(head -c 12 "$TMP/up$i.resp")" in
+            *201) won=$((won+1)); winner="$TMP/up$i.tgz" ;;
+            *409) lost=$((lost+1)) ;;
+        esac
+    done
+    check "$([ $won -eq 1 ] && [ $lost -eq 5 ] && cmp -s "$winner" "$STORAGE/race/1.0.0.tar.gz" && echo 1 || echo 0)" "of 6 uploads of one version at once, one is published ($won) and 5 answer 409 ($lost)"
+fi
 
 # lock_with <dir> <requirement> — a project whose one dependency is mypkg
 lock_with() {
@@ -217,6 +250,32 @@ if [ "$PORT" -ne 0 ]; then
     build_in consumer_fresh; brc=$?
     fr="$("$D/consumer_fresh/.fly/debug/consumer" 2>&1 || true)"
     check "$([ $brc -eq 0 ] && [ -f "$D/consumer_fresh/Lock.fly" ] && [ "$fr" = "mypkg answers 42" ] && echo 1 || echo 0)" "with no Lock.fly the build resolves, fetches and writes it ($(tail -1 "$D/consumer_fresh/build.log"))"
+fi
+kill "$SRV" 2>/dev/null; wait "$SRV" 2>/dev/null
+
+# 12. more silent connections than the server may have open: it makes room, and a
+# client that asks is answered
+( ulimit -n 64; exec "$EXE" --storage "$STORAGE" --host 127.0.0.1 --port 0 --token "$TOKEN" ) > "$SRVOUT" 2>&1 &
+SRV=$!
+PORT=0; tries=0
+while [ "$PORT" -eq 0 ] && [ "$tries" -lt 200 ]; do
+    PORT=$(grep -oE 'ready[[:space:]]*:[[:space:]]*port[[:space:]]+[0-9]+' "$SRVOUT" 2>/dev/null | grep -oE '[0-9]+$' || echo 0)
+    [ -z "$PORT" ] && PORT=0
+    [ "$PORT" -eq 0 ] && sleep 0.05
+    tries=$((tries+1))
+done
+if [ "$PORT" -ne 0 ]; then
+    n=20
+    while [ $n -lt 120 ]; do eval "exec $n<>/dev/tcp/127.0.0.1/$PORT" 2>/dev/null; n=$((n+1)); done
+    sleep 1.2
+    build_request GET '/v1/search?q=my' - - "$REQ"
+    ncq="-q1"; [ "$(uname -s)" = "Darwin" ] && ncq=""
+    with_timeout 15 nc $ncq 127.0.0.1 "$PORT" < "$REQ" > "$RESP"
+    check "$(head -c 32 "$RESP" | grep -q '200' && echo 1 || echo 0)" "with 100 silent connections and room for 64, a request is answered"
+    n=20
+    while [ $n -lt 120 ]; do eval "exec $n>&-" 2>/dev/null; n=$((n+1)); done
+else
+    check 0 "the registry starts with room for 64 files"
 fi
 kill "$SRV" 2>/dev/null; wait "$SRV" 2>/dev/null
 

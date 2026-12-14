@@ -297,6 +297,35 @@ suite HttpServerSuite {
             assert.assertStr(statusOf(chunks), "413", 403)
             assert.assertStr(statusOf(fits), "200", 404)
         }
+        case "admit: refused before the body": {
+            Server server = new Server(echo)
+            server.admit = (const Request q) {
+                if q.path == "/broken" {
+                    fail 42, "the secret reason"
+                }
+                if q.method == "POST" && str.contains(q.headers, "Key: k") == false {
+                    return 401
+                }
+                return 0
+            }
+            Running s = running(server)
+            // none of the first three ever sends its body
+            string refused = s.raw("POST / HTTP/1.1~Host: x~Content-Length: 5~~")
+            string chunked = s.raw("POST / HTTP/1.1~Host: x~Transfer-Encoding: chunked~~")
+            string waits = s.raw("POST / HTTP/1.1~Host: x~Content-Length: 5~Expect: 100-continue~~")
+            string broken = s.raw("GET /broken HTTP/1.1~Host: x~~")
+            string taken = s.raw("POST / HTTP/1.1~Host: x~Key: k~Connection: close~Content-Length: 5~~hello")
+            string read = s.raw("GET / HTTP/1.1~Host: x~Connection: close~~")
+            delete s
+            assert.assertStr(statusOf(refused), "401", 409)
+            assert.assertStr(statusOf(chunked), "401", 410)
+            assert.assertStr(statusOf(waits), "401", 411)
+            assert.assertStr(statusOf(broken), "500", 412)
+            assert.assertFalse(str.contains(broken, "secret"), 413)
+            assert.assertStr(statusOf(taken), "200", 414)
+            assert.assertTrue(str.contains(taken, "[hello]"), 415)
+            assert.assertStr(statusOf(read), "200", 416)
+        }
         case "a client that goes on sending still gets its answer": {
             Server server = new Server(echo)
             server.maxHeaders = 1000
