@@ -1211,12 +1211,23 @@ public class LLVM {
         delete lib
     }
 
+    // positionBuilderBefore — insert before `instr` and before the debug records
+    // (dbg.declare) that come with it.
     public void positionBuilderBefore(const pointer builder, const pointer instr) {
         Ptr2Args a = new Ptr2Args()
         a.a = builder
         a.b = instr
         CLang lib = new CLang("libLLVM-22.so")
-        lib.call("LLVMPositionBuilderBefore", a)
+        lib.call("LLVMPositionBuilderBeforeInstrAndDbgRecords", a)
+        delete lib
+    }
+
+    // getFirstInstruction — 0 when the block is empty.
+    public void getFirstInstruction(const pointer bb, pointer instr) {
+        Ptr1Args a = new Ptr1Args()
+        a.a = bb
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMGetFirstInstruction", a, instr)
         delete lib
     }
 
@@ -1498,8 +1509,12 @@ public class LLVM {
         // large source: ~1 MB of call-site temps in one frame). Emit every alloca
         // in the function's ENTRY block instead: a fixed frame slot, allocated
         // once and reused per execution.
-        // Safe to restore with positionBuilderAtEnd: this codegen only ever
-        // appends at block ends (positionBuilderBefore is never used).
+        //
+        // At the START of that block, never after another instruction: when LLVM
+        // inlines a call that has a branch, it splits the block at the call, and
+        // the allocas after it end up in a later block, dynamic again
+        // (fly-lang/fly#475). The type of a slot always has a constant size, so
+        // an alloca depends on nothing that comes before it.
         pointer cur = 0
         this.getInsertBlock(b, cur)
         pointer fn = 0
@@ -1510,23 +1525,25 @@ public class LLVM {
         if fn != 0 {
             this.getEntryBasicBlock(fn, entry)
         }
-        bool moved = false
+        pointer first = 0
+        if entry != 0 {
+            this.getFirstInstruction(entry, first)
+        }
         // Positioning BEFORE an instruction also copies that instruction's debug
         // location into the builder (LLVM's SetInsertPoint), and going back with
         // positionBuilderAtEnd does not undo it: every later instruction of the
-        // statement inherited the location of the entry block's terminator. Save
-        // the location and put it back.
+        // statement inherited the location of an instruction of the entry block.
+        // Save the location and put it back. Going back to the END of the block
+        // is right: this codegen only ever appends at block ends.
         pointer savedLoc = 0
-        if entry != 0 && entry != cur {
+        bool moved = entry != 0 && (first != 0 || entry != cur)
+        if moved {
             this.getCurrentDebugLocation(b, savedLoc)
-            pointer term = 0
-            this.getBasicBlockTerminator(entry, term)
-            if term != 0 {
-                this.positionBuilderBefore(b, term)
+            if first != 0 {
+                this.positionBuilderBefore(b, first)
             } else {
                 this.positionBuilderAtEnd(b, entry)
             }
-            moved = true
         }
         Ptr2StrArgs a = new Ptr2StrArgs()
         a.a = b
