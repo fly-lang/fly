@@ -34,6 +34,14 @@ import fly.str
 // one-directionally (no stored back-reference from CodeGenModule → no cycle).
 // ─────────────────────────────────────────────────────────────────────────────
 
+// HeldTemp — a temporary value held while the rest of its expression runs
+// (CodeGenExpr.hold, fly-lang/fly#497): its address (`atAddr`) or the value.
+struct HeldTemp {
+    pointer value
+    SemaType type
+    bool atAddr
+}
+
 public class CodeGenExpr : SemaVisitor {
 
     CodeGenModule cgm
@@ -81,11 +89,14 @@ public class CodeGenExpr : SemaVisitor {
     NullFacts nn           // the references known not null here (fly-lang/fly#367)
     pointer callValue      // a call through a function value: the value, whose environment
                            // the call passes last (fly-lang/fly#378)
-    bool callValueOwned    // ...a value nobody else holds, released after the call
     SemaLocalVar movedVar  // `return x`: the local whose reference moves into the
                            // return slot, neither retained nor released (fly-lang/fly#369)
     bool failCleanup       // emitting the cleanup of a failure's exit (emitFailCleanup)
     bool returnCleanup     // emitting the cleanup of a `return` (emitReturnCleanup)
+    List<HeldTemp> temps   // the temporary values held here, in the order they were made
+                           // (HeldTemp): what a failure from here on must release
+    pointer handleTemps    // temps.size() when handleSafe was set: those above it are the
+                           // ones a failure releases on its way to handleSafe
 
     public CodeGenExpr(const CodeGenModule cgm) {
         this.cgm = cgm
@@ -123,9 +134,81 @@ public class CodeGenExpr : SemaVisitor {
         this.nn = new NullFacts()
         this.movedVar = null
         this.callValue = 0
-        this.callValueOwned = false
         this.failCleanup = false
         this.returnCleanup = false
+        this.temps = new List<HeldTemp>()
+        this.handleTemps = 0
+    }
+
+    // ── temporary values (fly-lang/fly#497) ──────────────────────────────────
+    //
+    // A value an expression made and nobody else holds (SemaExpr.ownedTemp) is
+    // either moved into the place that keeps it, or released by the code that
+    // used it. Between the two, other code may run and fail (the next argument
+    // of the call): the value is then HELD, so that every way out of a failure
+    // releases it. What is held at a point of the code is known here, while the
+    // code is generated: no flag, and no cost when nothing fails.
+
+    // tempMark — where the values held from here on begin (releaseTemps).
+    public pointer tempMark() {
+        return this.temps.size()
+    }
+
+    // hold — hold the value `v` of type `t`: `v` is its address (`atAddr`), else
+    // the value itself. Returns its place, for forget.
+    public pointer hold(const pointer v, const SemaType t, const bool atAddr) {
+        HeldTemp h = {value = v, type = t, atAddr = atAddr}
+        this.temps.add(h)
+        return this.temps.size() - 1
+    }
+
+    // holdTemp — hold the value `v` of `e` if nobody else holds it. A struct is
+    // represented by its address.
+    public void holdTemp(const SemaExpr e, const pointer v) {
+        if e.isOwnedTemp() {
+            this.hold(v, e.getType(), CodeGenOwn.structOf(e.getType()) != null)
+        }
+    }
+
+    // forget — the value held at place `h` has been moved or released.
+    public void forget(const pointer h) {
+        this.temps.remove(h)
+    }
+
+    // releaseTemps — release the values held since `mark`, the last made first,
+    // and hold them no more.
+    public void releaseTemps(const pointer mark) {
+        if this.temps.size() <= mark {
+            return
+        }
+        if this.terminated == false {
+            this.emitTempsRelease(mark)
+        }
+        while this.temps.size() > mark {
+            this.temps.remove(this.temps.size() - 1)
+        }
+    }
+
+    // emitTempsRelease — the code that releases the values held since `mark`,
+    // which stay held: for a way out of the function or of a `handle`.
+    void emitTempsRelease(const pointer mark) {
+        pointer i = this.temps.size()
+        while i > mark {
+            i = i - 1
+            HeldTemp h = this.temps.get(i)
+            if h.atAddr {
+                CodeGenOwn.releaseAt(this, h.value, h.type)
+            } else {
+                CodeGenOwn.releaseValue(this, h.value, h.type)
+            }
+        }
+    }
+
+    public pointer getHandleTemps() {
+        return this.handleTemps
+    }
+    public void setHandleTemps(const pointer n) {
+        this.handleTemps = n
     }
 
     // ── moves at `return x` (fly-lang/fly#369) ───────────────────────────────
@@ -175,16 +258,12 @@ public class CodeGenExpr : SemaVisitor {
 
     // isMoved — is `e` the local `return` is moving (its reference taken as it is)
     // setCallValue — the function value the next call through a value calls
-    // (CodeGenCall.valueCall), and whether nobody else holds it.
-    public void setCallValue(const pointer fv, const bool owned) {
+    // (CodeGenCall.valueCall).
+    public void setCallValue(const pointer fv) {
         this.callValue = fv
-        this.callValueOwned = owned
     }
     public pointer getCallValue() {
         return this.callValue
-    }
-    public bool isCallValueOwned() {
-        return this.callValueOwned
     }
 
     public bool isMoved(const SemaExpr e) {
@@ -746,8 +825,10 @@ public class CodeGenExpr : SemaVisitor {
     // genCond — a condition (`if`, a loop, a ternary) as a bool: a number is
     // compared with 0 (toBool).
     public pointer genCond(const SemaExpr e) {
-        pointer v = this.gen(e)
-        return this.toBool(v, e.getType())
+        pointer mark = this.tempMark()
+        pointer v = this.toBool(this.gen(e), e.getType())
+        this.releaseTemps(mark)
+        return v
     }
 
     // gen — codegen an expression as an rvalue, returning its LLVM value.
@@ -791,7 +872,11 @@ public class CodeGenExpr : SemaVisitor {
             if dbg != null {
                 dbg.atStmt(s)
             }
+            pointer mark = this.tempMark()
             s.accept(this)
+            // the array or the struct a call returned for this statement to write
+            // into (`o.cells()[0] = 1`)
+            this.releaseTemps(mark)
             // Fail-fast per case: inside a suite `case`, if a statement left an
             // error in the case's slot, jump to the case end so later statements
             // never run (the check follows each statement while caseEndBB is
@@ -837,6 +922,7 @@ public class CodeGenExpr : SemaVisitor {
     public void emitReturnCleanup() {
         bool saved = this.returnCleanup
         this.returnCleanup = true
+        this.emitTempsRelease(0)
         this.emitCleanup(this.frames.size())
         this.returnCleanup = saved
     }
@@ -845,24 +931,27 @@ public class CodeGenExpr : SemaVisitor {
     // to handleSafe: those opened since it was installed (fly-lang/fly#258). Emitted
     // at each failure exit, so only the locals declared before that exit count.
     public void emitHandleCleanup() {
+        this.emitTempsRelease(this.handleTemps)
         this.emitFailCleanup(this.spanAbove(this.handleDepth))
     }
     public bool handleNeedsCleanup() {
-        return this.needsCleanup(this.spanAbove(this.handleDepth))
+        return this.temps.size() > this.handleTemps || this.needsCleanup(this.spanAbove(this.handleDepth))
     }
 
     // emitCaseCleanup — the same for a failure that jumps to the end of a suite
     // `case`: free the scopes opened since the case began.
     public void emitCaseCleanup() {
+        this.emitTempsRelease(0)
         this.emitFailCleanup(this.spanAbove(this.caseDepth))
     }
     public bool caseNeedsCleanup() {
-        return this.needsCleanup(this.spanAbove(this.caseDepth))
+        return this.temps.size() > 0 || this.needsCleanup(this.spanAbove(this.caseDepth))
     }
 
     // emitFailReturnCleanup — emitReturnCleanup for a failure that returns from
     // the function.
     public void emitFailReturnCleanup() {
+        this.emitTempsRelease(0)
         this.emitFailCleanup(this.frames.size())
     }
 
@@ -1073,13 +1162,12 @@ public class CodeGenExpr : SemaVisitor {
         SemaExpr e = node.getExpr()
         if e != null {
             e.accept(this)
-            // a discarded owned string (`mk()` as a statement) has no one to free it,
-            // nor a function value nobody holds (fly-lang/fly#378)
-            if e.isOwnedStrTemp() {
-                if this.terminated == false {
-                    CodeGenOwn.releaseValue(this, e.getLlvmValue(), e.getType())
-                }
-            }
+            // a value nobody takes (`mk()` as a statement) is released here, with
+            // the other values of a call that returns several
+            pointer mark = this.tempMark()
+            CodeGenCall.holdOtherResults(this, e)
+            this.holdTemp(e, e.getLlvmValue())
+            this.releaseTemps(mark)
         }
     }
     public void visit(const SemaReturnStmt node) {
@@ -1315,20 +1403,20 @@ public class CodeGenExpr : SemaVisitor {
     // `x.equals(y)`, `x.compare(y)`, `x.hash()` on a value type (fly-lang/fly#382):
     // the code of the slot intrinsics. compare is the natural order of valueCmp
     // (a struct member by member), equals that order's 0, hash the seeded hash
-    // of hashValue. An owned string temporary is given back once read.
+    // of hashValue. A temporary value is released once read.
     public void visit(const SemaValueOp node) {
         SemaExpr re = node.getReceiver()
         SemaType t = re.getType()
+        pointer mark = this.tempMark()
         pointer rv = this.gen(re)
-        List<pointer> temps = new List<pointer>()
-        CodeGenExprOps.noteArgTemp(temps, re, rv)
+        this.holdTemp(re, rv)
         pointer res = 0
         if node.getOp() == 3 {
             res = CodeGenIntrinsics.hashValue(this, rv, t)
         } else {
             SemaExpr ae = node.getArg()
             pointer av = this.gen(ae)
-            CodeGenExprOps.noteArgTemp(temps, ae, av)
+            this.holdTemp(ae, av)
             pointer cmp = 0
             SemaClassType sc = CodeGenOwn.structOf(t)
             if sc != null {
@@ -1347,8 +1435,7 @@ public class CodeGenExpr : SemaVisitor {
                 res = eq
             }
         }
-        CodeGenExprOps.freeArgTemps(this, temps)
-        delete temps
+        this.releaseTemps(mark)
         node.setLlvmValue(res)
     }
 
@@ -1735,6 +1822,7 @@ public class CodeGenExpr : SemaVisitor {
     // delete() — the objects this one owns go with it.
     delete() {
         delete this.frames
+        delete this.temps
         delete this.nn
     }
 }

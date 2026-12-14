@@ -1,0 +1,49 @@
+// The array a call returns or a literal, used where nobody names it
+// (fly-lang/fly#497): an argument, the array a subscript reads, the one a loop runs
+// over (to its end, and left before), a result nobody takes, one side of `? :`.
+string[] make(const int i) {
+    string[] r = {"first string {i}", "second string {i}", "third string {i}"}
+    return r
+}
+
+int count(const string[] v) {
+    int n = 0
+    for s in v {
+        if s != "" {
+            n++
+        }
+    }
+    return n
+}
+
+string find(const int i) {
+    for s in make(i) {
+        if s != "" {
+            return s
+        }
+    }
+    return ""
+}
+
+void main() {
+    string[] held = make(0)
+    long acc = 0
+    int i = 0
+    while i < 200000 {
+        acc = acc + count(make(i)) + count({"a {i}", "b"})
+        acc = acc + count(i % 2 == 0 ? make(i) : held)
+        if make(i)[1] == "" || find(i) == "" {
+            fail 1, "temp_array"
+        }
+        for s in make(i) {
+            if s != "" {
+                break
+            }
+        }
+        make(i)
+        i = i + 1
+    }
+    if acc == 0 {
+        fail 2, "temp_array"
+    }
+}

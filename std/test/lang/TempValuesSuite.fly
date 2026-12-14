@@ -1,0 +1,499 @@
+namespace fly.test.lang
+
+import fly.assert
+import fly.llvm
+import fly.mem
+import fly.str
+import fly.data.List
+import fly.data.Map
+
+// ─────────────────────────────────────────────────────────────────────────────
+// TempValuesSuite — a value an expression makes and no variable holds (the struct,
+// the array or the string a call returns, a literal) is moved into the place that
+// keeps it or released by the code that used it, exactly once (fly-lang/fly#497).
+//
+// Every case puts one string, `s`, in the values it makes and reads the count of
+// its buffer afterwards: 1 is `s` alone. More than that is a value never released;
+// less is a value released twice, or while something still holds it. The memory is
+// guarded by the probes ci/leak_probes/temp_*.
+//
+// Assert codes: 1xx arguments, 2xx fields and elements, 3xx operators and
+// statements, 4xx `? :`, 5xx loops, 6xx failures, 7xx writes through a call.
+// ─────────────────────────────────────────────────────────────────────────────
+
+struct TempIn {
+    string name
+    int[] nums
+}
+
+struct TempRec {
+    int id
+    string name
+    string[] tags
+    TempIn inner
+}
+
+class TempHolder {
+    TempRec rec
+    string name
+    string[] tags
+    TempRec[] recs
+
+    public TempHolder(const TempRec r) {
+        this.rec = r
+        this.name = r.name
+    }
+
+    public TempRec getRec() {
+        return this.rec
+    }
+
+    public string[] getTags() {
+        return this.tags
+    }
+
+    public TempRec[] getRecs() {
+        return this.recs
+    }
+
+    public int idOf(const TempRec r) {
+        return r.id
+    }
+
+    public void keep(const string[] t) {
+        this.tags = t
+    }
+}
+
+// tempCount — the count of the buffer `s` points at (SharedStringsSuite.countOf).
+long tempCount(const string s) {
+    pointer p = 0
+    llvm.strGetPtr(s, p)
+    return mem.readLong(p - 8, 0)
+}
+
+string tempStr(const int i) {
+    return "a string built for the case {i}"
+}
+
+// tempRec — a struct that holds `s` four times: itself, twice in an array, and in
+// a nested struct. A copy shares the array, so it counts two more.
+TempRec tempRec(const string s, const int id) {
+    string[] tags = {s, s}
+    int[] nums = {id, id + 1}
+    TempIn inner = {name = s, nums = nums}
+    TempRec r = {id = id, name = s, tags = tags, inner = inner}
+    return r
+}
+
+TempRec, string, string[] tempThree(const string s) {
+    return tempRec(s, 3), s, tempTags(s)
+}
+
+string tempEcho(const string s) {
+    return s
+}
+
+string[] tempTags(const string s) {
+    string[] r = {s, "other", s}
+    return r
+}
+
+string[][] tempRows(const string s) {
+    string[][] r = {tempTags(s), {s}}
+    return r
+}
+
+TempRec[] tempRecs(const string s) {
+    TempRec[] r = {tempRec(s, 1), tempRec(s, 2)}
+    return r
+}
+
+int tempFail(const int code) {
+    if code > 0 {
+        fail code, tempStr(code)
+    }
+    return 0
+}
+
+TempRec tempRecFail(const string s) {
+    TempRec r = tempRec(s, 9)
+    if r.id == 9 {
+        fail 9
+    }
+    return r
+}
+
+int tempId(const TempRec r) {
+    return r.id
+}
+
+// tempHeld — how many references to `s` there are while the callee holds `r`.
+long tempHeld(const TempRec r, const string s) {
+    return tempCount(s)
+}
+
+int tempTwo(const TempRec r, const int n) {
+    return r.id + n
+}
+
+string tempFirst(const string[] tags) {
+    return tags[0]
+}
+
+// tempRewrite — writes what it was given: a struct that is not `const`, an element.
+int tempRewrite(TempRec r, const string[] tags) {
+    r = tempRec(r.name, 5)
+    r.name = "rewritten"
+    tags[1] = r.name
+    return r.id
+}
+
+T tempSame<T>(const T v) {
+    return v
+}
+
+string tempUntil(const string s) {
+    for t in tempTags(s) {
+        for r in tempRecs(t) {
+            return r.inner.name
+        }
+    }
+    return ""
+}
+
+int tempLoopFail(const string s) {
+    int n = 0
+    for r in tempRecs(s) {
+        for t in r.tags {
+            n = n + tempFail(str.len(t))
+        }
+    }
+    return n
+}
+
+suite TempValuesSuite {
+
+    void argumentTest() {
+        string s = tempStr(1)
+
+        case "a struct given to a function": {
+            assert.assertEqI(tempId(tempRec(s, 7)), 7, 101)
+            assert.assertEqL(tempHeld(tempRec(s, 7), s), 5, 102)
+            assert.assertEqL(tempCount(s), 1, 103)
+        }
+
+        case "to a method and a constructor": {
+            TempHolder h = new TempHolder(tempRec(s, 4))
+            assert.assertEqI(h.idOf(tempRec(s, 8)), 8, 111)
+            assert.assertEqL(tempCount(s), 6, 112)
+            assert.assertStr(h.getRec().inner.name, s, 113)
+            assert.assertEqI(h.idOf(h.getRec()), 4, 114)
+            assert.assertEqL(tempCount(s), 6, 115)
+            delete h
+            assert.assertEqL(tempCount(s), 1, 116)
+        }
+
+        case "to a container, which keeps a copy": {
+            List<TempRec> l = new List<TempRec>()
+            l.add(tempRec(s, 1))
+            l.add(l.get(0))
+            assert.assertEqL(tempCount(s), 7, 121)
+            assert.assertStr(l.get(1).tags[1], s, 122)
+            l.clear()
+            assert.assertEqL(tempCount(s), 1, 123)
+            Map<string, TempRec> m = new Map<string, TempRec>()
+            m.put(tempRec(s, 1).name, tempRec(s, 2))
+            m.put(s, tempRec(s, 3))
+            assert.assertEqI(m.get(tempEcho(s)).id, 3, 124)
+            delete m
+            delete l
+            assert.assertEqL(tempCount(s), 1, 125)
+        }
+
+        case "handed on from call to call": {
+            assert.assertStr(tempSame(tempSame(tempRec(s, 1))).name, s, 131)
+            assert.assertStr(tempFirst(tempSame(tempTags(s))), s, 132)
+            assert.assertEqL(tempCount(s), 1, 133)
+        }
+
+        case "an array, a literal, a row": {
+            string[][] rows = tempRows(s)
+            assert.assertStr(tempFirst({s, "x"}), s, 141)
+            assert.assertStr(tempFirst(rows[1]), s, 142)
+            assert.assertStr(tempFirst(tempRows(s)[0]), s, 143)
+            assert.assertEqL(tempCount(s), 4, 144)
+        }
+
+        case "a parameter the function writes": {
+            string[] tags = tempTags(s)
+            TempRec r = tempRec(s, 1)
+            assert.assertEqI(tempRewrite(r, tags), 5, 151)
+            assert.assertStr(r.name, "rewritten", 152)
+            assert.assertEqI(tempRewrite(tempRec(s, 1), tempTags(s)), 5, 153)
+            assert.assertEqL(tempCount(s), 6, 154)
+        }
+        assert.assertEqL(tempCount(s), 1, 161)
+    }
+
+    void fieldTest() {
+        string s = tempStr(2)
+
+        case "a field of the result": {
+            string name = tempRec(s, 1).name
+            int id = tempRec(s, 2).id
+            TempIn inner = tempRec(s, 3).inner
+            string[] tags = tempRec(s, 4).tags
+            int[] nums = tempRec(s, 5).inner.nums
+            assert.assertEqL(tempCount(s), 5, 201)
+            assert.assertEqI(id + nums[1] + inner.nums[0], 11, 202)
+            assert.assertTrue(name == s && tags[1] == s && inner.name == s, 203)
+        }
+        assert.assertEqL(tempCount(s), 1, 211)
+
+        case "an element of the result": {
+            string t = tempTags(s)[2]
+            string u = tempRec(s, 1).tags[1]
+            string[] row = tempRows(s)[0]
+            TempRec r = tempRecs(s)[1]
+            string v = tempRecs(s)[0].inner.name
+            assert.assertEqL(tempCount(s), 10, 221)
+            assert.assertTrue(t == s && u == s && v == s && row[2] == s && r.id == 2, 222)
+        }
+        assert.assertEqL(tempCount(s), 1, 231)
+    }
+
+    void operatorTest() {
+        string s = tempStr(3)
+
+        case "compared, joined, written in a string": {
+            assert.assertTrue(tempEcho(s) == tempRec(s, 1).name, 301)
+            assert.assertTrue(tempRec(s, 1).name <= tempEcho(s), 302)
+            assert.assertTrue(tempRec(s, 1).name != "x" && tempRec(s, 2).id == 2, 303)
+            assert.assertStr(tempRec(s, 1).name + tempEcho(s), "{tempEcho(s)}{tempRec(s, 1).inner.name}", 304)
+            string t = "x"
+            t += tempRec(s, 1).name
+            assert.assertStr(t, "x" + s, 305)
+            assert.assertTrue(tempEcho(s).equals(tempRec(s, 1).name), 306)
+            assert.assertEqL(tempCount(s), 1, 307)
+        }
+
+        case "a result nobody takes": {
+            tempRec(s, 1)
+            tempTags(s)
+            tempThree(s)
+            tempEcho(s)
+            assert.assertEqL(tempCount(s), 1, 311)
+        }
+
+        case "one of several results": {
+            TempRec r
+            string t = ""
+            string[] tags = {}
+            r, t, tags = tempThree(s)
+            assert.assertEqL(tempCount(s), 8, 321)
+            _, t, _ = tempThree(s)
+            assert.assertEqL(tempCount(s), 8, 322)
+            assert.assertTrue(r.tags[0] == s && t == s && tags[0] == s, 323)
+        }
+
+        case "in a condition": {
+            int n = 0
+            if tempRec(s, 1).id == 1 && tempTags(s)[0] == s {
+                n = 1
+            }
+            while tempRec(s, n).id < 4 || tempRec(s, n).name != s {
+                n++
+            }
+            switch tempRec(s, n).id {
+                case 4:
+                    n = 10
+                default:
+                    n = 0
+            }
+            assert.assertEqI(n, 10, 331)
+        }
+        assert.assertEqL(tempCount(s), 1, 341)
+    }
+
+    void choiceTest() {
+        string s = tempStr(4)
+        bool yes = str.len(s) > 0
+
+        case "a result on one side, a variable on the other": {
+            TempRec r = tempRec(s, 1)
+            string[] tags = tempTags(s)
+            string a = yes ? tempEcho(s) : s
+            string b = yes ? s : tempEcho(s)
+            TempRec c = yes ? tempRec(s, 2) : r
+            TempRec d = yes ? r : tempRec(s, 2)
+            string[] e = yes ? tempTags(s) : tags
+            string[] f = yes ? tags : tempTags(s)
+            assert.assertEqL(tempCount(s), 17, 401)
+            assert.assertTrue(a == b && c.id == 2 && d.id == 1 && e[0] == f[2], 402)
+            assert.assertEqI(tempId(yes ? r : tempRec(s, 2)) + tempId(yes ? tempRec(s, 2) : r), 3, 403)
+            assert.assertStr(tempFirst(yes ? tags : tempTags(s)), s, 404)
+            assert.assertStr((yes ? r : tempRec(s, 2)).name, s, 405)
+            assert.assertEqL(tempCount(s), 17, 406)
+        }
+        assert.assertEqL(tempCount(s), 1, 411)
+    }
+
+    void loopTest() {
+        string s = tempStr(5)
+
+        case "over a result, to the end": {
+            int n = 0
+            for t in tempTags(s) {
+                n = n + str.len(t)
+            }
+            for r in tempRecs(s) {
+                for t in r.tags {
+                    n = n + str.len(t)
+                }
+            }
+            for t in tempRec(s, 1).tags {
+                n = n + str.len(t)
+            }
+            assert.assertEqI(n, 8 * str.len(s) + 5, 501)
+            assert.assertEqL(tempCount(s), 1, 502)
+        }
+
+        case "left by break, continue, return": {
+            string last = ""
+            for t in tempTags(s) {
+                if t == "other" {
+                    break
+                }
+                last = t
+            }
+            for r in tempRecs(s) {
+                if r.id == 1 {
+                    continue
+                }
+                last = r.name
+            }
+            assert.assertTrue(last == s && tempUntil(s) == s, 511)
+            assert.assertEqL(tempCount(s), 2, 512)
+        }
+        assert.assertEqL(tempCount(s), 1, 521)
+    }
+
+    void failureTest() {
+        string s = tempStr(6)
+
+        case "between the result and its use": {
+            int n = 0
+            handle {
+                n = tempTwo(tempRec(s, 1), tempFail(61))
+            }
+            assert.assertTrue(error.code == 61, 601)
+            handle {
+                n = tempId(tempRec(s, 1)) + tempFail(62)
+            }
+            assert.assertTrue(error.code == 62, 602)
+            handle {
+                string t = tempEcho(s) + tempRecFail(s).name
+                n = str.len(t)
+            }
+            assert.assertTrue(error.code == 9, 603)
+            handle {
+                string t = "{tempEcho(s)} {tempRec(s, 1).name} {tempFail(64)}"
+                n = str.len(t)
+            }
+            assert.assertTrue(error.code == 64, 604)
+            handle {
+                bool same = tempEcho(s) == tempRecFail(s).name
+                n = same ? 1 : 2
+            }
+            assert.assertTrue(error.code == 9, 605)
+            assert.assertEqI(n, 0, 606)
+            assert.assertEqL(tempCount(s), 1, 607)
+        }
+
+        case "inside a literal or a constructor": {
+            int n = 0
+            handle {
+                string[] tags = {s, tempEcho(s), tempRecFail(s).name}
+                n = str.len(tags[0])
+            }
+            assert.assertTrue(error.code == 9, 611)
+            handle {
+                TempRec r = {name = s, tags = tempTags(s), id = tempFail(62)}
+                n = r.id
+            }
+            assert.assertTrue(error.code == 62, 612)
+            handle {
+                TempRec[] rs = {tempRec(s, 1), tempRecFail(s)}
+                n = rs[0].id
+            }
+            assert.assertTrue(error.code == 9, 613)
+            handle {
+                TempHolder h = new TempHolder(tempRecFail(s))
+                n = h.rec.id
+            }
+            assert.assertTrue(error.code == 9, 614)
+            assert.assertEqI(n, 0, 615)
+            assert.assertEqL(tempCount(s), 1, 616)
+        }
+
+        case "at an index, in a loop, in a message": {
+            int n = 0
+            string[] tags = {"a"}
+            handle {
+                tags[str.len(s)] = tempEcho(s)
+            }
+            assert.assertTrue(error, 621)
+            handle {
+                string t = tempRecs(s)[str.len(s)].name
+                n = str.len(t)
+            }
+            assert.assertTrue(error, 622)
+            handle {
+                n = tempLoopFail(s)
+            }
+            assert.assertTrue(error.code == str.len(s) && n == 0, 623)
+            handle {
+                fail 63, tempRec(s, 1).name
+            }
+            assert.assertTrue(error.code == 63 && error.message == s, 624)
+            assert.assertEqL(tempCount(s), 1, 625)
+        }
+    }
+
+    // what a method returns is the object's own array, held once more: a write
+    // through the call reaches the object
+    void writeThroughTest() {
+        string s = tempStr(7)
+        TempHolder h = new TempHolder(tempRec(s, 1))
+
+        case "an element, a field of an element": {
+            h.keep(tempTags(s))
+            h.recs = tempRecs(s)
+            long before = tempCount(s)
+            h.getTags()[1] = tempEcho(s)
+            assert.assertStr(h.tags[1], s, 701)
+            h.getRecs()[0].name = "new"
+            assert.assertStr(h.recs[0].name, "new", 702)
+            h.getRecs()[1].id += 5
+            assert.assertEqI(h.recs[1].id, 7, 703)
+            h.getRecs()[1].inner.name = tempRec(s, 1).name
+            h.getRecs()[0] = tempRecs(s)[1]
+            assert.assertEqI(h.getRecs()[0].id, 2, 704)
+            assert.assertEqL(tempCount(s), before + 1, 705)
+        }
+
+        case "a chain of assignments": {
+            string[] a = {}
+            string[] b = {}
+            a = b = tempTags(s)
+            string t = ""
+            string u = ""
+            t = u = tempRec(s, 1).name
+            b[0] = "changed"
+            assert.assertTrue(a[0] == "changed" && t == s && u == s, 711)
+        }
+        delete h
+        assert.assertEqL(tempCount(s), 1, 721)
+    }
+}

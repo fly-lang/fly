@@ -1852,6 +1852,7 @@ public class CodeGenClass {
         bool initFields = needsFieldInit(cls)
         pointer savedSafe = cge.getHandleSafe()
         pointer savedDepth = cge.getHandleDepth()
+        pointer savedTemps = cge.getHandleTemps()
         bool savedRelay = cge.getRelayReturns()
         pointer failBB = 0
         if initFields || ctor != null {
@@ -1860,6 +1861,7 @@ public class CodeGenClass {
                 cge.setRelayReturns(cge.failReturns())
                 cge.setHandleSafe(failBB)
                 cge.setHandleDepth(cge.getFrameDepth())
+                cge.setHandleTemps(cge.tempMark())
             }
         }
 
@@ -1883,6 +1885,7 @@ public class CodeGenClass {
         cge.setHandleSafe(savedSafe)
         cge.setRelayReturns(savedRelay)
         cge.setHandleDepth(savedDepth)
+        cge.setHandleTemps(savedTemps)
         if failBB != 0 {
             emitFailedNew(cge, cls, obj, false, failBB)
         }
@@ -1985,6 +1988,7 @@ public class CodeGenClass {
         // new.fail leaves no scope: the exit it then takes frees what that exit leaves
         pointer savedSafe = cge.getHandleSafe()
         pointer savedDepth = cge.getHandleDepth()
+        pointer savedTemps = cge.getHandleTemps()
         bool savedRelay = cge.getRelayReturns()
         pointer failBB = 0
         if initFields || ctor != null {
@@ -1993,6 +1997,7 @@ public class CodeGenClass {
                 cge.setRelayReturns(cge.failReturns())
                 cge.setHandleSafe(failBB)
                 cge.setHandleDepth(cge.getFrameDepth())
+                cge.setHandleTemps(cge.tempMark())
             }
         }
 
@@ -2009,68 +2014,29 @@ public class CodeGenClass {
             argAddrs.add(obj)
             List<SemaExpr> args = node.getArgs()
             List<SemaParam> cparams = ctor.getParams()
-            List<pointer> argTemps = new List<pointer>()
+            pointer mark = cge.tempMark()
             int i = 0
             while i < args.size() {
                 SemaExpr a = args.get(i)
                 CodeGenEscape.markArg(cge, node, i, a)
-                pointer av = cge.gen(a)
-                // coerce to the CTOR PARAM's type and size the slot by it — a
-                // literal `new Wrapper<long>(9999)` otherwise stores i32 into a
-                // slot the callee reads as i64 (audit V4)
-                SemaType aTy = a.getType()
-                SemaType pTy = aTy
-                bool cpConst = false
+                SemaParam cp = null
                 if i < cparams.size() {
-                    SemaParam cp = cparams.get(i)
-                    SemaType cpt = cp.getType()
-                    if cpt != null {
-                        pTy = cpt
-                    }
-                    cpConst = cp.isConstant()
+                    cp = cparams.get(i)
                 }
-                // A CONST CLASS/INTERFACE/STRUCT ctor arg is passed BY VALUE (the object
-                // pointer), as the calling convention says — the same rule as CodeGenCall.
-                // Passing it by &temp made the archive ctor (e.g. Frontend(CompilerInstance))
-                // store the temp's ADDRESS as `this.ci` → later virtual dispatch jumped to
-                // garbage, and a `const StructType` ctor param reached a seed-built ctor as
-                // a pointer to a pointer. Non-const params keep the by-pointer path.
-                SemaClassType pcls = null
-                if pTy != null {
-                    pcls = pTy.asClass()
-                }
-                bool byValHandle = false
-                if cpConst {
-                    if pcls != null {
-                        byValHandle = true
-                    }
-                }
-                if cpConst {
-                    CodeGenExprOps.noteArgTemp(argTemps, a, av)
-                }
-                if byValHandle {
-                    argAddrs.add(av)
-                } else {
-                    pointer cvv = cge.coerce(av, aTy, pTy)
-                    pointer aty = cge.lowerType(pTy)
-                    pointer tmp
-                    llvm.buildAlloca(b, aty, "arg", tmp)
-                    llvm.buildStore(b, cvv, tmp)
-                    argAddrs.add(tmp)
-                }
+                CodeGenCall.passValue(cge, a, cp, argAddrs)
                 i = i + 1
             }
             pointer cty = ctor.getLlvmFnType()
             pointer cv
             cg.buildCallN(b, cty, cf, argAddrs, "", cv)
-            CodeGenExprOps.freeArgTemps(cge, argTemps)
+            cge.releaseTemps(mark)
             CodeGenError.propagateCall(cge, ctor)
-            delete argTemps
             delete argAddrs
         }
         cge.setHandleSafe(savedSafe)
         cge.setRelayReturns(savedRelay)
         cge.setHandleDepth(savedDepth)
+        cge.setHandleTemps(savedTemps)
         if failBB != 0 {
             emitFailedNew(cge, cls, obj, isStruct, failBB)
         }
@@ -2079,6 +2045,8 @@ public class CodeGenClass {
             CodeGenBridge.captureCtorLib(cge, node)
         }
         node.setLlvmValue(obj)
+        // a struct nobody holds yet; an object goes at its `delete`
+        CodeGenExprOps.markOwnedResult(node, t)
     }
 
     // emitFailedNew — the body of `new.fail`, where every failure check of a
@@ -2218,7 +2186,7 @@ public class CodeGenClass {
         }
         int realCount = (int)args.size() - outCount
         List<SemaParam> mParams = fn.getParams()
-        List<pointer> argTemps = new List<pointer>()
+        pointer mark = cge.tempMark()
         List<pointer> recvCells = new List<pointer>()
         List<SemaExpr> recvExprs = new List<SemaExpr>()
         int i = 0
@@ -2250,44 +2218,11 @@ public class CodeGenClass {
             }
             if passedDirect == false {
                 CodeGenEscape.markArg(cge, node, i, a)
-                pointer av = cge.gen(a)
-                SemaType aTy = a.getType()
-                SemaType pTy = aTy
-                bool mpConst = false
+                SemaParam mp2 = null
                 if i < mParams.size() {
-                    SemaParam mp2 = mParams.get(i)
-                    SemaType mpt = mp2.getType()
-                    if mpt != null {
-                        pTy = mpt
-                    }
-                    mpConst = mp2.isConstant()
+                    mp2 = mParams.get(i)
                 }
-                // A CONST CLASS/INTERFACE/STRUCT arg goes BY VALUE (the object pointer),
-                // as the calling convention says (same rule as CodeGenCall/genNew). Non-const
-                // params keep the by-pointer path.
-                SemaClassType mpcls = null
-                if pTy != null {
-                    mpcls = pTy.asClass()
-                }
-                bool mByVal = false
-                if mpConst {
-                    if mpcls != null {
-                        mByVal = true
-                    }
-                }
-                if mpConst {
-                    CodeGenExprOps.noteArgTemp(argTemps, a, av)
-                }
-                if mByVal {
-                    argAddrs.add(av)
-                } else {
-                    pointer sv = cge.coerce(av, aTy, pTy)
-                    pointer aty = cge.lowerType(pTy)
-                    pointer tmp
-                    llvm.buildAlloca(b, aty, "arg", tmp)
-                    llvm.buildStore(b, sv, tmp)
-                    argAddrs.add(tmp)
-                }
+                CodeGenCall.passValue(cge, a, mp2, argAddrs)
             }
             i = i + 1
         }
@@ -2299,7 +2234,7 @@ public class CodeGenClass {
         pointer fnTy = fn.getLlvmFnType()
         pointer cv
         cg.buildCallN(b, fnTy, fnPtr, argAddrs, "", cv)
-        CodeGenExprOps.freeArgTemps(cge, argTemps)
+        cge.releaseTemps(mark)
         // the method the call reaches: the one named, unless an override can
         // stand for it — then only a `nofail` one promises no failure (fly-lang/fly#317),
         // or every override is known here: the call can fail only if one of them
@@ -2331,13 +2266,16 @@ public class CodeGenClass {
             node.setLlvmValue(loaded)
             CodeGenExprOps.markOwnedResult(node, outVar.getType())
         }
-        delete argTemps
         delete argAddrs
     }
 
     // member — `obj.field`: GEP to the field slot; load it (rvalue) or return its
     // address (addrMode, for an assignment LHS).
+    // Of a struct nobody else holds (`make().name`) the field read moves out, and
+    // the rest of the struct is released at once; its address is good until the
+    // end of the statement, which releases the struct (fly-lang/fly#497).
     public static void member(const CodeGenExpr cge, const SemaMember node) {
+        node.setOwnedTemp(false)
         LLVM llvm = cge.getLLVM()
         pointer b = cge.getBuilder()
         // Capture addrMode BEFORE gen(parent) — gen() resets it to rvalue mode.
@@ -2359,9 +2297,20 @@ public class CodeGenClass {
             return
         }
         SemaExpr parent = node.getParent()
-        pointer objPtr = cge.gen(parent)
         SemaType pt = parent.getType()
         SemaClassType cls = pt.asClass()
+        // a struct inside an array or another struct is reached where it is: in
+        // `f()[0].name = s` the array the call returned may have other holders
+        SemaKind pk = parent.getKind()
+        bool inPlace = cls.getClassKind() == SemaClassKind.STRUCT &&
+                (pk == SemaKind.ARRAY_ACCESS || (addr && pk == SemaKind.MEMBER))
+        pointer mark = cge.tempMark()
+        pointer objPtr = 0
+        if inPlace {
+            objPtr = cge.genAddr(parent)
+        } else {
+            objPtr = cge.gen(parent)
+        }
         pointer structTy = cls.getLlvmStructType()
 
         ASTMember mast = node.getAST()
@@ -2373,12 +2322,27 @@ public class CodeGenClass {
         int idx = fieldIndex(cls, fname)
         pointer fldPtr
         llvm.buildStructGEP2(b, structTy, objPtr, idx, "fld", fldPtr)
+        bool temp = parent.isOwnedTemp() && cls.getClassKind() == SemaClassKind.STRUCT
 
         if addr {
+            if temp {
+                cge.holdTemp(parent, objPtr)
+            }
             node.setLlvmValue(fldPtr)
         } else {
             SemaClassAttribute a = cls.LookupAttribute(fname)
             SemaType at = a.getType()
+            if temp {
+                CodeGenOwn.releaseFieldsBut(cge, cls, objPtr, fname)
+                CodeGenExprOps.markOwnedResult(node, at)
+            } elsif cge.tempMark() > mark {
+                // a field of an element of an array nobody else holds
+                pointer own = CodeGenOwn.takeAt(cge, fldPtr, at)
+                cge.releaseTemps(mark)
+                node.setLlvmValue(own)
+                CodeGenExprOps.markOwnedResult(node, at)
+                return
+            }
             SemaClassType ac = at.asClass()
             if ac != null {
                 if ac.getClassKind() == SemaClassKind.STRUCT {
@@ -2414,6 +2378,12 @@ public class CodeGenClass {
         pointer zv
         llvm.constNull(sty, zv)
         llvm.buildStore(b, zv, slot)
+        // held while its fields are evaluated: one that fails leaves the others
+        bool owns = CodeGenOwn.owns(t)
+        pointer held = 0
+        if owns {
+            held = cge.hold(slot, t, true)
+        }
 
         List<string> names = node.getNames()
         List<SemaExpr> exprs = node.getExprs()
@@ -2435,7 +2405,7 @@ public class CodeGenClass {
                 int idx = fieldIndex(ct, nm)
                 pointer fp
                 llvm.buildStructGEP2(b, sty, slot, idx, "slitf", fp)
-                pointer v = cge.gen(fe)
+                pointer v = CodeGenArray.elementArrayValue(cge, fe, cge.gen(fe))
                 SemaType at = a.getType()
                 bool inlineStruct = false
                 SemaClassType ac = null
@@ -2454,7 +2424,7 @@ public class CodeGenClass {
                     pointer mcv
                     llvm.buildMemCpy(b, fp, v, szV, mcv)
                     // the member owns its strings and arrays (fly-lang/fly#324)
-                    if CodeGenOwn.ownedStructTemp(fe) == false {
+                    if fe.isOwnedTemp() == false {
                         CodeGenOwn.deepen(cge, ac, fp)
                     }
                 } else {
@@ -2465,7 +2435,11 @@ public class CodeGenClass {
             }
             i = i + 1
         }
+        if owns {
+            cge.forget(held)
+        }
         node.setLlvmValue(slot)
+        node.setOwnedTemp(owns)
     }
 
     // ── name + index helpers ──────────────────────────────────────────────────

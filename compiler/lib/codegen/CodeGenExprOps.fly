@@ -58,7 +58,13 @@ public class CodeGenExprOps {
         // genAddr runs the bounds check and yields the element address, so a
         // write is range-checked exactly like a read.
         if left.getKind() == SemaKind.ARRAY_ACCESS {
+            // the index may fail: what is about to be stored is held till then
+            pointer mark = cge.tempMark()
+            cge.holdTemp(right, rhs)
             pointer eaddr = cge.genAddr(left)
+            if right.isOwnedTemp() {
+                cge.forget(mark)
+            }
             pointer adata = cge.getLastArrayData()
             CodeGenExprOps.storeOwned(cge, eaddr, rhs, right, left.getType(), adata)
             node.setLlvmValue(rhs)
@@ -78,7 +84,12 @@ public class CodeGenExprOps {
         SemaType alt = left.getType()
         if alt != null {
             if alt.isArray() {
+                pointer mark = cge.tempMark()
+                cge.holdTemp(right, rhs)
                 pointer aaddr = cge.genAddr(left)
+                if right.isOwnedTemp() {
+                    cge.forget(mark)
+                }
                 // an array a wipe call made may not outlive the call
                 // (fly-lang/fly#437)
                 if left.isStaticStorage() {
@@ -87,7 +98,7 @@ public class CodeGenExprOps {
                     cge.getCgm().emitWipeCheckValue(cge, aaddr, 0, rhs, alt, "in an object that outlives the call")
                 }
                 if cge.isMoved(right) == false {
-                    CodeGenArray.retainValueIfLValue(cge, rhs, right)
+                    CodeGenArray.retainHeldValue(cge, rhs, right)
                 }
                 if CodeGenOwn.ownedSlot(left) {
                     CodeGenArray.emitRelease(cge, aaddr, alt.asArray())
@@ -101,7 +112,7 @@ public class CodeGenExprOps {
         // RHS gives the LHS a reference of its own, an owned temp is MOVED. The RHS
         // holds its reference HERE, before the old value is released below — so `s = s`
         // and `s = s + "x"` never free what they store.
-        if right.isOwnedStrTemp() == false && cge.isMoved(right) == false {
+        if right.isOwnedTemp() == false && cge.isMoved(right) == false {
             rhs = CodeGenIntrinsics.retainIfString(cge, rhs, left.getType())
         }
         // A STRUCT written to a synthetic OUT param must be copied THROUGH the out
@@ -126,7 +137,16 @@ public class CodeGenExprOps {
         // types, so the assignee gets its own aggregate instead of aliasing the
         // RHS storage. cloneIfStruct no-ops for CLASS handles and scalars.
         rhs = CodeGenIntrinsics.cloneIfStruct(cge, rhs, left.getType())
+        // `f().name = s` can fail before the store, with the reference taken above
+        bool mayFail = left.isVarExpr() == false && CodeGenOwn.owns(left.getType())
+        pointer held = 0
+        if mayFail {
+            held = cge.hold(rhs, left.getType(), false)
+        }
         pointer addr = cge.genAddr(left)
+        if mayFail {
+            cge.forget(held)
+        }
         LLVM llvm = cge.getLLVM()
         // release-old-on-reassign: a string local or field holds one reference to
         // its current value, given back before overwriting — otherwise each
@@ -195,7 +215,7 @@ public class CodeGenExprOps {
         bool owning = CodeGenOwn.fieldsOwn(sc)
         pointer src = rhs
         if owning {
-            if CodeGenOwn.ownedStructTemp(right) == false {
+            if right.isOwnedTemp() == false {
                 pointer tmp
                 llvm.buildAlloca(b, sty, "own.tmp", tmp)
                 CodeGenOwn.copyStruct(cge, sc, tmp, rhs, false)
@@ -203,7 +223,14 @@ public class CodeGenExprOps {
             }
         }
         SemaKind k = left.getKind()
+        pointer held = 0
+        if owning {
+            held = cge.hold(src, left.getType(), true)
+        }
         pointer dst = cge.genAddr(left)
+        if owning {
+            cge.forget(held)
+        }
         if dst == 0 {
             return false
         }
@@ -357,12 +384,12 @@ public class CodeGenExprOps {
         pointer v = val
         if t != null {
             if t.isString() || t.isFunction() {
-                if right.isOwnedStrTemp() == false {
+                if right.isOwnedTemp() == false {
                     v = CodeGenIntrinsics.retainIfString(cge, val, t)
                 }
                 CodeGenOwn.releaseAt(cge, addr, t)
             } elsif t.isArray() {
-                CodeGenArray.retainValueIfLValue(cge, val, right)
+                CodeGenArray.retainHeldValue(cge, val, right)
                 CodeGenOwn.releaseAt(cge, addr, t)
             }
         }
@@ -1032,8 +1059,11 @@ public class CodeGenExprOps {
         pointer rmark = nn.mark()
         cge.position(rhsBB)
         nn.restore(afterLeft, left, k == ASTBinaryKind.OP_BINARY_LOGIC_AND)
+        pointer mark = cge.tempMark()
         pointer rv = cge.gen(right)
         rv = cge.coerce(rv, right.getType(), bt)
+        // what the right operand made is released where it was made
+        cge.releaseTemps(mark)
         llvm.buildStore(cge.getBuilder(), rv, slot)
         cge.br(mergeBB)
         nn.since(afterLeft, rmark)
@@ -1051,13 +1081,19 @@ public class CodeGenExprOps {
     // memcpy both halves, build the result struct. The buffer is owned (freed on scope
     // exit / overwrite by the string-ownership logic, like any fresh string).
     public static void stringConcat(const CodeGenExpr cge, const SemaBinary node) {
-        pointer v1 = cge.gen(node.getLeft())
+        SemaExpr le = node.getLeft()
+        pointer v1 = cge.gen(le)
+        pointer mark = cge.tempMark()
+        cge.holdTemp(le, v1)
         pointer v2 = cge.gen(node.getRight())
+        if le.isOwnedTemp() {
+            cge.forget(mark)
+        }
         pointer sval = CodeGenExprOps.concatValues(cge, v1, v2, node.getLeft(), node.getRight())
         node.setLlvmValue(sval)
         // Mark this result as a fresh OWNED heap buffer so an enclosing concat can
         // free it once it has copied the bytes out (see freeOwnedConcatTemp).
-        node.setOwnedStrTemp(true)
+        node.setOwnedTemp(true)
     }
 
     // appendString — `s += t` (fly-lang/fly#338): `s = s + t` with `s` evaluated
@@ -1140,7 +1176,7 @@ public class CodeGenExprOps {
     public static pointer concatValues(const CodeGenExpr cge, const pointer v1, const pointer v2, const SemaExpr le,
             const SemaExpr re) {
         if le != null {
-            if le.isOwnedStrTemp() {
+            if le.isOwnedTemp() {
                 return CodeGenExprOps.appendValues(cge, v1, v2, re, "str_append")
             }
         }
@@ -1212,77 +1248,22 @@ public class CodeGenExprOps {
         return sval
     }
 
+    // markOwnedResult — `node` gave a value of type `t` nobody else holds (the
+    // result of a call: the callee built it in the return slot, or took a reference
+    // for it there, and keeps no claim on it): who takes it moves it or releases it.
+    // Not an object, which goes only at its `delete`.
+    public static void markOwnedResult(const SemaExpr node, const SemaType t) {
+        node.setOwnedTemp(CodeGenOwn.owns(t))
+    }
+
     // freeOwnedConcatTemp — release a concat operand's buffer once its bytes have been
     // copied into the enclosing concat, so nested `a + b + c + …` does not leak one
-    // heap buffer per intermediate. Frees ONLY an operand flagged ownedStrTemp — set
-    // exclusively by stringConcat, i.e. a fresh emitMalloc'd, unnamed, non-aliased
-    // rvalue. Everything else is BORROWED and left untouched:
-    //   - var-refs / params  → someone else's live buffer,
-    //   - string literals     → an immortal global (fly-lang/fly#319),
-    //   - getter call results → a field's buffer owned by the object,
-    //   - a string ASSIGN operand `(a = b) + c` → the flag is off (assign copies the
-    //     RHS struct, it is not a fresh buffer) so b's live buffer is never freed.
-    // Call results in general wait for clone-on-store (a callee may retain the arg,
-    // so freeing here would dangle). free(null) covers the empty {null,0} operand.
-    // markOwnedResult — a STRING returned by a Fly call is the caller's: the callee
-    // built it in the return slot (NRVO) or cloned it there, and keeps no claim on
-    // it. Flag it an owned temp so a decl/assign MOVES it instead of cloning (which
-    // leaked the original, one buffer per call) and a concat frees it after copying.
-    public static void markOwnedResult(const SemaExpr node, const SemaType t) {
-        if t == null {
-            return
-        }
-        // so is a function value, holding a reference to its environment
-        // (fly-lang/fly#378)
-        if t.isString() || t.isFunction() {
-            node.setOwnedStrTemp(true)
-        }
-    }
-
-    // noteArgTemp / freeArgTemps — an owned string temp (a call result or a concat)
-    // passed to a CONST parameter is only borrowed by the callee: anything that
-    // keeps a string clones it. Remember its value while the args are gen'd, and
-    // free the buffer once the call returns. A non-const parameter is excluded:
-    // the callee may reassign it, which frees the buffer on its side.
-    public static void noteArgTemp(const List<pointer> temps, const SemaExpr a, const pointer av) {
-        if a.isOwnedStrTemp() == false {
-            return
-        }
-        SemaType t = a.getType()
-        if t == null {
-            return
-        }
-        if t.isString() || t.isFunction() {
-            temps.add(av)
-        }
-    }
-    // A function value (fly-lang/fly#378) is told from a string by its LLVM type.
-    public static void freeArgTemps(const CodeGenExpr cge, const List<pointer> temps) {
-        LLVM llvm = cge.getLLVM()
-        pointer fnValTy = cge.getCgm().getFnValTy()
-        int i = 0
-        while i < temps.size() {
-            pointer tv = temps.get(i)
-            pointer vty
-            llvm.typeOf(tv, vty)
-            if vty == fnValTy {
-                pointer env
-                llvm.buildExtractValue(cge.getBuilder(), tv, 1, "argtmpe", env)
-                cge.getCgm().emitEnvRelease(env)
-            } else {
-                pointer p
-                llvm.buildExtractValue(cge.getBuilder(), tv, 0, "argtmpp", p)
-                cge.getCgm().emitStrRelease(p)
-            }
-            i = i + 1
-        }
-    }
-
+    // heap buffer per intermediate: only an operand nobody else holds.
     public static void freeOwnedConcatTemp(const CodeGenModule cgm, const SemaExpr e, const pointer bufPtr) {
         if e == null {
             return
         }
-        if e.isOwnedStrTemp() == false {
+        if e.isOwnedTemp() == false {
             return
         }
         cgm.emitStrRelease(bufPtr)
@@ -1299,8 +1280,12 @@ public class CodeGenExprOps {
         }
         SemaExpr left = node.getLeft()
         SemaExpr right = node.getRight()
+        // operands nobody else holds (`f() == "x"`) are released once compared
+        pointer mark = cge.tempMark()
         pointer l = cge.gen(left)
+        cge.holdTemp(left, l)
         pointer r = cge.gen(right)
+        cge.holdTemp(right, r)
         LLVM llvm = cge.getLLVM()
         pointer b = cge.getBuilder()
         SemaType lt = left.getType()
@@ -1318,6 +1303,7 @@ public class CodeGenExprOps {
                         } else {
                             CodeGenExprOps.stringOrder(cge, node, k, l, r)
                         }
+                        cge.releaseTemps(mark)
                         return
                     }
                 }
@@ -1350,6 +1336,7 @@ public class CodeGenExprOps {
         } else {
             llvm.buildICmp(b, icmpPred(k, cge.isUnsignedInt(common)), l, r, "cmp", v)
         }
+        cge.releaseTemps(mark)
         node.setLlvmValue(v)
     }
 
@@ -1557,6 +1544,8 @@ public class CodeGenExprOps {
         pointer val = cge.gen(e)
         SemaType from = e.getType()
         SemaType to = node.getToType()
+        // a cast that changes nothing (`(string)f()`) hands the value on
+        node.setOwnedTemp(e.isOwnedTemp())
         LLVM llvm = cge.getLLVM()
         pointer b = cge.getBuilder()
         pointer toTy = cge.lowerType(to)
@@ -1629,6 +1618,9 @@ public class CodeGenExprOps {
     // ternary — cond ? a : b, lowered to a result alloca + cond/then/else/merge
     // blocks (the api has no buildSelect): each arm stores into the slot; merge
     // loads it. Each arm is gen'd in its own block so side effects stay guarded.
+    // When one arm gives a value nobody else holds (`c ? f() : s`), the other takes
+    // a reference or a copy of its own, and the result is such a value whichever arm
+    // ran (fly-lang/fly#497); when neither does, it is borrowed as before.
     public static void ternary(const CodeGenExpr cge, const SemaTernary node) {
         LLVM llvm = cge.getLLVM()
         pointer b = cge.getBuilder()
@@ -1652,18 +1644,31 @@ public class CodeGenExprOps {
         cge.position(thenBB)
         nn.restore(base, cond, true)
         SemaExpr te = node.getTrueExpr()
-        pointer tv = cge.gen(te)
-        tv = cge.coerce(tv, te.getType(), node.getType())
-        llvm.buildStore(cge.getBuilder(), tv, slot)
-        cge.br(mergeBB)
+        pointer tv = 0
+        bool tOwned = false
+        tv, tOwned = CodeGenExprOps.armValue(cge, te, node.getType())
+        pointer thenEndBB
+        llvm.getInsertBlock(b, thenEndBB)
         NullState thenEnd = nn.save(false)
 
         cge.position(elseBB)
         nn.restore(base, cond, false)
         SemaExpr fe = node.getFalseExpr()
-        pointer fv = cge.gen(fe)
-        fv = cge.coerce(fv, fe.getType(), node.getType())
-        llvm.buildStore(cge.getBuilder(), fv, slot)
+        pointer fv = 0
+        bool fOwned = false
+        fv, fOwned = CodeGenExprOps.armValue(cge, fe, node.getType())
+        // the slot is written once both arms are known
+        bool owned = tOwned || fOwned
+        if owned && fOwned == false {
+            fv = CodeGenExprOps.ownArm(cge, fv, node.getType())
+        }
+        llvm.buildStore(b, fv, slot)
+        cge.br(mergeBB)
+        cge.position(thenEndBB)
+        if owned && tOwned == false {
+            tv = CodeGenExprOps.ownArm(cge, tv, node.getType())
+        }
+        llvm.buildStore(b, tv, slot)
         cge.br(mergeBB)
         NullState elseEnd = nn.save(false)
         nn.meet(thenEnd, elseEnd)
@@ -1675,6 +1680,46 @@ public class CodeGenExprOps {
         pointer loaded
         llvm.buildLoad2(cge.getBuilder(), ty, slot, "ternv", loaded)
         node.setLlvmValue(loaded)
+        node.setOwnedTemp(owned)
+    }
+
+    // armValue — the value of an arm `e` of a ternary of type `t`, and whether
+    // nobody else holds it. What else the arm made is released here, in its block.
+    static pointer, bool armValue(const CodeGenExpr cge, const SemaExpr e, const SemaType t) {
+        pointer mark = cge.tempMark()
+        pointer v = CodeGenArray.elementArrayValue(cge, e, cge.gen(e))
+        v = cge.coerce(v, e.getType(), t)
+        bool owned = e.isOwnedTemp()
+        if cge.tempMark() > mark {
+            if owned == false && CodeGenOwn.owns(t) {
+                v = CodeGenExprOps.ownArm(cge, v, t)
+                owned = true
+            }
+            cge.releaseTemps(mark)
+        }
+        return v, owned
+    }
+
+    // ownArm — the value `v` of type `t`, held by someone else, made a value of its
+    // own: a reference to a string, an array or an environment, a copy of a struct.
+    static pointer ownArm(const CodeGenExpr cge, const pointer v, const SemaType t) {
+        LLVM llvm = cge.getLLVM()
+        SemaClassType sc = CodeGenOwn.structOf(t)
+        if sc != null {
+            pointer copy
+            llvm.buildAlloca(cge.getBuilder(), CodeGenIntrinsics.structTy(cge, sc), "tern.copy", copy)
+            CodeGenOwn.copyStruct(cge, sc, copy, v, false)
+            return copy
+        }
+        if t.isArray() {
+            if llvm.isConstantValue(v) == false {
+                pointer data
+                llvm.buildExtractValue(cge.getBuilder(), v, 0, "tern.data", data)
+                CodeGenArray.emitRetain(cge, data)
+            }
+            return v
+        }
+        return CodeGenOwn.retainValue(cge, v, t)
     }
 }
 

@@ -27,12 +27,12 @@ public class SemaExpr : SemaNode {
                         // field (a narrowing virtual would trip the vtable-shift
                         // gotcha above); only SemaLocalVars in a block's alloc list
                         // are ever consulted.
-    bool ownedStrTemp   // CodeGen marker: gen'ing this expr produced a FRESH OWNED
-                        // heap string buffer (only string-concat sets it). A consumer
-                        // that copies the bytes out (the enclosing concat) frees it
-                        // here to avoid leaking the intermediate. A plain field, same
-                        // rationale as escapedFlag (no narrowing virtual). NOT set by
-                        // borrowed producers (var/param/literal/getter) → never freed.
+    bool ownedTemp      // CodeGen marker: gen'ing this expr gave a value nobody
+                        // else holds (a string, an array, a function value, a
+                        // struct that owns one of them): who takes it moves it or
+                        // releases it, once (CodeGenOwn). Not set for a value
+                        // someone else holds (a variable, a field, a literal's
+                        // text). A plain field, like escapedFlag.
     bool constVar       // this expression IS a variable declared `const` (a local
                         // or a parameter). Assignment needs to ask its left side
                         // "are you const?", but holds only a SemaExpr and cannot
@@ -55,7 +55,7 @@ public class SemaExpr : SemaNode {
         this.type = type
         this.llvmValue = 0
         this.escapedFlag = false
-        this.ownedStrTemp = false
+        this.ownedTemp = false
         this.constVar = false
         this.staticStorage = false
         this.capturedFlag = false
@@ -74,11 +74,11 @@ public class SemaExpr : SemaNode {
     public void setEscaped(const bool e) {
         this.escapedFlag = e
     }
-    public bool isOwnedStrTemp() {
-        return this.ownedStrTemp
+    public bool isOwnedTemp() {
+        return this.ownedTemp
     }
-    public void setOwnedStrTemp(const bool o) {
-        this.ownedStrTemp = o
+    public void setOwnedTemp(const bool o) {
+        this.ownedTemp = o
     }
     public bool isConstVar() {
         return this.constVar

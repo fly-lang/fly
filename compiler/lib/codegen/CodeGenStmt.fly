@@ -56,7 +56,7 @@ public class CodeGenStmt {
                     // because a declaration with an initializer and a plain
                     // assignment are independent paths here. Missing this one
                     // breaks the commonest shape of all.
-                    CodeGenArray.retainValueIfLValue(cge, av, ainit)
+                    CodeGenArray.retainHeldValue(cge, av, ainit)
                     llvm.buildStore(b, av, aalloca)
                     // declared only now: see the scalar branch below
                     v.setLlvmAlloca(aalloca)
@@ -121,7 +121,7 @@ public class CodeGenStmt {
                     CodeGenExprOps.copyStructThroughSlot(cge, nrvoCell, niv, v.getType())
                     // the copy owns its strings and arrays, unless it took a
                     // temporary's (fly-lang/fly#324)
-                    if CodeGenOwn.ownedStructTemp(nrvoInit) == false {
+                    if nrvoInit.isOwnedTemp() == false {
                         CodeGenOwn.deepen(cge, nct, callerData)
                     }
                 } elsif CodeGenClass.needsFieldInit(nct) {
@@ -135,7 +135,7 @@ public class CodeGenStmt {
                 if sInit != null {
                     pointer siv = cge.gen(sInit)
                     siv = cge.coerce(siv, sInit.getType(), v.getType())
-                    if sInit.isOwnedStrTemp() == false {
+                    if sInit.isOwnedTemp() == false {
                         siv = CodeGenIntrinsics.retainIfString(cge, siv, v.getType())
                     }
                     llvm.buildStore(b, siv, slotArg)
@@ -161,9 +161,9 @@ public class CodeGenStmt {
                 // retain-on-store (fly-lang/fly#319): a borrowed string RHS gives this
                 // local a reference of its own (the invariant that lets each owner give
                 // its reference back exactly once); an owned temp (a concat or a call
-                // result, flagged ownedStrTemp) is MOVED as-is — it already holds one.
+                // result, flagged ownedTemp) is MOVED as-is — it already holds one.
                 // retainIfString no-ops for non-strings.
-                if init.isOwnedStrTemp() == false {
+                if init.isOwnedTemp() == false {
                     iv = CodeGenIntrinsics.retainIfString(cge, iv, v.getType())
                 }
                 // Same clone-on-store rule for STRUCTs: they are value types, so the
@@ -174,7 +174,7 @@ public class CodeGenStmt {
                 // temporary's (fly-lang/fly#324)
                 SemaClassType ivs = CodeGenOwn.structOf(v.getType())
                 if ivs != null {
-                    if CodeGenOwn.ownedStructTemp(init) == false {
+                    if init.isOwnedTemp() == false {
                         CodeGenOwn.deepen(cge, ivs, iv)
                     }
                 }
@@ -720,7 +720,9 @@ public class CodeGenStmt {
         LLVM llvm = cge.getLLVM()
         pointer b = cge.getBuilder()
 
+        pointer mark = cge.tempMark()
         pointer sel = cge.gen(node.getExpr())
+        cge.releaseTemps(mark)
         // every case starts from what the selector left; after the switch,
         // what held before and no case wrote (NullState.fly)
         NullFacts nn = cge.getNull()

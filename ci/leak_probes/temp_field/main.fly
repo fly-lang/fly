@@ -1,0 +1,52 @@
+// One field read from the struct a call returns (fly-lang/fly#497), `make().name`:
+// the field moves to who reads it, the rest of the struct is released. A number, a
+// string, an array, an element, a nested struct; and the values of a call that
+// returns several, when nobody takes them.
+struct Inner {
+    string name
+    int[] nums
+}
+
+struct Rec {
+    int id
+    string name
+    string[] tags
+    Inner inner
+}
+
+Rec make(const int i) {
+    string[] tags = {"tag {i}", "tag {i + 1}"}
+    int[] nums = {i, i, i}
+    Inner inner = {name = "inner {i}", nums = nums}
+    Rec r = {id = i, name = "name {i}", tags = tags, inner = inner}
+    return r
+}
+
+Rec, string, int[] three(const int i) {
+    int[] nums = {i, i}
+    return make(i), "text {i}", nums
+}
+
+string nameOf(const int i) {
+    return make(i).name
+}
+
+void main() {
+    long acc = 0
+    int i = 0
+    while i < 150000 {
+        acc = acc + make(i).id
+        string name = make(i).name
+        int[] nums = make(i).inner.nums
+        string tag = make(i).tags[1]
+        Inner inner = make(i).inner
+        if name == "" || nums[0] != i || tag == "" || inner.name == "" || nameOf(i) == "" {
+            fail 1, "temp_field"
+        }
+        three(i)
+        i = i + 1
+    }
+    if acc == 0 {
+        fail 2, "temp_field"
+    }
+}

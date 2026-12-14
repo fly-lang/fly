@@ -5,7 +5,6 @@ import fly.compiler.ast.ASTFormat
 import fly.compiler.codegen.CodeGenExpr
 import fly.compiler.codegen.CodeGenModule
 import fly.compiler.codegen.CodeGenLLVM
-import fly.compiler.codegen.CodeGenExprOps
 import llvm.api.*
 import fly.data.List
 import fly.str
@@ -78,11 +77,13 @@ public class CodeGenInterp {
         pointer size = 0
         llvm.constInt(i64t, fixed, false, size)
         i = 0
+        pointer mark = cge.tempMark()
         while i < exprs.size() {
             SemaExpr e = exprs.get(i)
             SemaType t = e.getType()
             ASTFormat f = formats.get(i)
             pointer v = cge.gen(e)
+            cge.holdTemp(e, v)
             int kind = CodeGenInterp.bytesPart()
             long width = 0
             pointer room = 0                // the room of a value only known when it runs
@@ -183,8 +184,6 @@ public class CodeGenInterp {
                     pointer n = 0
                     llvm.buildZExt(b, n32, i64t, "interp.nx", n)
                     at = CodeGenInterp.copyAt(cge, data, at, p, n)
-                    // a string the literal owns (a call's result) is given back
-                    CodeGenExprOps.freeOwnedConcatTemp(cgm, e, p)
                 } else {
                     at = CodeGenInterp.putAt(cge, data, at, v, kind, f)
                 }
@@ -194,6 +193,8 @@ public class CodeGenInterp {
             }
             i = i + 1
         }
+        // the strings nobody else holds (a call's result), copied now
+        cge.releaseTemps(mark)
         delete vals
         delete kinds
 
@@ -209,7 +210,7 @@ public class CodeGenInterp {
         pointer sval
         llvm.buildInsertValue(b, s0, len32, 1, "interp.s", sval)
         node.setLlvmValue(sval)
-        node.setOwnedStrTemp(true)
+        node.setOwnedTemp(true)
     }
 
     // intWidth — the most bytes an integer of type `t` takes in decimal.

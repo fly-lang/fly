@@ -1,0 +1,29 @@
+// The string a call returns, as an operand (fly-lang/fly#497): compared, one side
+// of `? :`, given to a parameter that is not `const`.
+string make(const int i) {
+    return "a string long enough {i}"
+}
+
+int size(string s) {
+    if s == "" {
+        return 0
+    }
+    return 1
+}
+
+void main() {
+    string held = make(0)
+    long acc = 0
+    int i = 0
+    while i < 400000 {
+        if make(i) == make(i + 1) || make(i) < "a" || "b" < make(i) {
+            fail 1, "temp_operand"
+        }
+        string s = i % 2 == 0 ? make(i) : held
+        acc = acc + size(make(i)) + size(i % 2 == 0 ? held : make(i)) + size(s)
+        i = i + 1
+    }
+    if acc == 0 {
+        fail 2, "temp_operand"
+    }
+}

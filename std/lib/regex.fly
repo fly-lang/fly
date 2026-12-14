@@ -1819,9 +1819,7 @@ public class Regex {
         List<Match> res = new List<Match>()
         RegexScan s = new RegexScan(this.prog, text, 0)
         while s.next(true) {
-            // a local: a struct that a call gives straight to another call is not released
-            Match m = s.match()
-            res.add(m)
+            res.add(s.match())
         }
         delete s
         return res
