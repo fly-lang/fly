@@ -700,6 +700,23 @@ public class CodeGenClass {
         delete args
     }
 
+    // emitStaticArray — the array of static field `a`, declared with a size and no
+    // initializer, built like a sized local (fly-lang/fly#503) and stored like the
+    // assignment `a = …`: one that holds objects made in a wipe call may not stay.
+    static void emitStaticArray(const CodeGenExpr cge, const SemaClassAttribute a) {
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        SemaArrayType at = sizedArrayOf(a.getType())
+        pointer aty = cge.lowerType(at)
+        pointer slot
+        llvm.buildAlloca(b, aty, "sinit.arr", slot)
+        CodeGenArray.storeDefault(cge, slot, at)
+        pointer v
+        llvm.buildLoad2(b, aty, slot, "sinit.arrv", v)
+        cge.getCgm().emitWipeCheckValue(cge, 0, 0, v, at, "in a static field")
+        llvm.buildStore(b, v, a.getLlvmAlloca())
+    }
+
     // emitStaticInitFns — define the state, the body and the entry of `cls`.
     // Emitted before any body, so no debug location is current.
     public static void emitStaticInitFns(const CodeGenModule cgm, const SemaClassType cls) {
@@ -764,7 +781,7 @@ public class CodeGenClass {
             SemaClassAttribute a = own.get(i)
             if a.isLazyStatic() {
                 SemaExpr init = a.getInitExpr()
-                if init != null && cge.isTerminated() == false {
+                if (init != null || a.isBornFull()) && cge.isTerminated() == false {
                     cge.setStaticInitAt(k)
                     pointer nx
                     llvm.buildLoad2(b, i32Ty, nextG, "sinit.next", nx)
@@ -777,8 +794,12 @@ public class CodeGenClass {
                     pointer cbr
                     llvm.buildCondBr(b, todo, runBB, nextBB, cbr)
                     cge.position(runBB)
-                    SemaBinary asg = new SemaBinary(null, a, init, a.getType())
-                    CodeGenExprOps.assign(cge, asg)
+                    if a.isBornFull() {
+                        emitStaticArray(cge, a)
+                    } else {
+                        SemaBinary asg = new SemaBinary(null, a, init, a.getType())
+                        CodeGenExprOps.assign(cge, asg)
+                    }
                     if cge.isTerminated() == false {
                         pointer k1
                         llvm.constInt(i32Ty, k + 1, false, k1)
@@ -933,21 +954,67 @@ public class CodeGenClass {
     // fields). An object that stores into such a field registers the class once
     // (`staticroots.<ns>.<T>`, internal to the object): a node { next, mark
     // routine } whose routine hands the heap every static field of the class
-    // that refers to an object.
+    // that refers to an object. A static struct refers to the objects its members
+    // hold, at any depth (fly-lang/fly#503); an array is not followed, as the
+    // elements of an array an object holds are not.
 
     public static bool holdsObject(const SemaClassAttribute a) {
         if a.isStatic() == false {
             return false
         }
-        SemaType t = a.getType()
-        if t == null {
+        return refersToObject(a.getType())
+    }
+
+    // refersToObject — a value of type `t` is an object reference, or a struct
+    // with such a member.
+    static bool refersToObject(const SemaType t) {
+        if CodeGenModule.isObjectRef(t) {
+            return true
+        }
+        SemaClassType sc = inlineStructOf(t)
+        if sc == null {
             return false
         }
-        SemaClassType c = t.asClass()
-        if c == null {
-            return false
+        List<SemaClassAttribute> attrs = allAttributes(sc)
+        bool r = false
+        for a in attrs {
+            if r == false && a.isStatic() == false {
+                r = refersToObject(a.getType())
+            }
         }
-        return c.getClassKind() != SemaClassKind.STRUCT
+        delete attrs
+        return r
+    }
+
+    // markObjectsAt — in a mark routine: hand the heap the object of type `t` at
+    // `addr`, or those the struct there holds.
+    static void markObjectsAt(const CodeGenModule cgm, const SemaType t, const pointer addr) {
+        LLVM llvm = cgm.getCg().getLLVM()
+        pointer b = cgm.getBuilder()
+        pointer ptrTy = cgm.getTypes().ptrType()
+        SemaClassType sc = inlineStructOf(t)
+        if sc == null {
+            pointer fv
+            llvm.buildLoad2(b, ptrTy, addr, "markv", fv)
+            List<pointer> tys = new List<pointer>()
+            tys.add(ptrTy)
+            List<pointer> args = new List<pointer>()
+            args.add(fv)
+            cgm.callVoidRt("obj_mark_child", tys, args)
+            delete args
+            delete tys
+            return
+        }
+        pointer sty = fieldLlvmType(cgm, sc)
+        List<SemaClassAttribute> attrs = allAttributes(sc)
+        for a in attrs {
+            if a.isStatic() == false && refersToObject(a.getType()) {
+                pointer fp
+                llvm.buildStructGEP2(b, sty, addr, fieldIndex(sc, a.getName()), "markf", fp)
+                markObjectsAt(cgm, a.getType(), fp)
+            }
+        }
+        delete attrs
     }
 
     public static bool hasObjectStatics(const SemaClassType cls) {
@@ -1027,15 +1094,7 @@ public class CodeGenClass {
         while i < own.size() {
             SemaClassAttribute a = own.get(i)
             if holdsObject(a) {
-                pointer fv
-                llvm.buildLoad2(b, ptrTy, a.getLlvmAlloca(), "markv", fv)
-                List<pointer> tys = new List<pointer>()
-                tys.add(ptrTy)
-                List<pointer> args = new List<pointer>()
-                args.add(fv)
-                cgm.callVoidRt("obj_mark_child", tys, args)
-                delete args
-                delete tys
+                markObjectsAt(cgm, a.getType(), a.getLlvmAlloca())
             }
             i = i + 1
         }
@@ -1137,7 +1196,9 @@ public class CodeGenClass {
 
     // staticFieldAddr — the variable of static field `a`, after what an access
     // to it needs first: the lazy initializers of its class, and (`addr`: a
-    // store) the registration of a class whose static fields refer to objects.
+    // store) the registration of a class whose static fields refer to objects. The
+    // value of a struct is its address, through which a member may be written
+    // (`C.s.node = n`, `fill(C.s)`): any access to one registers.
     public static pointer staticFieldAddr(const CodeGenExpr cge, const SemaClassAttribute field, const bool addr) {
         SemaClassAttribute a = staticOwner(field)
         SemaClassType scls = a.getClass()
@@ -1147,10 +1208,26 @@ public class CodeGenClass {
             declareStruct(cge.getCgm(), scls)
         }
         emitStaticGuard(cge, a, addr)
-        if addr && holdsObject(a) {
+        bool written = addr || inlineStructOf(a.getType()) != null
+        if written && holdsObject(a) {
             emitStaticRoots(cge, scls)
         }
         return a.getLlvmAlloca()
+    }
+
+    // staticFieldValue — the value of static field `field`. A struct lies inline in
+    // the variable (fieldLlvmType), as it does in an object, and a struct value is
+    // the address of its storage: the variable itself (fly-lang/fly#503). Any other
+    // type is loaded.
+    public static pointer staticFieldValue(const CodeGenExpr cge, const SemaClassAttribute field) {
+        pointer g = staticFieldAddr(cge, field, false)
+        SemaType t = field.getType()
+        if CodeGenOwn.structOf(t) != null {
+            return g
+        }
+        pointer v
+        cge.getLLVM().buildLoad2(cge.getBuilder(), cge.lowerType(t), g, "sfld", v)
+        return v
     }
 
     // staticOwner — the field that holds the value of static field `a`: `a`
@@ -2285,14 +2362,10 @@ public class CodeGenClass {
         // llvmAlloca). addr mode hands out the global pointer for assignment.
         SemaClassAttribute sattr = node.getStaticAttr()
         if sattr != null {
-            pointer g = staticFieldAddr(cge, sattr, addr)
             if addr {
-                node.setLlvmValue(g)
+                node.setLlvmValue(staticFieldAddr(cge, sattr, true))
             } else {
-                pointer sfty = cge.lowerType(sattr.getType())
-                pointer sfv
-                llvm.buildLoad2(b, sfty, g, "sfld", sfv)
-                node.setLlvmValue(sfv)
+                node.setLlvmValue(staticFieldValue(cge, sattr))
             }
             return
         }

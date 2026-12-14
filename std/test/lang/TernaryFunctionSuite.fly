@@ -1,0 +1,197 @@
+namespace fly.test.lang
+
+import fly.assert
+import fly.llvm
+import fly.mem
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// TernaryFunctionSuite — `c ? f : g` between function values (fly-lang/fly#504):
+// named functions, lambdas, with or without captures, held by a variable or by
+// nobody. They go together when their parameters and returns are the same.
+//
+// The cases on ownership capture one string and read the count of its buffer
+// afterwards, as TempValuesSuite does: an environment never released keeps its
+// count up, one released twice takes it below what the variables hold.
+//
+// Assert codes: 1xx named functions, 2xx lambdas, 3xx call arguments, 4xx counts,
+// 5xx nofail.
+// ─────────────────────────────────────────────────────────────────────────────
+
+int tfTwice(const int x) {
+    return x * 2
+}
+
+int tfHalf(const int x) {
+    return x / 2
+}
+
+int tfSafe(const int x) nofail {
+    return x
+}
+
+int tfPick(const int x) {
+    return x + 1
+}
+
+int tfPick(const string s) {
+    return str.len(s)
+}
+
+T tfSame<T>(const T v) {
+    return v
+}
+
+int tfApply(const (int)(const int) f, const int x) {
+    return f(x)
+}
+
+(int)(const int) tfAdder(const string s) {
+    return (const int x) {
+        return x + str.len(s)
+    }
+}
+
+(int)(const int) tfReturn(const bool c, const string s) {
+    return c ? tfAdder(s) : tfTwice
+}
+
+class TfHolder {
+    (int)(const int) f
+
+    public TfHolder() {
+        this.f = tfHalf
+    }
+}
+
+struct TfJob {
+    (int)(const int) f
+}
+
+long tfCount(const string s) {
+    pointer p = 0
+    llvm.strGetPtr(s, p)
+    return mem.readLong(p - 8, 0)
+}
+
+suite TernaryFunctionSuite {
+
+    void valuesTest() {
+        bool yes = true
+        bool no = false
+
+        case "two named functions": {
+            (int)(const int) f = yes ? tfTwice : tfHalf
+            assert.assertEqI(f(4), 8, 101)
+            f = no ? tfTwice : tfHalf
+            assert.assertEqI(f(4), 2, 102)
+        }
+        case "an overloaded and a generic one, chosen by the type": {
+            (int)(const int) f = yes ? tfPick : tfSame
+            assert.assertEqI(f(4), 5, 103)
+            f = no ? tfPick : tfSame
+            assert.assertEqI(f(4), 4, 104)
+        }
+        case "nested": {
+            (int)(const int) f = no ? tfTwice : (yes ? tfHalf : tfPick)
+            assert.assertEqI(f(4), 2, 105)
+        }
+        case "two lambdas": {
+            int k = 10
+            (int)(const int) f = no ? (const int x) {
+                return x
+            } : (const int x) {
+                return x + k
+            }
+            assert.assertEqI(f(4), 14, 201)
+        }
+        case "a lambda and a variable": {
+            int k = 10
+            (int)(const int) v = tfAdder("abc")
+            (int)(const int) f = yes ? v : (const int x) {
+                return x + k
+            }
+            (int)(const int) g = no ? v : (const int x) {
+                return x + k
+            }
+            assert.assertEqI(f(1) * 100 + g(1), 411, 202)
+        }
+        case "a field, a member, an element": {
+            TfHolder h = new TfHolder()
+            TfJob j = {f = tfTwice}
+            h.f = yes ? j.f : h.f
+            j.f = no ? tfTwice : tfPick
+            assert.assertEqI(h.f(4) * 10 + j.f(4), 85, 203)
+            delete h
+        }
+        case "given to a call": {
+            int k = 3
+            assert.assertEqI(tfApply(yes ? tfTwice : tfHalf, 4), 8, 301)
+            assert.assertEqI(tfApply(no ? tfTwice : (const int x) {
+                return x + k
+            }, 4), 7, 302)
+            assert.assertEqI(tfApply(yes ? (const int x) {
+                return x - k
+            } : tfHalf, 4), 1, 303)
+            assert.assertEqI(tfApply(yes ? tfPick : tfHalf, 4), 5, 304)
+        }
+        case "returned": {
+            (int)(const int) f = tfReturn(yes, "four")
+            (int)(const int) g = tfReturn(no, "four")
+            assert.assertEqI(f(1) * 10 + g(1), 52, 305)
+        }
+        case "one that never fails and one that can": {
+            (int)(const int) f = yes ? tfSafe : tfTwice
+            (int)(const int) g = yes ? tfTwice : tfSafe
+            (int)(const int) nofail n = yes ? tfSafe : (const int x) {
+                return 0
+            }
+            assert.assertEqI(f(1) + g(2) + n(3), 8, 501)
+        }
+    }
+
+    void countsTest() {
+        bool yes = true
+        bool no = false
+        string s = "captured " + "here"
+
+        case "a lambda that captures, or a variable": {
+            (int)(const int) v = tfAdder(s)
+            assert.assertEqL(tfCount(s), 2, 401)
+            (int)(const int) f = no ? v : (const int x) {
+                return x + str.len(s)
+            }
+            // s, v's environment, f's
+            assert.assertEqL(tfCount(s), 3, 402)
+            f = yes ? v : (const int x) {
+                return x - str.len(s)
+            }
+            // f holds v's environment now
+            assert.assertEqL(tfCount(s), 2, 403)
+            assert.assertEqI(f(0), str.len(s), 404)
+        }
+        case "nothing is left after it": {
+            assert.assertEqL(tfCount(s), 1, 411)
+        }
+        case "a value nobody holds, given to a call": {
+            int n = tfApply(yes ? tfAdder(s) : tfTwice, 1)
+            n = n + tfApply(no ? tfAdder(s) : tfTwice, 1)
+            (int)(const int) v = tfAdder(s)
+            n = n + tfApply(yes ? v : tfAdder(s), 1) + tfApply(no ? v : tfAdder(s), 1)
+            assert.assertEqL(tfCount(s), 2, 421)
+            assert.assertEqI(n, 3 * (1 + str.len(s)) + 2, 422)
+        }
+        case "a field overwritten, a struct copied": {
+            TfHolder h = new TfHolder()
+            h.f = yes ? tfAdder(s) : h.f
+            TfJob j = {f = no ? tfTwice : h.f}
+            TfJob c = j
+            h.f = no ? h.f : tfTwice
+            // the one environment, in j and in c
+            assert.assertEqL(tfCount(s), 2, 431)
+            assert.assertEqI(c.f(0), str.len(s), 432)
+            delete h
+        }
+        assert.assertEqL(tfCount(s), 1, 441)
+    }
+}

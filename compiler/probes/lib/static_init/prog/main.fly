@@ -8,7 +8,11 @@ namespace probe.sinit.prog
 import fly.str
 import probe.sinit.store.Store
 import probe.sinit.store.Flaky
+import probe.sinit.store.Pile
+import probe.sinit.store.Shape
+import probe.sinit.store.Shapes
 import probe.sinit.dyn.Meter
+import probe.sinit.dyn.Scale
 
 class Mine {
 
@@ -57,5 +61,49 @@ void main() {
     }
     if Meter.read() != 101 {
         fail 12, "the dynamic library reads what the program initialized"
+    }
+
+    // static fields of a struct type (fly-lang/fly#503)
+    if Shapes.first.id != 1 || Shapes.first.tags[1] != "b" || Shapes.first.side.to != 3 {
+        fail 13, "a static struct of the library is read"
+    }
+    Shapes.first.name = "two"
+    Shapes.first.side.to = 30
+    if Shapes.label() != "1 two a 30" {
+        fail 14, "its members are assigned here and read there: {Shapes.label()}"
+    }
+    Shape mine = Shapes.first
+    mine.id = 8
+    if Shapes.first.id != 1 {
+        fail 15, "a copy is a copy"
+    }
+    Shapes.first = mine
+    if Shapes.label() != "8 two a 30" {
+        fail 16, "assigned whole here, read there"
+    }
+    if Shapes.empty.id != 0 || Shapes.empty.name != "" {
+        fail 17, "a static struct without a value"
+    }
+    if Shapes.preset.size != 7 || Shapes.preset.unit != "mm" {
+        fail 18, "the values of its members"
+    }
+    Shapes.preset.size = 70
+    if Shapes.size() != 70 {
+        fail 19, "one variable for the library and the program"
+    }
+    Shapes.slots[2] = 9
+    if Shapes.slots[0] != 0 || Shapes.slot(2) != 9 {
+        fail 22, "a static array with a size"
+    }
+    Pile<int> pile = new Pile<int>(1)
+    Pile.top.to = 60
+    if pile.topTo() != 60 || Pile.preset.size != 7 {
+        fail 20, "a static struct of a generic class"
+    }
+    delete pile
+    Scale cm = Meter.scale
+    Meter.scale.name = "mm"
+    if cm.name != "cm" || cm.unit != 3 || Meter.scaleName() != "mm" {
+        fail 21, "a static struct of a dynamic library"
     }
 }

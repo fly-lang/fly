@@ -1,0 +1,51 @@
+// A static field of a struct type (fly-lang/fly#503): copied, given to a
+// function, one member read and one assigned, once per iteration. A copy that is
+// never released, or the old value of a member, grows the heap by tens of MB over
+// the run.
+struct Inner {
+    string name
+    int[] nums
+}
+
+struct Rec {
+    int id
+    string name
+    string[] tags
+    Inner inner
+}
+
+class Keep {
+    public static Rec rec = {id = 1, name = "first", tags = {"a", "b"}}
+}
+
+int idOf(const Rec r) {
+    return r.id
+}
+
+Rec whole() {
+    return Keep.rec
+}
+
+void main() {
+    int sum = 0
+    int i = 0
+    while i < 2000000 {
+        string s = "iteration" + "-x"
+        Keep.rec.name = s
+        Keep.rec.inner.name = s + "!"
+        Keep.rec.tags[1] = s + "?"
+        int[] xs = {i, 2, 3}
+        Keep.rec.inner.nums = xs
+        Inner fresh = {name = s + ".", nums = xs}
+        Keep.rec.inner = fresh
+        Rec copy = Keep.rec
+        copy.name = "other" + s
+        string n = Keep.rec.name
+        sum = sum + idOf(Keep.rec) + idOf(whole()) + whole().inner.nums[1]
+        Rec pick = i % 2 == 0 ? Keep.rec : copy
+        if pick.id + sum > 1000000000 || n == "" {
+            sum = 0
+        }
+        i = i + 1
+    }
+}

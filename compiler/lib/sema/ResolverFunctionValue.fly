@@ -442,6 +442,66 @@ public class ResolverFunctionValue {
         }
     }
 
+    // arm — resolve `e`, one side of `c ? a : b` (fly-lang/fly#504). Where no
+    // function type is expected (a call argument), a lambda or an overloaded name
+    // stays pending until the other side is known (bindArms).
+    public static SemaExpr arm(const Resolver r, const ASTExpr e) {
+        ASTExpr saved = r.getPendingRefArg()
+        r.setPendingRefArg(e)
+        e.accept(r)
+        r.setPendingRefArg(saved)
+        return r.getCurrentExpr()
+    }
+
+    // bindArms — the two sides of a `? :`, resolved: one still pending is chosen by
+    // the type of the other. With two of them nothing says the type: reported. Where
+    // a function type is expected each side was given it (refer).
+    public static void bindArms(const Resolver r, const SemaExpr a, const SourceLocation aLoc,
+            const SemaExpr b, const SourceLocation bLoc) {
+        SemaType exp = r.getExpectedType()
+        if exp != null && exp.isFunction() {
+            return
+        }
+        SemaFunctionType at = ResolverFunctionValue.armType(a)
+        SemaFunctionType bt = ResolverFunctionValue.armType(b)
+        ResolverFunctionValue.bindArm(r, a, aLoc, bt)
+        ResolverFunctionValue.bindArm(r, b, bLoc, at)
+    }
+
+    // armType — the function type of a side of a `? :`, null when it has none or
+    // none yet.
+    static SemaFunctionType armType(const SemaExpr e) {
+        if e == null {
+            return null
+        }
+        SemaType t = e.getType()
+        if t == null {
+            return null
+        }
+        return t.asFunctionType()
+    }
+
+    static void bindArm(const Resolver r, const SemaExpr e, const SourceLocation loc, const SemaFunctionType t) {
+        if e == null {
+            return
+        }
+        SemaFuncRef fr = e.asFuncRef()
+        if fr == null {
+            return
+        }
+        if fr.isPending() == false {
+            return
+        }
+        ASTExpr ast = fr.getAST()
+        if ast.asLambda() != null {
+            ResolverLambda.bindArg(r, fr, t, loc)
+        } elsif t != null {
+            ResolverFunctionValue.bindTo(r, fr, t, loc)
+        } else {
+            r.diagStr(loc, DiagID.err_sema_function_value_needs_type, fr.getName())
+        }
+    }
+
     // refOf — the SemaFuncRef an expression of kind FUNC_REF is: Fly has no
     // downcast, so the expression is asked for itself (SemaExpr.asFuncRef).
     public static SemaFuncRef refOf(const SemaExpr e) {

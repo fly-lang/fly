@@ -1781,13 +1781,16 @@ public class HeaderGen {
                         // is not a constant: the archive's staticinit routine
                         // runs on the first use of such a field
                         // (fly-lang/fly#256); a constant one is the value the
-                        // archive's variable starts at.
-                        if v.getExpr() != null {
-                            if HeaderGen.hasModifier(v.getModifiers(), ASTModifierKind.MOD_STATIC) == false {
-                                h = str.concat(h, " = 0  // set by the archive's field initializer")
-                            } elsif v.isLazyInit() {
+                        // archive's variable starts at. One of a struct type
+                        // declared without a value is marked too when the
+                        // struct's members have one, and an array with a size
+                        // (fly-lang/fly#503).
+                        if HeaderGen.hasModifier(v.getModifiers(), ASTModifierKind.MOD_STATIC) {
+                            if v.isLazyInit() {
                                 h = str.concat(h, " = 0  // set by the archive's static initializer")
                             }
+                        } elsif v.getExpr() != null {
+                            h = str.concat(h, " = 0  // set by the archive's field initializer")
                         }
                         h = str.concat(h, lf)
                     }

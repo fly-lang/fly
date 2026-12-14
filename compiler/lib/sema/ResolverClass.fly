@@ -995,9 +995,10 @@ public class ResolverClass {
         }
         SemaClassType ct = t.asClass()
         if ct != null {
+            // null for a class or a struct that is no instance of a generic
             List<SemaType> args = ct.getTypeArgs()
             int i = 0
-            while i < args.size() {
+            while args != null && i < args.size() {
                 string n = ResolverClass.typeParamNamed(args.get(i))
                 if str.isEmpty(n) == false {
                     return n
@@ -1071,10 +1072,98 @@ public class ResolverClass {
                 checkBornFull(r, node.getNameLoc(), t)
             }
         }
+        if ie == null && attr.isStatic() && (cls.isFromHeader() == false || genericStatic) {
+            if r.isDeferringInits() {
+                r.addPendingStatic(attr)
+            } else {
+                ResolverClass.staticDefaultInit(attr)
+            }
+        }
 
         Symbol sym = new Symbol(node.getName(), SymbolKind.ATTRIBUTE, attr)
         sym.setExprRef(attr)
         r.addSymbol(sym)
+    }
+
+    // staticDefaultInit — the first value of a static field declared without one,
+    // where its type gives one, as for a local or a field of an object
+    // (fly-lang/fly#503): an array with a size (`int[2] a`) is born full, a struct
+    // takes the initializers of its members (`int size = 7`). It is set on the
+    // first use of the field, like any value that is not a constant. Any other
+    // variable starts at zero. A library header marks the field (HeaderGen): the
+    // archive's routine sets it.
+    public static void staticDefaultInit(const SemaClassAttribute attr) {
+        SemaClassType cls = attr.getClass()
+        SemaType t = attr.getType()
+        if t == null || cls.getGenericTemplate() != null {
+            return
+        }
+        ASTVar node = attr.getAST()
+        SemaArrayType at = t.asArray()
+        if at != null && at.getSizeExpr() != null {
+            attr.setBornFull(true)
+            node.setLazyInit(true)
+            return
+        }
+        SemaClassType sc = ResolverClass.structType(t)
+        if sc == null {
+            return
+        }
+        if ResolverClass.structHasInits(sc) == false {
+            return
+        }
+        ASTStructValue none = ASTBuilder.CreateStructValue(node.getNameLoc())
+        attr.setInitExpr(SemaBuilder.CreateStructValue(none, sc))
+        node.setLazyInit(true)
+    }
+
+    // structType — the struct `t` names, or null for every other type.
+    public static SemaClassType structType(const SemaType t) {
+        if t == null {
+            return null
+        }
+        SemaClassType c = t.asClass()
+        if c == null {
+            return null
+        }
+        if c.getClassKind() != SemaClassKind.STRUCT {
+            return null
+        }
+        return c
+    }
+
+    // structHasInits — does making a struct `sc` run an initializer: of a member of
+    // its own or of its base, an array with a size, or a member that is such a
+    // struct. Asked when the initializers may not be resolved yet, so of what is
+    // written (CodeGenClass.needsFieldInit asks what was resolved).
+    public static bool structHasInits(const SemaClassType sc) {
+        for b in sc.getBaseClasses() {
+            if ResolverClass.structHasInits(b) {
+                return true
+            }
+        }
+        for a in sc.getAttributeList() {
+            if a.isStatic() {
+                continue
+            }
+            ASTVar av = a.getAST()
+            if a.isHeaderInit() || av.getExpr() != null {
+                return true
+            }
+            SemaType t = a.getType()
+            if t == null {
+                continue
+            }
+            SemaArrayType at = t.asArray()
+            if at != null && at.getSizeExpr() != null {
+                return true
+            }
+            SemaClassType ms = ResolverClass.structType(t)
+            if ms != null && ResolverClass.structHasInits(ms) {
+                return true
+            }
+        }
+        return false
     }
 
     // resolveInitIsolated — resolve the initializer of `attr` in the scope of its

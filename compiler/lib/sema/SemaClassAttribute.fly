@@ -23,6 +23,8 @@ public class SemaClassAttribute : SemaVar {
     SemaExpr initExpr
     SemaConstValue constInit
     bool headerInit
+    bool bornFull       // a static field `int[2] a`, with no initializer: its array
+                        // is built on first use (ResolverClass.staticDefaultInit)
     bool initPending
 
     public SemaClassAttribute(const ASTAttribute attrAst, const SemaClassType classType, const SemaType type) {
@@ -33,6 +35,7 @@ public class SemaClassAttribute : SemaVar {
         this.initExpr = null
         this.constInit = null
         this.headerInit = false
+        this.bornFull = false
         this.initPending = false
     }
 
@@ -82,6 +85,12 @@ public class SemaClassAttribute : SemaVar {
 
     // isHeaderInit — a field of a HEADER type whose declaration has an
     // initializer: the archive's fieldinit routine sets it (HeaderGen).
+    public bool isBornFull() {
+        return this.bornFull
+    }
+    public void setBornFull(const bool bornFull) {
+        this.bornFull = bornFull
+    }
     public bool isHeaderInit() {
         return this.headerInit
     }
@@ -105,7 +114,7 @@ public class SemaClassAttribute : SemaVar {
         if this.staticFlag == false {
             return false
         }
-        if this.headerInit {
+        if this.headerInit || this.bornFull {
             return true
         }
         return this.initExpr != null && this.constInit == null

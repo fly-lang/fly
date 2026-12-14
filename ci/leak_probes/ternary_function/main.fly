@@ -1,0 +1,59 @@
+// `c ? f : g` between function values (fly-lang/fly#504): a side that makes an
+// environment, and one that a variable holds, stored, overwritten, given to a call
+// and returned, once per iteration. Each environment holds a string: one that is
+// never freed grows the heap by tens of MB over the run.
+class Holder {
+    (int)(const int) f
+
+    public Holder() {
+        this.f = twice
+    }
+}
+
+int twice(const int x) {
+    return x * 2
+}
+
+int apply(const (int)(const int) f, const int x) {
+    return f(x)
+}
+
+int used(const string s) {
+    return 1
+}
+
+(int)(const int) adder(const string s) {
+    return (const int x) {
+        return x + used(s)
+    }
+}
+
+(int)(const int) pick(const bool c, const string s) {
+    return c ? adder(s) : twice
+}
+
+void main() {
+    Holder h = new Holder()
+    int sum = 0
+    int i = 0
+    while i < 2000000 {
+        string s = "iteration" + "-x"
+        bool c = i % 2 == 0
+        (int)(const int) v = adder(s)
+        (int)(const int) f = c ? v : (const int x) {
+            return x - used(s)
+        }
+        f = c ? adder(s) : f
+        h.f = c ? h.f : f
+        sum = sum + apply(c ? v : adder(s), 1) + apply(c ? (const int x) {
+            return x + used(s)
+        } : twice, 1)
+        (int)(const int) p = pick(c, s)
+        sum = sum + p(1) + f(1) + h.f(1)
+        if sum > 1000000000 {
+            sum = 0
+        }
+        i = i + 1
+    }
+    delete h
+}

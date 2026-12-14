@@ -142,6 +142,7 @@ public class Resolver : ASTVisitor {
     // elements can be built waits for their class to have its members
     // (fly-lang/fly#486).
     List<SemaClassAttribute> pendingSized
+    List<SemaClassAttribute> pendingStatics     // addPendingStatic
 
     // The enums with a written value (fly-lang/fly#443): a value may name a
     // `static const` field, so it waits for every class to have its members.
@@ -171,6 +172,7 @@ public class Resolver : ASTVisitor {
         this.deferInits = false
         this.pendingInits = new List<SemaClassAttribute>()
         this.pendingSized = new List<SemaClassAttribute>()
+        this.pendingStatics = new List<SemaClassAttribute>()
         this.pendingEnums = new List<SemaEnumType>()
         this.pendingBounds = new List<BoundCheck>()
         this.boundReports = new List<string>()
@@ -228,6 +230,7 @@ public class Resolver : ASTVisitor {
         delete this.thisValues
         delete this.pendingInits
         delete this.pendingSized
+        delete this.pendingStatics
         delete this.pendingEnums
         int bi = (int)this.pendingBounds.size() - 1
         while bi >= 0 {
@@ -251,6 +254,12 @@ public class Resolver : ASTVisitor {
 
     public void addPendingSized(const SemaClassAttribute attr) {
         this.pendingSized.add(attr)
+    }
+
+    // addPendingStatic — a static field declared without a value, whose type may
+    // give one (ResolverClass.staticDefaultInit, fly-lang/fly#503)
+    public void addPendingStatic(const SemaClassAttribute attr) {
+        this.pendingStatics.add(attr)
     }
 
     public void addPendingEnum(const SemaEnumType en) {
@@ -1237,6 +1246,10 @@ public class Resolver : ASTVisitor {
         // can walk its fields (fly-lang/fly#341)
         if ResolverClass.checkStructCycles(this, classes) {
             return
+        }
+
+        for st in this.pendingStatics {
+            ResolverClass.staticDefaultInit(st)
         }
 
         // the enums' written values, before any constant is read

@@ -37,13 +37,44 @@ public class Whole {
     }
 }
 
+// objects held by the members of a static struct (fly-lang/fly#503), written
+// through the field, whole, bare in its class, and through a parameter
+public struct Inner {
+    Part deep
+}
+
+public struct Held {
+    Part part
+    Inner inner
+    int n
+}
+
 public class Reg {
+
+    public static Held held
+    public static Held whole
+    public static Held bare
+    public static Held lent
+
+    public static void setBare() {
+        bare.part = new Part("bare struct")
+    }
 
     public static Whole made = new Whole("made by an initializer")
     public static Part set
 }
 
+void fill(const Held h) {
+    h.part = new Part("lent struct")
+}
+
 void main() {
+    Reg.held.part = new Part("struct member")
+    Reg.held.inner.deep = new Part("nested struct member")
+    Held h = {part = new Part("whole struct"), n = 1}
+    Reg.whole = h
+    Reg.setBare()
+    fill(Reg.lent)
     Reg.set = new Part("stored by the code")
     Part lost = new Part("held by nothing")
     io.printLn(lost.tag)

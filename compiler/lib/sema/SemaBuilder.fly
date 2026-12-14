@@ -566,6 +566,15 @@ public class SemaBuilder {
             // (`c ? aDog : anAnimal` is an Animal, fly-lang/fly#338)
             SemaType ft = falseExpr.getType()
             if t != null && ft != null {
+                // a function that never fails and one that can: the result can
+                // (fly-lang/fly#504)
+                SemaFunctionType tf = t.asFunctionType()
+                SemaFunctionType ff = ft.asFunctionType()
+                if tf != null && ff != null {
+                    if tf.isNofail() && ff.isNofail() == false {
+                        t = ft
+                    }
+                }
                 SemaClassType tc = t.asClass()
                 SemaClassType fc = ft.asClass()
                 if tc != null && fc != null {

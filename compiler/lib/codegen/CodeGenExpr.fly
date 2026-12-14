@@ -1303,15 +1303,10 @@ public class CodeGenExpr : SemaVisitor {
         // the class's variable, as CodeGenClass.member reaches it. It used to
         // be read through `this`, which a static method does not have.
         if a.isStatic() {
-            bool addr = this.addrMode
-            pointer g = CodeGenClass.staticFieldAddr(this, a, addr)
-            if addr {
-                a.setLlvmValue(g)
+            if this.addrMode {
+                a.setLlvmValue(CodeGenClass.staticFieldAddr(this, a, true))
             } else {
-                pointer sfty = this.lowerType(a.getType())
-                pointer sfv
-                this.llvm.buildLoad2(this.builder, sfty, g, "sfld", sfv)
-                a.setLlvmValue(sfv)
+                a.setLlvmValue(CodeGenClass.staticFieldValue(this, a))
             }
             return
         }
