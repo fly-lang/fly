@@ -23,10 +23,10 @@ import fly.data.List
 // linkLibs), and the object[] arrays (targets, dependencies incl. every dep kind
 // and the tag>branch>rev precedence). Plus the reader edge cases (plain `Manifest`
 // base, skipped junk entries), the error paths (no manifest class → 211, parse
-// error → 210), the serialize() round-trips (manifest AND lock), the Manifest
-// model itself (hasDep/getDep/removeDep, registries, profiles,
+// error → 210), the serialize() round-trip of the lock, the Manifest
+// model itself (hasDep/getDep, registries, profiles,
 // hooks), nameValid/versionValid, the Lockfile (FlyLockReader, find, isStale,
-// readLock) and the commands glue (manifestPath, loadManifest, save, cmdInit).
+// readLock) and the commands glue (manifestPath, loadManifest, cmdInit).
 //
 // qq() wraps a value in quotes; nlc() ends a line. Free helpers (not `this.` methods — a suite method
 // calling this.<method>() has no valid receiver). Filesystem cases work in a
@@ -51,6 +51,11 @@ string manHead() {
     string s = nlc("namespace app")
     s = str.concat(s, nlc("import fly.meta.*"))
     return str.concat(s, nlc("class AppManifest : fly.meta.Manifest \{"))
+}
+
+// plainManifest — a Manifest.fly with a name and a version.
+string plainManifest(const string name, const string version) {
+    return "class M : fly.meta.Manifest \{\n    string name = \"{name}\"\n    string version = \"{version}\"\n\}\n"
 }
 
 // fld — a `  <decl> = <rhs>` member line.
@@ -199,10 +204,6 @@ suite ManifestSuite {
             assert.assertStr(m.getDefaultRegistry(), "central", 9)
             assert.assertStr(m.getPublisher(), "Example Ltd", 1300)
             assert.assertStr(m.getCopyright(), "© 2026 Example Ltd", 1301)
-            // written back as they were read
-            string again = m.serialize()
-            assert.assertTrue(str.contains(again, "string publisher = \"Example Ltd\""), 1302)
-            assert.assertTrue(str.contains(again, "string copyright = \"© 2026 Example Ltd\""), 1303)
             delete m
             delete mr
         }
@@ -649,111 +650,6 @@ suite ManifestSuite {
         }
     }
 
-    void serializeRoundTripTest() {
-        case "serialize → read back preserves every field": {
-            Manifest src = new Manifest()
-            src.setName("rt")
-            src.setVersion("2.0.0")
-            src.setDescription("round trip")
-            src.setLicense("MIT")
-            src.setFlyVersion("9.9.9")
-            src.setHomepage("https://rt.example")
-            src.setRepository("https://git.example/rt")
-            src.setDefaultRegistry("central")
-            src.addRepo("central", "https://reg.example")
-            src.addRepo("corp", "https://corp.example/fly")
-            src.addAuthor("a1")
-            src.addAuthor("a2")
-            src.addLinkLib("z")
-            GitDep gr = new GitDep()
-            gr.setRegistry("central", "regd", "^1.0")
-            src.addDep("regd", gr)
-            GitDep gt = new GitDep()
-            gt.setGitUrl("https://g/t.git")
-            gt.setRef(0, "v2")
-            src.addDep("gitd", gt)
-            GitDep gb = new GitDep()
-            gb.setGitUrl("https://g/b.git")
-            gb.setRef(1, "main")
-            src.addDep("brd", gb)
-            GitDep gv = new GitDep()
-            gv.setGitUrl("https://g/r.git")
-            gv.setRef(2, "abc123")
-            src.addDep("revd", gv)
-            GitDep gp = new GitDep()
-            gp.setPath("../local")
-            src.addDep("pathd", gp)
-            GitDep dd = new GitDep()
-            dd.setRegistry("", "devd", "*")
-            src.addDevDep("devd", dd)
-            src.addTarget(new Target("app", "app", "src/main.fly", ""))
-            src.addTarget(new Target("mylib", "mylib", "src/lib.fly", "static"))
-
-            string ser = src.serialize()
-            int e = 0
-            FlyManifestReader mr = new FlyManifestReader()
-            Manifest back = mr.read(ser, e)
-            assert.assertEqI(e, 0, 110)
-            assert.assertStr(back.getName(), "rt", 111)
-            assert.assertStr(back.getVersion(), "2.0.0", 112)
-            assert.assertStr(back.getDescription(), "round trip", 113)
-            assert.assertStr(back.getLicense(), "MIT", 114)
-            assert.assertStr(back.getFlyVersion(), "9.9.9", 115)
-            assert.assertStr(back.getHomepage(), "https://rt.example", 116)
-            assert.assertStr(back.getRepository(), "https://git.example/rt", 117)
-            assert.assertStr(back.getDefaultRegistry(), "central", 118)
-            assert.assertEqI(back.repoCount(), 2, 290)
-            assert.assertStr(back.getRepo("central"), "https://reg.example", 291)
-            assert.assertStr(back.getRepo("corp"), "https://corp.example/fly", 292)
-            assert.assertEqI(back.authorCount(), 2, 119)
-            assert.assertStr(back.authorAt(0), "a1", 120)
-            assert.assertStr(back.authorAt(1), "a2", 121)
-            assert.assertEqI(back.linkLibCount(), 1, 122)
-            assert.assertStr(back.linkLibAt(0), "z", 123)
-            assert.assertEqI(back.depCount(), 5, 124)
-            DepEntry b0 = back.depAt(0)
-            GitDep r0 = b0.getDep()
-            assert.assertTrue(r0.isRegistryDep(), 125)
-            assert.assertStr(r0.getRegistryName(), "central", 126)
-            assert.assertStr(r0.getPkgName(), "regd", 127)
-            assert.assertStr(r0.getVersionReq(), "^1.0", 128)
-            DepEntry b1 = back.depAt(1)
-            GitDep r1 = b1.getDep()
-            assert.assertTrue(r1.isGitDep(), 129)
-            assert.assertStr(r1.getGitUrl(), "https://g/t.git", 130)
-            assert.assertEqI(r1.getRefKind(), 0, 131)
-            assert.assertStr(r1.getRefValue(), "v2", 132)
-            DepEntry b2 = back.depAt(2)
-            GitDep r2 = b2.getDep()
-            assert.assertEqI(r2.getRefKind(), 1, 133)
-            assert.assertStr(r2.getRefValue(), "main", 134)
-            DepEntry b3 = back.depAt(3)
-            GitDep r3 = b3.getDep()
-            assert.assertEqI(r3.getRefKind(), 2, 135)
-            assert.assertStr(r3.getRefValue(), "abc123", 136)
-            DepEntry b4 = back.depAt(4)
-            GitDep r4 = b4.getDep()
-            assert.assertTrue(r4.isPathDep(), 137)
-            assert.assertStr(r4.getPath(), "../local", 138)
-            assert.assertEqI(back.devDepCount(), 1, 139)
-            DepEntry bd = back.devDepAt(0)
-            assert.assertStr(bd.getName(), "devd", 140)
-            GitDep rd = bd.getDep()
-            assert.assertStr(rd.getVersionReq(), "*", 141)
-            assert.assertEqI(back.targetCount(), 2, 142)
-            Target t0 = back.targetAt(0)
-            assert.assertStr(t0.getKey(), "app", 143)
-            assert.assertStr(t0.getPath(), "src/main.fly", 144)
-            assert.assertTrue(t0.isBin(), 145)
-            Target t1 = back.targetAt(1)
-            assert.assertStr(t1.getLib(), "static", 146)
-            assert.assertTrue(t1.isLib(), 147)
-            delete back
-            delete mr
-            delete src
-        }
-    }
-
     void modelDepsTest() {
         case "hasDep / getDep by name": {
             Manifest m = new Manifest()
@@ -769,31 +665,6 @@ suite ManifestSuite {
             assert.assertTrue(f.isPathDep(), 152)
             GitDep miss = m.getDep("cc")
             assert.assertTrue(miss == null, 153)
-            delete m
-        }
-        case "removeDep drops deps AND devDeps": {
-            Manifest m = new Manifest()
-            GitDep g1 = new GitDep()
-            m.addDep("aa", g1)
-            GitDep g2 = new GitDep()
-            m.addDep("both", g2)
-            GitDep g3 = new GitDep()
-            m.addDevDep("both", g3)
-            GitDep g4 = new GitDep()
-            m.addDevDep("dd", g4)
-            bool r1 = m.removeDep("both")
-            assert.assertTrue(r1, 154)
-            assert.assertEqI(m.depCount(), 1, 155)
-            assert.assertEqI(m.devDepCount(), 1, 156)
-            DepEntry left = m.depAt(0)
-            assert.assertStr(left.getName(), "aa", 157)
-            DepEntry leftDev = m.devDepAt(0)
-            assert.assertStr(leftDev.getName(), "dd", 158)
-            bool r2 = m.removeDep("zz")
-            assert.assertFalse(r2, 159)
-            bool r3 = m.removeDep("dd")
-            assert.assertTrue(r3, 160)
-            assert.assertEqI(m.devDepCount(), 0, 161)
             delete m
         }
     }
@@ -1123,7 +994,7 @@ suite ManifestSuite {
     }
 
     void manifestPathTest() {
-        case "manifestPath + loadManifest + save in a scratch project": {
+        case "manifestPath + loadManifest in a scratch project": {
             string repo = env.cwdGet()
             string proj = path.join(tmpBase(), "man_suite_paths")
             fs.dirDeleteAll(proj)
@@ -1133,10 +1004,7 @@ suite ManifestSuite {
             string p0 = commands.manifestPath()
             int e0 = 0
             Manifest none = commands.loadManifest(e0)
-            Manifest w = new Manifest()
-            w.setName("pathapp")
-            w.setVersion("0.2.0")
-            w.save()
+            fs.writeStr("Manifest.fly", plainManifest("pathapp", "0.2.0"), 420)
             string p1 = commands.manifestPath()
             int e1 = 0
             Manifest m1 = commands.loadManifest(e1)
@@ -1154,7 +1022,6 @@ suite ManifestSuite {
             assert.assertStr(v1, "0.2.0", 275)
             delete m1
             delete none
-            delete w
         }
         // fly-lang/fly#404: only `Manifest.fly` is a manifest. The listing
         // decides, so Windows and macOS (case-insensitive) agree with Linux.
@@ -1164,11 +1031,7 @@ suite ManifestSuite {
             fs.dirDeleteAll(proj)
             fs.dirCreateAll(proj, 493)
             env.cwdSet(proj)
-            Manifest w = new Manifest()
-            w.setName("lcapp")
-            w.setVersion("0.3.0")
-            string src = w.serialize()
-            fs.writeStr("manifest.fly", src, 420)
+            fs.writeStr("manifest.fly", plainManifest("lcapp", "0.3.0"), 420)
             string p2 = commands.manifestPath()
             int e2 = 0
             Manifest m2 = commands.loadManifest(e2)
@@ -1181,7 +1044,6 @@ suite ManifestSuite {
             assert.assertEqI(state, 1, 278)
             assert.assertTrue(refused, 279)
             delete m2
-            delete w
         }
         case "manifestState reads the names a directory lists": {
             string repo = env.cwdGet()
@@ -1192,11 +1054,8 @@ suite ManifestSuite {
             string low = path.join(proj, "low")
             fs.dirCreateAll(up, 493)
             fs.dirCreateAll(low, 493)
-            Manifest w = new Manifest()
-            w.setName("upapp")
-            w.setVersion("0.4.0")
-            fs.writeStr(path.join(up, "Manifest.fly"), w.serialize(), 420)
-            fs.writeStr(path.join(low, "manifest.fly"), w.serialize(), 420)
+            fs.writeStr(path.join(up, "Manifest.fly"), plainManifest("upapp", "0.4.0"), 420)
+            fs.writeStr(path.join(low, "manifest.fly"), plainManifest("upapp", "0.4.0"), 420)
             int sUp = manifestState(up)
             int sLow = manifestState(low)
             int sNone = manifestState(path.join(proj, "none"))
@@ -1210,7 +1069,6 @@ suite ManifestSuite {
             assert.assertEqI(sNone, 2, 1292)
             assert.assertStr(p3, "Manifest.fly", 1293)
             assert.assertFalse(refused, 1294)
-            delete w
         }
     }
 
@@ -1332,37 +1190,6 @@ suite ManifestSuite {
             delete m
             delete mr
         }
-        case "serialize writes named targets and profiles back": {
-            Manifest m = new Manifest()
-            m.setName("p")
-            m.setVersion("1.0.0")
-            Target t = new Target("tool", "tool", "", "")
-            t.getSrcDirs().add("tools/x")
-            t.setEntry("tools/x/Main.fly")
-            t.getFlags().add("--tls")
-            m.addTarget(t)
-            m.addTarget(new Target("app", "app", "src/main.fly", ""))
-            BuildProfile p = new BuildProfile()
-            p.setOptLevel(1)
-            p.setWarningsAsErrors(true)
-            m.addProfile("dist", p)
-            int e = 0
-            FlyManifestReader mr = new FlyManifestReader()
-            Manifest b = mr.read(m.serialize(), e)
-            assert.assertEqI(e, 0, 1031)
-            assert.assertEqI(b.targetCount(), 2, 1032)
-            Target bt = b.targetAt(0)
-            assert.assertStr(bt.getEntry(), "tools/x/Main.fly", 1033)
-            assert.assertStr(bt.getSrcDirs().get(0), "tools/x", 1034)
-            assert.assertStr(bt.getFlags().get(0), "--tls", 1035)
-            assert.assertStr(b.targetAt(1).getPath(), "src/main.fly", 1036)
-            BuildProfile bp = b.getProfile("dist")
-            assert.assertEqI(bp.getOptLevel(), 1, 1037)
-            assert.assertTrue(bp.getWarningsAsErrors(), 1038)
-            delete b
-            delete mr
-            delete m
-        }
         case "the repository's own Manifest.fly is the compiler's version": {
             // The root Manifest.fly is the single source of the version: the build
             // writes it into fly.meta.package, which flyVersion() returns. Run from
@@ -1413,32 +1240,6 @@ suite ManifestSuite {
             assert.assertStr(l.getCopy().get(1), "build/mingw", 1058)
             delete m
             delete mr
-        }
-        case "serialize writes dir, copy and rpaths back": {
-            Manifest m = new Manifest()
-            m.setName("p")
-            m.setVersion("1.0.0")
-            Target t = new Target("tool", "tool", "", "")
-            t.getSrcDirs().add("tools/x")
-            t.setDir("bin")
-            t.getRpaths().add("$ORIGIN/../lib")
-            m.addTarget(t)
-            Target c = new Target("bundle", "bundle", "", "")
-            c.getCopy().add("build/llvm/bin/ld.lld")
-            m.addTarget(c)
-            int e = 0
-            FlyManifestReader mr = new FlyManifestReader()
-            Manifest b = mr.read(m.serialize(), e)
-            assert.assertEqI(e, 0, 1061)
-            assert.assertEqI(b.targetCount(), 2, 1062)
-            assert.assertStr(b.targetAt(0).getDir(), "bin", 1063)
-            assert.assertStr(b.targetAt(0).getRpaths().get(0), "$ORIGIN/../lib", 1064)
-            // a target of copies alone keeps the named form (no path, no sources)
-            assert.assertEqI((int)b.targetAt(1).getCopy().size(), 1, 1065)
-            assert.assertStr(b.targetAt(1).getCopy().get(0), "build/llvm/bin/ld.lld", 1066)
-            delete b
-            delete mr
-            delete m
         }
     }
 
@@ -1523,11 +1324,10 @@ suite ManifestSuite {
             assert.assertEqI(e2, 0, 1198)
             assert.assertStr(other.getVersion(), "", 1199)
             // what its Windows programs say (fly-lang/fly#489): the workspace's name
-            // and copyright, its own publisher; none of it is the package's to save
+            // and copyright, its own publisher
             assert.assertStr(one.shownProduct(), "root", 1304)
             assert.assertStr(one.shownPublisher(), "One Ltd", 1305)
             assert.assertStr(one.shownCopyright(), "© Root", 1306)
-            assert.assertFalse(str.contains(one.serialize(), "copyright"), 1307)
             assert.assertStr(other.shownProduct(), "other", 1308)
             assert.assertStr(other.shownPublisher(), "", 1309)
             delete b

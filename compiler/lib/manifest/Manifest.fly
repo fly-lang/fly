@@ -2,14 +2,13 @@ namespace fly.compiler.manifest
 
 import fly.data.List
 import fly.str
-import fly.os.fs
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Manifest — the in-memory package manifest model. It is populated by
 // FlyManifestReader (FlyManifestReader.fly) from the Fly-native `Manifest.fly` — a class
-// extending fly.meta.Manifest, parsed by the compiler's own parser — and serialized
-// back to `Manifest.fly` by serialize()/save(). There is no TOML: the manifest IS
-// Fly source, one language and one parser.
+// extending fly.meta.Manifest, parsed by the compiler's own parser. There is no
+// TOML: the manifest IS Fly source, one language and one parser. It is read and
+// never written back: the file is its author's (fly-lang/fly#499).
 //
 // Map-like sections (deps/repos/profiles) are stored as ordered Lists of entry
 // classes (Fly's Map has no key iteration, and we need both lookup and order).
@@ -462,7 +461,7 @@ public class Manifest {
 
     // setWorkspace — what the package takes from the manifest of its workspace to
     // describe its Windows programs (fly-lang/fly#489). Kept apart from the
-    // package's own fields: save() does not write it.
+    // package's own fields.
     public void setWorkspace(const Manifest root) {
         this.product = root.getName()
         this.wsPublisher = root.getPublisher()
@@ -610,32 +609,6 @@ public class Manifest {
         return null
     }
 
-    // removeDep — drop a dependency (and dev-dependency) by name; the entries
-    // removed are deleted.
-    public bool removeDep(const string name) {
-        bool found = Manifest.dropNamed(this.deps, name)
-        if Manifest.dropNamed(this.devDeps, name) {
-            found = true
-        }
-        return found
-    }
-
-    // dropNamed — remove and delete the entries of `xs` named `name`.
-    static bool dropNamed(const List<DepEntry> xs, const string name) {
-        bool found = false
-        int i = (int)xs.size() - 1
-        while i >= 0 {
-            DepEntry e = xs.get(i)
-            if str.equals(e.getName(), name) {
-                found = true
-                xs.remove(i)
-                delete e
-            }
-            i = i - 1
-        }
-        return found
-    }
-
     // delete() — the targets, the dependencies, the registries and the profiles are
     // the manifest's own (fly-lang/fly#238).
     delete() {
@@ -676,283 +649,6 @@ public class Manifest {
         delete this.repos
         delete this.profiles
         delete this.linkLibs
-    }
-
-    // serialize — the Manifest.fly source: a class extending fly.meta.Manifest, read
-    // back by FlyManifestReader. Emits package scalars, authors/linkLibs (string[]),
-    // dependencies/dev-dependencies (positional `new Dependency(...)`) and targets.
-    public string serialize() {
-        string q = "\""
-        string nl = "\n"
-        string s = str.concat("namespace pkg.manifest", nl)
-        s += "import fly.meta.*{nl}"
-        s = str.concat(s, nl)
-        s += "class Manifest : fly.meta.Manifest \{{nl}"
-        if str.isEmpty(this.name) == false {
-            s = str.concat(s, this.scalarField("name", this.name, q, nl))
-        }
-        if str.isEmpty(this.version) == false {
-            s = str.concat(s, this.scalarField("version", this.version, q, nl))
-        }
-        if str.isEmpty(this.description) == false {
-            s = str.concat(s, this.scalarField("description", this.description, q, nl))
-        }
-        if str.isEmpty(this.license) == false {
-            s = str.concat(s, this.scalarField("license", this.license, q, nl))
-        }
-        if str.isEmpty(this.flyVersion) == false {
-            s = str.concat(s, this.scalarField("flyVersion", this.flyVersion, q, nl))
-        }
-        if str.isEmpty(this.homepage) == false {
-            s = str.concat(s, this.scalarField("homepage", this.homepage, q, nl))
-        }
-        if str.isEmpty(this.repository) == false {
-            s = str.concat(s, this.scalarField("repository", this.repository, q, nl))
-        }
-        if str.isEmpty(this.defaultRegistry) == false {
-            s = str.concat(s, this.scalarField("registry", this.defaultRegistry, q, nl))
-        }
-        if str.isEmpty(this.publisher) == false {
-            s = str.concat(s, this.scalarField("publisher", this.publisher, q, nl))
-        }
-        if str.isEmpty(this.copyright) == false {
-            s = str.concat(s, this.scalarField("copyright", this.copyright, q, nl))
-        }
-        if this.authors.size() > 0 {
-            s = str.concat(s, this.strArray("string[] authors", this.authors, q, nl))
-        }
-        if this.linkLibs.size() > 0 {
-            s = str.concat(s, this.strArray("string[] linkLibs", this.linkLibs, q, nl))
-        }
-        if this.repos.size() > 0 {
-            s = str.concat(s, this.registryArray(q, nl))
-        }
-        if this.deps.size() > 0 {
-            s = str.concat(s, this.depArray("dependencies", this.deps, q, nl))
-        }
-        if this.devDeps.size() > 0 {
-            s = str.concat(s, this.depArray("devDependencies", this.devDeps, q, nl))
-        }
-        if this.profiles.size() > 0 {
-            s = str.concat(s, this.profileArray(q, nl))
-        }
-        if this.targets.size() > 0 {
-            s = str.concat(s, this.targetArray(this.targets, q, nl))
-        }
-        s += "\}{nl}"
-        return s
-    }
-
-    // registryArray — `  Registry[] registries = { { name = "central", url = "..." } }`.
-    string registryArray(const string q, const string nl) {
-        string a = str.concat("  Registry[] registries = \{", nl)
-        int i = 0
-        while i < this.repos.size() {
-            StrEntry e = this.repos.get(i)
-            string l = "    \{ name = {q}{e.getName()}{q}"
-            l += ", url = {q}{e.getValue()}{q}"
-            l = str.concat(l, " \}")
-            if i + 1 < this.repos.size() {
-                l = str.concat(l, ",")
-            }
-            a = str.concat(a, str.concat(l, nl))
-            i = i + 1
-        }
-        return "{a}  \}{nl}"
-    }
-
-    // profileArray — `  Profile[] profiles = { { name = "dist", optLevel = 0, ... } }`,
-    // every field written, so reading it back gives the same profile whatever
-    // the built-in defaults of its name are.
-    string profileArray(const string q, const string nl) {
-        string a = str.concat("  Profile[] profiles = \{", nl)
-        int i = 0
-        while i < this.profiles.size() {
-            ProfileEntry e = this.profiles.get(i)
-            BuildProfile p = e.getProf()
-            string l = "    \{ name = {q}{e.getName()}{q}"
-            l += ", optLevel = {p.getOptLevel()}"
-            l = str.concat(l, this.boolField("debugInfo", p.getDebugInfo()))
-            l = str.concat(l, this.boolField("assertions", p.getAssertions()))
-            l = str.concat(l, this.boolField("lto", p.getLto()))
-            l = str.concat(l, this.boolField("strip", p.getStrip()))
-            l = str.concat(l, this.boolField("warningsAsErrors", p.getWarningsAsErrors()))
-            l = str.concat(l, this.boolField("errorTrace", p.getErrorTrace()))
-            l = str.concat(l, this.boolField("traceCalls", p.getTraceCalls()))
-            if str.isEmpty(p.getDebugPrefixMap()) == false {
-                l += ", debugPrefixMap = {q}{p.getDebugPrefixMap()}{q}"
-            }
-            l = str.concat(l, " \}")
-            if i + 1 < this.profiles.size() {
-                l = str.concat(l, ",")
-            }
-            a = str.concat(a, str.concat(l, nl))
-            i = i + 1
-        }
-        return "{a}  \}{nl}"
-    }
-
-    // boolField — `, <name> = true|false`.
-    string boolField(const string name, const bool v) {
-        string b = "false"
-        if v {
-            b = "true"
-        }
-        return ", {name} = {b}"
-    }
-
-    // usesNamedForm — a target with any 0.15.2 (or later) field, written as a
-    // struct literal.
-    bool usesNamedForm(const Target t) {
-        if t.getSrcDirs().size() > 0 || t.getFiles().size() > 0 {
-            return true
-        }
-        if t.getCopy().size() > 0 || t.getRpaths().size() > 0 || str.isEmpty(t.getDir()) == false {
-            return true
-        }
-        if t.getLibDirs().size() > 0 || t.getLinkLibs().size() > 0 || t.getFlags().size() > 0 {
-            return true
-        }
-        if str.isEmpty(t.getEntry()) == false || str.isEmpty(t.getOs()) == false {
-            return true
-        }
-        return str.isEmpty(t.getArtifact()) == false
-    }
-
-    // namedTarget — `{ name = "...", <each non-empty field> }`.
-    string namedTarget(const Target t, const string q) {
-        string l = "\{ name = {q}{t.getName()}{q}"
-        l = str.concat(l, this.optStr("path", t.getPath(), q))
-        l = str.concat(l, this.optStr("lib", t.getLib(), q))
-        l = str.concat(l, this.optStr("os", t.getOs(), q))
-        l = str.concat(l, this.optStr("artifact", t.getArtifact(), q))
-        l = str.concat(l, this.optStr("entry", t.getEntry(), q))
-        l = str.concat(l, this.optList("srcDirs", t.getSrcDirs(), q))
-        l = str.concat(l, this.optList("files", t.getFiles(), q))
-        l = str.concat(l, this.optList("libDirs", t.getLibDirs(), q))
-        l = str.concat(l, this.optList("linkLibs", t.getLinkLibs(), q))
-        l = str.concat(l, this.optList("flags", t.getFlags(), q))
-        l = str.concat(l, this.optStr("dir", t.getDir(), q))
-        l = str.concat(l, this.optList("copy", t.getCopy(), q))
-        l = str.concat(l, this.optList("rpaths", t.getRpaths(), q))
-        return str.concat(l, " \}")
-    }
-
-    // optStr — `, <name> = "<v>"`, or nothing for an empty value.
-    string optStr(const string name, const string v, const string q) {
-        if str.isEmpty(v) {
-            return ""
-        }
-        return ", {name} = {q}{v}{q}"
-    }
-
-    // optList — `, <name> = { "a", "b" }`, or nothing for an empty list.
-    string optList(const string name, const List<string> xs, const string q) {
-        if xs.size() == 0 {
-            return ""
-        }
-        string l = ", {name} = \{ "
-        int i = 0
-        while i < xs.size() {
-            if i > 0 {
-                l = str.concat(l, ", ")
-            }
-            l = str.concat(l, str.concat(q, str.concat(xs.get(i), q)))
-            i = i + 1
-        }
-        return str.concat(l, " \}")
-    }
-
-    // scalarField — `  string <name> = "<val>"`.
-    string scalarField(const string name, const string val, const string q, const string nl) {
-        return "  string {name} = {q}{val}{q}{nl}"
-    }
-
-    // strArray — `  <decl> = { "a", "b" }`.
-    string strArray(const string decl, const List<string> items, const string q, const string nl) {
-        string a = "  {decl} = \{ "
-        int i = 0
-        while i < items.size() {
-            if i > 0 {
-                a = str.concat(a, ", ")
-            }
-            a = str.concat(a, str.concat(q, str.concat(items.get(i), q)))
-            i = i + 1
-        }
-        return "{a} \}{nl}"
-    }
-
-    // depArray — `  Dependency[] <field> = { new Dependency(...), ... }`.
-    string depArray(const string field, const List<DepEntry> ds, const string q, const string nl) {
-        string a = "  Dependency[] {field} = \{ "
-        int i = 0
-        while i < ds.size() {
-            if i > 0 {
-                a = str.concat(a, ", ")
-            }
-            DepEntry e = ds.get(i)
-            a = str.concat(a, this.depNew(e.getName(), e.getDep(), q))
-            i = i + 1
-        }
-        return "{a} \}{nl}"
-    }
-
-    // depNew — new Dependency(name, version, registry, git, tag, branch, rev, path).
-    string depNew(const string name, const GitDep g, const string q) {
-        string tag = ""
-        string br = ""
-        string rev = ""
-        if str.isEmpty(g.getGitUrl()) == false {
-            if g.getRefKind() == 0 {
-                tag = g.getRefValue()
-            } elsif g.getRefKind() == 1 {
-                br = g.getRefValue()
-            } else {
-                rev = g.getRefValue()
-            }
-        }
-        string s = str.concat("new Dependency(", this.qc(name, q))
-        s = str.concat(s, this.qc(g.getVersionReq(), q))
-        s = str.concat(s, this.qc(g.getRegistryName(), q))
-        s = str.concat(s, this.qc(g.getGitUrl(), q))
-        s = str.concat(s, this.qc(tag, q))
-        s = str.concat(s, this.qc(br, q))
-        s = str.concat(s, this.qc(rev, q))
-        s = str.concat(s, str.concat(q, str.concat(g.getPath(), q)))
-        return str.concat(s, ")")
-    }
-
-    // targetArray — `  Target[] targets = { new Target("name", "path", "lib"), ... }`;
-    // a target with any 0.15.2 field is written in the named form instead.
-    string targetArray(const List<Target> ts, const string q, const string nl) {
-        string a = "  Target[] targets = \{ "
-        int i = 0
-        while i < ts.size() {
-            if i > 0 {
-                a = str.concat(a, ", ")
-            }
-            Target t = ts.get(i)
-            if this.usesNamedForm(t) {
-                a = str.concat(a, this.namedTarget(t, q))
-            } else {
-                string tn = str.concat("new Target(", this.qc(t.getName(), q))
-                tn = str.concat(tn, this.qc(t.getPath(), q))
-                tn += "{q}{t.getLib()}{q})"
-                a = str.concat(a, tn)
-            }
-            i = i + 1
-        }
-        return "{a} \}{nl}"
-    }
-
-    // qc — a quoted value followed by ", " (a comma-separated arg).
-    string qc(const string v, const string q) {
-        return "{q}{v}{q}, "
-    }
-
-    // save — write serialize() to Manifest.fly in the current directory.
-    public void save() {
-        fs.writeStr("Manifest.fly", this.serialize(), 420)
     }
 }
 

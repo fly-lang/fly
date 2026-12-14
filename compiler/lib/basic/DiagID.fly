@@ -589,7 +589,7 @@ public string getDescription(const DiagID id) {
         return "file name '%0' is not the namespace, a type or a function of this file"
     }
     if id == DiagID.err_sema_import_indirect {
-        return "namespace '%0' belongs to package '%1', which is not a dependency of '%2': add it to Manifest.fly (fly add %1)"
+        return "namespace '%0' belongs to package '%1', which is not a dependency of '%2': add it to the dependencies in Manifest.fly"
     }
     if id == DiagID.warn_header_lib_default_namespace {
         return "a library does not export the default namespace: '%0' is not visible to programs; declare a namespace"

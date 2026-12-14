@@ -1898,12 +1898,6 @@ public class Driver {
         if str.equals(cmd, "lock") {
             return "fly lock"
         }
-        if str.equals(cmd, "add") {
-            return "fly add <name> [--git <url>] [--tag <tag> | --branch <branch> | --rev <rev>] [--dev]"
-        }
-        if str.equals(cmd, "remove") {
-            return "fly remove <name>"
-        }
         if str.equals(cmd, "why") {
             return "fly why <name>"
         }
@@ -2122,13 +2116,16 @@ public class Driver {
     public int runPackage(const List<string> args) {
         int n = (int)args.size()
         if n < 2 {
-            string cmds = "version|init|build|run|test|clean|add|remove|lock|why|fmt|upgrade|versions|use|uninstall"
+            string cmds = "version|init|build|run|test|clean|lock|why|fmt|upgrade|versions|use|uninstall"
             io.printLn("usage: fly <{cmds}> [options]")
             return 1
         }
         string cmd = args.get(1)
         if this.isInstallCommand(cmd) {
             return this.runInstallCommand(args, n, cmd)
+        }
+        if str.equals(cmd, "add") || str.equals(cmd, "remove") {
+            return commands.cmdRemoved(cmd)
         }
         string profOpts = ";--profile;"
         int pr = 0
@@ -2145,9 +2142,7 @@ public class Driver {
             pr = this.parsePackageArgs(args, n, cmd, profOpts, ";--release;", 0)
         } elsif str.equals(cmd, "lock") {
             pr = this.parsePackageArgs(args, n, cmd, ";", ";", 0)
-        } elsif str.equals(cmd, "add") {
-            pr = this.parsePackageArgs(args, n, cmd, ";--git;--tag;--branch;--rev;", ";--dev;", 1)
-        } elsif str.equals(cmd, "remove") || str.equals(cmd, "why") {
+        } elsif str.equals(cmd, "why") {
             pr = this.parsePackageArgs(args, n, cmd, ";", ";", 1)
         } elsif str.equals(cmd, "fmt") {
             pr = this.parsePackageArgs(args, n, cmd, ";", ";--check;", 0 - 1)
@@ -2188,13 +2183,6 @@ public class Driver {
         }
         if str.equals(cmd, "lock") {
             return commands.cmdLock()
-        }
-        if str.equals(cmd, "add") {
-            return commands.cmdAdd(this.pkgArg(0), this.pkgValue("--git"), this.pkgValue("--tag"),
-                    this.pkgValue("--branch"), this.pkgValue("--rev"), this.pkgFlag("--dev"))
-        }
-        if str.equals(cmd, "remove") {
-            return commands.cmdRemove(this.pkgArg(0))
         }
         if str.equals(cmd, "why") {
             return commands.cmdWhy(this.pkgArg(0))
