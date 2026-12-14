@@ -389,7 +389,7 @@ public class ResolverType {
         // Named inside a body (a local, a `new`, a cast): a use. Named only in a
         // signature or a field of an unused specialization: not yet. A refused
         // instance is no use: its methods would only repeat the error.
-        if r.isInBodies() && boundsOk {
+        if r.isInBodies() && boundsOk && r.isInBound() == false {
             spec.markUsed()
         }
         delete typeArgs

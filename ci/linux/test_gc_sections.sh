@@ -12,7 +12,10 @@
 #      initializer of a static field, the exports of a Fly dynamic library and of
 #      the shared runtime (the same names with and without --no-gc-sections);
 #   4. Linux, with a C compiler: a C library whose parts register themselves works
-#      with --no-gc-sections.
+#      with --no-gc-sections;
+#   5. the compiler writes only the instances of generics the code uses
+#      (fly-lang/fly#477): none in the object of the empty program and in a
+#      library that names none, List<int> alone in one that uses it.
 #
 # The sources are in ci/gc_probe. STAGE selects the self-host under test (default
 # 2, the compiler that ships).
@@ -61,6 +64,12 @@ holds() {
         LC_ALL=C grep -aFq "$m" "$1" && found="$found ${m#_F?}"
     done
     echo "${found# }"
+}
+
+# lists FILE - the instances of fly.data.List whose methods are in an object or a library
+lists() {
+    LC_ALL=C grep -aoE '[A-Za-z]*List<[^>]*>+_F8fly\.data' "$1" | grep '^_*List<' | sed 's/^_*//; s/_F8fly.*//' \
+        | sort -u | tr '\n' ' ' | sed 's/ $//'
 }
 
 # exports FILE - the names a dynamic library exports, sorted
@@ -156,6 +165,23 @@ if ! is_macos; then
         echo "  skip  a C library that registers itself: no C compiler on this machine"
     fi
 fi
+
+# -- 5. the instances of generics -------------------------------------------------
+for lv in 0 2; do
+    build "empty$lv.o" empty "-O$lv" -c
+    found="$(holds "$OUT/empty$lv.o")"
+    [ -z "$found" ]
+    check "-O$lv: the object of the empty program holds no module${found:+, but: $found}" $?
+    build "tiny$lv.a" tiny "-O$lv" --lib
+    found="$(holds "$OUT/tiny$lv.a")"
+    size="$(wc -c < "$OUT/tiny$lv.a" | tr -d ' ')"
+    [ -z "$found" ] && [ "$size" -le 4096 ]
+    check "-O$lv: a library that uses nothing holds no module${found:+, but: $found} ($size bytes, limit 4096)" $?
+    build "uses$lv.a" uses "-O$lv" --lib
+    found="$(lists "$OUT/uses$lv.a")"
+    [ "$found" = "List<int>" ]
+    check "-O$lv: a library holds the one instance of List it uses ($found)" $?
+done
 
 if [ "$failed" -ne 0 ]; then
     echo "test_gc_sections: $failed check(s) failed"

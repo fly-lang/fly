@@ -37,6 +37,7 @@ public class Resolver : ASTVisitor {
     Registry reg
     bool testMode
     bool inBodies          // Phase C: a type named here is a USE (lazy generics)
+    bool inBound           // but in a constraint compared with a type argument
 
     SymbolTable currentScope
     SemaModule currentModule
@@ -166,6 +167,7 @@ public class Resolver : ASTVisitor {
         this.reg = reg
         this.testMode = testMode
         this.inBodies = false
+        this.inBound = false
         this.deferInits = false
         this.pendingInits = new List<SemaClassAttribute>()
         this.pendingSized = new List<SemaClassAttribute>()
@@ -363,6 +365,14 @@ public class Resolver : ASTVisitor {
     // ── accessors for companions ────────────────────────────────────────────
     public bool isInBodies() {
         return this.inBodies
+    }
+    // isInBound — a constraint is being resolved to be compared with a type
+    // argument: the instance it names is no use (fly-lang/fly#477).
+    public bool isInBound() {
+        return this.inBound
+    }
+    public void setInBound(const bool f) {
+        this.inBound = f
     }
     public void deferBoundCheck(const BoundCheck bc) {
         this.pendingBounds.add(bc)

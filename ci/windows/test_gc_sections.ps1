@@ -11,7 +11,10 @@
 #      initializer of a static field, the exports of a Fly dynamic library and of
 #      the shared runtime (the same names with and without --no-gc-sections);
 #   4. a program built without --debug-symbols carries no debug information, the one
-#      of the mingw C runtime included; with it, it does.
+#      of the mingw C runtime included; with it, it does;
+#   5. the compiler writes only the instances of generics the code uses
+#      (fly-lang/fly#477): none in the object of the empty program and in a
+#      library that names none, List<int> alone in one that uses it.
 #
 # The sources are in ci/gc_probe. The files are parsed here, not with llvm-readobj:
 # the toolchain does not ship it. $env:STAGE selects the self-host under test
@@ -65,6 +68,13 @@ function Get-Holds([string]$file) {
     $text = $latin1.GetString([IO.File]::ReadAllBytes($file))
     return (@('_F8fly.json', '_F7fly.net', '_F9fly.targz', '_F8fly.data') | Where-Object { $text.Contains($_) } |
         ForEach-Object { $_.Substring(3) }) -join ' '
+}
+
+# Get-Lists FILE - the instances of fly.data.List whose methods are in an object or a library
+function Get-Lists([string]$file) {
+    $text = $latin1.GetString([IO.File]::ReadAllBytes($file))
+    return ([regex]::Matches($text, '(?<![A-Za-z])List<[^>]*>+(?=_F8fly\.data)') | ForEach-Object { $_.Value } |
+        Sort-Object -Unique) -join ' '
 }
 
 # Get-FunctionSections OBJECT - the section number of each function defined in a COFF object
@@ -175,6 +185,21 @@ try {
     foreach ($f in 'empty0', 'whole', 'dbg') {
         $has = $latin1.GetString([IO.File]::ReadAllBytes("$OUT\$f.exe")).Contains('.debug_info')
         Check "$f.exe: debug information $has" ($has -eq ($f -eq 'dbg'))
+    }
+
+    # -- 5. the instances of generics -----------------------------------------------
+    foreach ($lv in '0', '2') {
+        Build "empty$lv.o" 'empty' @("-O$lv", '-c')
+        $found = Get-Holds "$OUT\empty$lv.o"
+        Check "-O${lv}: the object of the empty program holds no module $found" ($found -eq '')
+        Build "tiny$lv.lib" 'tiny' @("-O$lv", '--lib')
+        $found = Get-Holds "$OUT\tiny$lv.lib"
+        $size = (Get-Item "$OUT\tiny$lv.lib").Length
+        Check "-O${lv}: a library that uses nothing holds no module $found ($size bytes, limit 4096)" `
+            ($found -eq '' -and $size -le 4096)
+        Build "uses$lv.lib" 'uses' @("-O$lv", '--lib')
+        $found = Get-Lists "$OUT\uses$lv.lib"
+        Check "-O${lv}: a library holds the one instance of List it uses ($found)" ($found -ceq 'List<int>')
     }
 } catch {
     Write-Host "  FAIL  $_"

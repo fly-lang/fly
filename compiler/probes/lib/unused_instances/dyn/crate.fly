@@ -1,0 +1,22 @@
+namespace probe.crate
+
+import fly.data.Deque
+
+// A dynamic library with an instance in a field the program reads.
+public class Crate {
+    public Deque<short> slots = new Deque<short>()
+
+    public Crate() { }
+
+    public void fill(const int n) {
+        int i = 0
+        while i < n {
+            this.slots.pushBack((short)i)
+            i = i + 1
+        }
+    }
+
+    delete() {
+        delete this.slots
+    }
+}

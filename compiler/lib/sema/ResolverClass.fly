@@ -436,9 +436,17 @@ public class ResolverClass {
     // noteFieldSpec — a field whose type is a CLASS specialization: the owner's
     // code (its destructor, the teardown's mark of its fields) may call into it, so the field's
     // specialization is used whenever the owner is — now, or at the owner's own
-    // first use when the owner is an unused specialization itself.
+    // first use when the owner is an unused specialization itself. A class a header
+    // declares has its code in its library, with the specialization it needs:
+    // nothing here uses it yet (fly-lang/fly#477). An array's elements count too:
+    // a sized one is born with its objects made.
     public static void noteFieldSpec(const SemaClassType cls, const SemaType t) {
         if t == null {
+            return
+        }
+        SemaArrayType ta = t.asArray()
+        if ta != null {
+            ResolverClass.noteFieldSpec(cls, ta.getElementType())
             return
         }
         SemaClassType fc = t.asClass()
@@ -448,7 +456,7 @@ public class ResolverClass {
         if fc.isLazySpec() == false {
             return
         }
-        if ResolverClass.isTemplateClass(cls) {
+        if ResolverClass.isTemplateClass(cls) || cls.isFromHeader() {
             return
         }
         if cls.waitsForUse() {
@@ -500,8 +508,10 @@ public class ResolverClass {
             if bc != null {
                 cls.addBaseClass(bc)
                 // a class with code needs the code of its bases (its vtable holds
-                // their methods); an unused specialization marks them on its use
-                if ResolverClass.isTemplateClass(cls) == false {
+                // their methods); an unused specialization marks them on its use,
+                // and a header's class when something here uses or extends it: its
+                // own table is in its library (fly-lang/fly#477)
+                if ResolverClass.isTemplateClass(cls) == false && cls.isFromHeader() == false {
                     if cls.waitsForUse() == false {
                         bc.markUsed()
                     }
@@ -1645,9 +1655,17 @@ public class ResolverClass {
     // waitsForCall — a method of an instance of a generic class whose code waits
     // for its first call (fly-lang/fly#386): one without a slot of the method
     // table, so that nothing but a call reaches it. A constructor and a
-    // destructor are reached without one, by `new` and `delete`.
+    // destructor of a class are reached without one, by `new` and `delete`; the
+    // constructor of a struct, its only method, runs only where it is called
+    // (fly-lang/fly#477).
     public static bool waitsForCall(const SemaClassType cls, const SemaClassMethod meth) {
-        if cls.getGenericTemplate() == null || cls.getClassKind() != SemaClassKind.CLASS {
+        if cls.getGenericTemplate() == null {
+            return false
+        }
+        if cls.getClassKind() == SemaClassKind.STRUCT {
+            return meth.isConstructor()
+        }
+        if cls.getClassKind() != SemaClassKind.CLASS {
             return false
         }
         if meth.isConstructor() || meth.isDestructor() {
@@ -1785,6 +1803,9 @@ public class ResolverClass {
         SemaClassMethod dc = SemaBuilder.CreateDefaultConstructor(cls, scope)
         cls.addMethod(dc)
         cls.setDefaultConstructor(dc)
+        if ResolverClass.waitsForCall(cls, dc) {
+            dc.waitForUse(r.getReg())
+        }
         // Register the ctor symbol (under the class name) so `new C()` resolves it.
         r.setCurrentScope(scope)
         Symbol sym = new Symbol(cls.getName(), SymbolKind.FUNCTION, dc)

@@ -1,0 +1,13 @@
+namespace uses
+
+import fly.data.List
+
+// A library that uses one instance, List<int>: its object holds that one and no
+// other instance of List (fly-lang/fly#477).
+public int two() {
+    List<int> l = new List<int>()
+    l.add(2)
+    int n = l.get(0)
+    delete l
+    return n
+}

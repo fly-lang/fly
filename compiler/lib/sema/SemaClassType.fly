@@ -66,7 +66,7 @@ public class SemaClassType : SemaType {
     string mangledName
     pointer llvmStructType   // CodeGen back-pointer: the LLVM struct type (null until codegen'd)
     pointer llvmVTable       // CodeGen back-pointer: the LLVM vtable global (null until codegen'd)
-    // Lazy instantiation (0.15.1): a CLASS specialization gets its method bodies
+    // Lazy instantiation (0.15.1): a CLASS or INTERFACE specialization gets its method bodies
     // resolved and its code emitted only once something reachable USES it. A type
     // that only appears in a signature (List<string> in a header) costs nothing.
     bool usedFlag
@@ -324,14 +324,14 @@ public class SemaClassType : SemaType {
         this.llvmVTable = t
     }
 
-    // isLazySpec — a specialization of a generic CLASS: built only when used.
-    // Struct specializations stay eager (a struct is laid out INLINE wherever it
-    // appears, so its layout is needed even without a use), and so do interfaces.
+    // isLazySpec — a specialization of a generic CLASS or INTERFACE: built only
+    // when used. Struct specializations stay eager (a struct is laid out INLINE
+    // wherever it appears, so its layout is needed even without a use).
     public bool isLazySpec() {
         if this.genericTemplate == null {
             return false
         }
-        return this.classKind == SemaClassKind.CLASS
+        return this.classKind == SemaClassKind.CLASS || this.classKind == SemaClassKind.INTERFACE
     }
     public bool isUsed() {
         return this.usedFlag

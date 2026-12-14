@@ -1,0 +1,84 @@
+namespace probe.unusedprog
+
+// The program side: it reaches the instances the libraries hold in every way a
+// header allows: a field, an inherited method, a class of its own over the
+// library's, a deleted field, a list it is given.
+import fly.data.List
+import fly.data.Map
+import fly.str
+import probe.crate
+import probe.stock
+import probe.tally
+
+// Bay — its method table holds the methods of Shelf<string>, through Rack.
+class Bay : stock.Rack {
+    public Bay() {
+        super()
+    }
+
+    public int room() {
+        return this.limit * 10
+    }
+}
+
+// Slots — instances only its fields name.
+class Slots {
+    public stock.Cell<long> one
+    public List<byte>[2] pair       // born with its lists made
+
+    public Slots() { }
+}
+
+void main() {
+    stock.Rack r = new stock.Rack()
+    r.put("a")
+    r.put("b")
+    r.sell("a")
+    if r.size() != 2 || str.equals(r.last(), "b") == false || r.room() != 1 {
+        fail 1, "the methods a library's class inherits from an instance"
+    }
+    if r.sold.size() != 1 || r.codes.get(0) != 40 || r.cell.uses != 7 {
+        fail 2, "the instances in the fields of a library's class"
+    }
+    List<string> names = r.names()
+    if names.size() != 2 {
+        fail 3, "an instance the library returns"
+    }
+    delete names
+    delete r
+
+    Bay b = new Bay()
+    b.put("x")
+    stock.Shelf<string> s = b
+    if s.room() != 30 || s.size() != 1 || str.equals(s.last(), "x") == false {
+        fail 4, "a class of the program over the library's"
+    }
+    delete s
+
+    tally.Tally t = new tally.Tally()
+    t.add("a")
+    t.add("a")
+    t.add("b")
+    Map<string, int> mine = new Map<string, int>()
+    mine.put("z", 5)
+    if stock.total(t.all()) != 3 || stock.total(mine) != 5 {
+        fail 5, "one instance in two libraries and the program"
+    }
+    delete mine
+    delete t
+
+    crate.Crate c = new crate.Crate()
+    c.fill(4)
+    if c.slots.size() != 4 || c.slots.peekBack() != 3 {
+        fail 6, "an instance in a field of a dynamic library's class"
+    }
+    delete c
+
+    Slots sl = new Slots()
+    if sl.one.uses != 7 || sl.one.value != 0 || sl.pair[0] == null || sl.pair[1] == null {
+        fail 7, "instances only the fields of the program's class name"
+    }
+    // its two lists stay to the end of the program: a local to delete them would
+    // name List<byte> here
+    delete sl
+}
