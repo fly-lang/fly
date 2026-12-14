@@ -1,0 +1,34 @@
+import fly.os.io
+
+// What no call names and the linker must keep (fly-lang/fly#476): the methods an
+// object reaches through its method table, and the initializer of a static field.
+
+interface Shape {
+    int area()
+}
+
+class Square : Shape {
+    int side
+
+    public Square(const int side) {
+        this.side = side
+    }
+
+    public int area() {
+        return this.side * this.side
+    }
+}
+
+class Conf {
+    public static string name = Conf.load("conf")
+
+    static string load(const string key) {
+        return "{key} loaded"
+    }
+}
+
+void main() {
+    Shape s = new Square(6)
+    io.printLn("{s.area()}, {Conf.name}")
+    delete s
+}

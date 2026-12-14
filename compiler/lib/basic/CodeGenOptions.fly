@@ -53,6 +53,9 @@ public class CodeGenOptions {
     // endbr64 at every indirect target (IBT) and the shadow stack marking (SHSTK)
     // in the GNU property note. Ignored on the other targets.
     bool cet
+    // gcSections (on unless --no-gc-sections) — the linker leaves out the functions
+    // and the data nothing in the program reaches (fly-lang/fly#476)
+    bool gcSections
     // wipeCheck (on unless --no-wipe-check) — stop the program when an object
     // created by a `wipe` call would outlive it (fly-lang/fly#431)
     bool wipeCheck
@@ -140,6 +143,7 @@ public class CodeGenOptions {
         this.errorTrace = true
         this.enableTls = false
         this.cfGuard = true
+        this.gcSections = true
         this.cet = true
         this.wipeCheck = true
         this.library = false
@@ -289,6 +293,12 @@ public class CodeGenOptions {
     }
     public void setCet(const bool b) {
         this.cet = b
+    }
+    public bool getGcSections() {
+        return this.gcSections
+    }
+    public void setGcSections(const bool b) {
+        this.gcSections = b
     }
     public bool getWipeCheck() {
         return this.wipeCheck

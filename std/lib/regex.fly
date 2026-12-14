@@ -39,9 +39,6 @@ import fly.str
 // A character is a code point. A byte that is part of no valid UTF-8 character is
 // one character, U+FFFD, as everywhere in fly.str. A Regex does not change once
 // made: threads may share it.
-//
-// The module is a library of its own, fly_regex_lib: only a program that imports it
-// carries it (149 KB on Windows).
 // ─────────────────────────────────────────────────────────────────────────────
 
 // RegexError — the failures of this module.

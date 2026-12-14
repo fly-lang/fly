@@ -8,7 +8,7 @@ import fly.str
 import fly.sync
 
 // ─────────────────────────────────────────────────────────────────────────────
-// RegexSuite — fly.regex (std/regex/regex.fly, fly-lang/fly#463): each construct,
+// RegexSuite — fly.regex (std/lib/regex.fly, fly-lang/fly#463): each construct,
 // the choice among the matches, every method, each failure with its message, the
 // limits, and the texts that block an engine which tries one way after the other.
 //

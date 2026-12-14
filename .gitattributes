@@ -9,5 +9,5 @@ ci/linux/** text eol=lf
 
 # The case tables are read by the place of their digits in a raw literal: the line
 # ends are part of it.
-std/unicode/CaseTables.fly text eol=lf
+std/lib/unicode/CaseTables.fly text eol=lf
 std/test/fixtures/unicode-case.txt text eol=lf

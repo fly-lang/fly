@@ -5,7 +5,7 @@ import fly.os.fs
 import fly.data.List
 
 // ─────────────────────────────────────────────────────────────────────────────
-// UnicodeSuite — fly.unicode (std/unicode): every mapping of the Unicode data
+// UnicodeSuite — fly.unicode (std/lib/unicode): every mapping of the Unicode data
 // its tables were generated from, one by one, against the list ci/unicode writes
 // next to them (std/test/fixtures/unicode-case.txt), the texts around them, and the
 // bytes that are no character.

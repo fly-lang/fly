@@ -1091,6 +1091,33 @@ public class LLVM {
         delete lib
     }
 
+    // getFirstGlobal / getNextGlobal — walk the global variables of a module (0 at
+    // the end).
+    public void getFirstGlobal(const pointer mod, pointer out) {
+        Ptr1Args a = new Ptr1Args()
+        a.a = mod
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMGetFirstGlobal", a, out)
+        delete lib
+    }
+
+    public void getNextGlobal(const pointer global, pointer out) {
+        Ptr1Args a = new Ptr1Args()
+        a.a = global
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMGetNextGlobal", a, out)
+        delete lib
+    }
+
+    // getLinkage — the LLVMLinkage of a function or global variable.
+    public void getLinkage(const pointer val, int out) {
+        Ptr1Args a = new Ptr1Args()
+        a.a = val
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMGetLinkage", a, out)
+        delete lib
+    }
+
     // addFunctionStringAttr — the string attribute `key`="value" on function `fn`
     // itself (LLVMAddTargetDependentFunctionAttr: both are C strings).
     public void addFunctionStringAttr(const pointer fn, const string key, const string value) {
@@ -2201,6 +2228,50 @@ public class LLVM {
         a.s = name
         CLang lib = new CLang("libLLVM-22.so")
         lib.call("LLVMGetOrInsertComdat", a, c)
+        delete lib
+    }
+
+    // getComdat — LLVMGetComdat(GlobalObject): the comdat a definition is in, 0 when
+    // it is in none.
+    public void getComdat(const pointer val, pointer c) {
+        Ptr1Args a = new Ptr1Args()
+        a.a = val
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMGetComdat", a, c)
+        delete lib
+    }
+
+    // getOrInsertComdatOf — the module's comdat with the name of `val`, created on
+    // first use. The name never leaves LLVM: its C string is passed on as it is. 0
+    // when `val` has no name.
+    public void getOrInsertComdatOf(const pointer mod, const pointer val, pointer c) {
+        c = 0
+        pointer len = mem.alloc(8)
+        mem.writeLong(len, 0, 0)
+        Ptr2Args n = new Ptr2Args()
+        n.a = val
+        n.b = len
+        pointer name = 0
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMGetValueName2", n, name)
+        if mem.readLong(len, 0) > 0 {
+            Ptr2Args a = new Ptr2Args()
+            a.a = mod
+            a.b = name
+            lib.call("LLVMGetOrInsertComdat", a, c)
+        }
+        mem.free(len, 8)
+        delete lib
+    }
+
+    // setComdatSelectionKind — LLVMComdatSelectionKind: 0 any, 1 exact match,
+    // 2 largest, 3 no deduplicate, 4 same size.
+    public void setComdatSelectionKind(const pointer comdat, const int kind) {
+        PtrIntArgs a = new PtrIntArgs()
+        a.a = comdat
+        a.n = kind
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMSetComdatSelectionKind", a)
         delete lib
     }
 

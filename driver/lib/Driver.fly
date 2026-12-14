@@ -229,6 +229,7 @@ public class Driver {
         bool traceCalls = false         // --trace-calls: fly.log enter/exit instrumentation
         bool enableTls = false          // --tls: link the real TLS backend + -lssl
         bool cfGuard = true             // --no-guard-cf turns Control Flow Guard off
+        bool gcSections = true          // --no-gc-sections keeps the code nothing reaches
         bool cet = true                 // --no-cet turns Intel CET off (x86-64 Linux)
         bool errorTrace = true          // --no-error-trace: failures without trace
         bool wipeCheck = true           // --no-wipe-check turns the wipe escape check off
@@ -418,6 +419,10 @@ public class Driver {
             } elsif str.equals(a, "--no-cet") {
                 // Intel CET (fly-lang/fly#358) is on by default on x86-64 Linux.
                 cet = false
+            } elsif str.equals(a, "--no-gc-sections") {
+                // the linker drops what nothing reaches (fly-lang/fly#476): on by
+                // default. For a C library whose parts register themselves.
+                gcSections = false
             } elsif str.equals(a, "--no-error-trace") {
                 // where a failure comes from (fly-lang/fly#446): on by default
                 errorTrace = false
@@ -818,6 +823,7 @@ public class Driver {
         cgo.setEnableTls(enableTls)
         cgo.setCfGuard(cfGuard)
         cgo.setCet(cet)
+        cgo.setGcSections(gcSections)
         cgo.setErrorTrace(errorTrace)
         cgo.setWipeCheck(wipeCheck)
         cgo.setLibrary(createLibrary || isShared)
@@ -1232,12 +1238,6 @@ public class Driver {
             return true
         }
         if str.startsWith(entry, "fly_runtime_lib.") {
-            return true
-        }
-        if str.startsWith(entry, "fly_unicode_lib.") {
-            return true
-        }
-        if str.startsWith(entry, "fly_regex_lib.") {
             return true
         }
         if str.startsWith(entry, "fly_tls_lib.") {
@@ -1795,6 +1795,7 @@ public class Driver {
         io.printErrLn("  --trace-calls   log every call, its values and what it returns via fly.log (at FLY_LOG_LEVEL=trace)")
         io.printErrLn("  --no-guard-cf   build without Control Flow Guard (Windows; on by default)")
         io.printErrLn("  --no-cet        build without Intel CET: IBT and shadow stack (x86-64 Linux; on by default)")
+        io.printErrLn("  --no-gc-sections  keep the functions and the data nothing in the program reaches (left out by default)")
         io.printErrLn("  --no-error-trace  build without the trace of failures: no origin, no calls, no names (on by default)")
         io.printErrLn("  --no-wipe-check build without the check that no object outlives its wipe call (on by default)")
         io.printErrLn("  --print-stats   print compilation statistics to stderr")
