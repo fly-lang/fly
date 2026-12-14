@@ -17,7 +17,7 @@ import fly.driver.shell
 
 // ─────────────────────────────────────────────────────────────────────────────
 // commands — the implementations of the project subcommands: init, version,
-// build, run, test, clean, and the dependency ones lock, add, remove, why (over
+// build, run, test, clean, and the dependency ones lock and why (over
 // GitFetcher, RegistryFetcher, Lockfile and the resolver). The remaining
 // subcommands (update/deploy/…) are not implemented: cmdNotPorted prints a
 // notice for them.
@@ -978,75 +978,16 @@ public int cmdLock() {
     return result
 }
 
-// cmdAdd — add a dependency to Manifest.fly then re-lock.
-public int cmdAdd(const string name, const string gitUrl, const string tag, const string branch, const string rev,
-        const bool dev) {
-    int e = 0
-    ManifestHolder mh = new ManifestHolder(loadManifest(e))
-    Manifest m = mh.get()
-    if e != 0 {
-        manifestError(e)
-        delete mh
-        return e
+// cmdRemoved — `fly add` and `fly remove` (up to 0.21) wrote the project's
+// Manifest.fly: no command changes it any more, the dependencies are edited by
+// hand (fly-lang/fly#499). Says so and returns 1.
+public int cmdRemoved(const string cmd) {
+    string how = "write the dependency in Manifest.fly"
+    if str.equals(cmd, "remove") {
+        how = "delete the dependency from Manifest.fly"
     }
-
-    int refs = 0
-    if str.isEmpty(tag) == false {
-        refs = refs + 1
-    }
-    if str.isEmpty(branch) == false {
-        refs = refs + 1
-    }
-    if str.isEmpty(rev) == false {
-        refs = refs + 1
-    }
-    if refs != 1 {
-        io.printErrLn("error: specify exactly one of --tag, --branch, or --rev")
-        delete mh
-        return 3
-    }
-    GitDep d = new GitDep()
-    d.setGitUrl(gitUrl)
-    if str.isEmpty(tag) == false {
-        d.setRef(0, tag)
-    } elsif str.isEmpty(branch) == false {
-        d.setRef(1, branch)
-    } else {
-        d.setRef(2, rev)
-    }
-
-    if dev {
-        m.addDevDep(name, d)
-    } else {
-        m.addDep(name, d)
-    }
-    m.save()
-    io.printLn("added {name} to Manifest.fly")
-    int result = doLock(m, manifestPath())
-    delete mh
-    return result
-}
-
-// cmdRemove — drop a dependency from Manifest.fly then re-lock.
-public int cmdRemove(const string name) {
-    int e = 0
-    ManifestHolder mh = new ManifestHolder(loadManifest(e))
-    Manifest m = mh.get()
-    if e != 0 {
-        manifestError(e)
-        delete mh
-        return e
-    }
-    if m.removeDep(name) == false {
-        io.printErrLn("error: '{name}' is not a dependency")
-        delete mh
-        return 1
-    }
-    m.save()
-    io.printLn("removed {name} from Manifest.fly")
-    int result = doLock(m, manifestPath())
-    delete mh
-    return result
+    io.printErrLn("error: 'fly {cmd}' was removed: {how}, then run 'fly lock'")
+    return 1
 }
 
 // cmdWhy — report a package's presence in the resolved graph (simplified: the

@@ -37,6 +37,9 @@ public class SemaFunctionBase : SemaNode {
     // failure can leave it (an exit of its own, or a call that may fail).
     bool bodyEmitted
     bool failsHere
+    // fly-lang/fly#501, set by codegen: a call to it may give back a value that a
+    // field, an element or a static field holds (CodeGenEffects).
+    bool releasing
     bool returnBuilt     // its one return value is built in the caller's slot (NRVO)
     // the name in the symbol of a function whose source name is not unique: a
     // lambda's (fly-lang/fly#377), `lambda.N`; "" for the others
@@ -58,6 +61,7 @@ public class SemaFunctionBase : SemaNode {
         this.bodyEmitted = false
         this.returnBuilt = false
         this.failsHere = false
+        this.releasing = false
         this.linkName = ""
     }
 
@@ -104,6 +108,19 @@ public class SemaFunctionBase : SemaNode {
     }
     public void setFailsHere(const bool v) {
         this.failsHere = v
+    }
+    public bool isReleasing() {
+        return this.releasing
+    }
+    public void setReleasing(const bool v) {
+        this.releasing = v
+    }
+    // isKeeping — its header says `keeps` (ASTFunction.setKeeps).
+    public bool isKeeping() {
+        if this.funcAst == null {
+            return false
+        }
+        return this.funcAst.isKeeps()
     }
 
     // outParamCount — how many trailing params are the SYNTHETIC out slots of the

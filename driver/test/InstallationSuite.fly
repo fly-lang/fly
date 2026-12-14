@@ -1,0 +1,47 @@
+namespace fly.driver.test
+
+import fly.driver.installation
+import fly.driver.shell
+
+import fly.assert
+import fly.os.fs
+import fly.os.path
+
+// InstallationSuite — which installation a fly belongs to (installation.fly,
+// fly-lang/fly#261). The commands and the script they run are tested on a whole
+// release by ci/windows/test_installer.ps1 and ci/linux/test_installer.sh.
+
+suite InstallationSuite {
+
+    void versionDirTest() {
+        case "the directory of the program on Windows, the one above bin elsewhere": {
+            assert.assertStr(installation.versionDir("/f/versions/1.0.0/fly.exe", true), "/f/versions/1.0.0", 1)
+            assert.assertStr(installation.versionDir("/f/versions/1.0.0/bin/fly", false), "/f/versions/1.0.0", 2)
+        }
+    }
+
+    void rootTest() {
+        case "a version and current belong to the directory above, with the mark alone": {
+            string top = shell.tmpDir("fly-installation-")
+            string version = path.join(path.join(top, "versions"), "1.0.0")
+            string current = path.join(top, "current")
+            string root = path.dirname(current)          // top, as path writes it here
+            string other = path.join(top, "other")
+            fs.dirCreateAll(version, 493)
+            fs.dirCreateAll(current, 493)
+            fs.dirCreateAll(other, 493)
+            string unmarked = installation.rootOf(version)
+            fs.writeStr(path.join(version, ".flylang-install"), "1.0.0\n", 420)
+            fs.writeStr(path.join(current, ".flylang-install"), "1.0.0\n", 420)
+            fs.writeStr(path.join(other, ".flylang-install"), "1.0.0\n", 420)
+            string ofVersion = installation.rootOf(version)
+            string ofCurrent = installation.rootOf(current)
+            string ofOther = installation.rootOf(other)
+            fs.dirDeleteAll(top)
+            assert.assertStr(unmarked, "", 3)
+            assert.assertStr(ofVersion, root, 4)
+            assert.assertStr(ofCurrent, root, 5)
+            assert.assertStr(ofOther, "", 6)
+        }
+    }
+}

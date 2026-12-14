@@ -1,0 +1,1936 @@
+namespace fly.regex
+
+import fly.data.List
+import fly.llvm
+import fly.math
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// fly.regex — regular expressions in linear time (fly-lang/fly#463).
+//
+//     Regex r = new Regex("([a-z]+)=([0-9]+)")
+//     bool found = false
+//     Match m
+//     found, m = r.find("port=80")               // m.groups[2] is "80"
+//     string t = r.replace("port=80", "$1: $2")  // port: 80
+//     delete r
+//
+// The time of every method grows with the length of the text times the size of the
+// expression, whatever the text: no text makes it wait for hours, so an expression
+// may read a text that comes from outside. This is why references to a group (\1)
+// and conditions around the match ((?=…), (?<=…)) do not exist here.
+//
+// How it works. The expression becomes a small program (RegexProgram) whose steps
+// take one character each or choose between two ways. RegexScan runs it:
+//   - trace() follows one way at a time and goes back when it fails, but never enters
+//     the same step twice at the same place of the text: it keeps a bit for each
+//     pair, so it is for the short texts;
+//   - scan() goes forward through the text following all the ways at once, each
+//     step of the program at most once per character, and finds where the first
+//     match starts and ends;
+//   - the table goes backward and writes, for each place of the text, from which
+//     steps the end can be reached; walk() then follows the one right way, without
+//     ever going back. It finds the groups, and all the matches of a text in one
+//     pass when scan() would read the same characters again and again.
+//
+// The choice among the matches is the one of Perl, Go, Java and Python: the first
+// place of the text, then the first way of `|`, and `*` as long as it can.
+//
+// A character is a code point. A byte that is part of no valid UTF-8 character is
+// one character, U+FFFD, as everywhere in fly.str. A Regex does not change once
+// made: threads may share it.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// RegexError — the failures of this module.
+public enum RegexError {
+    // an expression that cannot be read; the message says at which character
+    BAD_PATTERN = 1,
+    // an expression that would take too much memory and time
+    TOO_LARGE = 2,
+    // the second argument of replace names a group that does not exist, or has a
+    // `$` that means nothing
+    BAD_REPLACEMENT = 3
+}
+
+// Match — where the expression was found: the bytes from `start` up to `end`, not
+// included. `groups` holds the text of each group, by its number; the whole match is
+// group 0. A group that took no part in the match is empty.
+public struct Match {
+    int start
+    int end
+    string[] groups
+}
+
+// Limit — how large an expression may become. With {n,m} a short expression is a
+// long program, and each step costs time on every character of the text.
+class Limit {
+    static const int STEPS = 10000
+    static const int COUNT = 1000
+    static const int DEPTH = 200
+    // the steps times the places of a text that trace() takes
+    static const int PAIRS = 32768
+}
+
+// Step — what a step of the program does. The ones up to CLASS take a character.
+class Step {
+    static const int CHAR = 1
+    static const int ANY = 2
+    static const int CLASS = 3
+    static const int MATCH = 4
+    static const int SPLIT = 5
+    static const int JUMP = 6
+    static const int SAVE = 7
+    static const int BEGIN = 8
+    static const int END = 9
+    static const int WORD_EDGE = 10
+    static const int NO_WORD_EDGE = 11
+}
+
+// Node — the parts of an expression, besides the steps that stand for themselves.
+class Node {
+    static const int EMPTY = 20
+    static const int GROUP = 21
+    static const int SEQUENCE = 22
+    static const int CHOICE = 23
+    static const int REPEAT = 24
+}
+
+private int smaller(const int a, const int b) {
+    if a < b {
+        return a
+    }
+    return b
+}
+
+private int larger(const int a, const int b) {
+    if a > b {
+        return a
+    }
+    return b
+}
+
+// isWord — is `c` one of \w: a letter A to Z, a digit or `_`.
+private bool isWord(const int c) {
+    return (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c == 95
+}
+
+// wordAt — is the byte of `s` at `i` one of \w; false outside the text.
+private bool wordAt(const string s, const int n, const int i) {
+    if i < 0 || i >= n {
+        return false
+    }
+    byte b = 0
+    llvm.strByteAt(s, i, b)
+    return isWord(b & 255)
+}
+
+// holds — is the condition `op` (BEGIN … NO_WORD_EDGE) true at byte `at`.
+private bool holds(const int op, const string s, const int n, const int at) {
+    if op == Step.BEGIN {
+        return at == 0
+    }
+    if op == Step.END {
+        return at == n
+    }
+    bool edge = wordAt(s, n, at - 1) != wordAt(s, n, at)
+    return edge == (op == Step.WORD_EDGE)
+}
+
+// ── The expression, read ───────────────────────────────────────────────────
+
+// RegexParser — reads an expression into a tree of nodes, kept in lists of numbers.
+// A node has a kind, two values, the node after it in its sequence or choice, the
+// number of steps it becomes at most, and whether it can match the empty text.
+class RegexParser {
+
+    int[] chars
+    int count
+    int at
+    int groups
+    List<int> kind
+    List<int> a
+    List<int> b
+    List<int> next
+    List<int> steps
+    List<int> empty
+    // for a REPEAT only: the highest count (-1 for no limit), and if it is a short form
+    List<int> most
+    List<int> lazy
+    // the classes: where the ranges of each start, and the ranges, two numbers each
+    List<int> classAt
+    List<int> ranges
+
+    public RegexParser() {
+        this.kind = new List<int>()
+        this.a = new List<int>()
+        this.b = new List<int>()
+        this.next = new List<int>()
+        this.steps = new List<int>()
+        this.empty = new List<int>()
+        this.most = new List<int>()
+        this.lazy = new List<int>()
+        this.classAt = new List<int>()
+        this.ranges = new List<int>()
+        this.classAt.add(0)
+        this.count = 0
+        this.at = 0
+        this.groups = 0
+    }
+
+    delete() {
+        delete this.kind
+        delete this.a
+        delete this.b
+        delete this.next
+        delete this.steps
+        delete this.empty
+        delete this.most
+        delete this.lazy
+        delete this.classAt
+        delete this.ranges
+    }
+
+    // read — the whole expression; its root node.
+    int read(const string pattern) {
+        int n = str.len(pattern)
+        int[n + 1] chars
+        int k = 0
+        int i = 0
+        while i < n {
+            int from = i
+            int c = 0
+            c, i = str.nextCode(pattern, i)
+            if c == 65533 && i == from + 1 {
+                this.bad(k, "a byte that is not UTF-8")
+            }
+            chars[k] = c
+            k = k + 1
+        }
+        this.chars = chars
+        this.count = k
+        int root = this.choice(0)
+        if this.at < this.count {
+            this.bad(this.at, "a ) that closes nothing; a plain one is written \\)")
+        }
+        if this.steps.get(root) >= Limit.STEPS {
+            fail RegexError.TOO_LARGE, "the expression becomes more than {Limit.STEPS} steps"
+        }
+        return root
+    }
+
+    // bad — fail with BAD_PATTERN at character `place`, counted from 1.
+    void bad(const int place, const string what) {
+        fail RegexError.BAD_PATTERN, "character {place + 1}: {what}"
+    }
+
+    // peek — the character at `i`, -1 after the last.
+    int peek(const int i) {
+        if i >= this.count {
+            return -1
+        }
+        return this.chars[i]
+    }
+
+    // node — a new node; `steps` is cut at the limit, so sums never overflow.
+    int node(const int kind, const int a, const int b, const long steps, const bool empty) {
+        this.kind.add(kind)
+        this.a.add(a)
+        this.b.add(b)
+        this.next.add(-1)
+        int most = Limit.STEPS
+        if steps < most {
+            most = (int)steps
+        }
+        this.steps.add(most)
+        this.empty.add((int)empty)
+        this.most.add(0)
+        this.lazy.add(0)
+        return (int)this.kind.size() - 1
+    }
+
+    // choice — ways separated by `|`, up to a `)` or the end.
+    int choice(const int depth) {
+        if depth > Limit.DEPTH {
+            fail RegexError.TOO_LARGE, "more than {Limit.DEPTH} groups one inside the other"
+        }
+        int first = this.sequence(depth)
+        if this.peek(this.at) != 124 {
+            return first
+        }
+        int last = first
+        long steps = this.steps.get(first)
+        bool empty = this.empty.get(first) != 0
+        while this.peek(this.at) == 124 {
+            this.at = this.at + 1
+            int way = this.sequence(depth)
+            this.next.set(last, way)
+            last = way
+            steps = steps + this.steps.get(way) + 2
+            empty = empty || this.empty.get(way) != 0
+        }
+        return this.node(Node.CHOICE, first, 0, steps, empty)
+    }
+
+    // sequence — parts one after the other, up to a `|`, a `)` or the end. Always a
+    // node of its own: the choice around it needs the `next` of its ways.
+    int sequence(const int depth) {
+        int first = -1
+        int last = -1
+        long steps = 0
+        bool empty = true
+        int c = this.peek(this.at)
+        while c != -1 && c != 124 && c != 41 {
+            int part = this.repeated(depth)
+            if first < 0 {
+                first = part
+            } else {
+                this.next.set(last, part)
+            }
+            last = part
+            steps = steps + this.steps.get(part)
+            empty = empty && this.empty.get(part) != 0
+            c = this.peek(this.at)
+        }
+        if first < 0 {
+            return this.node(Node.EMPTY, 0, 0, 1, true)
+        }
+        return this.node(Node.SEQUENCE, first, 0, steps, empty)
+    }
+
+    // repeated — one part with its `*`, `+`, `?` or {n,m}, if any.
+    int repeated(const int depth) {
+        int part = this.single(depth)
+        int c = this.peek(this.at)
+        int least = 0
+        int most = -1
+        if c == 42 {
+            this.at = this.at + 1
+        } elsif c == 43 {
+            this.at = this.at + 1
+            least = 1
+        } elsif c == 63 {
+            this.at = this.at + 1
+            most = 1
+        } elsif c == 123 {
+            least, most = this.counts()
+        } else {
+            return part
+        }
+        int lazy = 0
+        if this.peek(this.at) == 63 {
+            this.at = this.at + 1
+            lazy = 1
+        }
+        c = this.peek(this.at)
+        if c == 42 || c == 43 || c == 63 || c == 123 {
+            this.bad(this.at, "a repetition of a repetition; put the first one in a group, (?:…)")
+        }
+        // never 0, so that a part is never written more times than its steps say
+        long one = this.steps.get(part)
+        long steps = 1
+        if most < 0 {
+            steps = one * larger(least, 1) + 2
+        } elsif most > 0 {
+            steps = one * least + (one + 1) * (most - least)
+        }
+        bool empty = least == 0 || this.empty.get(part) != 0
+        int res = this.node(Node.REPEAT, part, least, steps, empty)
+        this.most.set(res, most)
+        this.lazy.set(res, lazy)
+        return res
+    }
+
+    // counts — {n}, {n,} or {n,m} at the current place: the lowest and the highest
+    // count, -1 for no limit.
+    int, int counts() {
+        int open = this.at
+        this.at = this.at + 1
+        int least = this.number(open)
+        int most = least
+        if this.peek(this.at) == 44 {
+            this.at = this.at + 1
+            most = -1
+            if this.peek(this.at) != 125 {
+                most = this.number(open)
+            }
+        }
+        if this.peek(this.at) != 125 {
+            this.bad(open, """a repetition is written {n}, {n,} or {n,m}; a plain brace is written \{""")
+        }
+        this.at = this.at + 1
+        if most >= 0 && most < least {
+            this.bad(open, "the highest count is below the lowest")
+        }
+        if least > Limit.COUNT || most > Limit.COUNT {
+            fail RegexError.TOO_LARGE, "character {open + 1}: a count above {Limit.COUNT}"
+        }
+        return least, most
+    }
+
+    // number — the digits at the current place; a huge number stays just above the limit.
+    int number(const int open) {
+        int c = this.peek(this.at)
+        if c < 48 || c > 57 {
+            this.bad(open, """a repetition is written {n}, {n,} or {n,m}; a plain brace is written \{""")
+        }
+        int v = 0
+        while c >= 48 && c <= 57 {
+            v = smaller(v * 10 + c - 48, Limit.COUNT + 1)
+            this.at = this.at + 1
+            c = this.peek(this.at)
+        }
+        return v
+    }
+
+    // single — one part without its repetition: a character, a class, a group or a
+    // condition.
+    int single(const int depth) {
+        int from = this.at
+        int c = this.chars[from]
+        this.at = from + 1
+        switch c {
+            case 40:
+                return this.group(depth, from)
+            case 91:
+                return this.bracket(from)
+            case 92:
+                return this.escape(from)
+            case 46:
+                return this.node(Step.ANY, 0, 0, 1, false)
+            case 94:
+                return this.node(Step.BEGIN, 0, 0, 1, true)
+            case 36:
+                return this.node(Step.END, 0, 0, 1, true)
+            case 42, 43, 63, 123:
+                this.bad(from, "nothing to repeat; a plain sign is written with a \\ before it")
+        }
+        return this.node(Step.CHAR, c, 0, 1, false)
+    }
+
+    // group — what follows a `(` at character `open`, its `)` included.
+    int group(const int depth, const int open) {
+        int number = 0
+        if this.peek(this.at) == 63 {
+            int c = this.peek(this.at + 1)
+            int d = this.peek(this.at + 2)
+            if c == 61 || c == 33 || (c == 60 && (d == 61 || d == 33)) {
+                this.bad(open, "conditions around the match, such as (?=…), are not accepted")
+            }
+            if c != 58 {
+                this.bad(open, "after (? only : is accepted, as in (?:…)")
+            }
+            this.at = this.at + 2
+        } else {
+            this.groups = this.groups + 1
+            number = this.groups
+        }
+        int inner = this.choice(depth + 1)
+        if this.peek(this.at) != 41 {
+            this.bad(open, "a group that is never closed")
+        }
+        this.at = this.at + 1
+        long steps = this.steps.get(inner)
+        bool empty = this.empty.get(inner) != 0
+        if number == 0 {
+            return this.node(Node.SEQUENCE, inner, 0, steps, empty)
+        }
+        return this.node(Node.GROUP, inner, number, steps + 2, empty)
+    }
+
+    // escape — what follows a `\` at character `from`, outside a class.
+    int escape(const int from) {
+        int c = this.peek(this.at)
+        if c == 98 {
+            this.at = this.at + 1
+            return this.node(Step.WORD_EDGE, 0, 0, 1, true)
+        }
+        if c == 66 {
+            this.at = this.at + 1
+            return this.node(Step.NO_WORD_EDGE, 0, 0, 1, true)
+        }
+        List<long> set = new List<long>()
+        int plain = -1
+        handle {
+            plain = this.escaped(from, set)
+        }
+        if error {
+            delete set
+            fail error
+        }
+        int res = 0
+        if plain >= 0 {
+            res = this.node(Step.CHAR, plain, 0, 1, false)
+        } else {
+            res = this.classOf(set, false)
+        }
+        delete set
+        return res
+    }
+
+    // escaped — what follows a `\` at character `from`, in or out of a class: the
+    // character it stands for, or -1 for a set, whose ranges go in `set`.
+    int escaped(const int from, const List<long> set) {
+        int c = this.peek(this.at)
+        this.at = this.at + 1
+        switch c {
+            case -1:
+                this.bad(from, "a \\ with nothing after it; a plain one is written \\\\")
+            case 100:
+                addDigits(set)
+                return -1
+            case 119:
+                addWord(set)
+                return -1
+            case 115:
+                addSpaces(set)
+                return -1
+            case 68, 87, 83:
+                List<long> inner = new List<long>()
+                if c == 68 {
+                    addDigits(inner)
+                } elsif c == 87 {
+                    addWord(inner)
+                } else {
+                    addSpaces(inner)
+                }
+                addRest(inner, set)
+                delete inner
+                return -1
+            case 110:
+                return 10
+            case 116:
+                return 9
+            case 114:
+                return 13
+            case 120:
+                return this.hex(from, 2)
+            case 117:
+                return this.hex(from, 0)
+        }
+        if c >= 48 && c <= 57 {
+            this.bad(from, "a reference to a group, such as \\1, is not accepted")
+        }
+        if c >= 128 || (c != 95 && isWord(c)) {
+            this.bad(from, "a \\ before a character that does not need it")
+        }
+        return c
+    }
+
+    // hex — the code point of \xHH (`digits` 2) or \u{…} (`digits` 0).
+    int hex(const int from, const int digits) {
+        int left = digits
+        if digits == 0 {
+            if this.peek(this.at) != 123 {
+                this.bad(from, "a code point is written as in \\u\{20AC\}")
+            }
+            this.at = this.at + 1
+            left = 6
+        }
+        int v = 0
+        int read = 0
+        int d = hexDigit(this.peek(this.at))
+        while d >= 0 && read < left {
+            v = v * 16 + d
+            read = read + 1
+            this.at = this.at + 1
+            d = hexDigit(this.peek(this.at))
+        }
+        if digits > 0 {
+            if read < digits {
+                this.bad(from, "\\x takes two hex digits")
+            }
+            return v
+        }
+        if read == 0 || this.peek(this.at) != 125 || v > 1114111 || (v >= 55296 && v <= 57343) {
+            this.bad(from, "\\u takes a code point of one to six hex digits, as in \\u\{20AC\}")
+        }
+        this.at = this.at + 1
+        return v
+    }
+
+    // bracket — what follows a `[` at character `open`, its `]` included.
+    int bracket(const int open) {
+        List<long> set = new List<long>()
+        bool negated = false
+        handle {
+            negated = this.items(open, set)
+        }
+        if error {
+            delete set
+            fail error
+        }
+        int res = this.classOf(set, negated)
+        delete set
+        return res
+    }
+
+    // items — the ranges of a class in `set`; is it a [^…].
+    bool items(const int open, const List<long> set) {
+        bool negated = this.peek(this.at) == 94
+        if negated {
+            this.at = this.at + 1
+        }
+        int first = this.at
+        while this.peek(this.at) != 93 {
+            int from = this.at
+            int low = this.item(open, set)
+            if this.peek(this.at) == 45 && this.peek(this.at + 1) != 93 {
+                // a range, or a `-` after a set such as \d
+                this.at = this.at + 1
+                int high = -1
+                if low >= 0 {
+                    high = this.item(open, set)
+                }
+                if low < 0 || high < 0 {
+                    this.bad(from, "a range goes from a character to a character; a plain - is written \\-")
+                }
+                if high < low {
+                    this.bad(from, "a range that goes backwards")
+                }
+                set.add(packed(low, high))
+            } elsif low >= 0 {
+                set.add(packed(low, low))
+            }
+        }
+        if this.at == first {
+            this.bad(open, "a class with nothing in it; a plain ] is written \\]")
+        }
+        this.at = this.at + 1
+        return negated
+    }
+
+    // item — one character of a class, or -1 for a set, whose ranges go in `set`.
+    int item(const int open, const List<long> set) {
+        int from = this.at
+        int c = this.peek(from)
+        if c == -1 {
+            this.bad(open, "a class that is never closed")
+        }
+        this.at = from + 1
+        if c == 92 {
+            if this.peek(this.at) == 98 || this.peek(this.at) == 66 {
+                this.bad(from, "\\b and \\B are not characters: they do not go in a class")
+            }
+            return this.escaped(from, set)
+        }
+        if c == 91 && this.peek(this.at) == 58 {
+            this.bad(from, "names such as [:alpha:] are not accepted; a plain [ is written \\[")
+        }
+        return c
+    }
+
+    // classOf — the node of a class with the ranges of `set`, or with all the others.
+    int classOf(const List<long> set, const bool negated) {
+        List<long> tidy = new List<long>()
+        if negated {
+            addRest(set, tidy)
+        } else {
+            addMerged(set, tidy)
+        }
+        for r in tidy {
+            this.ranges.add((int)(r >> 32))
+            this.ranges.add((int)(r & 4294967295))
+        }
+        delete tidy
+        this.classAt.add((int)this.ranges.size())
+        return this.node(Step.CLASS, (int)this.classAt.size() - 2, 0, 1, false)
+    }
+}
+
+// packed — a range as one number, so that the ranges sort by their first character.
+private long packed(const int low, const int high) {
+    return ((long)low << 32) | (long)high
+}
+
+private int hexDigit(const int c) {
+    if c >= 48 && c <= 57 {
+        return c - 48
+    }
+    if c >= 97 && c <= 102 {
+        return c - 87
+    }
+    if c >= 65 && c <= 70 {
+        return c - 55
+    }
+    return -1
+}
+
+private void addDigits(const List<long> set) {
+    set.add(packed(48, 57))
+}
+
+private void addWord(const List<long> set) {
+    set.add(packed(48, 57))
+    set.add(packed(65, 90))
+    set.add(packed(95, 95))
+    set.add(packed(97, 122))
+}
+
+// addSpaces — the space and the characters 9 to 13 (tab, the line breaks, page).
+private void addSpaces(const List<long> set) {
+    set.add(packed(9, 13))
+    set.add(packed(32, 32))
+}
+
+// addMerged — the ranges of `set` in `out`, in order and without overlaps.
+private void addMerged(const List<long> set, const List<long> out) {
+    set.sort()
+    long low = -1
+    long high = -1
+    for r in set {
+        long from = r >> 32
+        long to = r & 4294967295
+        if low >= 0 && from <= high + 1 {
+            high = math.maxI(high, to)
+        } else {
+            if low >= 0 {
+                out.add((low << 32) | high)
+            }
+            low = from
+            high = to
+        }
+    }
+    if low >= 0 {
+        out.add((low << 32) | high)
+    }
+}
+
+// addRest — the characters that no range of `set` holds, in `out`.
+private void addRest(const List<long> set, const List<long> out) {
+    List<long> tidy = new List<long>()
+    addMerged(set, tidy)
+    long from = 0
+    for r in tidy {
+        long low = r >> 32
+        if low > from {
+            out.add((from << 32) | (low - 1))
+        }
+        from = (r & 4294967295) + 1
+    }
+    if from <= 1114111 {
+        out.add((from << 32) | 1114111)
+    }
+    delete tidy
+}
+
+// ── The program ────────────────────────────────────────────────────────────
+
+// RegexProgram — the steps of an expression. Step `i` does op[i] with the values
+// x[i] and y[i]: the character of CHAR, the number of CLASS, where SPLIT goes first
+// and second, where JUMP goes, the place SAVE writes. The last step is MATCH. The
+// steps that do not say where to go are followed by the next one.
+class RegexProgram {
+
+    int size
+    int[] op
+    int[] x
+    int[] y
+    int groups
+    // the classes: four numbers of 32 bits for the characters below 128, and all the
+    // ranges, two numbers each, from classAt[c] up to classAt[c + 1]
+    int[] low
+    int[] classAt
+    int[] ranges
+    // one bit for each byte that a match can start with; `any` when it can be empty
+    int[] first
+    bool any
+    // can a match start only at the start of the text
+    bool anchored
+    // which steps lead to step `i` without taking a character: pred[predAt[i]] up to
+    // pred[predAt[i + 1]]
+    int[] predAt
+    int[] pred
+
+    public RegexProgram(const RegexParser p, const int root) {
+        int room = p.steps.get(root) + 1
+        int[room] op
+        int[room] x
+        int[room] y
+        this.op = op
+        this.x = x
+        this.y = y
+        this.size = 0
+        this.groups = p.groups
+        this.emit(p, root)
+        this.add(Step.MATCH, 0, 0)
+        this.copyClasses(p)
+        this.findFirst()
+        this.findPred()
+    }
+
+    int add(const int op, const int x, const int y) {
+        int i = this.size
+        this.op[i] = op
+        this.x[i] = x
+        this.y[i] = y
+        this.size = i + 1
+        return i
+    }
+
+    // split — a SPLIT between the next step, tried first unless `lazy`, and `other`.
+    int split(const int lazy, const int other) {
+        int i = this.size
+        if lazy != 0 {
+            return this.add(Step.SPLIT, other, i + 1)
+        }
+        return this.add(Step.SPLIT, i + 1, other)
+    }
+
+    // aim — the other way of the split `i` now goes to `to`; where it went before.
+    int aim(const int i, const int lazy, const int to) {
+        int old = this.y[i]
+        if lazy != 0 {
+            old = this.x[i]
+            this.x[i] = to
+        } else {
+            this.y[i] = to
+        }
+        return old
+    }
+
+    // emit — the steps of a node of the tree.
+    void emit(const RegexParser p, const int node) {
+        int kind = p.kind.get(node)
+        int a = p.a.get(node)
+        if kind == Node.SEQUENCE {
+            int part = a
+            while part >= 0 {
+                this.emit(p, part)
+                part = p.next.get(part)
+            }
+        } elsif kind == Node.GROUP {
+            int number = p.b.get(node)
+            this.add(Step.SAVE, 2 * number, 0)
+            this.emit(p, a)
+            this.add(Step.SAVE, 2 * number + 1, 0)
+        } elsif kind == Node.CHOICE {
+            this.emitChoice(p, a)
+        } elsif kind == Node.REPEAT {
+            this.emitRepeat(p, node, a)
+        } elsif kind != Node.EMPTY {
+            this.add(kind, a, 0)
+        }
+    }
+
+    void emitChoice(const RegexParser p, const int first) {
+        int way = first
+        // the jumps to the end, each with the one before it in x until it is known
+        int jumps = -1
+        while p.next.get(way) >= 0 {
+            int s = this.split(0, 0)
+            this.emit(p, way)
+            jumps = this.add(Step.JUMP, jumps, 0)
+            this.y[s] = this.size
+            way = p.next.get(way)
+        }
+        this.emit(p, way)
+        while jumps >= 0 {
+            int before = this.x[jumps]
+            this.x[jumps] = this.size
+            jumps = before
+        }
+    }
+
+    void emitRepeat(const RegexParser p, const int node, const int part) {
+        int least = p.b.get(node)
+        int most = p.most.get(node)
+        int lazy = p.lazy.get(node)
+        if most < 0 && least == 0 && p.empty.get(part) == 0 {
+            int s = this.split(lazy, 0)
+            this.emit(p, part)
+            this.add(Step.JUMP, s, 0)
+            this.aim(s, lazy, this.size)
+            return
+        }
+        if most < 0 {
+            int skip = -1
+            if least == 0 {
+                // a part that can be empty: (part+)?, so that its first turn follows
+                // the order of its ways
+                skip = this.split(lazy, 0)
+            }
+            int from = this.size
+            this.emit(p, part)
+            int turn = 1
+            while turn < least {
+                from = this.size
+                this.emit(p, part)
+                turn = turn + 1
+            }
+            // back to the last turn first, or out first when lazy
+            this.split(1 - lazy, from)
+            if skip >= 0 {
+                this.aim(skip, lazy, this.size)
+            }
+            return
+        }
+        int done = 0
+        while done < least {
+            this.emit(p, part)
+            done = done + 1
+        }
+        // the turns that may not be: each one can leave for the end, and keeps the
+        // one before it until the end is known
+        int open = -1
+        while done < most {
+            open = this.split(lazy, open)
+            this.emit(p, part)
+            done = done + 1
+        }
+        while open >= 0 {
+            open = this.aim(open, lazy, this.size)
+        }
+    }
+
+    void copyClasses(const RegexParser p) {
+        int classes = (int)p.classAt.size() - 1
+        int total = (int)p.ranges.size()
+        int[classes + 1] classAt
+        int[total + 1] ranges
+        int[classes * 4 + 1] low
+        int i = 0
+        while i < total {
+            ranges[i] = p.ranges.get(i)
+            i = i + 1
+        }
+        int c = 0
+        while c < classes {
+            int r = p.classAt.get(c)
+            int end = p.classAt.get(c + 1)
+            classAt[c + 1] = end
+            while r < end {
+                int ch = ranges[r]
+                while ch <= ranges[r + 1] && ch < 128 {
+                    int w = c * 4 + (ch >> 5)
+                    low[w] = low[w] | (1 << (ch & 31))
+                    ch = ch + 1
+                }
+                r = r + 2
+            }
+            c = c + 1
+        }
+        this.classAt = classAt
+        this.ranges = ranges
+        this.low = low
+    }
+
+    // findFirst — `first`, `any` and `anchored`, from the steps that the first one
+    // leads to.
+    void findFirst() {
+        int[8] first
+        this.first = first
+        this.any = false
+        this.reach(false)
+        this.anchored = this.reach(true) == false
+    }
+
+    // reach — is a step that takes a character, or the end, reached from the first
+    // step: with `stop` only without a `^` on the way, otherwise `first` and `any`
+    // are written too.
+    bool reach(const bool stop) {
+        // a step that is seen adds at most one to those that wait
+        int[this.size] seen
+        int[this.size + 2] todo
+        int top = 1
+        bool some = false
+        while top > 0 {
+            top = top - 1
+            int i = todo[top]
+            if seen[i] != 0 {
+                continue
+            }
+            seen[i] = 1
+            int op = this.op[i]
+            if op <= Step.MATCH {
+                some = true
+                if stop == false {
+                    this.startsWith(i)
+                }
+            } elsif op == Step.SPLIT {
+                todo[top] = this.x[i]
+                todo[top + 1] = this.y[i]
+                top = top + 2
+            } elsif op == Step.JUMP {
+                todo[top] = this.x[i]
+                top = top + 1
+            } elsif op != Step.BEGIN || stop == false {
+                todo[top] = i + 1
+                top = top + 1
+            }
+        }
+        return some
+    }
+
+    // startsWith — the bytes that step `i` can take first go in `first`.
+    void startsWith(const int i) {
+        int op = this.op[i]
+        int x = this.x[i]
+        bool wide = false
+        if op == Step.MATCH {
+            this.any = true
+        } elsif op == Step.CHAR {
+            wide = x >= 128
+            if wide == false {
+                this.first[x >> 5] = this.first[x >> 5] | (1 << (x & 31))
+            }
+        } elsif op == Step.ANY {
+            wide = true
+            for w in 0..3 {
+                this.first[w] = -1
+            }
+        } else {
+            for w in 0..3 {
+                this.first[w] = this.first[w] | this.low[x * 4 + w]
+            }
+            int end = this.classAt[x + 1]
+            wide = end > this.classAt[x] && this.ranges[end - 1] >= 128
+        }
+        if wide {
+            for w in 4..7 {
+                this.first[w] = -1
+            }
+        }
+    }
+
+    // findPred — `predAt` and `pred`: how many lead to each step, where those of each
+    // step start, who they are.
+    void findPred() {
+        int n = this.size
+        int[n + 2] at
+        int[n + 1] used
+        int[2 * n + 1] pred
+        int i = 0
+        while i < n {
+            int op = this.op[i]
+            if op == Step.SPLIT {
+                at[this.y[i] + 1] = at[this.y[i] + 1] + 1
+            }
+            if op == Step.SPLIT || op == Step.JUMP {
+                at[this.x[i] + 1] = at[this.x[i] + 1] + 1
+            } elsif op > Step.MATCH {
+                at[i + 2] = at[i + 2] + 1
+            }
+            i = i + 1
+        }
+        i = 1
+        while i <= n {
+            at[i] = at[i] + at[i - 1]
+            i = i + 1
+        }
+        i = 0
+        while i < n {
+            int op = this.op[i]
+            int to = i + 1
+            if op == Step.SPLIT || op == Step.JUMP {
+                to = this.x[i]
+            }
+            if op > Step.MATCH {
+                pred[at[to] + used[to]] = i
+                used[to] = used[to] + 1
+            }
+            if op == Step.SPLIT {
+                to = this.y[i]
+                pred[at[to] + used[to]] = i
+                used[to] = used[to] + 1
+            }
+            i = i + 1
+        }
+        this.predAt = at
+        this.pred = pred
+    }
+
+    // takes — does step `i` take the character `c`.
+    bool takes(const int i, const int c) {
+        int op = this.op[i]
+        int x = this.x[i]
+        if op == Step.CHAR {
+            return c == x
+        }
+        if op == Step.ANY {
+            return c != 10
+        }
+        if op != Step.CLASS {
+            return false
+        }
+        if c < 128 {
+            return ((this.low[x * 4 + (c >> 5)] >> (c & 31)) & 1) != 0
+        }
+        int from = this.classAt[x] / 2
+        int to = this.classAt[x + 1] / 2
+        while from < to {
+            int half = (from + to) / 2
+            if c < this.ranges[2 * half] {
+                to = half
+            } elsif c > this.ranges[2 * half + 1] {
+                from = half + 1
+            } else {
+                return true
+            }
+        }
+        return false
+    }
+}
+
+// ── The run ────────────────────────────────────────────────────────────────
+
+// RegexScan — the matches of a program in a text, one after the other.
+class RegexScan {
+
+    RegexProgram prog
+    string text
+    int n
+    // the last match, and where each group starts and ends in it (-1: no part in it)
+    int start
+    int end
+    int[] slots
+    // where the next search starts (past n: no more), and where the last match ended
+    int cur
+    int last
+    // of trace(): a bit for each step at each place, and what to go back to, two
+    // numbers each: a step and its place, or a slot (-1 - its number) and its value
+    int[] seen
+    int seenRoom
+    int[] trail
+    int trailRoom
+    // of scan() and the table: four blocks of `size` pairs or numbers in one: the two lists of scan(), a step
+    // and the start of its match for each entry; the marks; the steps that wait
+    int[] work
+    int size
+    int marks
+    int wait
+    // the mark of the steps already seen at this place of the text
+    int turn
+    // how many characters scan() read past the matches it found
+    long wasted
+    // the table: one row of `words` numbers for each of `rows` places from `from`, a
+    // bit for each step from which the end is reached; four rows more for the places
+    // after. A text of more places keeps the first four rows of each block.
+    bool whole
+    int[] table
+    int words
+    int rows
+    int low
+    int high
+    int block
+    int[] saved
+    // does the match end only at `high`, or wherever it can
+    bool exact
+
+    public RegexScan(const RegexProgram prog, const string text, const int from) {
+        this.prog = prog
+        this.text = text
+        this.n = str.len(text)
+        this.start = 0
+        this.end = 0
+        if prog.groups > 0 {
+            int[2 * prog.groups + 2] slots
+            this.slots = slots
+        }
+        this.cur = from
+        this.last = -1
+        this.size = prog.size
+        this.marks = 4 * this.size
+        this.wait = 5 * this.size
+        this.seenRoom = 0
+        this.trailRoom = 0
+        this.turn = 0
+        this.wasted = 0
+        this.whole = false
+        this.words = (this.size + 31) / 32
+        this.rows = 0
+        this.block = -1
+    }
+
+    // step — the character at byte `at`, and where the next one starts.
+    int, int step(const int at) {
+        byte b = 0
+        llvm.strByteAt(this.text, at, b)
+        int c = b & 255
+        if c < 128 {
+            return c, at + 1
+        }
+        int next = 0
+        c, next = str.nextCode(this.text, at)
+        return c, next
+    }
+
+    // clearSlots — no group takes part yet.
+    void clearSlots() {
+        if this.prog.groups == 0 {
+            return
+        }
+        int s = 2
+        while s < 2 * this.prog.groups + 2 {
+            this.slots[s] = -1
+            s = s + 1
+        }
+    }
+
+    // small — are the places from `from` to `to` few enough for trace().
+    bool small(const int from, const int to) {
+        return (long)(to - from + 1) * this.size <= Limit.PAIRS
+    }
+
+    // trace — the first match that starts at byte `from` or after, as scan(), and its
+    // slots. With `once` it starts at `from`; with `exact` it ends at `to`, which is
+    // otherwise the end of the text. What failed from a place of the text fails from
+    // there whatever the start of the match, so `seen` stays from a start to the next.
+    bool trace(const int from, const int to, const bool once, const bool exact) {
+        RegexProgram p = this.prog
+        int size = this.size
+        int cells = ((to - from + 1) * size + 31) / 32
+        if cells > this.seenRoom {
+            int[cells] seen
+            this.seen = seen
+            this.seenRoom = cells
+        } else {
+            int w = 0
+            while w < cells {
+                this.seen[w] = 0
+                w = w + 1
+            }
+        }
+        if this.trailRoom == 0 {
+            int[64] trail
+            this.trail = trail
+            this.trailRoom = 64
+        }
+        this.clearSlots()
+        int begin = from
+        while begin <= to {
+            if p.any == false && once == false {
+                begin = this.skip(begin)
+                if begin >= to {
+                    return false
+                }
+            }
+            int top = 2
+            this.trail[0] = 0
+            this.trail[1] = begin
+            while top > 0 {
+                top = top - 2
+                int i = this.trail[top]
+                int at = this.trail[top + 1]
+                if i < 0 {
+                    this.slots[-1 - i] = at
+                    i = size
+                }
+                while i < size {
+                    int cell = (at - from) * size + i
+                    int bit = 1 << (cell & 31)
+                    int bits = this.seen[cell >> 5]
+                    if (bits & bit) != 0 {
+                        break
+                    }
+                    this.seen[cell >> 5] = bits | bit
+                    int op = p.op[i]
+                    if op <= Step.CLASS {
+                        if at >= to {
+                            break
+                        }
+                        int c = 0
+                        c, at = this.step(at)
+                        if p.takes(i, c) == false {
+                            break
+                        }
+                        i = i + 1
+                    } elsif op == Step.MATCH {
+                        if exact == false || at == to {
+                            this.start = begin
+                            this.end = at
+                            return true
+                        }
+                        break
+                    } elsif op == Step.JUMP {
+                        i = p.x[i]
+                    } elsif op == Step.SPLIT || op == Step.SAVE {
+                        if top + 2 > this.trailRoom {
+                            this.growTrail()
+                        }
+                        if op == Step.SPLIT {
+                            this.trail[top] = p.y[i]
+                            this.trail[top + 1] = at
+                            i = p.x[i]
+                        } else {
+                            // what the slot held comes back if this way fails
+                            int slot = p.x[i]
+                            this.trail[top] = -1 - slot
+                            this.trail[top + 1] = this.slots[slot]
+                            this.slots[slot] = at
+                            i = i + 1
+                        }
+                        top = top + 2
+                    } elsif holds(op, this.text, this.n, at) {
+                        i = i + 1
+                    } else {
+                        break
+                    }
+                }
+            }
+            if once || begin >= to {
+                return false
+            }
+            _, begin = this.step(begin)
+        }
+        return false
+    }
+
+    void growTrail() {
+        int room = this.trailRoom * 2
+        int[room] trail
+        int i = 0
+        while i < this.trailRoom {
+            trail[i] = this.trail[i]
+            i = i + 1
+        }
+        this.trail = trail
+        this.trailRoom = room
+    }
+
+    // prepare — the memory of scan() and of the table.
+    void prepare() {
+        if this.turn == 0 {
+            int[8 * this.size + 4] work
+            this.work = work
+            this.turn = 1
+        }
+    }
+
+    // newTurn — no step is seen at this place yet.
+    void newTurn() {
+        if this.turn == 2147483647 {
+            int i = 0
+            while i < this.size {
+                this.work[this.marks + i] = 0
+                i = i + 1
+            }
+            this.turn = 1
+        }
+        this.turn = this.turn + 1
+    }
+
+    // follow — the steps that take a character, or the end, reached from step `first`
+    // at byte `at`, in the order of the ways, go in the list at `list` after its
+    // `count` entries; the new count.
+    int follow(const int list, const int count, const int first, const int at, const int start) {
+        int k = count
+        int top = this.wait
+        int i = first
+        while true {
+            int op = 0
+            if this.work[this.marks + i] != this.turn {
+                this.work[this.marks + i] = this.turn
+                op = this.prog.op[i]
+            }
+            int to = -1
+            if op == 0 {
+                to = -1
+            } elsif op <= Step.MATCH {
+                this.work[list + 2 * k] = i
+                this.work[list + 2 * k + 1] = start
+                k = k + 1
+            } elsif op == Step.SPLIT {
+                this.work[top] = this.prog.y[i]
+                top = top + 1
+                to = this.prog.x[i]
+            } elsif op == Step.JUMP {
+                to = this.prog.x[i]
+            } elsif op == Step.SAVE || holds(op, this.text, this.n, at) {
+                to = i + 1
+            }
+            if to < 0 {
+                if top == this.wait {
+                    return k
+                }
+                top = top - 1
+                to = this.work[top]
+            }
+            i = to
+        }
+        return k
+    }
+
+    // scan — the first match that starts at byte `from` or after: its `start` and its
+    // `end`. With `full`, the match that starts at `from` and ends with the text.
+    bool scan(const int from, const bool full) {
+        RegexProgram p = this.prog
+        int here = 0
+        int there = 2 * this.size
+        int count = 0
+        int at = from
+        bool found = false
+        bool once = full || p.anchored
+        if p.anchored && from > 0 {
+            return false
+        }
+        this.prepare()
+        this.newTurn()
+        while true {
+            if count == 0 {
+                if found || (once && at > from) {
+                    break
+                }
+                if p.any == false && once == false {
+                    at = this.skip(at)
+                    if at >= this.n {
+                        break
+                    }
+                }
+            }
+            if found == false && (once == false || at == from) {
+                count = this.follow(here, count, 0, at, at)
+            }
+            int c = -1
+            int next = at
+            if at < this.n {
+                c, next = this.step(at)
+            }
+            this.newTurn()
+            int after = 0
+            int k = 0
+            while k < count {
+                int i = this.work[here + 2 * k]
+                int start = this.work[here + 2 * k + 1]
+                k = k + 1
+                if p.op[i] == Step.MATCH {
+                    if full == false || at == this.n {
+                        // the ways after this one count less
+                        found = true
+                        this.start = start
+                        this.end = at
+                        break
+                    }
+                } elsif c >= 0 && p.takes(i, c) {
+                    after = this.follow(there, after, i + 1, next, start)
+                }
+            }
+            int swap = here
+            here = there
+            there = swap
+            count = after
+            if at >= this.n {
+                break
+            }
+            at = next
+        }
+        if found {
+            this.wasted = this.wasted + at - this.end
+        }
+        return found
+    }
+
+    // skip — the first byte at `from` or after that a match can start with.
+    int skip(const int from) {
+        int[] first = this.prog.first
+        int n = this.n
+        int at = from
+        while at < n {
+            byte b = 0
+            llvm.strByteAt(this.text, at, b)
+            int c = b & 255
+            if ((first[c >> 5] >> (c & 31)) & 1) != 0 {
+                return at
+            }
+            at = at + 1
+        }
+        return at
+    }
+
+    // next — the next match, after the one before. An empty match right after the one
+    // before is not one. With `groups`, the slots are written too.
+    bool next(const bool groups) {
+        while this.cur <= this.n {
+            bool found = false
+            bool traced = false
+            if this.whole {
+                found = this.look(this.cur)
+            } elsif this.small(this.cur, this.n) {
+                traced = true
+                if this.prog.anchored == false || this.cur == 0 {
+                    found = this.trace(this.cur, this.n, this.prog.anchored, false)
+                }
+            } else {
+                found = this.scan(this.cur, false)
+            }
+            if found == false {
+                this.cur = this.n + 1
+                return false
+            }
+            this.cur = this.end
+            if this.start == this.end {
+                // past one character, or past the end
+                this.cur = this.n + 1
+                if this.end < this.n {
+                    int next = 0
+                    _, next = this.step(this.end)
+                    this.cur = next
+                }
+                if this.end == this.last {
+                    continue
+                }
+            }
+            this.last = this.end
+            if this.whole == false && traced == false {
+                if groups && this.prog.groups > 0 {
+                    if this.small(this.start, this.end) {
+                        this.trace(this.start, this.end, true, true)
+                    } else {
+                        this.open(this.start, this.end, true)
+                        this.walk(this.start)
+                    }
+                }
+                // scan() may read up to the end of the text to find a match of one
+                // character: when it read the text twice that way, the table of all
+                // the rest is made once
+                if this.wasted > 2 * (long)this.n + 1000 && this.cur <= this.n {
+                    this.whole = true
+                    this.open(this.cur, this.n, false)
+                }
+            }
+            return true
+        }
+        return false
+    }
+
+    // look — as scan(), with the table of the whole text.
+    bool look(const int from) {
+        int at = from
+        while at <= this.n {
+            int row = this.row(at)
+            if (this.table[row] & 1) != 0 {
+                this.start = at
+                this.walk(at)
+                return true
+            }
+            if at == this.n {
+                return false
+            }
+            _, at = this.step(at)
+        }
+        return false
+    }
+
+    // open — the table for the places from `low` to `high`. A short text has all its
+    // rows; of a long one only a block at a time is there, made again when the walk
+    // enters it, so the memory grows with the square root of the text.
+    void open(const int low, const int high, const bool exact) {
+        this.low = low
+        this.high = high
+        this.exact = exact
+        int places = high - low + 1
+        int rows = larger(65536 / this.words, 16)
+        while (long)rows * rows < places {
+            rows = rows * 2
+        }
+        rows = smaller(rows, places)
+        if rows > this.rows {
+            int[(rows + 4) * this.words] table
+            this.table = table
+            this.rows = rows
+        }
+        this.block = -1
+        int blocks = (places - 1) / this.rows + 1
+        if blocks > 1 {
+            int[blocks * 4 * this.words] saved
+            this.saved = saved
+            int b = blocks - 1
+            while b > 0 {
+                this.load(b)
+                int i = 0
+                while i < 4 * this.words {
+                    this.saved[b * 4 * this.words + i] = this.table[i]
+                    i = i + 1
+                }
+                b = b - 1
+            }
+        }
+        this.load(0)
+    }
+
+    // row — where the row of place `at` starts in the table.
+    int row(const int at) {
+        int away = at - this.low
+        int b = away / this.rows
+        if b != this.block {
+            this.load(b)
+        }
+        return (away - b * this.rows) * this.words
+    }
+
+    // load — the rows of block `b`, from the last one back.
+    void load(const int b) {
+        int first = this.low + b * this.rows
+        int r = this.rows - 1
+        int i = this.rows * this.words
+        int stop = i + 4 * this.words
+        if this.high - first < this.rows {
+            // the last block: nothing after it
+            r = this.high - first
+            i = (r + 1) * this.words
+            stop = i + 4 * this.words
+            while i < stop {
+                this.table[i] = 0
+                i = i + 1
+            }
+        } else {
+            int from = (b + 1) * 4 * this.words
+            while i < stop {
+                this.table[i] = this.saved[from]
+                from = from + 1
+                i = i + 1
+            }
+        }
+        while r >= 0 {
+            this.fill(r, first + r)
+            r = r - 1
+        }
+        this.block = b
+    }
+
+    // fill — the row `r`, for byte `at`: the steps from which the end is reached.
+    void fill(const int r, const int at) {
+        RegexProgram p = this.prog
+        int base = r * this.words
+        int w = 0
+        while w < this.words {
+            this.table[base + w] = 0
+            w = w + 1
+        }
+        if this.exact == false || at == this.high {
+            this.mark(base, this.size - 1, at)
+        }
+        if at >= this.high {
+            return
+        }
+        int c = 0
+        int next = 0
+        c, next = this.step(at)
+        int after = (r + next - at) * this.words
+        w = 0
+        while w < this.words {
+            int bits = this.table[after + w]
+            int i = 32 * w - 1
+            while bits != 0 {
+                // step i + 1 reaches the end from the next place: does i go there
+                if (bits & 1) != 0 && i >= 0 && p.op[i] <= Step.CLASS && p.takes(i, c) {
+                    this.mark(base, i, at)
+                }
+                bits = (bits >> 1) & 2147483647
+                i = i + 1
+            }
+            w = w + 1
+        }
+    }
+
+    // mark — step `first` reaches the end from byte `at`, and so do the steps that
+    // lead to it.
+    void mark(const int base, const int first, const int at) {
+        RegexProgram p = this.prog
+        int top = this.wait
+        this.work[top] = first
+        top = top + 1
+        while top > this.wait {
+            top = top - 1
+            int i = this.work[top]
+            int w = base + (i >> 5)
+            int bit = 1 << (i & 31)
+            if (this.table[w] & bit) != 0 {
+                continue
+            }
+            this.table[w] = this.table[w] | bit
+            int k = p.predAt[i]
+            int stop = p.predAt[i + 1]
+            while k < stop {
+                int before = p.pred[k]
+                int op = p.op[before]
+                int b = this.table[base + (before >> 5)]
+                if ((b >> (before & 31)) & 1) == 0 && (op <= Step.SAVE || holds(op, this.text, this.n, at)) {
+                    this.work[top] = before
+                    top = top + 1
+                }
+                k = k + 1
+            }
+        }
+    }
+
+    // walk — the match that starts at byte `from`, which the table says there is: its
+    // `end` and its slots. At each place the ways are tried in their order, only
+    // where the table says the end is reached.
+    void walk(const int from) {
+        RegexProgram p = this.prog
+        this.clearSlots()
+        int at = from
+        int first = 0
+        while true {
+            int row = this.row(at)
+            int c = -1
+            int next = at
+            if at < this.high {
+                c, next = this.step(at)
+            }
+            this.newTurn()
+            int top = this.wait
+            int i = first
+            bool taken = false
+            while taken == false {
+                int to = -1
+                int op = 0
+                if ((this.table[row + (i >> 5)] >> (i & 31)) & 1) != 0 && this.work[this.marks + i] != this.turn {
+                    this.work[this.marks + i] = this.turn
+                    op = p.op[i]
+                }
+                if op == 0 {
+                    to = -1
+                } elsif op == Step.MATCH {
+                    if this.exact == false || at == this.high {
+                        this.end = at
+                        return
+                    }
+                } elsif op <= Step.CLASS {
+                    if c >= 0 && p.takes(i, c) && this.reaches(next, i + 1) {
+                        taken = true
+                        first = i + 1
+                    }
+                } elsif op == Step.SPLIT {
+                    this.work[top] = p.y[i]
+                    top = top + 1
+                    to = p.x[i]
+                } elsif op == Step.JUMP {
+                    to = p.x[i]
+                } elsif op == Step.SAVE {
+                    // what the slot held comes back if this way does not go on
+                    this.work[top] = this.slots[p.x[i]]
+                    this.work[top + 1] = -1 - p.x[i]
+                    top = top + 2
+                    this.slots[p.x[i]] = at
+                    to = i + 1
+                } elsif holds(op, this.text, this.n, at) {
+                    to = i + 1
+                }
+                while to < 0 && taken == false {
+                    top = top - 1
+                    to = this.work[top]
+                    if to < 0 {
+                        top = top - 1
+                        this.slots[-1 - to] = this.work[top]
+                    }
+                }
+                i = to
+            }
+            at = next
+        }
+    }
+
+    // reaches — is the end reached from step `i` at byte `next`, at most four after
+    // the place whose block is the one in the table.
+    bool reaches(const int next, const int i) {
+        int r = next - this.low - this.block * this.rows
+        return ((this.table[r * this.words + (i >> 5)] >> (i & 31)) & 1) != 0
+    }
+
+    // group — the text of group `g` of the last match; "" when it took no part.
+    string group(const int g) {
+        if g == 0 {
+            return str.substring(this.text, this.start, this.end)
+        }
+        if this.slots[2 * g] < 0 || this.slots[2 * g + 1] < 0 {
+            return ""
+        }
+        return str.substring(this.text, this.slots[2 * g], this.slots[2 * g + 1])
+    }
+
+    // match — the last match, with the text of its groups.
+    Match match() {
+        string[this.prog.groups + 1] groups
+        int g = 0
+        while g <= this.prog.groups {
+            groups[g] = this.group(g)
+            g = g + 1
+        }
+        Match m = {start = this.start, end = this.end, groups = groups}
+        return m
+    }
+}
+
+// ── The expression ─────────────────────────────────────────────────────────
+
+// Regex — a regular expression, read once and used on any number of texts.
+public class Regex {
+
+    private RegexProgram prog
+
+    // Regex — reads `pattern`. Fails with BAD_PATTERN, and the character where the
+    // expression is wrong, or with TOO_LARGE.
+    public Regex(const string pattern) {
+        RegexParser p = new RegexParser()
+        RegexProgram prog = null
+        handle {
+            int root = p.read(pattern)
+            prog = new RegexProgram(p, root)
+        }
+        delete p
+        if error {
+            fail error
+        }
+        this.prog = prog
+    }
+
+    delete() {
+        delete this.prog
+    }
+
+    // matches — is the whole `text` as the expression says.
+    public bool matches(const string text) {
+        RegexScan s = new RegexScan(this.prog, text, 0)
+        bool found = false
+        if s.small(0, s.n) {
+            found = s.trace(0, s.n, true, true)
+        } else {
+            found = s.scan(0, true)
+        }
+        delete s
+        return found
+    }
+
+    // find — is there a match in `text`, and the first one.
+    public bool, Match find(const string text) {
+        bool found = false
+        Match m
+        found, m = this.find(text, 0)
+        return found, m
+    }
+
+    // find — as find(text), for the first match that starts at byte `from` or after
+    // (a negative `from` counts as 0). `^` is still the start of the text, and `\b`
+    // sees the character before `from`.
+    public bool, Match find(const string text, const int from) {
+        Match m
+        RegexScan s = new RegexScan(this.prog, text, larger(from, 0))
+        bool found = s.next(true)
+        if found {
+            m = s.match()
+        }
+        delete s
+        return found, m
+    }
+
+    // findAll — every match of `text`, in order; none overlaps another.
+    public List<Match> findAll(const string text) {
+        List<Match> res = new List<Match>()
+        RegexScan s = new RegexScan(this.prog, text, 0)
+        while s.next(true) {
+            res.add(s.match())
+        }
+        delete s
+        return res
+    }
+
+    // replace — `text` with `to` in place of every match. In `to`, $1 or ${1} is the
+    // text of a group, $0 the whole match, $$ a plain `$`. Fails with BAD_REPLACEMENT
+    // for a group that the expression does not have, or another `$`.
+    public string replace(const string text, const string to) {
+        bool groups = str.contains(to, "$")
+        if groups {
+            this.expand(null, to)
+        }
+        RegexScan s = new RegexScan(this.prog, text, 0)
+        string out = ""
+        int from = 0
+        while s.next(groups) {
+            out += str.substring(text, from, s.start)
+            if groups {
+                out += this.expand(s, to)
+            } else {
+                out += to
+            }
+            from = s.end
+        }
+        delete s
+        if from == 0 && out == "" {
+            return text
+        }
+        out += str.substring(text, from, str.len(text))
+        return out
+    }
+
+    // expand — `to` with the groups of the last match of `s` in it; "" without `s`,
+    // to check `to` only.
+    private string expand(const RegexScan s, const string to) {
+        string out = ""
+        int n = str.len(to)
+        int from = 0
+        bool more = true
+        while more {
+            int at = 0
+            more, at = str.findFrom(to, "$", from)
+            if more {
+                int group = 0
+                int next = 0
+                group, next = this.reference(to, n, at)
+                if s != null {
+                    out += str.substring(to, from, at)
+                    if group < 0 {
+                        out += "$"
+                    } else {
+                        out += s.group(group)
+                    }
+                }
+                from = next
+            }
+        }
+        if s != null {
+            out += str.substring(to, from, n)
+        }
+        return out
+    }
+
+    // reference — what the `$` at byte `at` of `to` stands for: the number of a group,
+    // or -1 for a plain `$`, and the byte after it.
+    private int, int reference(const string to, const int n, const int at) {
+        int i = at + 1
+        if i < n && str.byteAt(to, i) == 36 {
+            return -1, i + 1
+        }
+        bool braces = i < n && str.byteAt(to, i) == 123
+        if braces {
+            i = i + 1
+        }
+        int digits = i
+        int group = 0
+        while i < n && str.byteAt(to, i) >= 48 && str.byteAt(to, i) <= 57 {
+            group = smaller(group * 10 + str.byteAt(to, i) - 48, 100000)
+            i = i + 1
+        }
+        bool good = i > digits
+        if braces {
+            good = good && i < n && str.byteAt(to, i) == 125
+            i = i + 1
+        }
+        if good == false {
+            fail RegexError.BAD_REPLACEMENT, "a $ is followed by the number of a group; a plain one is written $$"
+        }
+        if group > this.prog.groups {
+            fail RegexError.BAD_REPLACEMENT, "there is no group {group}: the expression has {this.prog.groups}"
+        }
+        return group, i
+    }
+
+    // split — the parts of `text` between the matches, in order. Empty parts are kept,
+    // as in str.split; a match that is empty cuts between two characters, never at
+    // the start or at the end.
+    public List<string> split(const string text) {
+        List<string> res = new List<string>()
+        RegexScan s = new RegexScan(this.prog, text, 0)
+        int n = str.len(text)
+        int from = 0
+        while s.next(false) {
+            if s.start < s.end || (s.start > 0 && s.start < n) {
+                res.add(str.substring(text, from, s.start))
+                from = s.end
+            }
+        }
+        delete s
+        res.add(str.substring(text, from, n))
+        return res
+    }
+}

@@ -57,7 +57,7 @@ echo "  ok    the packages' manifests write no version: they take the one of Man
 R=".fly/bootstrap/stage$STAGE"
 WANT="bin/fly bin/fly-lsp bin/fly-registry bin/lldb bin/lldb-dap lib/fly_std_lib.a lib/fly_runtime_lib.a"
 WANT="$WANT lib/fly_tls_stub.a lib/fly_tls_lib.a lib/llvm.fly.h lib/fly/str.fly.h"
-WANT="$WANT lib/fly_unicode_lib.a lib/fly/unicode.fly.h"
+WANT="$WANT lib/fly/unicode.fly.h lib/fly/regex.fly.h"
 if is_macos; then
     WANT="$WANT bin/ld64.lld lib/libLLVM.dylib lib/fly_compiler.dylib lib/libfly_runtime.dylib"
     WANT="$WANT lib/fly_tls_lib.sign.a lib/fly_tls_lib.keys.a lib/fly_tls_lib.cryptokit.a"
@@ -103,7 +103,7 @@ run="$(bare "$P/hello" 2>&1 || true)"
 echo "  ok    the stage's fly compiles and runs a program with no options: std, runtime, linker of its own"
 
 # -- 2a. only a program that imports fly.unicode carries its tables (fly-lang/fly#459) -
-# Its archive is apart from the standard library's, which every program takes whole.
+# The linker leaves them out of the others (fly-lang/fly#476).
 U="$(cd "$OUT" && pwd)/unicode"
 mkdir -p "$U"
 cat > "$U/main.fly" <<'EOF'
@@ -122,7 +122,7 @@ fi
 run="$(bare "$U/upper" 2>&1 || true)"
 [ "$run" = "STRASSE" ] || { echo "  FAIL  the program that imports fly.unicode printed: $run"; exit 1; }
 # the second line of the first table, as it is in the source
-row="$(sed -n '/UPPER = """/{n;p;}' std/unicode/CaseTables.fly)"
+row="$(sed -n '/UPPER = """/{n;p;}' std/lib/unicode/CaseTables.fly)"
 if ! LC_ALL=C grep -aFq -e "$row" "$U/upper"; then
     echo "  FAIL  the program that imports fly.unicode does not hold its tables"; exit 1
 fi
@@ -130,6 +130,37 @@ if LC_ALL=C grep -aFq -e "$row" "$P/hello"; then
     echo "  FAIL  a program that does not import fly.unicode holds its tables"; exit 1
 fi
 echo "  ok    only the program that imports fly.unicode carries its tables"
+
+# the same for fly.regex (fly-lang/fly#463)
+X="$(cd "$OUT" && pwd)/regex"
+mkdir -p "$X"
+cat > "$X/main.fly" <<'EOF'
+import fly.os.io
+import fly.regex.Regex
+
+void main() {
+    Regex r = new Regex("([a-z]+)=([0-9]+)")
+    io.printLn(r.replace("port=80", "$1: $2"))
+    delete r
+}
+EOF
+if ! bare "$FLY" --src-dir "$X" -o ports --out-dir "$X" > "$X/compile.log" 2>&1; then
+    echo "  FAIL  the stage's fly compiling a program that imports fly.regex"
+    tail -10 "$X/compile.log"
+    exit 1
+fi
+run="$(bare "$X/ports" 2>&1 || true)"
+[ "$run" = "port: 80" ] || { echo "  FAIL  the program that imports fly.regex printed: $run"; exit 1; }
+# one of its messages, as it is in the source
+row="a group that is never closed"
+grep -Fq -e "$row" std/lib/regex.fly || { echo "  FAIL  std/lib/regex.fly no longer says: $row"; exit 1; }
+if ! LC_ALL=C grep -aFq -e "$row" "$X/ports"; then
+    echo "  FAIL  the program that imports fly.regex does not hold it"; exit 1
+fi
+if LC_ALL=C grep -aFq -e "$row" "$P/hello"; then
+    echo "  FAIL  a program that does not import fly.regex holds it"; exit 1
+fi
+echo "  ok    only the program that imports fly.regex carries it"
 
 # -- 2b. -O1..-O3 run LLVM's optimization pipeline (fly-lang/fly#313) ---------------
 # It never ran: -O3 wrote the IR of -O0. A local of a small function is an alloca

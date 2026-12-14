@@ -86,9 +86,12 @@ public class CodeGenError {
             ops.add(node.getSecond())
         }
         List<pointer> vals = new List<pointer>()
+        pointer mark = cge.tempMark()
         int i = 0
         while i < ops.size() {
-            vals.add(cge.gen(ops.get(i)))
+            pointer opv = cge.gen(ops.get(i))
+            cge.holdTemp(ops.get(i), opv)
+            vals.add(opv)
             i = i + 1
         }
         bool wroteCode = false
@@ -121,6 +124,9 @@ public class CodeGenError {
             llvm.buildStore(b, one, cp)
         }
         CodeGenFailInfo.storeInfo(cge, fromEnum, noEnum)
+        // a message nobody else holds (a call result, a concat): its bytes are in
+        // the error's copy
+        cge.releaseTemps(mark)
         delete vals
         delete ops
     }
@@ -258,7 +264,9 @@ public class CodeGenError {
     // check is recorded with its callee, and dropped at the end of the module
     // (CodeGenModule.dropDeadChecks) when no failure can come back from it.
     // A null callee is one this module cannot know (a check that always stays).
+    // The call is recorded for CodeGenEffects too, as in propagateGroup.
     public static void propagateCall(const CodeGenExpr cge, const SemaFunctionBase callee) {
+        cge.getCgm().getEffects().call(cge.getFailNode(), callee, 0 - 1)
         if callee != null {
             if callee.isNofail() {
                 return
@@ -272,6 +280,7 @@ public class CodeGenError {
     // `nofail` (or there are none); else one recorded with the group, dropped
     // when none of them can fail.
     public static void propagateGroup(const CodeGenExpr cge, const int g) {
+        cge.getCgm().getEffects().call(cge.getFailNode(), null, g)
         if cge.getCgm().groupNofail(g) {
             return
         }
@@ -532,11 +541,6 @@ public class CodeGenError {
             llvm.constInt(i8t, 0, false, z8)
             llvm.buildStore(b, z8, endP)
             llvm.buildStore(b, buf, fp)
-            // A temporary message (a call result, a concat) has no other owner: its
-            // bytes now live in the copy, so release it here — it moved into the error.
-            if e.isOwnedStrTemp() {
-                cgm.emitStrRelease(srcP)
-            }
             delete gidx
         }
     }
@@ -647,6 +651,7 @@ public class CodeGenError {
         // block's and those nested in it) before it jumps there (fly-lang/fly#258).
         pointer savedSafe = cge.getHandleSafe()
         pointer savedDepth = cge.getHandleDepth()
+        pointer savedTemps = cge.getHandleTemps()
         bool savedRelay = cge.getRelayReturns()
         bool savedPath = cge.keepsPath()
         bool kept = node.isKept()
@@ -659,6 +664,7 @@ public class CodeGenError {
         cge.setRelayReturns(false)
         cge.setHandleSafe(safeBB)
         cge.setHandleDepth(cge.getFrameDepth())
+        cge.setHandleTemps(cge.tempMark())
         SemaBlockStmt block = node.getHandle()
         if block != null {
             block.accept(cge)
@@ -667,6 +673,7 @@ public class CodeGenError {
         cge.setKeepsPath(savedPath)
         cge.setHandleSafe(savedSafe)
         cge.setHandleDepth(savedDepth)
+        cge.setHandleTemps(savedTemps)
         cge.br(safeBB)
         cge.position(safeBB)
 

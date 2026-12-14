@@ -14,6 +14,7 @@ import fly.compiler.codegen.CodeGenClass
 import fly.compiler.codegen.CodeGenTrace
 import fly.compiler.codegen.CodeGenStmt
 import fly.compiler.codegen.CodeGenClosure
+import fly.compiler.codegen.CodeGenEffects
 import llvm.api.*
 import fly.data.List
 import fly.data.Map
@@ -95,6 +96,8 @@ public class CodeGenModule {
     // depth of the parameter being decided, and the lowest depth of a parameter
     // still being decided that a deeper one assumed would not let its value go
     int escDepth
+    // what gives values back while another is lent (fly-lang/fly#501)
+    CodeGenEffects effects
     int escLow
     // fly-lang/fly#364: another compilation may extend the classes of this one
     // (a library, a header); the non-public types its headers declare all the
@@ -146,6 +149,7 @@ public class CodeGenModule {
         this.subLen = new List<int>()
         this.subIdx = new List<int>()
         this.escDepth = 0
+        this.effects = new CodeGenEffects()
         this.escLow = 1000000
         this.openWorld = false
         this.exportedTypes = null
@@ -1172,8 +1176,10 @@ public class CodeGenModule {
         }
 
         // the checks after calls no failure can come back from (fly-lang/fly#317),
-        // and the `nofail` the headers then say
+        // and the `nofail` the headers then say; the same for the values lent to a
+        // call that gives nothing back, and `keeps` (fly-lang/fly#501)
         this.dropDeadChecks()
+        this.effects.settle(this)
         int nb = 0
         while nb < bodies.size() {
             this.markInferredNofail(bodies.get(nb))
@@ -1198,6 +1204,35 @@ public class CodeGenModule {
         this.genClasses = null
         delete suites
         delete classes
+    }
+
+    public CodeGenEffects getEffects() {
+        return this.effects
+    }
+
+    // groupReleases — can a call reaching one of group `g` (addGroup; -2 - a shape of
+    // function values, see valueGroup) give back a value held somewhere
+    // (fly-lang/fly#501)?
+    public bool groupReleases(const int g) {
+        if g < 0 {
+            int s = 0 - 2 - g
+            int i = 0
+            while i < this.valFns.size() {
+                if this.valShape.get(i) == s && CodeGenEffects.mayRelease(this.valFns.get(i)) {
+                    return true
+                }
+                i = i + 1
+            }
+            return false
+        }
+        int k = 0
+        while k < this.groupSize(g) {
+            if CodeGenEffects.mayRelease(this.groupFn(g, k)) {
+                return true
+            }
+            k = k + 1
+        }
+        return false
     }
 
     // noteCheck — record the failure check `br` after a call to `callee` from
@@ -1526,6 +1561,13 @@ public class CodeGenModule {
             }
         }
         a.setInferredNofail(inferred)
+        bool keeps = fn.isBodyEmitted() && fn.isReleasing() == false
+        if keeps && m != null {
+            if m.isDestructor() || CodeGenModule.overridable(m) {
+                keeps = false
+            }
+        }
+        a.setInferredKeeps(keeps)
     }
 
     // overridable — can a call to `m` reach another method, an override in a
@@ -5857,6 +5899,73 @@ public class CodeGenModule {
         llvm.addModuleFlag(this.module, 3, "cf-protection-return", md)
     }
 
+    // sectionPerDefinition — every function and global variable defined in the
+    // module gets a section of its own, so that the linker can leave out the ones
+    // nothing reaches (--gc-sections, fly-lang/fly#476). LLVM's C API has no switch
+    // for it, but a definition that is the only member of a comdat group is written
+    // to its own section, on COFF and on ELF. The group is of the kind that is never
+    // merged: two definitions of one name in two objects are still an error. The
+    // last step before the object is written, after the optimizer. Mach-O needs
+    // nothing: LLVM lets the linker split an object at every symbol.
+    public void sectionPerDefinition() {
+        if this.machO {
+            return
+        }
+        LLVM llvm = this.cg.getLLVM()
+        pointer fn = 0
+        llvm.getFirstFunction(this.module, fn)
+        while fn != 0 {
+            this.ownSection(fn)
+            pointer next = 0
+            llvm.getNextFunction(fn, next)
+            fn = next
+        }
+        pointer g = 0
+        llvm.getFirstGlobal(this.module, g)
+        while g != 0 {
+            this.ownSection(g)
+            pointer next = 0
+            llvm.getNextGlobal(g, next)
+            g = next
+        }
+    }
+
+    // ownSection — the comdat group of sectionPerDefinition for one function or
+    // global variable.
+    void ownSection(const pointer val) {
+        LLVM llvm = this.cg.getLLVM()
+        bool decl = false
+        llvm.isDeclaration(val, decl)
+        if decl {
+            return
+        }
+        // no section to give: available_externally (1) is not written, appending (7)
+        // is LLVM's own lists, common (14) cannot be in a group
+        int linkage = 0
+        llvm.getLinkage(val, linkage)
+        if linkage == 1 || linkage == 7 || linkage == 14 {
+            return
+        }
+        // a weak definition already has one (setWeakComdat)
+        pointer c = 0
+        llvm.getComdat(val, c)
+        if c != 0 {
+            return
+        }
+        llvm.getOrInsertComdatOf(this.module, val, c)
+        if c == 0 {
+            // LLVM makes the name unique
+            llvm.setValueName2(val, "anon")
+            llvm.getOrInsertComdatOf(this.module, val, c)
+        }
+        // on COFF the group needs a symbol, and a private (9) name is none: internal (8)
+        if this.windowsTarget && linkage == 9 {
+            llvm.setLinkage(val, 8)
+        }
+        llvm.setComdatSelectionKind(c, 3)
+        llvm.setComdat(val, c)
+    }
+
     // emitObjectOrAsm — emit `this.module` to `filename` as an object (fileType 1)
     // or assembly (fileType 0) via an LLVM TargetMachine: register the backend
     // for the triple's arch, look up the target, build a TargetMachine,
@@ -5869,6 +5978,8 @@ public class CodeGenModule {
             ok = false
             return
         }
+
+        this.sectionPerDefinition()
 
         // Emit. targetMachineEmitToFile returns the raw LLVMBool (true = FAILURE).
         bool emitFail = false
@@ -5886,6 +5997,7 @@ public class CodeGenModule {
         delete this.dropNames
         delete this.dropFns
         delete this.dbg
+        delete this.effects
         delete this.chkCallers
         delete this.chkCallees
         delete this.chkBrs

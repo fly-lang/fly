@@ -1,0 +1,443 @@
+namespace fly.test.lang
+
+import fly.assert
+import fly.llvm
+import fly.mem
+import fly.data.List
+
+// ─────────────────────────────────────────────────────────────────────────────
+// StaticStructSuite — a static field of a struct type (fly-lang/fly#503): the
+// struct lies in the static variable itself, and reading, writing and copying it
+// work as they do for a field of an object. Reading one used the first bytes of
+// the struct as its address and stopped the program.
+//
+// The cases on ownership put one string in the struct and read the count of its
+// buffer afterwards, as TempValuesSuite does.
+//
+// Assert codes: 1xx reads, 2xx writes, 3xx calls, 4xx no first value, 5xx inside
+// the class, 6xx counts, 7xx a generic class, 8xx a failing initializer, 9xx an
+// array with a size and no first value (it was born empty).
+// ─────────────────────────────────────────────────────────────────────────────
+
+struct SsPoint {
+    int x
+    int y
+}
+
+struct SsSpan {
+    SsPoint from
+    SsPoint to
+    string name
+}
+
+struct SsRec {
+    int id
+    string name
+    string[] tags
+    int[] nums
+    SsSpan span
+}
+
+struct SsPreset {
+    int size = 7
+    string unit = "mm"
+}
+
+int ssNext() {
+    SsCalls.made = SsCalls.made + 1
+    return SsCalls.made
+}
+
+class SsCalls {
+    public static int made = 0
+}
+
+class SsGrid {
+    public static SsPoint origin = {x = 1, y = 2}
+    public static SsRec full = {id = 5, name = "first", tags = {"a", "b"}, nums = {1, 2, 3},
+        span = {from = {x = 1, y = 2}, to = {x = 3, y = 4}, name = "side"}}
+    public static SsRec written = {id = 5, name = "first", tags = {"a", "b"}, nums = {1, 2, 3},
+        span = {from = {x = 1, y = 2}, to = {x = 3, y = 4}, name = "side"}}
+    public static const SsPoint CORNER = {x = 8, y = 9}
+    public static SsPoint built = SsGrid.build(6)
+
+    public static SsPoint empty
+    public static SsRec emptyRec
+    public static SsPreset preset
+
+    public static SsPoint build(const int n) {
+        SsPoint p = {x = n, y = n + 1}
+        return p
+    }
+}
+
+class SsInside {
+    static SsRec rec = {id = 1, name = "in", tags = {"t"}}
+    static SsRec counted
+
+    public static int sum() {
+        return rec.id + ssLen(rec.tags)
+    }
+
+    public static string name() {
+        return rec.name
+    }
+
+    public static SsRec whole() {
+        return rec
+    }
+
+    public static void set(const SsRec r) {
+        rec = r
+    }
+
+    public static void rename(const string s) {
+        rec.name = s
+    }
+
+    public static void count(const SsRec r) {
+        counted = r
+    }
+
+    public static int receive() {
+        int n = 0
+        n, rec = ssTwo()
+        return n + rec.id
+    }
+
+    public int viaObject() {
+        rec.id = rec.id + 1
+        return rec.id
+    }
+}
+
+class SsBox<T> {
+    public static SsPoint mark = {x = 3, y = 4}
+
+    T item
+
+    public SsBox(const T v) {
+        this.item = v
+    }
+
+    public int markX() {
+        return mark.x
+    }
+}
+
+class SsFlaky {
+    public static bool ready = false
+    public static SsPoint at = SsFlaky.make()
+
+    public static SsPoint make() {
+        if ready == false {
+            fail 9, "not ready"
+        }
+        SsPoint p = {x = 10, y = 11}
+        return p
+    }
+}
+
+class SsCell {
+    int v
+
+    public SsCell() {
+        this.v = 5
+    }
+}
+
+struct SsTable {
+    int[3] nums
+    string title
+}
+
+class SsArrays {
+    static const int WIDTH = 2
+    static int[2] nums
+    static string[WIDTH] names
+    static int[2][3] grid
+    static SsPreset[2] presets
+    static SsTable table
+    static int[ssSize()] sized
+    static bool ready = false
+
+    public static int sum() {
+        int t = 0
+        for n in nums {
+            t += n
+        }
+        return t
+    }
+}
+
+class SsCells {
+    static SsCell[2] cells
+}
+
+class SsRow<T> {
+    static int[2] shared
+
+    T item
+
+    public SsRow(const T v) {
+        this.item = v
+    }
+
+    public void set(const int i, const int v) {
+        shared[i] = v
+    }
+}
+
+class SsBadSize {
+    static int[ssBad()] xs
+}
+
+int ssSize() {
+    return 4
+}
+
+int ssBad() {
+    if SsFlaky.ready == false {
+        fail 12, "no size yet"
+    }
+    return 1
+}
+
+int ssLen(const string[] a) {
+    int n = 0
+    for s in a {
+        n++
+    }
+    return n
+}
+
+int ssSum(const SsPoint p) {
+    return p.x + p.y
+}
+
+void ssMove(SsPoint p) {
+    p.x = p.x + 10
+}
+
+string ssLabel(const SsRec r) {
+    return "{r.id}:{r.name}:{ssLen(r.tags)}:{r.span.name}"
+}
+
+int, SsRec ssTwo() {
+    SsRec r = {id = 21, name = "two"}
+    return 23, r
+}
+
+long ssCount(const string s) {
+    pointer p = 0
+    llvm.strGetPtr(s, p)
+    return mem.readLong(p - 8, 0)
+}
+
+suite StaticStructSuite {
+
+    void structsTest() {
+        case "a member is read": {
+            assert.assertEqI(SsGrid.origin.x, 1, 101)
+            assert.assertEqI(SsGrid.origin.y, 2, 102)
+            assert.assertEqI(SsGrid.CORNER.y, 9, 103)
+            assert.assertEqI(SsGrid.built.y, 7, 104)
+            assert.assertStr(SsGrid.full.name, "first", 105)
+            assert.assertStr(SsGrid.full.tags[1], "b", 106)
+            assert.assertEqI(SsGrid.full.nums[2], 3, 107)
+            assert.assertEqI(SsGrid.full.span.to.x, 3, 108)
+            assert.assertStr(SsGrid.full.span.name, "side", 109)
+        }
+
+        case "a copy is a copy": {
+            SsPoint p = SsGrid.CORNER
+            p.x = 50
+            assert.assertEqI(SsGrid.CORNER.x, 8, 111)
+            SsRec r = SsGrid.full
+            r.name = "other"
+            r.span.to.x = 99
+            assert.assertStr(SsGrid.full.name, "first", 112)
+            assert.assertEqI(SsGrid.full.span.to.x, 3, 113)
+            SsSpan s = SsGrid.full.span
+            s.from.y = 70
+            assert.assertEqI(SsGrid.full.span.from.y, 2, 114)
+        }
+
+        case "read by a loop, a `? :` and a container": {
+            string all = ""
+            for t in SsGrid.full.tags {
+                all = all + t
+            }
+            assert.assertStr(all, "ab", 121)
+            SsPoint p = SsGrid.CORNER.x == 8 ? SsGrid.CORNER : SsGrid.built
+            assert.assertEqI(p.y, 9, 122)
+            List<SsRec> l = new List<SsRec>()
+            l.add(SsGrid.full)
+            SsRec got = l.get(0)
+            assert.assertEqI(got.span.to.y, 4, 123)
+            delete l
+            (int)() f = () {
+                return SsGrid.CORNER.x
+            }
+            assert.assertEqI(f(), 8, 124)
+        }
+
+        case "assigned whole": {
+            SsPoint p = {x = 30, y = 31}
+            SsGrid.origin = p
+            p.x = 0
+            assert.assertEqI(ssSum(SsGrid.origin), 61, 201)
+            SsPoint q = {x = 40, y = 41}
+            SsGrid.origin = q
+            assert.assertEqI(SsGrid.origin.x, 40, 202)
+            SsGrid.origin = SsGrid.build(1)
+            assert.assertEqI(SsGrid.origin.y, 2, 203)
+            SsGrid.origin = SsGrid.CORNER
+            assert.assertEqI(SsGrid.origin.x, 8, 204)
+            SsGrid.origin = SsGrid.origin
+            assert.assertEqI(SsGrid.origin.y, 9, 205)
+        }
+
+        case "one member assigned": {
+            SsGrid.written.id = 6
+            SsGrid.written.id += 4
+            SsGrid.written.id++
+            assert.assertEqI(SsGrid.written.id, 11, 211)
+            SsGrid.written.name = "second"
+            SsGrid.written.name += "!"
+            assert.assertStr(SsGrid.written.name, "second!", 212)
+            SsGrid.written.tags[0] = "z"
+            assert.assertStr(SsGrid.written.tags[0], "z", 213)
+            SsGrid.written.tags = {"one"}
+            assert.assertEqI(ssLen(SsGrid.written.tags), 1, 214)
+            SsGrid.written.span.to.x = 77
+            assert.assertEqI(SsGrid.written.span.to.x, 77, 215)
+            SsGrid.written.span.from = SsGrid.CORNER
+            assert.assertEqI(SsGrid.written.span.from.y, 9, 216)
+            assert.assertEqI(SsGrid.written.nums[0], 1, 217)
+        }
+
+        case "given to a function": {
+            assert.assertEqI(ssSum(SsGrid.CORNER), 17, 301)
+            assert.assertStr(ssLabel(SsGrid.full), "5:first:2:side", 302)
+            SsPoint q = {x = 1, y = 2}
+            SsGrid.origin = q
+            ssMove(SsGrid.origin)
+            assert.assertEqI(SsGrid.origin.x, 11, 303)
+        }
+
+        case "no first value": {
+            assert.assertEqI(SsGrid.empty.x + SsGrid.empty.y, 0, 401)
+            assert.assertStr(SsGrid.emptyRec.name, "", 402)
+            assert.assertEqI(ssLen(SsGrid.emptyRec.tags), 0, 403)
+            SsGrid.empty.y = 5
+            assert.assertEqI(SsGrid.empty.y, 5, 404)
+            SsGrid.emptyRec = SsGrid.full
+            assert.assertStr(ssLabel(SsGrid.emptyRec), "5:first:2:side", 405)
+        }
+
+        case "no first value, members with one": {
+            assert.assertEqI(SsGrid.preset.size, 7, 411)
+            assert.assertStr(SsGrid.preset.unit, "mm", 412)
+        }
+
+        case "named bare inside its class": {
+            assert.assertEqI(SsInside.sum(), 2, 501)
+            assert.assertStr(SsInside.name(), "in", 502)
+            SsInside.rename("out")
+            SsRec w = SsInside.whole()
+            assert.assertStr(w.name, "out", 503)
+            SsInside.set(SsGrid.full)
+            assert.assertEqI(SsInside.sum(), 7, 504)
+            SsInside o = new SsInside()
+            assert.assertEqI(o.viaObject(), 6, 505)
+            delete o
+            assert.assertEqI(SsInside.receive(), 44, 506)
+            assert.assertStr(SsInside.name(), "two", 507)
+        }
+
+        case "the struct owns its values": {
+            string s = "a string built for count {ssNext()}"
+            assert.assertEqL(ssCount(s), (long)1, 601)
+            SsRec r = {id = 1, name = s}
+            SsInside.count(r)
+            // s, r, the static
+            assert.assertEqL(ssCount(s), (long)3, 602)
+            SsRec c = SsInside.counted
+            assert.assertEqL(ssCount(s), (long)4, 603)
+            ssLabel(SsInside.counted)
+            assert.assertEqL(ssCount(s), (long)4, 604)
+            string n = SsInside.counted.name
+            assert.assertEqL(ssCount(s), (long)5, 605)
+            SsInside.counted.name = "gone"
+            assert.assertEqL(ssCount(s), (long)4, 606)
+            SsInside.counted.name = s
+            assert.assertEqL(ssCount(s), (long)5, 607)
+            assert.assertStr(n + c.name, s + s, 608)
+        }
+
+        case "a generic class": {
+            SsBox<int> a = new SsBox<int>(1)
+            SsBox<string> b = new SsBox<string>("x")
+            assert.assertEqI(a.markX() + b.markX(), 6, 701)
+            SsBox.mark.x = 9
+            assert.assertEqI(a.markX() + b.markX(), 18, 702)
+            delete a
+            delete b
+        }
+
+        case "a failing initializer": {
+            int v = 0
+            handle {
+                v = SsFlaky.at.x
+            }
+            assert.assertTrue(error.code == 9, 801)
+            handle {
+                v = SsBadSize.xs[0]
+            }
+            assert.assertTrue(error.code == 12, 804)
+            SsFlaky.ready = true
+            assert.assertEqI(SsFlaky.at.y, 11, 802)
+            assert.assertEqI(v, 0, 803)
+            SsBadSize.xs[0] = 3
+            assert.assertEqI(SsBadSize.xs[0], 3, 805)
+        }
+
+        case "an array with a size is born full": {
+            assert.assertEqI(SsArrays.nums[1], 0, 901)
+            SsArrays.nums[1] = 3
+            SsArrays.nums[0] = 4
+            assert.assertEqI(SsArrays.sum(), 7, 902)
+            assert.assertEqI(ssLen(SsArrays.names), 2, 903)
+            SsArrays.names[1] = "n"
+            assert.assertStr(SsArrays.names[0] + SsArrays.names[1], "n", 904)
+            SsArrays.grid[1][2] = 8
+            assert.assertEqI(SsArrays.grid[1][2] + SsArrays.grid[0][2], 8, 905)
+            assert.assertEqI(SsArrays.presets[1].size, 7, 906)
+            SsArrays.table.nums[2] = 6
+            assert.assertEqI(SsArrays.table.nums[2], 6, 907)
+            SsArrays.sized[3] = 1
+            assert.assertEqI(SsArrays.sized[3], 1, 908)
+            int[] other = {1}
+            SsArrays.nums = other
+            assert.assertEqI(SsArrays.sum(), 1, 909)
+        }
+
+        case "an array of objects": {
+            assert.assertEqI(SsCells.cells[0].v + SsCells.cells[1].v, 10, 911)
+            for c in SsCells.cells {
+                delete c
+            }
+        }
+
+        case "an array of a generic class": {
+            SsRow<int> a = new SsRow<int>(1)
+            SsRow<string> b = new SsRow<string>("x")
+            a.set(0, 4)
+            b.set(1, 5)
+            assert.assertEqI(SsRow.shared[0] + SsRow.shared[1], 9, 921)
+            delete a
+            delete b
+        }
+    }
+}

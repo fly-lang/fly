@@ -10,7 +10,8 @@ import fly.mem
 import fly.os.env
 import fly.assert
 
-// blob(n) is NetSuite's: one namespace has one definition of it (fly-lang/fly#239).
+// blob(n) and anyAddressRuns(label) are NetSuite's: one namespace has one definition of
+// each (fly-lang/fly#239).
 
 // ─────────────────────────────────────────────────────────────────────────────
 // UdpSuite — fly.net.UdpSocket (std/lib/net/net.fly).
@@ -79,24 +80,6 @@ suite UdpSuite {
             delete cli
             delete srv
         }
-        case "a socket on every address talks to an IPv4 one": {
-            UdpSocket srv = udpHere()
-            UdpSocket any = new UdpSocket(net.anyAddress(), 0)
-            any.setRecvTimeout(3000)
-            any.sendStrTo("to four", net.loopback(), srv.localPort())
-            string got = ""
-            Address from = new Address()
-            int port = 0
-            got, from, port = srv.recvStrFrom(64)
-            assert.assertStr(got, "to four", 208)
-            srv.sendStrTo("back", from, port)
-            got, from, port = any.recvStrFrom(64)
-            assert.assertStr(got, "back", 209)
-            // the sender is an IPv4 address, though the socket carries both
-            assert.assertStr(net.formatAddress(from), "127.0.0.1", 210)
-            delete any
-            delete srv
-        }
         case "raw buffers, byte for byte": {
             UdpSocket srv = udpHere()
             UdpSocket cli = udpHere()
@@ -117,6 +100,31 @@ suite UdpSuite {
             delete srv
             assert.assertEqL(n, 512, 211)
             assert.assertStr(got, sent, 212)
+        }
+    }
+
+    // Its own method: a case that does not run must not be printed as one that passed.
+    void anyAddressTest() {
+        if anyAddressRuns("a socket on every address talks to an IPv4 one") == false {
+            return
+        }
+        case "a socket on every address talks to an IPv4 one": {
+            UdpSocket srv = udpHere()
+            UdpSocket any = new UdpSocket(net.anyAddress(), 0)
+            any.setRecvTimeout(3000)
+            any.sendStrTo("to four", net.loopback(), srv.localPort())
+            string got = ""
+            Address from = new Address()
+            int port = 0
+            got, from, port = srv.recvStrFrom(64)
+            assert.assertStr(got, "to four", 208)
+            srv.sendStrTo("back", from, port)
+            got, from, port = any.recvStrFrom(64)
+            assert.assertStr(got, "back", 209)
+            // the sender is an IPv4 address, though the socket carries both
+            assert.assertStr(net.formatAddress(from), "127.0.0.1", 210)
+            delete any
+            delete srv
         }
     }
 

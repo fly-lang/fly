@@ -9,6 +9,7 @@ import fly.compiler.basic.*
 import fly.compiler.basic.strlist
 import fly.str
 import fly.assert
+import fly.data.List
 
 // ─────────────────────────────────────────────────────────────────────────────
 // DriverCliSuite — audit item T4: Driver CLI helpers (parseUInt, emitExt,
@@ -147,6 +148,50 @@ suite DriverCliSuite {
             assert.assertTrue(str.startsWith(d.packageUsage("build"), "fly build [--release | --profile <name>]"), 186)
             assert.assertStr(d.packageUsage("lock"), "fly lock", 187)
             assert.assertStr(d.packageUsage("cache"), "", 188)
+            delete d
+        }
+        case "fly add and fly remove are gone, and Manifest.fly stays as it is (fly-lang/fly#499)": {
+            string repo = env.cwdGet()
+            string tmp = ""
+            _, tmp = env.find("TMPDIR")
+            if str.isEmpty(tmp) {
+                _, tmp = env.find("TEMP")
+            }
+            if str.isEmpty(tmp) {
+                tmp = "/tmp"
+            }
+            string proj = path.join(tmp, "cli_suite_removed")
+            fs.dirDeleteAll(proj)
+            fs.dirCreateAll(proj, 493)
+            env.cwdSet(proj)
+            string man = "// kept\r\nclass M : fly.meta.Manifest \{\r\n\tstring name = \"x\" // kept too\r\n\}"
+            fs.writeBytes("Manifest.fly", man, 420)
+            Driver d = new Driver()
+            List<string> add = new List<string>()
+            add.add("fly")
+            add.add("add")
+            add.add("json")
+            add.add("--git")
+            add.add("../json")
+            add.add("--tag")
+            add.add("v1.0.0")
+            List<string> remove = new List<string>()
+            remove.add("fly")
+            remove.add("remove")
+            remove.add("json")
+            int addCode = d.runPackage(add)
+            int removeCode = d.runPackage(remove)
+            string after = fs.readBytes("Manifest.fly")
+            bool locked = fs.exists("Lock.fly")
+            env.cwdSet(repo)
+            fs.dirDeleteAll(proj)
+            assert.assertEqI(addCode, 1, 480)
+            assert.assertEqI(removeCode, 1, 481)
+            assert.assertStr(after, man, 482)
+            assert.assertFalse(locked, 483)
+            assert.assertStr(d.packageUsage("add"), "", 484)
+            delete add
+            delete remove
             delete d
         }
         case "eqValue extracts the value of an --opt=value token": {

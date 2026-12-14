@@ -5,7 +5,6 @@ import fly.str
 import fly.net
 import fly.net.Address
 import fly.data.List
-import fly.net.http
 import fly.net.http.Request
 import fly.net.http.Server
 import fly.os.io
@@ -17,22 +16,19 @@ import fly.registry.RegistryHandler
 // fly-registry — minimal REST package registry for Fly: the command line, the
 // server around RegistryHandler.fly.
 //
-//   GET  /v1/{name}                    → JSON array of available versions
-//   GET  /v1/{name}/{version}          → package metadata (Manifest.fly)
-//   GET  /v1/{name}/{version}/download → source tarball (.tar.gz)
-//   POST /v1/{name}/{version}          → upload a source tarball
-//   GET  /v1/search?q={query}          → JSON array of matching package names
-//
-//   fly-registry [--storage DIR] [--port PORT] [--host HOST] [--token TOK] [--once]
+//   fly-registry [--storage DIR] [--port PORT] [--host HOST] [--token TOK]
+//                [--max-upload MB] [--once]
 //
 // An option it does not know, a missing value, a port that is not a number or a
 // stray argument stops it with exit code 1 before it listens (fly-lang/fly#460).
 //
 // The server is fly.net.http.Server: a client that is slow, or sends nothing, holds
 // nobody (fly-lang/fly#483). The handler runs on one thread, so two uploads never
-// write at once.
+// write at once. A request that may not publish is answered from its headers alone,
+// before it sends a body.
 //
-// --token, or FLY_REGISTRY_TOKEN, guards POST only; GET is always public.
+// --token, or FLY_REGISTRY_TOKEN, guards POST only; GET is always public. With no
+// token, uploads are taken only by a server that listens on this machine alone.
 // ─────────────────────────────────────────────────────────────────────────────
 
 // options — the command line of fly-registry.
@@ -42,6 +38,7 @@ Args options() {
     a.option("host", "", "0.0.0.0", "address to listen on")
     a.option("port", "p", "5000", "TCP port, 0 for any free one")
     a.option("token", "", "", "token that uploads must carry (default: $FLY_REGISTRY_TOKEN)")
+    a.option("max-upload", "", "64", "the largest package taken, in MB, from 1 to 256")
     a.flag("once", "", "serve one request and stop")
     a.flag("help", "h", "show this text and stop")
     return a
@@ -63,16 +60,24 @@ string problemIn(const Args a) {
     return problem
 }
 
-// portOf — the port written in `text`, -1 when it is not one.
-int portOf(const string text) {
-    int port = -1
+// numberIn — the number written in `text`, -1 when it is not one from `min` to `max`.
+int numberIn(const string text, const int min, const int max) {
+    int n = -1
     handle {
-        port = str.toInt(text)
+        n = str.toInt(text)
     }
-    if error || port < 0 || port > 65535 {
+    if error || n < min || n > max {
         return -1
     }
-    return port
+    return n
+}
+
+// isLocal — an address only this machine reaches: 127.x.y.z or ::1.
+bool isLocal(const Address a) {
+    if a.v6 {
+        return a.high == 0 && a.low == 1
+    }
+    return a.low / 16777216 == 127
 }
 
 // addressOf — the address `host` is, or is the name of.
@@ -104,14 +109,21 @@ void main() {
     string host = a.get("host")
     string token = a.get("token")
     string portText = a.get("port")
+    string maxText = a.get("max-upload")
     delete a
     if help {
         io.printLn(usage)
         return
     }
-    int port = portOf(portText)
+    int port = numberIn(portText, 0, 65535)
     if port < 0 {
         io.printErrLn("error: option '--port' needs a number from 0 to 65535")
+        env.exit(1)
+        return
+    }
+    int maxUpload = numberIn(maxText, 1, 256)
+    if maxUpload < 0 {
+        io.printErrLn("error: option '--max-upload' needs a number from 1 to 256")
         env.exit(1)
         return
     }
@@ -139,35 +151,54 @@ void main() {
         _, token = env.find("FLY_REGISTRY_TOKEN")
     }
 
-    RegistryHandler handler = new RegistryHandler(storage, token)
+    Address address = net.anyAddress()
+    handle {
+        address = addressOf(host)
+    }
+    if error {
+        io.printErrLn("error: cannot listen on {host}:{port}: {error.message}")
+        env.exit(1)
+        return
+    }
+    RegistryHandler handler = new RegistryHandler(storage, token, isLocal(address))
 
-    string auth = "disabled"
-    if handler.requiresAuth() {
-        auth = "Bearer token"
+    string auth = "Bearer token"
+    if handler.requiresAuth() == false {
+        auth = "no token: uploads are refused (use --token, or --host 127.0.0.1)"
+        if isLocal(address) {
+            auth = "no token: this machine can publish"
+        }
     }
     io.printLn("fly-registry")
-    io.printLn(str.concat("  storage : ", storage))
+    io.printLn("  storage : {storage}")
     io.printLn("  listen  : {host}:{port}")
-    io.printLn(str.concat("  auth    : ", auth))
+    io.printLn("  auth    : {auth}")
 
+    // --once serves a single request, refused or not, and exits: that is what makes an
+    // end-to-end test end without signals
     Door door = new Door()
     Server server = new Server((const Request q) {
-        string given = ""
-        _, given = http.findHeader(q, "Authorization")
         if once {
-            // --once serves a single request and exits: that is what makes an
-            // end-to-end test end without signals
             door.server.stop()
         }
-        return handler.route(q.method, q.path, q.query, given, q.body)
+        return handler.route(q)
     })
     door.server = server
-    // a package is sent whole: as long as gunzip takes, and the time for it
-    server.maxBody = 268435456
+    server.admit = (const Request q) {
+        int refused = handler.admit(q)
+        if once && refused != 0 {
+            door.server.stop()
+        }
+        return refused
+    }
+    server.maxHeaders = 16384
+    server.maxBody = maxUpload * 1048576
+    // the time a whole package has to arrive, and to be taken
     server.timeoutMs = 300000
     handle {
-        server.listen(addressOf(host), port)
+        server.listen(address, port)
     }
+    bool deaf = error
     if error {
         io.printErrLn("error: cannot listen on {host}:{port}: {error.message}")
     } else {
@@ -178,4 +209,7 @@ void main() {
     delete server
     delete door
     delete handler
+    if deaf {
+        env.exit(1)
+    }
 }

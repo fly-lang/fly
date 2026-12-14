@@ -208,7 +208,7 @@ suite CodeGenArraySuite {
     // the slot must take a reference of its own (fly-lang/fly#319: a retain, no
     // longer a copy). Taking it as-is would make the local release a reference the
     // array still holds. Guaranteed by retain-on-store (a SemaArrayAccess never
-    // sets ownedStrTemp); the case exists so a future "optimisation" cannot
+    // sets ownedTemp); the case exists so a future "optimisation" cannot
     // quietly remove it.
     void borrowedElementTest() {
         case "reading a string element retains it": {

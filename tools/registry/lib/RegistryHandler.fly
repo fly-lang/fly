@@ -3,147 +3,352 @@ namespace fly.registry
 import fly.str
 import fly.json
 import fly.codec
+import fly.crypto
 import fly.targz
+import fly.targz.TarGzError
 import fly.targz.TarReader
 import fly.net.http
+import fly.net.http.Request
 import fly.net.http.Response
 import fly.os.fs
 import fly.os.fs.DirEntry
+import fly.os.fs.File
+import fly.os.fs.Stat
 import fly.os.path
+import fly.os.time
 import fly.data.List
+import fly.data.Map
+import fly.data.Set
 
 // ─────────────────────────────────────────────────────────────────────────────
 // RegistryHandler — the registry's core logic, no sockets: route() takes a
-// parsed request and returns the response.
+// request and returns the response.
 //
-// API (exactly what the driver's RegistryFetcher,
-// driver/lib/RegistryFetcher.fly, speaks):
+// API (what the driver's RegistryFetcher, driver/lib/RegistryFetcher.fly, speaks):
 //   GET  /v1/{name}                    → JSON array of available versions
 //   GET  /v1/{name}/{version}          → package metadata
 //   GET  /v1/{name}/{version}/download → source tarball (.tar.gz)
 //   POST /v1/{name}/{version}          → upload a source tarball
 //   GET  /v1/search?q={query}          → JSON array of matching package names
-//
-// Two design points:
-//   • the metadata file is Manifest.fly — that is what a package tree
-//     carries and what readManifest() on the client side parses;
-//   • extraction is IN-PROCESS via fly.targz, with no `tar` subprocess (an
-//     external dependency this codebase spent a phase deleting). gzip is
-//     therefore also VERIFIED (CRC + ISIZE): a truncated upload is rejected
-//     at publish instead of stored corrupt.
-//
-// And one hardening: {name} and {version} become FILESYSTEM
-// path segments, so both are validated (no separators, no '..', no leading
-// dot) — without this, `GET /v1/..%2f..%2fetc/passwd` walks out of the storage
-// directory. Rejected as 400.
+// HEAD is answered as GET, any other method with 405.
 //
 // Storage layout:
 //   <storage>/<name>/<version>.tar.gz          the published tarball
 //   <storage>/<name>/<version>/Manifest.fly    extracted metadata
+//
+// A version is published when its tarball has its name. Each file is written
+// beside its place and renamed into it, the manifest first: whatever stops the
+// server leaves a version whole or absent. A published version never changes.
+//
+// {name} and {version} become FILESYSTEM path segments. Every request is held to
+// safeSegment; a new package to isPackageName and isVersion, which ask for more:
+// what an older registry has stored stays readable.
+//
+// A storage has one registry writing to it, and a RegistryHandler one thread.
 // ─────────────────────────────────────────────────────────────────────────────
 
 // safeSegment — a name/version usable as a single path component: non-empty,
 // no '/', '\', NUL, no leading '.', and not '..'.
 public bool safeSegment(const string s) {
-    int n = str.len(s)
-    if n == 0 {
+    if str.isEmpty(s) || str.startsWith(s, ".") {
         return false
     }
-    byte f = str.byteAt(s, 0)
-    int fi = f
-    fi = fi & 255
-    if fi == 46 { // leading '.'
-        return false
-    }
-    int i = 0
-    while i < n {
-        byte b = str.byteAt(s, i)
-        int c = b
-        c = c & 255
+    for i in 0..str.len(s) - 1 {
+        int c = str.byteAt(s, i) & 255
         if c == 47 || c == 92 || c == 0 {
             return false
         }
-        i = i + 1
     }
     return true
 }
 
-// urlDecode — percent-decoding plus '+' → space (query-string convention; the
-// codec's percentDecode deliberately leaves '+' alone, so it is handled here).
-public string urlDecode(const string s) {
-    // a text with a broken escape is taken as it is written
+// isPackageName — can a new package have this name? ASCII letters, digits, '-', '_'
+// and '.', 64 at most, a letter or a digit at both ends. Not `search`, which is a
+// route, and not a name Windows keeps for a device.
+public bool isPackageName(const string s) {
+    return isPlain(s, false) && str.equalsIgnoreCase(s, "search") == false && isDevice(s) == false
+}
+
+// isVersion — can a new version be written like this? As a name, with '+' too. One that
+// ends in .tar.gz would have its directory where the tarball of another version goes.
+public bool isVersion(const string s) {
+    return isPlain(s, true) && str.endsWith(str.toLower(s), ".tar.gz") == false && isDevice(s) == false
+}
+
+// isPlain — the characters isPackageName and isVersion take.
+private bool isPlain(const string s, const bool plus) {
+    int n = str.len(s)
+    if n == 0 || n > 64 || isAlnum(s, 0) == false || isAlnum(s, n - 1) == false {
+        return false
+    }
+    for i in 0..n - 1 {
+        int c = str.byteAt(s, i) & 255
+        bool mark = c == 45 || c == 46 || c == 95 || (plus && c == 43)
+        if mark == false && isAlnum(s, i) == false {
+            return false
+        }
+    }
+    return true
+}
+
+private bool isAlnum(const string s, const int i) {
+    int c = str.byteAt(s, i) & 255
+    return (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+}
+
+private bool isDigit(const string s, const int i) {
+    int c = str.byteAt(s, i) & 255
+    return c >= 48 && c <= 57
+}
+
+// isDevice — a name that opens a device on Windows, whatever follows its first dot.
+private bool isDevice(const string s) {
+    string base = str.toLower(s)
+    bool dotted = false
+    int dot = 0
+    dotted, dot = str.find(base, ".")
+    if dotted {
+        base = str.substring(base, 0, dot)
+    }
+    if base == "con" || base == "prn" || base == "aux" || base == "nul" {
+        return true
+    }
+    return str.len(base) == 4 && isDigit(base, 3) && (str.startsWith(base, "com") || str.startsWith(base, "lpt"))
+}
+
+// compareVersions — the order of the versions of a package: those made of numbers and
+// dots first (a leading `v` apart), number by number, a missing one counting 0; then
+// the free ones (`1.0.0-RC1`, `nightly`), which have no order but that of their bytes.
+public int compareVersions(const string a, const string b) {
+    bool canonical = isCanonical(a)
+    if canonical != isCanonical(b) {
+        if canonical {
+            return -1
+        }
+        return 1
+    }
+    if canonical {
+        int c = compareNumbers(a, b)
+        if c != 0 {
+            return c
+        }
+    }
+    return str.compare(a, b)
+}
+
+// numbersAt — where the numbers of a version start: after a leading `v`.
+private int numbersAt(const string s) {
+    if str.startsWith(s, "v") || str.startsWith(s, "V") {
+        return 1
+    }
+    return 0
+}
+
+// isCanonical — a version of numbers and dots alone, as the package manager reads it.
+private bool isCanonical(const string s) {
+    int n = str.len(s)
+    int digits = 0
+    int i = numbersAt(s)
+    while i < n {
+        if isDigit(s, i) {
+            digits = digits + 1
+        } elsif digits > 0 && str.byteAt(s, i) == 46 {
+            digits = 0
+        } else {
+            return false
+        }
+        i = i + 1
+    }
+    return digits > 0
+}
+
+// compareNumbers — two canonical versions, by their numbers, however long these are.
+private int compareNumbers(const string a, const string b) {
+    int i = numbersAt(a)
+    int k = numbersAt(b)
+    while i < str.len(a) || k < str.len(b) {
+        int iEnd = numberEnd(a, i)
+        int kEnd = numberEnd(b, k)
+        i = skipZeros(a, i, iEnd)
+        k = skipZeros(b, k, kEnd)
+        if iEnd - i != kEnd - k {
+            return (iEnd - i) - (kEnd - k)
+        }
+        while i < iEnd {
+            int diff = (str.byteAt(a, i) & 255) - (str.byteAt(b, k) & 255)
+            if diff != 0 {
+                return diff
+            }
+            i = i + 1
+            k = k + 1
+        }
+        i = iEnd + 1
+        k = kEnd + 1
+    }
+    return 0
+}
+
+// numberEnd — where the number that starts at `from` ends; `from` past the text.
+private int numberEnd(const string s, const int from) {
+    int i = from
+    while i < str.len(s) && str.byteAt(s, i) != 46 {
+        i = i + 1
+    }
+    return i
+}
+
+private int skipZeros(const string s, const int from, const int to) {
+    int i = from
+    while i < to && str.byteAt(s, i) == 48 {
+        i = i + 1
+    }
+    return i
+}
+
+// decoded — percent-decoding of a path segment, where a '+' is a '+'. A text with a
+// broken escape is taken as it is written.
+private string decoded(const string s) {
     string dec = s
     handle {
         dec = codec.percentDecode(s)
     }
-    return str.replace(dec, "+", " ")
+    return dec
+}
+
+// urlDecode — percent-decoding plus '+' → space (the query-string convention).
+public string urlDecode(const string s) {
+    return str.replace(decoded(s), "+", " ")
 }
 
 // jsonStringArray — ["a","b",…]. json.escape returns the BODY of the string
 // (no surrounding quotes), so the quotes are added here.
 public string jsonStringArray(const List<string> xs) {
-    string q = "\""
     string s = "["
-    int i = 0
-    while i < xs.size() {
-        if i > 0 {
-            s = str.concat(s, ",")
-        }
-        s = str.concat(s, str.concat(q,
-            str.concat(json.escape(xs.get(i)), q)))
-        i = i + 1
+    string comma = ""
+    for x in xs {
+        s += comma
+        s += "\""
+        s += json.escape(x)
+        s += "\""
+        comma = ","
     }
-    return str.concat(s, "]")
+    s += "]"
+    return s
 }
 
-// strLess — byte-order comparison; fly.str has no compare().
-public bool strLess(const string a, const string b) {
-    int na = str.len(a)
-    int nb = str.len(b)
-    int n = na
-    if nb < n {
-        n = nb
-    }
-    int i = 0
-    while i < n {
-        byte ba = 0
-        byte bb = 0
-        ba = str.byteAt(a, i)
-        bb = str.byteAt(b, i)
-        int ca = ba
-        int cb = bb
-        ca = ca & 255
-        cb = cb & 255
-        if ca != cb {
-            return ca < cb
+// holds — is `name` in `names`, which are sorted byte by byte?
+private bool holds(const List<string> names, const string name) {
+    int from = 0
+    int to = (int)names.size()
+    while from < to {
+        int mid = from + (to - from) / 2
+        int c = str.compare(names.get(mid), name)
+        if c == 0 {
+            return true
         }
-        i = i + 1
+        if c < 0 {
+            from = mid + 1
+        } else {
+            to = mid
+        }
     }
-    return na < nb
+    return false
 }
 
-// dirNames — the entry names of `dir`.
-public List<string> dirNames(const string dir) {
-    List<string> names = new List<string>()
-    if path.isDir(dir) == false {
-        return names
+// twinOf — the one of `names` that differs from `name` in case alone, "" when none
+// does: the two would be one file on Windows and macOS.
+private string twinOf(const List<string> names, const string name) {
+    for other in names {
+        if str.equalsIgnoreCase(other, name) && other != name {
+            return other
+        }
     }
-    List<DirEntry> de = fs.dirRead(dir)
-    for e in de {
-        names.add(e.name)
+    return ""
+}
+
+// text — a response of plain text.
+private Response text(const int status, const string body) {
+    return http.reply(status, "text/plain", body)
+}
+
+// notAllowed — the route exists, and does not take the method.
+private Response notAllowed(const string methods) {
+    Response r = text(405, "method not allowed")
+    http.setHeader(r, "Allow", methods)
+    return r
+}
+
+// Listing — what a directory of the storage holds, kept in memory: a directory of
+// thousands takes long to read. It is read again when the directory has changed,
+// whoever changed it.
+private class Listing {
+
+    List<string> names                      // null before the first use
+    long stamp                              // when the directory changed, as `names` saw it
+    long again                              // when to read it again even so, 0 for never
+
+    // isFresh — do the names still stand for a directory that changed at `stamp`?
+    bool isFresh(const long stamp) {
+        return this.names != null && stamp == this.stamp && (this.again == 0 || now() < this.again)
     }
-    delete de
-    return names
+
+    // fill — the names read from a directory that had changed at `stamp`.
+    void fill(const long stamp, const List<string> names) {
+        delete this.names
+        this.names = names
+        this.stamp = stamp
+        this.again = 0
+        long read = now()
+        if read - stamp < 2000000000 {
+            // a directory tells its changes apart only so finely: another one may have
+            // the same time, so it is read once more when none can
+            this.again = read + 2000000000
+        }
+    }
+
+    // put — the registry itself has added `name` to `dir`, whose other names are known.
+    void put(const string dir, const string name, const (int)(const string, const string) order) {
+        if this.names != null && this.names.has(name) == false {
+            this.names.add(name)
+            this.names.sort(order)
+            this.stamp = changedAt(dir)
+            this.again = now() + 2000000000
+        }
+    }
+
+    delete() {
+        delete this.names
+    }
+}
+
+private long now() {
+    return time.unixNano(time.now())
+}
+
+// changedAt — when a directory last changed, in nanoseconds.
+private long changedAt(const string dir) {
+    Stat st = fs.stat(dir)
+    return (long)st.mtime_sec * 1000000000 + (long)st.mtime_nsec
 }
 
 public class RegistryHandler {
+
     string storage
     string token
+    bool open                               // are uploads taken when there is no token?
+    Listing packages                        // the names of the packages, in byte order
+    Map<string, Listing> versions           // the versions of each package asked for, in their order
+    Set<string> bare                        // the stored versions known to have no manifest
 
-    public RegistryHandler(const string storage, const string token) {
+    // `open`: with no token, is every upload taken, or none?
+    public RegistryHandler(const string storage, const string token, const bool open) {
         this.storage = storage
         this.token = token
+        this.open = open
         fs.dirCreateAll(storage, 493)
+        this.packages = new Listing()
+        this.versions = new Map<string, Listing>()
+        this.bare = new Set<string>()
     }
 
     public string getStorage() {
@@ -160,38 +365,120 @@ public class RegistryHandler {
     }
 
     public string tarballPath(const string name, const string version) {
-        return path.join(this.pkgDir(name), str.concat(version, ".tar.gz"))
+        return path.join(this.pkgDir(name), "{version}.tar.gz")
     }
 
     public string manifestPath(const string name, const string version) {
         return path.join(path.join(this.pkgDir(name), version), "Manifest.fly")
     }
 
-    // ── auth ─────────────────────────────────────────────────────────────────
-
-    bool checkAuth(const string authHeader) {
-        if str.isEmpty(this.token) {
-            return true
+    // packageNames — the names of the packages, in byte order.
+    private List<string> packageNames() {
+        long stamp = changedAt(this.storage)
+        if this.packages.isFresh(stamp) == false {
+            List<DirEntry> entries = fs.dirRead(this.storage)
+            List<string> names = new List<string>()
+            for e in entries {
+                if e.stat.is_dir != 0 || (e.stat.is_symlink != 0 && path.isDir(this.pkgDir(e.name))) {
+                    names.add(e.name)
+                }
+            }
+            delete entries
+            this.packages.fill(stamp, names)
         }
-        if str.startsWith(authHeader, "Bearer ") == false {
-            return false
-        }
-        string got = str.substring(authHeader, 7, str.len(authHeader))
-        return str.equals(got, this.token)
+        return this.packages.names
     }
 
-    // ── manifest extraction (in-process) ─────────────────────────────────────
+    // versionsOf — the versions of a package that is there, in their order.
+    private List<string> versionsOf(const string name) {
+        // where case does not count a package answers to many names: one is kept
+        string key = ""
+        if holds(this.packageNames(), name) {
+            key = name
+        }
+        Listing kept = null
+        bool found = false
+        found, kept = this.versions.find(key)
+        if found == false {
+            kept = new Listing()
+            this.versions.put(key, kept)
+        }
+        string dir = this.pkgDir(name)
+        long stamp = changedAt(dir)
+        if str.isEmpty(key) || kept.isFresh(stamp) == false {
+            List<DirEntry> entries = fs.dirRead(dir)
+            List<string> names = new List<string>()
+            for e in entries {
+                if str.endsWith(e.name, ".tar.gz") {
+                    names.add(str.substring(e.name, 0, str.len(e.name) - 7))
+                }
+            }
+            delete entries
+            names.sort(compareVersions)
+            kept.fill(stamp, names)
+        }
+        return kept.names
+    }
 
-    // manifestIn — the text of the Manifest.fly of an archive, "" when it has
-    // none; a damaged archive fails.
+    // ── who may publish ──────────────────────────────────────────────────────
+
+    // uploadStatus — 0 when a request with this Authorization header may publish, or
+    // the status that refuses it.
+    private int uploadStatus(const Request q) {
+        if str.isEmpty(this.token) {
+            if this.open {
+                return 0
+            }
+            return 403
+        }
+        string given = ""
+        _, given = http.findHeader(q, "Authorization")
+        if str.startsWith(given, "Bearer ") &&
+                crypto.equalsConstantTime(str.substring(given, 7, str.len(given)), this.token) {
+            return 0
+        }
+        return 401
+    }
+
+    // admit — what Server.admit asks: 0 to receive the body of the request, or the
+    // status that refuses it. Only an upload has a body.
+    public int admit(const Request q) {
+        if q.method == "POST" {
+            return this.uploadStatus(q)
+        }
+        bool coded = false
+        bool sized = false
+        string length = ""
+        coded, _ = http.findHeader(q, "Transfer-Encoding")
+        sized, length = http.findHeader(q, "Content-Length")
+        if coded || (sized && length != "0") {
+            return 413
+        }
+        return 0
+    }
+
+    // ── archives ─────────────────────────────────────────────────────────────
+
+    // manifestIn — the text of the Manifest.fly of an archive, at its root or else one
+    // directory deep ("pkg/Manifest.fly"), the two layouts real archives use; "" when
+    // it has none. The archive is read to its end: a damaged one fails.
     private string manifestIn(const string tarBytes) {
         TarReader t = new TarReader(tarBytes)
         string found = ""
+        bool atRoot = false
         handle {
             while t.next() {
-                if t.isFile() && this.isManifestName(t.name()) {
-                    found = t.data()
-                    break
+                string entry = t.name()
+                if str.startsWith(entry, "./") {
+                    entry = str.substring(entry, 2, str.len(entry))
+                }
+                if t.isFile() && atRoot == false {
+                    if entry == "Manifest.fly" {
+                        found = t.data()
+                        atRoot = true
+                    } elsif str.isEmpty(found) && str.endsWith(entry, "/Manifest.fly") && str.count(entry, "/") == 1 {
+                        found = t.data()
+                    }
                 }
             }
         }
@@ -202,253 +489,289 @@ public class RegistryHandler {
         return found
     }
 
-    // isManifestName — Manifest.fly at the root of an archive, or one directory deep.
-    private bool isManifestName(const string nm) {
-        if str.equals(nm, "Manifest.fly") || str.equals(nm, "./Manifest.fly") {
-            return true
+    // writeWhole — give `file` this content in one step: it is written to the disk
+    // under another name, which no listing takes for a package or a version.
+    private void writeWhole(const string file, const string content) {
+        string part = path.join(path.dirname(file), ".{path.basename(file)}.part")
+        File f = null
+        handle {
+            fs.writeBytes(part, content, 420)
+            f = fs.openOpts(part, 2, 420)
+            f.sync()
         }
-        return str.endsWith(nm, "/Manifest.fly") && str.count(nm, "/") == 1
+        delete f
+        if error {
+            this.drop(part, false)
+            fail error
+        }
+        handle {
+            fs.rename(part, file)
+        }
+        if error {
+            this.drop(part, false)
+            fail error
+        }
     }
 
-    // extractManifest — pull Manifest.fly out of the stored tarball into
-    // <storage>/<name>/<version>/Manifest.fly. Accepts the manifest at the
-    // archive root or exactly one directory deep ("pkg/Manifest.fly"), the two
-    // layouts real archives use. Quietly does nothing when absent — metadata
-    // then answers 404 (getMetadata).
-    void extractManifest(const string name, const string version) {
-        string tb = this.tarballPath(name, version)
-        if fs.exists(tb) == false {
+    // drop — delete a file, or an empty directory, if it is there: what is told is the
+    // failure that left it.
+    private void drop(const string what, const bool dir) {
+        handle {
+            if dir {
+                fs.dirDelete(what)
+            } else {
+                fs.del(what)
+            }
+        }
+    }
+
+    // store — put a new version in the storage; what could not be finished is removed.
+    private void store(const string name, const string version, const string manifest, const string body) {
+        string dir = this.pkgDir(name)
+        string manifestDir = path.join(dir, version)
+        handle {
+            fs.dirCreateAll(manifestDir, 493)
+            this.writeWhole(this.manifestPath(name, version), manifest)
+            this.writeWhole(this.tarballPath(name, version), body)
+        }
+        if error {
+            this.drop(this.manifestPath(name, version), false)
+            this.drop(manifestDir, true)
+            this.drop(dir, true)
+            fail error
+        }
+        this.packages.put(this.storage, name, str.compare)
+        Listing kept = null
+        bool found = false
+        found, kept = this.versions.find(name)
+        if found {
+            kept.put(dir, version, compareVersions)
+        }
+    }
+
+    // restoreManifest — write again the manifest of a stored version that has lost it.
+    // A version with none is unpacked once, and remembered.
+    private void restoreManifest(const string name, const string version) {
+        string key = "{name}/{version}"
+        if this.bare.has(key) {
             return
         }
-        // a payload that is no tar archive has no manifest to extract
+        // only under its own name: where case does not count, it has many
+        if holds(this.packageNames(), name) == false || this.versionsOf(name).has(version) == false {
+            return
+        }
         string found = ""
         handle {
-            found = this.manifestIn(targz.gunzip(fs.readBytes(tb)))
+            found = this.manifestIn(targz.gunzip(fs.readBytes(this.tarballPath(name, version))))
         }
         if str.isEmpty(found) {
+            this.bare.add(key)
             return
         }
-        string vdir = path.join(this.pkgDir(name), version)
-        fs.dirCreateAll(vdir, 493)
-        fs.writeBytes(this.manifestPath(name, version), found, 420)
+        fs.dirCreateAll(path.join(this.pkgDir(name), version), 493)
+        this.writeWhole(this.manifestPath(name, version), found)
     }
 
     // ── endpoints ────────────────────────────────────────────────────────────
 
     Response listVersions(const string name) {
-        string dir = this.pkgDir(name)
-        if path.isDir(dir) == false {
-            return http.reply(404, "text/plain", "package not found")
+        if path.isDir(this.pkgDir(name)) == false {
+            return text(404, "package not found")
         }
-        List<string> versions = new List<string>()
-        List<string> entries = dirNames(dir)
-        int i = 0
-        while i < entries.size() {
-            string fn = entries.get(i)
-            if str.endsWith(fn, ".tar.gz") {
-                versions.add(str.substring(fn, 0, str.len(fn) - 7))
-            }
-            i = i + 1
-        }
-        this.sortStrings(versions)
-        Response result = http.reply(200, "application/json", jsonStringArray(versions))
-        delete entries
-        delete versions
-        return result
+        return http.reply(200, "application/json", jsonStringArray(this.versionsOf(name)))
     }
 
     Response getMetadata(const string name, const string version) {
+        if path.isFile(this.tarballPath(name, version)) == false {
+            return text(404, "version not found")
+        }
         string mp = this.manifestPath(name, version)
-        if fs.exists(mp) == false {
-            if fs.exists(this.tarballPath(name, version)) {
-                this.extractManifest(name, version)
-            }
+        if path.isFile(mp) == false {
+            this.restoreManifest(name, version)
         }
-        if fs.exists(mp) == false {
-            return http.reply(404, "text/plain", "version not found")
+        if path.isFile(mp) == false {
+            return text(404, "version not found")
         }
-        return http.reply(200, "text/plain", fs.readStr(mp))
+        return text(200, fs.readStr(mp))
     }
 
     Response download(const string name, const string version) {
         string tb = this.tarballPath(name, version)
-        if fs.exists(tb) == false {
-            return http.reply(404, "text/plain", "tarball not found")
+        if path.isFile(tb) == false {
+            return text(404, "tarball not found")
         }
         // readBytes, NOT readStr: the payload is gzip and a text-mode read on
-        // Windows corrupts it — the exact bug class Phase 9 existed to kill.
+        // Windows corrupts it.
         return http.reply(200, "application/octet-stream", fs.readBytes(tb))
     }
 
     Response publish(const string name, const string version, const string body) {
         if str.isEmpty(version) {
-            return http.reply(400, "text/plain", "version required: POST /v1/\{name\}/\{version\}")
+            return text(400, "version required: POST /v1/\{name\}/\{version\}")
+        }
+        if isPackageName(name) == false {
+            return text(400, "not a package name: letters, digits, '-', '_' and '.', at most 64")
+        }
+        if isVersion(version) == false {
+            return text(400, "not a version: letters, digits, '-', '_', '.' and '+', at most 64")
         }
         if str.isEmpty(body) {
-            return http.reply(400, "text/plain", "empty body")
+            return text(400, "empty body")
         }
-        // A payload that is not a VALID gzip member is rejected up front — a
-        // truncated upload would otherwise be stored and served back to every
-        // client as a "good" package.
+        string twin = twinOf(this.packageNames(), name)
+        if str.isEmpty(twin) == false {
+            return text(400, "there is a package '{twin}': two names cannot differ in case alone")
+        }
+        if path.isDir(this.pkgDir(name)) {
+            twin = twinOf(this.versionsOf(name), version)
+            if str.isEmpty(twin) == false {
+                return text(400, "there is a version '{twin}': two versions cannot differ in case alone")
+            }
+        }
+        string tb = this.tarballPath(name, version)
+        if path.isFile(tb) {
+            if fs.size(tb) == (ulong)str.len(body) && fs.readBytes(tb) == body {
+                return text(201, "published")
+            }
+            return text(409, "version {version} is published already: a published version does not change")
+        }
+
+        // unpacked to check that it is whole and to find the manifest; the gzip is what
+        // is stored
         if targz.isGzip(body) == false {
-            return http.reply(400, "text/plain", "body is not a gzip archive")
+            return text(400, "body is not a gzip archive")
         }
-        // decompressed only to check the member is whole; the gzip is what is stored
+        string tarBytes = ""
         handle {
-            targz.gunzip(body)
+            tarBytes = targz.gunzip(body)
         }
         if error {
-            return http.reply(400, "text/plain", "corrupt gzip payload")
+            if error.code == TarGzError.TOO_LARGE {
+                // or cut short: the size it declares is in its last bytes
+                return text(400, "the archive is damaged, or unpacks to more than 256 MB")
+            }
+            return text(400, "corrupt gzip payload")
         }
-        fs.dirCreateAll(this.pkgDir(name), 493)
-        string tb = this.tarballPath(name, version)
-        fs.writeBytes(tb, body, 420)
-        if fs.exists(tb) == false {
-            return http.reply(500, "text/plain", "cannot write tarball")
+        string manifest = ""
+        handle {
+            manifest = this.manifestIn(tarBytes)
         }
-        this.extractManifest(name, version)
-        return http.reply(201, "text/plain", "published")
+        if error {
+            return text(400, "corrupt tar archive")
+        }
+        if str.isEmpty(manifest) {
+            return text(400, "no Manifest.fly at the root of the archive, or one directory below")
+        }
+        this.store(name, version, manifest, body)
+        return text(201, "published")
     }
 
     Response search(const string query) {
+        List<string> all = this.packageNames()
+        if str.isEmpty(query) {
+            return http.reply(200, "application/json", jsonStringArray(all))
+        }
         List<string> matches = new List<string>()
-        if path.isDir(this.storage) {
-            List<string> entries = dirNames(this.storage)
-            int i = 0
-            while i < entries.size() {
-                string nm = entries.get(i)
-                if path.isDir(path.join(this.storage, nm)) {
-                    bool take = str.isEmpty(query)
-                    if take == false {
-                        take = str.contains(nm, query)
-                    }
-                    if take {
-                        matches.add(nm)
-                    }
-                }
-                i = i + 1
+        for name in all {
+            if str.contains(name, query) {
+                matches.add(name)
             }
-            this.sortStrings(matches)
-            delete entries
         }
-        Response result = http.reply(200, "application/json", jsonStringArray(matches))
+        string list = jsonStringArray(matches)
         delete matches
-        return result
-    }
-
-    // sortStrings — in-place selection sort in byte order (strLess).
-    void sortStrings(List<string> xs) {
-        int n = (int)xs.size()
-        int i = 0
-        while i < n {
-            int best = i
-            int k = i + 1
-            while k < n {
-                if strLess(xs.get(k), xs.get(best)) {
-                    best = k
-                }
-                k = k + 1
-            }
-            if best != i {
-                string tmp = xs.get(i)
-                xs.set(i, xs.get(best))
-                xs.set(best, tmp)
-            }
-            i = i + 1
-        }
+        return http.reply(200, "application/json", list)
     }
 
     // ── dispatch ─────────────────────────────────────────────────────────────
 
-    // route — route one parsed request (`handle` is a reserved word). `authHeader` is the Authorization
-    // header value ("" when absent).
-    public Response route(const string method, const string path, const string query,
-                              const string authHeader, const string body) {
-        // GET /v1/search?q=…
-        if str.equals(method, "GET") {
-            if str.equals(path, "/v1/search") {
-                string q = ""
-                bool hasPos = false
-                int pos = 0
-                hasPos, pos = str.find(query, "q=")
-                if hasPos {
-                    string tail = str.substring(query, pos + 2, str.len(query))
-                    bool hasAmp = false
-                    int amp = 0
-                    hasAmp, amp = str.find(tail, "&")
-                    if hasAmp {
-                        tail = str.substring(tail, 0, amp)
-                    }
-                    q = urlDecode(tail)
-                }
-                return this.search(q)
+    // route — the response to one request.
+    public Response route(const Request q) {
+        bool reads = q.method == "GET" || q.method == "HEAD"
+        if q.path == "/v1/search" {
+            if reads == false {
+                return notAllowed("GET, HEAD")
             }
+            string query = ""
+            _, query = http.findQueryParam(q, "q")
+            return this.search(urlDecode(query))
         }
 
-        // /v1/{name}[/{version}[/download]] — split by hand, no regex needed.
-        if str.startsWith(path, "/v1/") == false {
-            return http.reply(404, "text/plain", "not found")
+        // /v1/{name}[/{version}[/download]]
+        if str.startsWith(q.path, "/v1/") == false {
+            return text(404, "not found")
         }
-        string rest = str.substring(path, 4, str.len(path))
-        string name = rest
+        string name = ""
         string version = ""
         string action = ""
-        bool hasS1 = false
-        int s1 = 0
-        hasS1, s1 = str.find(rest, "/")
-        if hasS1 {
-            name = str.substring(rest, 0, s1)
-            string r2 = str.substring(rest, s1 + 1, str.len(rest))
-            version = r2
-            bool hasS2 = false
-            int s2 = 0
-            hasS2, s2 = str.find(r2, "/")
-            if hasS2 {
-                version = str.substring(r2, 0, s2)
-                action = str.substring(r2, s2 + 1, str.len(r2))
-            }
-        }
+        name, version = cut(str.substring(q.path, 4, str.len(q.path)))
+        version, action = cut(version)
         name = urlDecode(name)
-        version = urlDecode(version)
+        version = decoded(version)
 
         // The hardening: both segments become filesystem path components.
-        if safeSegment(name) == false {
-            return http.reply(400, "text/plain", "bad request")
+        if safeSegment(name) == false || (str.isEmpty(version) == false && safeSegment(version) == false) {
+            return text(400, "bad request")
         }
-        if str.isEmpty(version) == false {
-            if safeSegment(version) == false {
-                return http.reply(400, "text/plain", "bad request")
-            }
-        }
-        bool actionOk = str.isEmpty(action)
-        if actionOk == false {
-            actionOk = str.equals(action, "download")
-        }
-        if actionOk == false {
-            return http.reply(404, "text/plain", "not found")
+        if str.isEmpty(action) == false && action != "download" {
+            return text(404, "not found")
         }
 
-        if str.equals(method, "GET") {
+        if reads {
             if str.isEmpty(version) {
                 return this.listVersions(name)
             }
+            version = this.storedAs(name, version)
             if str.isEmpty(action) {
                 return this.getMetadata(name, version)
             }
             return this.download(name, version)
         }
-        if str.equals(method, "POST") {
-            if str.isEmpty(action) {
-                if this.checkAuth(authHeader) == false {
-                    string msg = "Unauthorized"
-                    if this.requiresAuth() {
-                        msg = "Unauthorized - provide 'Authorization: Bearer <token>'"
-                    }
-                    return http.reply(401, "text/plain", msg)
-                }
-                return this.publish(name, version, body)
+        if q.method != "POST" {
+            if str.isEmpty(version) || str.isEmpty(action) == false {
+                return notAllowed("GET, HEAD")
             }
+            return notAllowed("GET, HEAD, POST")
         }
-        return http.reply(400, "text/plain", "bad request")
+        if str.isEmpty(action) == false {
+            return notAllowed("GET, HEAD")
+        }
+        int refused = this.uploadStatus(q)
+        if refused == 401 {
+            return text(401, "Unauthorized - provide 'Authorization: Bearer <token>'")
+        }
+        if refused != 0 {
+            return text(refused, "this registry has no token, and takes no uploads")
+        }
+        return this.publish(name, version, q.body)
     }
+
+    // storedAs — the name a version asked for is stored under: up to 0.21.0 the '+' of
+    // a version sent as it is was stored as a space.
+    private string storedAs(const string name, const string version) {
+        if str.contains(version, "+") && path.isFile(this.tarballPath(name, version)) == false {
+            return str.replace(version, "+", " ")
+        }
+        return version
+    }
+
+    delete() {
+        for e in this.versions {
+            Listing kept = e.value
+            delete kept
+        }
+        delete this.versions
+        delete this.packages
+        delete this.bare
+    }
+}
+
+// cut — what is before the first '/', and what is after it.
+private string, string cut(const string s) {
+    bool found = false
+    int at = 0
+    found, at = str.find(s, "/")
+    if found {
+        return str.substring(s, 0, at), str.substring(s, at + 1, str.len(s))
+    }
+    return s, ""
 }

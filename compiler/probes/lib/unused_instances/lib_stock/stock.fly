@@ -1,0 +1,80 @@
+namespace probe.stock
+
+import fly.data.List
+import fly.data.Map
+
+// A library whose classes hold, extend and return instances of generics
+// (fly-lang/fly#477; see compiler/test/probes/LibProbeSuite.fly). Its archive
+// has the code of its classes with the instances they need; a program that
+// reads the header makes only those it uses itself.
+
+public struct Cell<T> {
+    T value
+    int uses = 7
+}
+
+// Shelf — a generic class with fields that are instances in their turn.
+public class Shelf<T> {
+    List<T> items = new List<T>()
+    protected int limit = 3
+
+    public Shelf() { }
+
+    public void put(const T v) {
+        this.items.add(v)
+    }
+
+    public long size() {
+        return (long)this.items.size()
+    }
+
+    public T last() {
+        return this.items.get(this.items.size() - 1)
+    }
+
+    public int room() {
+        return this.limit - (int)this.items.size()
+    }
+
+    delete() {
+        delete this.items
+    }
+}
+
+// Rack — a class of the library over an instance of its generic: the methods it
+// inherits are the instance's.
+public class Rack : Shelf<string> {
+    public Map<string, int> sold = new Map<string, int>()
+    public List<long> codes = new List<long>()
+    public Cell<int> cell
+
+    public Rack() {
+        super()
+    }
+
+    public void sell(const string name) {
+        this.sold.put(name, 1)
+        this.codes.add(40 + (long)this.codes.size())
+    }
+
+    public List<string> names() {
+        List<string> l = new List<string>()
+        l.add("pen")
+        l.add("ink")
+        return l
+    }
+
+    delete() {
+        delete this.sold
+        delete this.codes
+    }
+}
+
+// total — a Map<string, int> of the program, read by the library's copy.
+public int total(const Map<string, int> m) {
+    int n = 0
+    for e in m {
+        n = n + e.value
+    }
+    return n
+}

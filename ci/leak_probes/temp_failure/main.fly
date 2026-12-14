@@ -1,0 +1,82 @@
+// A failure between a value and its use (fly-lang/fly#497): the arguments already
+// evaluated, the operands, the fields and the elements already in a literal are
+// released on the way to the `handle`.
+struct Rec {
+    int id
+    string name
+    string[] tags
+}
+
+Rec make(const int i) {
+    string[] tags = {"tag {i}", "tag {i + 1}"}
+    Rec r = {id = i, name = "name {i}", tags = tags}
+    return r
+}
+
+string text(const int i) {
+    return "a string long enough {i}"
+}
+
+int stop(const int i) {
+    if i >= 0 {
+        fail 7
+    }
+    return i
+}
+
+int use(const Rec r, const string s, const int n) {
+    if r.id >= 0 {
+        fail 8
+    }
+    return n
+}
+
+void main() {
+    int i = 0
+    long failed = 0
+    while i < 150000 {
+        int n = 0
+        handle {
+            n = use(make(i), text(i), stop(i))
+        }
+        if error {
+            failed++
+        }
+        handle {
+            n = use(make(i), text(i), i)
+        }
+        if error {
+            failed++
+        }
+        handle {
+            string s = "{text(i)} {text(i)} " + text(stop(i))
+        }
+        if error {
+            failed++
+        }
+        handle {
+            string[] xs = {text(i), text(i), text(stop(i))}
+        }
+        if error {
+            failed++
+        }
+        handle {
+            Rec r = {name = text(i), tags = make(i).tags, id = stop(i)}
+        }
+        if error {
+            failed++
+        }
+        handle {
+            for s in make(i).tags {
+                n = n + stop(i)
+            }
+        }
+        if error {
+            failed++
+        }
+        i = i + 1
+    }
+    if failed != 900000 {
+        fail 1, "temp_failure"
+    }
+}

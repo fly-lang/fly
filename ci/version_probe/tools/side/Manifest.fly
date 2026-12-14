@@ -1,0 +1,8 @@
+import fly.meta.*
+
+// A package of a workspace: no version, no description, a publisher of its own.
+class Manifest : fly.meta.Manifest {
+    string name = "side"
+    string publisher = "Anna Rossi"
+    Target[] targets = { { name = "side", srcDirs = { "src" } } }
+}

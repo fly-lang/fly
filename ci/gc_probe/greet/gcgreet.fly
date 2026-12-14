@@ -1,0 +1,10 @@
+namespace probe.gcgreet
+
+public string hello() {
+    return "hello"
+}
+
+// nobody calls it: a library keeps what it exports
+public string unused() {
+    return "unused"
+}

@@ -95,6 +95,8 @@ public class Manifest {
     string   repository
     string   registry       // the registry of a dependency that names none (one of `registries`)
     string[] authors         // [package].authors
+    string   publisher      // 0.22: the company a Windows program names in its Properties
+    string   copyright      // 0.22: and its copyright line
 
     // sub-sections (lists → native arrays)
     Target[]     targets          // [targets.*]

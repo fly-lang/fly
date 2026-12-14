@@ -29,6 +29,61 @@ public class Store {
     }
 }
 
+// Shape, Shapes — static fields of a struct type (fly-lang/fly#503): with a value,
+// without one, without one when the members have their own, and of a generic class.
+public struct Side {
+    int from
+    int to
+}
+
+public struct Shape {
+    int id
+    string name
+    string[] tags
+    Side side
+}
+
+public struct Preset {
+    int size = 7
+    string unit = "mm"
+}
+
+public class Shapes {
+
+    public static Shape first = {id = 1, name = "one", tags = {"a", "b"}, side = {from = 2, to = 3}}
+    public static Shape empty
+    public static Preset preset
+    public static int[3] slots
+
+    public static int slot(const int i) {
+        return slots[i]
+    }
+
+    public static string label() {
+        return "{first.id} {first.name} {first.tags[0]} {first.side.to}"
+    }
+
+    public static int size() {
+        return preset.size
+    }
+}
+
+public class Pile<T> {
+
+    public static Side top = {from = 5, to = 6}
+    public static Preset preset
+
+    T item
+
+    public Pile(const T v) {
+        this.item = v
+    }
+
+    public int topTo() {
+        return top.to
+    }
+}
+
 // Flaky — its initializer fails until `ready` is set.
 public class Flaky {
 

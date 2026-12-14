@@ -164,6 +164,10 @@ public class ResolverBound {
         SymbolTable savedScope = r.getCurrentScope()
         SemaModule savedMod = r.getCurrentModule()
         SemaType savedType = r.getCurrentType()
+        // a constraint is compared, not run: no use of the instance it names
+        // (fly-lang/fly#477)
+        bool savedBound = r.isInBound()
+        r.setInBound(true)
         i = 0
         while i < params.size() && i < args.size() {
             ASTType pt2 = params.get(i)
@@ -201,6 +205,7 @@ public class ResolverBound {
         r.setCurrentScope(savedScope)
         r.setCurrentModule(savedMod)
         r.setCurrentType(savedType)
+        r.setInBound(savedBound)
         // tmp is pooled: the pool deletes it with the compilation
         return ok
     }

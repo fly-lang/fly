@@ -1,0 +1,73 @@
+// The struct a call returns, given straight to another call (fly-lang/fly#497): to
+// a function, a method, a constructor and a container. Nobody names it, so the
+// call that took it releases its string, its array of strings and its nested
+// struct. Each one leaked would grow the program by five buffers per turn.
+import fly.data.List
+
+struct Inner {
+    string name
+    int[] nums
+}
+
+struct Rec {
+    int id
+    string name
+    string[] tags
+    Inner inner
+}
+
+class Last {
+    Rec rec
+
+    public Last(const Rec r) {
+        this.rec = r
+    }
+
+    public int idOf(const Rec r) {
+        return r.id
+    }
+}
+
+Rec make(const int i) {
+    string[] tags = {"tag {i}", "tag {i + 1}"}
+    int[] nums = {i, i, i}
+    Inner inner = {name = "inner {i}", nums = nums}
+    Rec r = {id = i, name = "name {i}", tags = tags, inner = inner}
+    return r
+}
+
+int use(const Rec r) {
+    return r.id
+}
+
+int useWritable(Rec r) {
+    r.name = "written"
+    return r.id
+}
+
+Rec echo(const Rec r) {
+    return r
+}
+
+void main() {
+    List<Rec> l = new List<Rec>()
+    Last last = new Last(make(0))
+    long acc = 0
+    int i = 0
+    while i < 150000 {
+        acc = acc + use(make(i)) + last.idOf(make(i)) + useWritable(make(i)) + use(echo(make(i)))
+        Last other = new Last(make(i))
+        delete other
+        l.add(make(i))
+        if i % 100 == 0 {
+            l.clear()
+        }
+        make(i)
+        i = i + 1
+    }
+    delete l
+    delete last
+    if acc == 0 {
+        fail 1, "temp_struct"
+    }
+}

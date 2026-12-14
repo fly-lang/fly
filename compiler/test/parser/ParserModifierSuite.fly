@@ -66,6 +66,27 @@ suite ParserModifierSuite {
             assert.assertStr(nodes.get(2).asFunction().getName(), "nofail", 22)
             delete p
         }
+        // fly-lang/fly#501: `keeps`, which the compiler writes in a header
+        case "keeps is read in a header, alone or after blank lines, and nowhere else": {
+            Parser p = new Parser("// fly-abi 4\nint f() nofail keeps\nint g() keeps\nvoid keeps()\n")
+            ASTModule m = p.parseModule("t")
+            assert.assertTrue(p.isSuccess(), 163)
+            List<ASTNode> nodes = m.getNodes()
+            assert.assertEqI((int)nodes.size(), 3, 164)
+            assert.assertTrue(nodes.get(0).asFunction().isKeeps() && nodes.get(0).asFunction().isNofail(), 165)
+            assert.assertTrue(nodes.get(1).asFunction().isKeeps(), 166)
+            assert.assertFalse(nodes.get(1).asFunction().isNofail(), 167)
+            assert.assertFalse(nodes.get(2).asFunction().isKeeps(), 168)
+            delete p
+            p = new Parser("\n\n\n// fly-abi 4\nint f() keeps\n")
+            m = p.parseModule("t")
+            assert.assertTrue(p.isSuccess() && m.getNodes().get(0).asFunction().isKeeps(), 169)
+            delete p
+            p = new Parser("int f() keeps \{ return 1 \}")
+            m = p.parseModule("t")
+            assert.assertFalse(p.isSuccess(), 170)
+            delete p
+        }
         // fly-lang/fly#433: `wait`, a third word, in any order with the others
         case "wait after the parameters, with nofail and wipe in any order": {
             Parser p = new Parser("int f() wait \{ return 1 \}  int g() wipe wait \{ return 2 \}  int h() wait nofail wipe \{ return 3 \}  int k() nofail \{ return 4 \}")

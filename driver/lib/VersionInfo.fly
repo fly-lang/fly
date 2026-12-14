@@ -1,0 +1,120 @@
+namespace fly.driver
+
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// VersionInfo — what a Windows program or library says about itself in its
+// Properties window (fly-lang/fly#489). `fly build` takes it from the manifest
+// (Builder.versionArgs) and hands it to the compiler as options; a build with
+// none of them has an empty one and gets no version resource (WinResource.fly).
+// ─────────────────────────────────────────────────────────────────────────────
+
+public class VersionInfo {
+    string product          // the product: the package, or the workspace it belongs to
+    string version          // as the manifest writes it
+    string description      // the file's own description
+    string publisher
+    string copyright
+
+    public VersionInfo() {
+        this.product = ""
+        this.version = ""
+        this.description = ""
+        this.publisher = ""
+        this.copyright = ""
+    }
+
+    public string getProduct() {
+        return this.product
+    }
+    public string getVersion() {
+        return this.version
+    }
+    public string getDescription() {
+        return this.description
+    }
+    public string getPublisher() {
+        return this.publisher
+    }
+    public string getCopyright() {
+        return this.copyright
+    }
+
+    // set — the value of the option `opt`; false when it is none of versionOption's.
+    public bool set(const string opt, const string v) {
+        if str.equals(opt, "--product-name") {
+            this.product = v
+        } elsif str.equals(opt, "--product-version") {
+            this.version = v
+        } elsif str.equals(opt, "--file-description") {
+            this.description = v
+        } elsif str.equals(opt, "--publisher") {
+            this.publisher = v
+        } elsif str.equals(opt, "--copyright") {
+            this.copyright = v
+        } else {
+            return false
+        }
+        return true
+    }
+
+    public bool isEmpty() {
+        string all = "{this.product}{this.version}{this.description}{this.publisher}{this.copyright}"
+        return str.len(all) == 0
+    }
+}
+
+// versionOption — one of the options that carry a VersionInfo, each with a value.
+public bool versionOption(const string a) {
+    return str.contains(";--product-name;--product-version;--file-description;--publisher;--copyright;", ";{a};")
+}
+
+// versionNumbers — the four numbers Windows keeps of the version `v`: the ones it
+// starts with, then zeros (`1.4.0-RC1` is 1 4 0 0; a leading `v` is dropped). Each
+// has 16 bits: when one of the four does not fit, or there is none, all are 0.
+public int, int, int, int versionNumbers(const string v) {
+    int a = 0
+    int b = 0
+    int c = 0
+    int d = 0
+    int n = str.len(v)
+    int i = 0
+    if n > 0 && (str.byteAt(v, 0) == 118 || str.byteAt(v, 0) == 86) {
+        i = 1
+    }
+    int part = 0
+    while part < 4 && i < n {
+        int num = 0
+        int digits = 0
+        while i < n {
+            int ch = str.byteAt(v, i)
+            if ch < 48 || ch > 57 {
+                break
+            }
+            num = num * 10 + ch - 48
+            if num > 65535 {
+                return 0, 0, 0, 0
+            }
+            digits = digits + 1
+            i = i + 1
+        }
+        if digits == 0 {
+            break
+        }
+        if part == 0 {
+            a = num
+        } elsif part == 1 {
+            b = num
+        } elsif part == 2 {
+            c = num
+        } else {
+            d = num
+        }
+        part = part + 1
+        if i >= n || str.byteAt(v, i) != 46 {
+            break
+        }
+        i = i + 1
+    }
+    return a, b, c, d
+}

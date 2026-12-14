@@ -50,4 +50,22 @@ void main() {
     if l() != 42 {
         fail 9
     }
+    // `? :` between the library's values and the program's (fly-lang/fly#504)
+    bool yes = true
+    bool no = false
+    (int)(const int) p = yes ? lam.plusTen : mine
+    (int)(const int) q = no ? lam.doubler() : mine
+    if p(1) != 11 || q(1) != 101 || lam.applyTo(yes ? lam.doubler() : mine, 4) != 8 {
+        fail 10
+    }
+    (string)() h = lam.greeterOr(no, "x", g)
+    (string)() m = lam.greeterOr(yes, "me", g)
+    if h() != "hello lib" || m() != "hello me" {
+        fail 11
+    }
+    (string)() n = lam.laterOr(yes, tail, g)
+    (int)() o = lam.laterOr(no, 1, l)
+    if n() != "!?" || o() != 42 {
+        fail 12
+    }
 }

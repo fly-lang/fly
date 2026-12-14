@@ -11,6 +11,7 @@ import fly.compiler.basic.strlist
 import fly.compiler.parser.declscan
 import fly.driver.commands
 import fly.driver.format
+import fly.driver.installation
 import fly.os.env
 import fly.os.fs
 import fly.os.fs.DirEntry
@@ -140,6 +141,10 @@ public class Driver {
     // --keep-object: a linked build leaves its object (<output>.o) next to the
     // output instead of deleting it (the stage 3 fixpoint compares objects).
     bool keepObject
+    // What `fly build` says of the program or library being linked: --product-name,
+    // --product-version, --file-description, --publisher, --copyright. Only a Windows
+    // artifact carries it (fly-lang/fly#489).
+    VersionInfo versionInfo
     // The arguments of a subcommand, read by parsePackageArgs: the value options
     // given (names and values, two ";"-lists in step), the flags given, the
     // positional arguments.
@@ -154,10 +159,15 @@ public class Driver {
         this.discPending = ";"
         this.discFailed = false
         this.keepObject = false
+        this.versionInfo = new VersionInfo()
         this.pkgNames = ";"
         this.pkgValues = ";"
         this.pkgFlags = ";"
         this.pkgPos = ";"
+    }
+
+    delete() {
+        delete this.versionInfo
     }
 
     // walkFailed — did the last collectFlySources leave something unread?
@@ -229,6 +239,7 @@ public class Driver {
         bool traceCalls = false         // --trace-calls: fly.log enter/exit instrumentation
         bool enableTls = false          // --tls: link the real TLS backend + -lssl
         bool cfGuard = true             // --no-guard-cf turns Control Flow Guard off
+        bool gcSections = true          // --no-gc-sections keeps the code nothing reaches
         bool cet = true                 // --no-cet turns Intel CET off (x86-64 Linux)
         bool errorTrace = true          // --no-error-trace: failures without trace
         bool wipeCheck = true           // --no-wipe-check turns the wipe escape check off
@@ -418,6 +429,10 @@ public class Driver {
             } elsif str.equals(a, "--no-cet") {
                 // Intel CET (fly-lang/fly#358) is on by default on x86-64 Linux.
                 cet = false
+            } elsif str.equals(a, "--no-gc-sections") {
+                // the linker drops what nothing reaches (fly-lang/fly#476): on by
+                // default. For a C library whose parts register themselves.
+                gcSections = false
             } elsif str.equals(a, "--no-error-trace") {
                 // where a failure comes from (fly-lang/fly#446): on by default
                 errorTrace = false
@@ -493,6 +508,12 @@ public class Driver {
                     return this.missingValue(a)
                 }
                 packageName = args.get(i)
+            } elsif versionOption(a) {
+                i = i + 1
+                if i >= n {
+                    return this.missingValue(a)
+                }
+                this.versionInfo.set(a, args.get(i))
             } elsif str.equals(a, "--indirect-ns") {
                 // a namespace of a package the one compiled does not depend on,
                 // `<ns>=<package>`: importing it is an error (fly-lang/fly#416)
@@ -636,6 +657,9 @@ public class Driver {
                     firstIsPkg = true
                 }
                 if str.equals(a, "fmt") {
+                    firstIsPkg = true
+                }
+                if this.isInstallCommand(a) {
                     firstIsPkg = true
                 }
                 if firstIsPkg {
@@ -818,6 +842,7 @@ public class Driver {
         cgo.setEnableTls(enableTls)
         cgo.setCfGuard(cfGuard)
         cgo.setCet(cet)
+        cgo.setGcSections(gcSections)
         cgo.setErrorTrace(errorTrace)
         cgo.setWipeCheck(wipeCheck)
         cgo.setLibrary(createLibrary || isShared)
@@ -1234,9 +1259,6 @@ public class Driver {
         if str.startsWith(entry, "fly_runtime_lib.") {
             return true
         }
-        if str.startsWith(entry, "fly_unicode_lib.") {
-            return true
-        }
         if str.startsWith(entry, "fly_tls_lib.") {
             return true
         }
@@ -1485,6 +1507,7 @@ public class Driver {
             di = di + 1
         }
         ToolChain tc = new ToolChain(null, tr, lcgo)
+        tc.setVersionInfo(this.versionInfo)
         // Link inputs = the emitted object, followed by any .a/.lib positionals the user
         // passed (e.g. the compiler archive when building the driver). BuildOutput links
         // every .a/.lib input it finds in this ";"-delimited list.
@@ -1792,6 +1815,7 @@ public class Driver {
         io.printErrLn("  --trace-calls   log every call, its values and what it returns via fly.log (at FLY_LOG_LEVEL=trace)")
         io.printErrLn("  --no-guard-cf   build without Control Flow Guard (Windows; on by default)")
         io.printErrLn("  --no-cet        build without Intel CET: IBT and shadow stack (x86-64 Linux; on by default)")
+        io.printErrLn("  --no-gc-sections  keep the functions and the data nothing in the program reaches (left out by default)")
         io.printErrLn("  --no-error-trace  build without the trace of failures: no origin, no calls, no names (on by default)")
         io.printErrLn("  --no-wipe-check build without the check that no object outlives its wipe call (on by default)")
         io.printErrLn("  --print-stats   print compilation statistics to stderr")
@@ -1874,17 +1898,23 @@ public class Driver {
         if str.equals(cmd, "lock") {
             return "fly lock"
         }
-        if str.equals(cmd, "add") {
-            return "fly add <name> [--git <url>] [--tag <tag> | --branch <branch> | --rev <rev>] [--dev]"
-        }
-        if str.equals(cmd, "remove") {
-            return "fly remove <name>"
-        }
         if str.equals(cmd, "why") {
             return "fly why <name>"
         }
         if str.equals(cmd, "fmt") {
             return "fly fmt [--check] [<file-or-dir>...]"
+        }
+        if str.equals(cmd, "upgrade") {
+            return "fly upgrade"
+        }
+        if str.equals(cmd, "versions") {
+            return "fly versions"
+        }
+        if str.equals(cmd, "use") {
+            return "fly use <version>"
+        }
+        if str.equals(cmd, "uninstall") {
+            return "fly uninstall <version> | --all"
         }
         return ""
     }
@@ -2034,16 +2064,69 @@ public class Driver {
         return this.pkgValue("--profile")
     }
 
+    // isInstallCommand — is `cmd` one of the subcommands about the versions of Fly
+    // itself, which need no project (fly-lang/fly#261)?
+    public bool isInstallCommand(const string cmd) {
+        return this.segFind(";upgrade;versions;use;uninstall;", cmd) >= 0
+    }
+
+    // runInstallCommand — read the arguments of upgrade, versions, use or uninstall
+    // and run it (installation.fly). What is wrong in them stops before anything
+    // is changed.
+    public int runInstallCommand(const List<string> args, const int n, const string cmd) {
+        bool uninstall = str.equals(cmd, "uninstall")
+        int maxPos = 0
+        string flags = ";"
+        if uninstall {
+            flags = ";--all;"
+        }
+        if uninstall || str.equals(cmd, "use") {
+            maxPos = 1
+        }
+        int pr = this.parsePackageArgs(args, n, cmd, ";", flags, maxPos)
+        if pr < 0 {
+            return 0
+        }
+        if pr != 0 {
+            return pr
+        }
+        if str.equals(cmd, "upgrade") {
+            return installation.cmdUpgrade()
+        }
+        if str.equals(cmd, "versions") {
+            return installation.cmdVersions()
+        }
+        string version = this.pkgArg(0)
+        bool all = this.pkgFlag("--all")
+        if all && str.isEmpty(version) == false {
+            return this.packageError(cmd, "cannot specify both a version and --all")
+        }
+        if all == false && str.isEmpty(version) {
+            return this.packageError(cmd, "a version is needed, such as {flyVersion()}")
+        }
+        if uninstall {
+            return installation.cmdUninstall(version)
+        }
+        return installation.cmdUse(version)
+    }
+
     // runPackage — dispatch a project subcommand to fly.driver: its arguments
     // are read strictly first (parsePackageArgs). A parse error exits 1;
     // `--help` prints the usage and exits 0.
     public int runPackage(const List<string> args) {
         int n = (int)args.size()
         if n < 2 {
-            io.printLn("usage: fly <version|init|build|run|test|clean|add|remove|lock|why|fmt> [options]")
+            string cmds = "version|init|build|run|test|clean|lock|why|fmt|upgrade|versions|use|uninstall"
+            io.printLn("usage: fly <{cmds}> [options]")
             return 1
         }
         string cmd = args.get(1)
+        if this.isInstallCommand(cmd) {
+            return this.runInstallCommand(args, n, cmd)
+        }
+        if str.equals(cmd, "add") || str.equals(cmd, "remove") {
+            return commands.cmdRemoved(cmd)
+        }
         string profOpts = ";--profile;"
         int pr = 0
         if str.equals(cmd, "init") {
@@ -2059,9 +2142,7 @@ public class Driver {
             pr = this.parsePackageArgs(args, n, cmd, profOpts, ";--release;", 0)
         } elsif str.equals(cmd, "lock") {
             pr = this.parsePackageArgs(args, n, cmd, ";", ";", 0)
-        } elsif str.equals(cmd, "add") {
-            pr = this.parsePackageArgs(args, n, cmd, ";--git;--tag;--branch;--rev;", ";--dev;", 1)
-        } elsif str.equals(cmd, "remove") || str.equals(cmd, "why") {
+        } elsif str.equals(cmd, "why") {
             pr = this.parsePackageArgs(args, n, cmd, ";", ";", 1)
         } elsif str.equals(cmd, "fmt") {
             pr = this.parsePackageArgs(args, n, cmd, ";", ";--check;", 0 - 1)
@@ -2102,13 +2183,6 @@ public class Driver {
         }
         if str.equals(cmd, "lock") {
             return commands.cmdLock()
-        }
-        if str.equals(cmd, "add") {
-            return commands.cmdAdd(this.pkgArg(0), this.pkgValue("--git"), this.pkgValue("--tag"),
-                    this.pkgValue("--branch"), this.pkgValue("--rev"), this.pkgFlag("--dev"))
-        }
-        if str.equals(cmd, "remove") {
-            return commands.cmdRemove(this.pkgArg(0))
         }
         if str.equals(cmd, "why") {
             return commands.cmdWhy(this.pkgArg(0))

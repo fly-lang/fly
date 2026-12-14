@@ -12,6 +12,7 @@ import fly.sync
 import fly.str
 import fly.mem
 import fly.os.env
+import fly.os.io
 import fly.os.time
 import fly.os.time.Time
 import fly.os.time.Duration
@@ -73,6 +74,22 @@ bool hasV6() {
     }
     delete l
     return true
+}
+
+// anyAddressRuns — may this run open a port on every address of the machine? On
+// Windows the firewall asks the user about a program that does, once for each path of
+// the program: there the cases of anyAddressTest run only with FLY_NET_ANY_ADDRESS_TESTS
+// set, as ci/windows/test_std.ps1 does in the CI (fly-lang/fly#488). When they may not,
+// this prints that the case `label` was skipped; it is not among the cases the suite
+// counts.
+bool anyAddressRuns(const string label) {
+    string v = ""
+    _, v = env.find("FLY_NET_ANY_ADDRESS_TESTS")
+    if str.isEmpty(v) == false || str.equals(env.osname(), "windows") == false {
+        return true
+    }
+    io.printLn("    {label} ... SKIPPED (the firewall would ask: set FLY_NET_ANY_ADDRESS_TESTS=1)")
+    return false
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -578,23 +595,6 @@ suite NetSuite {
                 assert.assertTrue(refused, 805)
             }
         }
-        case "a listener on every address takes IPv4 and IPv6": {
-            Listener srv = new Listener(net.anyAddress(), 0)
-            Connection four = new Connection("127.0.0.1", srv.localPort(), 5000)
-            Connection a = srv.accept()
-            // an IPv4 peer is an IPv4 address, though the socket carries both
-            assert.assertStr(net.formatAddress(a.peerAddress()), "127.0.0.1", 806)
-            delete a
-            delete four
-            if hasV6() {
-                Connection six = new Connection("::1", srv.localPort(), 5000)
-                Connection b = srv.accept()
-                assert.assertStr(net.formatAddress(b.peerAddress()), "::1", 807)
-                delete b
-                delete six
-            }
-            delete srv
-        }
         case "a refused port over ::1 fails with REFUSED": {
             if hasV6() {
                 Listener tmp = new Listener(net.parseAddress("::1"), 0)
@@ -622,6 +622,30 @@ suite NetSuite {
                 delete cli
                 delete srv
             }
+        }
+    }
+
+    // Its own method: a case that does not run must not be printed as one that passed.
+    void anyAddressTest() {
+        if anyAddressRuns("a listener on every address takes IPv4 and IPv6") == false {
+            return
+        }
+        case "a listener on every address takes IPv4 and IPv6": {
+            Listener srv = new Listener(net.anyAddress(), 0)
+            Connection four = new Connection("127.0.0.1", srv.localPort(), 5000)
+            Connection a = srv.accept()
+            // an IPv4 peer is an IPv4 address, though the socket carries both
+            assert.assertStr(net.formatAddress(a.peerAddress()), "127.0.0.1", 806)
+            delete a
+            delete four
+            if hasV6() {
+                Connection six = new Connection("::1", srv.localPort(), 5000)
+                Connection b = srv.accept()
+                assert.assertStr(net.formatAddress(b.peerAddress()), "::1", 807)
+                delete b
+                delete six
+            }
+            delete srv
         }
     }
 }

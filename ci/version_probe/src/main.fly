@@ -1,0 +1,26 @@
+import fly.bridge.c.*
+import fly.os.fs
+import fly.os.io
+
+struct NoArgs : Args {}
+
+struct PathArgs : Args {
+    string path
+}
+
+// A C function takes the text of a Fly string as it is: the code page of the
+// process is UTF-8 (fly-lang/fly#489).
+void main() {
+    string file = "caffè-日本.txt"
+    fs.writeStr(file, "x", 420)
+    CLang k = new CLang("kernel32.dll")
+    int page = 0
+    k.call("GetACP", new NoArgs(), page)
+    PathArgs p = new PathArgs()
+    p.path = file
+    int attrs = 0
+    k.call("GetFileAttributesA", p, attrs)
+    delete k
+    fs.del(file)
+    io.printLn("{page} {attrs != -1}")
+}

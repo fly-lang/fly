@@ -436,9 +436,17 @@ public class ResolverClass {
     // noteFieldSpec — a field whose type is a CLASS specialization: the owner's
     // code (its destructor, the teardown's mark of its fields) may call into it, so the field's
     // specialization is used whenever the owner is — now, or at the owner's own
-    // first use when the owner is an unused specialization itself.
+    // first use when the owner is an unused specialization itself. A class a header
+    // declares has its code in its library, with the specialization it needs:
+    // nothing here uses it yet (fly-lang/fly#477). An array's elements count too:
+    // a sized one is born with its objects made.
     public static void noteFieldSpec(const SemaClassType cls, const SemaType t) {
         if t == null {
+            return
+        }
+        SemaArrayType ta = t.asArray()
+        if ta != null {
+            ResolverClass.noteFieldSpec(cls, ta.getElementType())
             return
         }
         SemaClassType fc = t.asClass()
@@ -448,7 +456,7 @@ public class ResolverClass {
         if fc.isLazySpec() == false {
             return
         }
-        if ResolverClass.isTemplateClass(cls) {
+        if ResolverClass.isTemplateClass(cls) || cls.isFromHeader() {
             return
         }
         if cls.waitsForUse() {
@@ -500,8 +508,10 @@ public class ResolverClass {
             if bc != null {
                 cls.addBaseClass(bc)
                 // a class with code needs the code of its bases (its vtable holds
-                // their methods); an unused specialization marks them on its use
-                if ResolverClass.isTemplateClass(cls) == false {
+                // their methods); an unused specialization marks them on its use,
+                // and a header's class when something here uses or extends it: its
+                // own table is in its library (fly-lang/fly#477)
+                if ResolverClass.isTemplateClass(cls) == false && cls.isFromHeader() == false {
                     if cls.waitsForUse() == false {
                         bc.markUsed()
                     }
@@ -985,9 +995,10 @@ public class ResolverClass {
         }
         SemaClassType ct = t.asClass()
         if ct != null {
+            // null for a class or a struct that is no instance of a generic
             List<SemaType> args = ct.getTypeArgs()
             int i = 0
-            while i < args.size() {
+            while args != null && i < args.size() {
                 string n = ResolverClass.typeParamNamed(args.get(i))
                 if str.isEmpty(n) == false {
                     return n
@@ -1061,10 +1072,98 @@ public class ResolverClass {
                 checkBornFull(r, node.getNameLoc(), t)
             }
         }
+        if ie == null && attr.isStatic() && (cls.isFromHeader() == false || genericStatic) {
+            if r.isDeferringInits() {
+                r.addPendingStatic(attr)
+            } else {
+                ResolverClass.staticDefaultInit(attr)
+            }
+        }
 
         Symbol sym = new Symbol(node.getName(), SymbolKind.ATTRIBUTE, attr)
         sym.setExprRef(attr)
         r.addSymbol(sym)
+    }
+
+    // staticDefaultInit — the first value of a static field declared without one,
+    // where its type gives one, as for a local or a field of an object
+    // (fly-lang/fly#503): an array with a size (`int[2] a`) is born full, a struct
+    // takes the initializers of its members (`int size = 7`). It is set on the
+    // first use of the field, like any value that is not a constant. Any other
+    // variable starts at zero. A library header marks the field (HeaderGen): the
+    // archive's routine sets it.
+    public static void staticDefaultInit(const SemaClassAttribute attr) {
+        SemaClassType cls = attr.getClass()
+        SemaType t = attr.getType()
+        if t == null || cls.getGenericTemplate() != null {
+            return
+        }
+        ASTVar node = attr.getAST()
+        SemaArrayType at = t.asArray()
+        if at != null && at.getSizeExpr() != null {
+            attr.setBornFull(true)
+            node.setLazyInit(true)
+            return
+        }
+        SemaClassType sc = ResolverClass.structType(t)
+        if sc == null {
+            return
+        }
+        if ResolverClass.structHasInits(sc) == false {
+            return
+        }
+        ASTStructValue none = ASTBuilder.CreateStructValue(node.getNameLoc())
+        attr.setInitExpr(SemaBuilder.CreateStructValue(none, sc))
+        node.setLazyInit(true)
+    }
+
+    // structType — the struct `t` names, or null for every other type.
+    public static SemaClassType structType(const SemaType t) {
+        if t == null {
+            return null
+        }
+        SemaClassType c = t.asClass()
+        if c == null {
+            return null
+        }
+        if c.getClassKind() != SemaClassKind.STRUCT {
+            return null
+        }
+        return c
+    }
+
+    // structHasInits — does making a struct `sc` run an initializer: of a member of
+    // its own or of its base, an array with a size, or a member that is such a
+    // struct. Asked when the initializers may not be resolved yet, so of what is
+    // written (CodeGenClass.needsFieldInit asks what was resolved).
+    public static bool structHasInits(const SemaClassType sc) {
+        for b in sc.getBaseClasses() {
+            if ResolverClass.structHasInits(b) {
+                return true
+            }
+        }
+        for a in sc.getAttributeList() {
+            if a.isStatic() {
+                continue
+            }
+            ASTVar av = a.getAST()
+            if a.isHeaderInit() || av.getExpr() != null {
+                return true
+            }
+            SemaType t = a.getType()
+            if t == null {
+                continue
+            }
+            SemaArrayType at = t.asArray()
+            if at != null && at.getSizeExpr() != null {
+                return true
+            }
+            SemaClassType ms = ResolverClass.structType(t)
+            if ms != null && ResolverClass.structHasInits(ms) {
+                return true
+            }
+        }
+        return false
     }
 
     // resolveInitIsolated — resolve the initializer of `attr` in the scope of its
@@ -1645,9 +1744,17 @@ public class ResolverClass {
     // waitsForCall — a method of an instance of a generic class whose code waits
     // for its first call (fly-lang/fly#386): one without a slot of the method
     // table, so that nothing but a call reaches it. A constructor and a
-    // destructor are reached without one, by `new` and `delete`.
+    // destructor of a class are reached without one, by `new` and `delete`; the
+    // constructor of a struct, its only method, runs only where it is called
+    // (fly-lang/fly#477).
     public static bool waitsForCall(const SemaClassType cls, const SemaClassMethod meth) {
-        if cls.getGenericTemplate() == null || cls.getClassKind() != SemaClassKind.CLASS {
+        if cls.getGenericTemplate() == null {
+            return false
+        }
+        if cls.getClassKind() == SemaClassKind.STRUCT {
+            return meth.isConstructor()
+        }
+        if cls.getClassKind() != SemaClassKind.CLASS {
             return false
         }
         if meth.isConstructor() || meth.isDestructor() {
@@ -1785,6 +1892,9 @@ public class ResolverClass {
         SemaClassMethod dc = SemaBuilder.CreateDefaultConstructor(cls, scope)
         cls.addMethod(dc)
         cls.setDefaultConstructor(dc)
+        if ResolverClass.waitsForCall(cls, dc) {
+            dc.waitForUse(r.getReg())
+        }
         // Register the ctor symbol (under the class name) so `new C()` resolves it.
         r.setCurrentScope(scope)
         Symbol sym = new Symbol(cls.getName(), SymbolKind.FUNCTION, dc)

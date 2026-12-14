@@ -107,6 +107,10 @@ jobs:
           ./ci/linux/test_std.sh
           ./ci/linux/test_compiler.sh
 
+      # test_installer (in stage 2) looks for fly in a new shell of each kind.
+      - name: The shells of the installer's test
+        run: sudo apt-get update -q && sudo apt-get install -q -y zsh fish
+
       - name: Stage 2 (self-host rebuilds the shipped artifacts)
         env:
           FLY_BUNDLE_LLVM: "1"

@@ -119,6 +119,7 @@ public DiagID punctDiag(const string p) {
 }
 
 public class Parser {
+    bool header         // the text is a header: it starts with `// fly-abi` (HeaderGen)
     Lexer lx
     SourceManager sm
     Token cur
@@ -179,6 +180,7 @@ public class Parser {
         this.pool.activate()
         this.keptPool = null
         this.lx = new Lexer(src)
+        this.header = this.isHeaderText(src)
         this.sm = new SourceManager("<input>", src)     // in the pool: the locations point at it
         this.lx.setSourceManager(this.sm)   // before the first next(): every token is tagged
         this.sink = new StoringDiagnosticConsumer()
@@ -208,6 +210,21 @@ public class Parser {
         this.cur = this.lx.next()
         this.nxt = this.lx.next()
         this.prevLine = 0
+    }
+
+    // isHeaderText — does `src` start with the `// fly-abi` line of a header? After
+    // blank lines, in a later part of a header of several files (HeaderGen.headerParts).
+    bool isHeaderText(const string src) {
+        string mark = "// fly-abi "
+        int n = str.len(src)
+        int lead = 0
+        while lead < n && (str.byteAt(src, lead) == 10 || str.byteAt(src, lead) == 13) {
+            lead++
+        }
+        if lead + str.len(mark) > n {
+            return false
+        }
+        return str.substring(src, lead, lead + str.len(mark)) == mark
     }
 
     // ── nesting and expression length (fly-lang/fly#341) ─────────────────────
@@ -1969,11 +1986,13 @@ public class Parser {
     // method's parameters, in any order: `nofail` (fly-lang/fly#317), `wipe`
     // (fly-lang/fly#429) and `wait` (fly-lang/fly#433): the sum of 1 `nofail`,
     // 2 `wipe`, 4 `wait` (ASTFunction.setSigMods). A word written twice is left
-    // for the caller, which then expects the body.
+    // for the caller, which then expects the body. A header may also say `keeps`
+    // (fly-lang/fly#501), 8: the compiler writes it, a source cannot.
     public int parseSigMods() {
         bool sawNofail = false
         bool sawWipe = false
         bool sawWait = false
+        bool sawKeeps = false
         bool go = true
         while go {
             if sawNofail == false && this.sigModHere("nofail") {
@@ -1985,6 +2004,9 @@ public class Parser {
             } elsif sawWait == false && this.sigModHere("wait") {
                 this.bump()
                 sawWait = true
+            } elsif this.header && sawKeeps == false && this.sigModHere("keeps") {
+                this.bump()
+                sawKeeps = true
             } else {
                 go = false
             }
@@ -1998,6 +2020,9 @@ public class Parser {
         }
         if sawWait {
             mods = mods + 4
+        }
+        if sawKeeps {
+            mods = mods + 8
         }
         return mods
     }

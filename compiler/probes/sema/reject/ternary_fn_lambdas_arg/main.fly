@@ -1,0 +1,15 @@
+// Two lambdas in a call argument: neither says the type of the other
+// (fly-lang/fly#504).
+int apply(const (int)(const int) f) {
+    return f(1)
+}
+
+void main() {
+    bool c = true
+    int r = apply(c ? (const int x) {
+        return x
+    } : (const int x) {
+        return x + 1
+    })
+    r = r + 1
+}

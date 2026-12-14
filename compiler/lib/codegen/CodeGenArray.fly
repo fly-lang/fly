@@ -2,12 +2,14 @@ namespace fly.compiler.codegen
 
 import fly.compiler.sema.*
 import fly.compiler.codegen.CodeGenOwn
+import fly.compiler.codegen.CodeGenBorrow
 import fly.compiler.codegen.CodeGenExpr
 import fly.compiler.codegen.CodeGenModule
 import fly.compiler.codegen.CodeGenLLVM
 import fly.compiler.codegen.CodeGenClass
 import fly.compiler.codegen.CodeGenError
 import fly.compiler.codegen.CodeGenStmt
+import fly.compiler.codegen.CodeGenExprOps
 import llvm.api.*
 import fly.data.List
 
@@ -34,7 +36,6 @@ public class CodeGenArray {
         CodeGenModule cgm = cge.getCgm()
         CodeGenLLVM cg = cgm.getCg()
         pointer ctx = cgm.getCtx()
-        pointer arrTy = cge.lowerType(node.getType())
         pointer i64t
         llvm.int64TypeInContext(ctx, i64t)
         pointer ptrTy = cge.ptrType()
@@ -62,6 +63,10 @@ public class CodeGenArray {
             if CodeGenModule.holdsObjects(node.getType()) {
                 cgm.emitWipeArray(dataPtr, true)
             }
+            llvm.constInt(i64t, (long)n, false, lenV)
+            // held while its elements are evaluated: the buffer is zeroed, so when
+            // one fails those not stored yet release nothing
+            pointer held = cge.hold(CodeGenArray.arrayOf(cge, dataPtr, lenV), at, false)
             int i = 0
             while i < n {
                 SemaExpr el = vals.get(i)
@@ -82,23 +87,31 @@ public class CodeGenArray {
                 CodeGenArray.storeElement(cge, elemPtr, ev, elT, dataPtr, true)
                 SemaClassType elS = CodeGenOwn.structOf(elT)
                 if elS != null {
-                    if CodeGenOwn.ownedStructTemp(el) == false {
+                    if el.isOwnedTemp() == false {
                         CodeGenOwn.deepen(cge, elS, elemPtr)
                     }
                 }
                 i = i + 1
                 delete idxs
             }
-            llvm.constInt(i64t, (long)n, false, lenV)
+            cge.forget(held)
         }
-        // assemble { data, len } via two insertvalue on a null aggregate
+        node.setLlvmValue(CodeGenArray.arrayOf(cge, dataPtr, lenV))
+        node.setOwnedTemp(n > 0)
+    }
+
+    // arrayOf — the %array value `{ data, len }`, by two insertvalue on a null
+    // aggregate.
+    public static pointer arrayOf(const CodeGenExpr cge, const pointer dataPtr, const pointer lenV) {
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
         pointer base
-        llvm.constNull(arrTy, base)
+        llvm.constNull(cge.getCgm().getArrayTy(), base)
         pointer s1
         llvm.buildInsertValue(b, base, dataPtr, 0, "arr.d", s1)
         pointer sv
         llvm.buildInsertValue(b, s1, lenV, 1, "arr.l", sv)
-        node.setLlvmValue(sv)
+        return sv
     }
 
     // storeElement — write a value into the element slot at `elemPtr`.
@@ -405,6 +418,7 @@ public class CodeGenArray {
         // arow.fail leaves no scope: the exit it then takes frees what that exit leaves
         pointer savedSafe = cge.getHandleSafe()
         pointer savedDepth = cge.getHandleDepth()
+        pointer savedTemps = cge.getHandleTemps()
         bool savedRelay = cge.getRelayReturns()
         pointer failBB = 0
         if cge.getErrPtr() != 0 {
@@ -413,6 +427,7 @@ public class CodeGenArray {
                 cge.setRelayReturns(cge.failReturns())
                 cge.setHandleSafe(failBB)
                 cge.setHandleDepth(cge.getFrameDepth())
+                cge.setHandleTemps(cge.tempMark())
             }
         }
 
@@ -434,6 +449,7 @@ public class CodeGenArray {
         cge.setHandleSafe(savedSafe)
         cge.setRelayReturns(savedRelay)
         cge.setHandleDepth(savedDepth)
+        cge.setHandleTemps(savedTemps)
         if failBB != 0 {
             CodeGenArray.emitFailedFill(cge, dataPtr, idxA, rowT, failBB)
         }
@@ -456,6 +472,8 @@ public class CodeGenArray {
     //
     // The alloca is hoisted into the entry block by LLVM.buildAlloca, so a call in
     // a loop reuses one slot; the store stays here, where the value is computed.
+    // A value nobody else holds (`f()[0]`, `for x in f()`) is held from here: the
+    // caller releases it when it has done with the slot (CodeGenExpr.releaseTemps).
     public static pointer slotOf(const CodeGenExpr cge, const SemaExpr e) {
         if e.isVarExpr() {
             return cge.genAddr(e)
@@ -473,7 +491,11 @@ public class CodeGenArray {
             SemaType aet = e.getType()
             if aet != null {
                 if aet.isArray() {
-                    return cge.gen(e)
+                    pointer row = cge.gen(e)
+                    if e.isOwnedTemp() {
+                        cge.hold(row, aet, true)
+                    }
+                    return row
                 }
             }
         }
@@ -484,6 +506,9 @@ public class CodeGenArray {
         pointer slot
         llvm.buildAlloca(b, ty, "arr.tmp", slot)
         llvm.buildStore(b, v, slot)
+        if e.isOwnedTemp() {
+            cge.hold(slot, e.getType(), true)
+        }
         return slot
     }
 
@@ -548,6 +573,7 @@ public class CodeGenArray {
         // anew.fail leaves no scope: the exit it then takes frees what that exit leaves
         pointer savedSafe = cge.getHandleSafe()
         pointer savedDepth = cge.getHandleDepth()
+        pointer savedTemps = cge.getHandleTemps()
         bool savedRelay = cge.getRelayReturns()
         pointer failBB = 0
         if cge.getErrPtr() != 0 {
@@ -555,6 +581,7 @@ public class CodeGenArray {
             cge.setRelayReturns(cge.failReturns())
             cge.setHandleSafe(failBB)
             cge.setHandleDepth(cge.getFrameDepth())
+            cge.setHandleTemps(cge.tempMark())
         }
 
         cge.position(bodyBB)
@@ -584,6 +611,7 @@ public class CodeGenArray {
         cge.setHandleSafe(savedSafe)
         cge.setRelayReturns(savedRelay)
         cge.setHandleDepth(savedDepth)
+        cge.setHandleTemps(savedTemps)
         if failBB != 0 {
             CodeGenArray.emitFailedFill(cge, dataPtr, idxA, cls, failBB)
         }
@@ -949,38 +977,23 @@ public class CodeGenArray {
         return lv
     }
 
-    // retainValueIfLValue — take a reference when an array value comes from an
-    // LVALUE, and only then.
+    // retainHeldValue — the array `arrVal`, the value of `rhs`, is about to be
+    // stored: take a reference, unless it is a value nobody else holds (the result
+    // of a call, a literal: SemaExpr.ownedTemp), whose one reference moves.
     //
     // Binding another name to an existing array makes a SECOND OWNER, and both
     // release at scope exit: without the retain the first release frees a buffer
-    // the other name still points at.
-    //
-    // Deliberately NOT retained:
-    //   a CALL result — the callee already retained on the caller's behalf when it
-    //     ran `out = xs`, and its own local then released, so exactly one reference
-    //     arrives; retaining again would strand the buffer forever;
-    //   a LITERAL — born with a count of 1;
-    //   an ARGUMENT — a borrow, released by nobody;
-    //   the FOR-IN ITEM — a view, which never enters the alloc list at all.
-    //
-    // MEMBER is included: `int[] j = obj.rows` without a
-    // retain gives `j` a scope-exit release on a buffer `obj` still points at. A
-    // retain too many leaks; a retain too few corrupts.
-    public static void retainValueIfLValue(const CodeGenExpr cge, const pointer arrVal, const SemaExpr rhs) {
+    // the other name still points at. A retain too many leaks; a retain too few
+    // corrupts.
+    public static void retainHeldValue(const CodeGenExpr cge, const pointer arrVal, const SemaExpr rhs) {
         if rhs == null {
             return
         }
-        bool isLv = rhs.isVarExpr()
-        if isLv == false {
-            if rhs.getKind() == SemaKind.MEMBER || rhs.getKind() == SemaKind.ARRAY_ACCESS {
-                isLv = true
-            }
-        }
-        if isLv == false {
+        LLVM llvm = cge.getLLVM()
+        // the empty literal has no buffer
+        if rhs.isOwnedTemp() || llvm.isConstantValue(arrVal) {
             return
         }
-        LLVM llvm = cge.getLLVM()
         pointer dataPtr
         llvm.buildExtractValue(cge.getBuilder(), arrVal, 0, "aret.src", dataPtr)
         CodeGenArray.emitRetain(cge, dataPtr)
@@ -1027,7 +1040,12 @@ public class CodeGenArray {
         // The index is written in whatever integer width the source used; the len
         // field is i64, so the comparison happens there.
         SemaExpr idxE = node.getIndex()
+        int wins = cgm.getEffects().count()
+        if baseE.isOwnedTemp() == false {
+            int _w = CodeGenBorrow.keepOver(cge, baseE, CodeGenArray.arrayOf(cge, dataPtr, lenV), idxE)
+        }
         pointer idxRaw = cge.gen(idxE)
+        cgm.getEffects().closeSince(wins)
         pointer idxV = cge.coerce(idxRaw, idxE.getType(), SemaBuiltin.getLongType())
 
         pointer zero64
@@ -1055,6 +1073,7 @@ public class CodeGenArray {
         cg.buildGEP2N(b, elemLL, dataPtr, gidx, "arr.elem", elemPtr)
         delete gidx
         cge.setLastArrayData(dataPtr)
+        cge.setLastArray(baseE, lenV)
         return elemPtr
     }
 
@@ -1066,12 +1085,32 @@ public class CodeGenArray {
     // backend represents such a value everywhere else. Loading one by value hands
     // the next subscript a %array where it expects a pointer and builds
     // `getelementptr %array, %array`, which fails module verification.
+    //
+    // Of an array nobody else holds (`f()[0]`) the element read becomes a value of
+    // its own, and the array is released; an element's address is good until the end
+    // of the statement, which releases the array (fly-lang/fly#497).
     public static void arrayAccess(const CodeGenExpr cge, const SemaArrayAccess node) {
         // Capture addrMode BEFORE elementPtr: it calls gen() for the index, and
         // gen() resets the flag to rvalue mode.
         bool addr = cge.isAddrMode()
+        pointer mark = cge.tempMark()
         pointer elemPtr = CodeGenArray.elementPtr(cge, node)
         SemaType et = node.getType()
+        node.setOwnedTemp(false)
+        if addr == false && cge.tempMark() > mark {
+            pointer own = CodeGenOwn.takeAt(cge, elemPtr, et)
+            if et.isArray() {
+                // an element that is an array is represented by its address
+                pointer row
+                cge.getLLVM().buildAlloca(cge.getBuilder(), cge.getCgm().getArrayTy(), "arr.take", row)
+                cge.getLLVM().buildStore(cge.getBuilder(), own, row)
+                own = row
+            }
+            cge.releaseTemps(mark)
+            node.setLlvmValue(own)
+            CodeGenExprOps.markOwnedResult(node, et)
+            return
+        }
         // An INLINE AGGREGATE is a nested array or a STRUCT — both sit inside the
         // buffer and are represented by their address everywhere else in this
         // backend. Loading one by value hands the next consumer an aggregate where
@@ -1118,6 +1157,8 @@ public class CodeGenArray {
         SemaArrayType at = listE.getType().asArray()
         pointer elemLL = CodeGenArray.elementLlvmType(cge, at.getElementType())
 
+        // an array nobody else holds (`for x in f()`) is held for the whole loop
+        pointer mark = cge.tempMark()
         pointer arrPtr = CodeGenArray.slotOf(cge, listE) // %array slot, whatever the shape
         pointer itemAddr = cge.genAddr(node.getItem())   // item local's alloca
 
@@ -1130,6 +1171,13 @@ public class CodeGenArray {
         pointer sizeV
         llvm.buildLoad2(b, i64t, f1, "arrlen", sizeV)
 
+        // the array, and at every turn the item, stay while the body runs, whatever
+        // it assigns (fly-lang/fly#501)
+        int wins = cgm.getEffects().count()
+        if CodeGenBorrow.stmtRuns(node.getBody()) {
+            int _w = CodeGenBorrow.keep(cge, listE, CodeGenArray.arrayOf(cge, dataPtr, sizeV), null, node.getBody())
+        }
+
         pointer idxA
         llvm.buildAlloca(b, i64t, "forin.i", idxA)
         pointer zero64
@@ -1140,6 +1188,8 @@ public class CodeGenArray {
         pointer bodyBB = cge.newBlock("forin.body")
         pointer incBB = cge.newBlock("forin.inc")
         pointer endBB = cge.newBlock("forin.end")
+        // where a `break` goes: the item goes too
+        pointer outBB = cge.newBlock("forin.out")
 
         // `continue` goes to the increment, not straight to the test: jumping to
         // condBB re-read the same index and looped forever.
@@ -1147,7 +1197,7 @@ public class CodeGenArray {
         pointer savedCont = cge.getContinueTarget()
         pointer savedBreakDepth = cge.getBreakDepth()
         pointer savedContDepth = cge.getContinueDepth()
-        cge.setBreakTarget(endBB)
+        cge.setBreakTarget(outBB)
         cge.setContinueTarget(incBB)
         cge.setBreakDepth(cge.getFrameDepth())
         cge.setContinueDepth(cge.getFrameDepth())
@@ -1183,16 +1233,35 @@ public class CodeGenArray {
                 }
             }
         }
+        pointer itemAt = itemAddr       // where the item's value is
         if structItem {
-            llvm.buildStore(b, CodeGenIntrinsics.cloneIfStruct(cge, elemPtr, itemT), itemAddr)
+            itemAt = CodeGenIntrinsics.cloneIfStruct(cge, elemPtr, itemT)
+            llvm.buildStore(b, itemAt, itemAddr)
         } else {
             pointer elemVal
             llvm.buildLoad2(b, elemLL, elemPtr, "forin.ev", elemVal)
             llvm.buildStore(b, elemVal, itemAddr)
         }
+        pointer imark = cge.tempMark()
+        int iw = CodeGenBorrow.keepItem(cge, node.getItem(), itemAt, itemT, node.getBody())
+        if iw > 0 - 2 {
+            cge.holdWhile(itemAt, itemT, true, iw)
+        }
         node.getBody().accept(cge)
+        cgm.getEffects().closeSince(wins)
         cge.br(incBB)
+        if iw > 0 - 2 {
+            cge.forget(imark)
+        }
+        cge.position(outBB)
+        if iw > 0 - 2 {
+            CodeGenBorrow.dropItem(cge, itemAt, itemT, iw)
+        }
+        cge.br(endBB)
         cge.position(incBB)
+        if iw > 0 - 2 {
+            CodeGenBorrow.dropItem(cge, itemAt, itemT, iw)
+        }
         if incBB != 0 {
             pointer iNext0
             llvm.buildLoad2(b, i64t, idxA, "in", iNext0)
@@ -1209,6 +1278,7 @@ public class CodeGenArray {
         cge.setBreakDepth(savedBreakDepth)
         cge.setContinueDepth(savedContDepth)
         cge.position(endBB)
+        cge.releaseTemps(mark)
         delete gidx
     }
 }

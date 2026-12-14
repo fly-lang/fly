@@ -19,6 +19,35 @@ import fly.test.util.*
 // the reference --test backend).
 // ─────────────────────────────────────────────────────────────────────────────
 
+// slotsFirst — in every function of `ir` the stack slots come before any other
+// instruction of the entry block (fly-lang/fly#475). It counts the slots too, so
+// that a source without any cannot pass.
+public bool slotsFirst(const string ir) {
+    List<string> lines = str.split(ir, "\n")
+    bool inFn = false
+    bool other = false
+    bool ok = true
+    int slots = 0
+    for line in lines {
+        string t = str.trim(line)
+        if str.startsWith(line, "define ") {
+            inFn = true
+            other = false
+        } elsif str.startsWith(line, "\x7D") {
+            inFn = false
+        } elsif inFn && str.contains(line, " = alloca ") {
+            slots = slots + 1
+            if other {
+                ok = false
+            }
+        } elsif inFn && str.len(t) > 0 && str.startsWith(line, " ") {
+            other = true
+        }
+    }
+    delete lines
+    return ok && slots > 0
+}
+
 suite CodeGenStmtSuite {
 
     void ifTest() {
@@ -137,6 +166,41 @@ suite CodeGenStmtSuite {
             assert.assertTrue(str.contains(ir, "ifcont"), 51)
             assert.assertTrue(str.contains(ir, "loopcond"), 52)
             assert.assertTrue(str.contains(ir, "looppost"), 53)
+        }
+    }
+
+    void slotPlaceTest() {
+        case "the slots after a call are at the start of the entry block": {
+            string ir = cgIR("
+                int small(const string s) \{ if s == \"\" \{ return 1 \}  return 2 \}
+                int big(const string s, const int a, const int k) \{ return a + k \}
+                int slow(const string s, const int n) \{
+                    int a = small(s)
+                    int r = big(s, a, 1)
+                    int q = big(s, n, 2)
+                    return r ^ q
+                \}
+            ")
+            assert.assertTrue(slotsFirst(ir), 71)
+        }
+        case "so are the slots of a loop, a switch, an array, a struct, a handle": {
+            string ir = cgIR("
+                struct P \{ int x  int y \}
+                int get(const int k) \{ if k > 3 \{ fail 7, \"big\" \}  return k \}
+                int f(const int n) \{
+                    int a = get(n)
+                    int[] v = \{ get(1), get(2) \}
+                    int acc = 0
+                    for x in v \{ int t = get(x)  acc = acc + t \}
+                    P p = new P()
+                    p.x = get(acc)
+                    switch a \{ case 1: \{ int z = get(2)  acc = acc + z \} default: acc = 0 \}
+                    handle \{ int w = get(9)  acc = acc + w \}
+                    int u = acc > 2 ? get(1) : get(2)
+                    return acc + u + p.x
+                \}
+            ")
+            assert.assertTrue(slotsFirst(ir), 72)
         }
     }
 }

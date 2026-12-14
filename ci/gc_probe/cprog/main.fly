@@ -1,0 +1,13 @@
+import fly.bridge.c.Args
+import fly.bridge.c.CLang
+import fly.os.io
+
+struct NoArgs : Args {}
+
+void main() {
+    CLang lib = new CLang("gcplugins")
+    int n = -1
+    lib.call("plugin_count", new NoArgs(), n)
+    io.printLn("{n} plugins")
+    delete lib
+}

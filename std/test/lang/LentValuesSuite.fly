@@ -1,0 +1,727 @@
+namespace fly.test.lang
+
+import fly.assert
+import fly.llvm
+import fly.mem
+import fly.str
+import fly.sync
+import fly.sync.Thread
+import fly.data.Equatable
+import fly.data.List
+
+// ─────────────────────────────────────────────────────────────────────────────
+// LentValuesSuite — a value a field, an element or a static field holds, in use
+// while the code that runs changes the place it came from (fly-lang/fly#501); and
+// what a parameter that is not `const` and a static field held, released when they
+// are assigned (fly-lang/fly#502).
+//
+// Every case reads the text after the change, with new strings made in between to
+// take the memory of a string released too early, and reads the count of a buffer
+// its variables hold: more than expected is a value never released, less is one
+// released twice. The probes ci/leak_probes/lent_values and given_values guard the
+// memory.
+//
+// Assert codes: 1xx arguments, 2xx operands, 3xx loops, 4xx calls that reach the
+// change some other way, 5xx parameters, 6xx static fields, 7xx failures.
+// ─────────────────────────────────────────────────────────────────────────────
+
+struct LentRec {
+    string name
+    string[] tags
+}
+
+interface LentJob {
+    void run(const LentBox b) nofail
+}
+
+class LentStill : LentJob {
+    public void run(const LentBox b) nofail { }
+}
+
+class LentChange : LentJob {
+    public void run(const LentBox b) nofail {
+        b.text = lentNew(90)
+    }
+}
+
+class LentBox {
+    static string last = "first"
+    static string[] names = {"one", "two"}
+    static LentRec kept = {name = "a constant"}
+
+    string text
+    string[] tags
+    LentRec[] recs
+    LentRec rec
+    (string)(const string) ask
+    LentBox inner
+
+    public LentBox(const string s) {
+        this.text = s
+        this.tags = {s, "second"}
+        LentRec other = {name = "other", tags = {"x"}}
+        LentRec[] all = {lentRec(s), other}
+        this.recs = all
+        this.rec = lentRec(s)
+    }
+
+    // change — every place gets another value; `n` is given back
+    public int change(const int n) {
+        string[] t = {lentNew(1)}
+        LentRec[] r = {{name = lentNew(2), tags = t}}
+        this.text = lentNew(3)
+        this.tags = t
+        this.recs = r
+        this.rec = r[0]
+        string _a = lentNew(4)
+        string _b = lentNew(5)
+        return n
+    }
+
+    public static void takePair(const string s) {
+        last, _ = lentPair(s)
+    }
+
+    public string changeSay() {
+        return "<{this.change(1)}>"
+    }
+
+    public string showText(const string s, const int n) {
+        return "{n}:{s}"
+    }
+
+    public string changeThenShow(const string s) {
+        int n = this.change(7)
+        return "{n}:{s}"
+    }
+
+    public string tagsAfter(const string[] t) {
+        int n = this.change(8)
+        return "{n}:{t[0]}"
+    }
+
+    public string recAfter(const LentRec r) {
+        int n = this.change(9)
+        return "{n}:{r.name}:{r.tags[0]}"
+    }
+
+    // replace — the parameter, the field itself when one is given, gets another value
+    public string replace(string s) {
+        string old = s
+        s = lentNew(6)
+        s += "!"
+        return old
+    }
+}
+
+// LentMade — its constructor goes through a field it replaces
+class LentMade {
+    string[] tags
+    string seen
+
+    public LentMade(const string s) {
+        this.tags = {s, "b"}
+        this.seen = ""
+        for t in this.tags {
+            this.tags = {lentNew(70)}
+            string _a = lentNew(71)
+            this.seen += t
+        }
+    }
+}
+
+// LentLate — the first read of `names` runs start(), which writes another static field
+class LentLate {
+    static string[] names = LentLate.start()
+
+    static string[] start() {
+        LentBox.last = lentNew(72)
+        string _a = lentNew(73)
+        string[] r = {"late"}
+        return r
+    }
+}
+
+class LentSub : LentBox {
+    public LentSub(const string s) {
+        super(s)
+    }
+}
+
+long lentCount(const string s) {
+    pointer p = 0
+    llvm.strGetPtr(s, p)
+    return mem.readLong(p - 8, 0)
+}
+
+string lentNew(const int i) {
+    return "a string made for the case, number {i}"
+}
+
+LentRec lentRec(const string s) {
+    LentRec r = {name = s, tags = {s}}
+    return r
+}
+
+LentRec, string lentRecPair(const string s) {
+    return lentRec(s), s
+}
+
+string lentSame(const string s, const LentJob j, const LentBox b) {
+    j.run(b)
+    string _a = lentNew(91)
+    return s + "."
+}
+
+string lentAsk(const string s, const (int)(const int) f) {
+    int n = f(3)
+    string _a = lentNew(92)
+    return "{n}:{s}"
+}
+
+string lentWait(const string s, const LentBox b) wait {
+    Thread t = sync.spawn(() {
+        b.text = lentNew(93)
+    })
+    t.join()
+    delete t
+    string _a = lentNew(94)
+    return s + "."
+}
+
+bool lentEquals<T : Equatable<T>>(const List<T> l, const T v) {
+    for x in l {
+        if x.equals(v) {
+            return true
+        }
+    }
+    return false
+}
+
+// lentSet — assigns its parameter twice
+int lentSet(string s, const int i) {
+    s = lentNew(i)
+    s = lentNew(i + 1)
+    return i
+}
+
+int lentSetTags(string[] t, const string s) {
+    t = {s}
+    t = {s, s}
+    return 2
+}
+
+int lentSetRec(LentRec r, const string s) {
+    r = lentRec(s)
+    r = lentRec(s)
+    r.tags[0] = s
+    return 2
+}
+
+int lentSetAsk((int)() f, const string s) {
+    f = () {
+        return str.len(s)
+    }
+    int a = f()
+    f = () {
+        return str.len(s) + 1
+    }
+    return a + f()
+}
+
+// lentPass — its own parameter, given on to a function that assigns it
+string lentPass(string s) {
+    lentSet(s, 20)
+    return s
+}
+
+string lentBoth(const string a, string b) {
+    b = lentNew(30)
+    string _c = lentNew(31)
+    return a
+}
+
+string, string lentPair(const string s) {
+    return s, s + "2"
+}
+
+void lentInto(string a, string b, const string s) {
+    a, b = lentPair(s)
+    a, b = lentPair(s)
+}
+
+int lentFail(string s, const int code) {
+    s = lentNew(40)
+    if code > 0 {
+        fail code, s
+    }
+    return 0
+}
+
+int lentLoopFail(const LentBox b, const int at) {
+    int n = 0
+    for t in b.tags {
+        for r in b.recs {
+            b.change(1)
+            n++
+            if n == at {
+                fail 5, t + r.name
+            }
+        }
+    }
+    return n
+}
+
+string lentLoopReturn(const LentBox b) {
+    for r in b.recs {
+        for t in r.tags {
+            b.change(1)
+            return t
+        }
+    }
+    return ""
+}
+
+suite LentValuesSuite {
+
+    void argumentTest() {
+        string s = lentNew(0)
+
+        case "changed by an argument after it": {
+            LentBox b = new LentBox(s)
+            assert.assertStr(b.showText(b.text, b.change(1)), "1:" + s, 101)
+            assert.assertStr(b.showText(b.tags[0], b.change(2)), "2:" + lentNew(1), 102)
+            assert.assertStr(b.showText(b.recs[0].name, b.change(3)), "3:" + lentNew(2), 103)
+            delete b
+            assert.assertEqL(lentCount(s), 1, 104)
+        }
+
+        case "changed by the function": {
+            LentBox b = new LentBox(s)
+            assert.assertStr(b.changeThenShow(b.text), "7:" + s, 111)
+            delete b
+            b = new LentBox(s)
+            assert.assertStr(b.changeThenShow(b.recs[0].tags[0]), "7:" + s, 112)
+            assert.assertStr(b.tagsAfter(b.tags), "8:" + lentNew(1), 113)
+            delete b
+            b = new LentBox(s)
+            assert.assertStr(b.tagsAfter(b.recs[0].tags), "8:" + s, 114)
+            assert.assertStr(b.recAfter(b.recs[0]), "9:" + lentNew(2) + ":" + lentNew(1), 115)
+            delete b
+            assert.assertEqL(lentCount(s), 1, 116)
+        }
+
+        case "a function value that replaces itself": {
+            LentBox b = new LentBox(s)
+            b.ask = (const string q) {
+                b.ask = (const string q2) {
+                    return q2
+                }
+                string _a = lentNew(95)
+                return s + q
+            }
+            assert.assertStr(b.ask("?"), s + "?", 121)
+            assert.assertStr(b.ask("?"), "?", 122)
+            delete b
+            assert.assertEqL(lentCount(s), 1, 123)
+        }
+
+        case "a local given twice, or written by an argument": {
+            string t = lentNew(0)
+            assert.assertStr(lentBoth(t, t), s, 131)
+            assert.assertStr(t, lentNew(30), 132)
+            LentBox b = new LentBox(s)
+            assert.assertStr(b.showText(t, lentSet(t, 50)), "50:" + lentNew(30), 133)
+            assert.assertStr(t, lentNew(51), 134)
+            assert.assertStr(b.showText(t + "", lentSet(t, 52)), "52:" + lentNew(51), 135)
+            delete b
+            assert.assertEqL(lentCount(t), 1, 136)
+        }
+    }
+
+    void operandTest() {
+        string s = lentNew(0)
+
+        case "joined, compared": {
+            LentBox b = new LentBox(s)
+            assert.assertStr(b.text + b.changeSay(), s + "<1>", 201)
+            delete b
+            b = new LentBox(s)
+            assert.assertTrue(b.text == s + str.substring(b.changeSay(), 0, 0), 202)
+            delete b
+            b = new LentBox(s)
+            assert.assertTrue((b.text < "a" + b.changeSay()) == (s < "a<1>"), 203)
+            delete b
+            assert.assertEqL(lentCount(s), 1, 204)
+        }
+
+        case "written in a string": {
+            LentBox b = new LentBox(s)
+            assert.assertStr("{b.text} {b.change(5)} {b.text}", s + " 5 " + lentNew(3), 211)
+            delete b
+            assert.assertEqL(lentCount(s), 1, 212)
+        }
+
+        case "the array of a subscript": {
+            LentBox b = new LentBox(s)
+            assert.assertStr(b.tags[b.change(0)], s, 221)
+            assert.assertStr(b.recs[0].tags[b.change(0)], lentNew(1), 222)
+            delete b
+            b = new LentBox(s)
+            assert.assertStr(b.recs[b.change(1)].name, "other", 223)
+            b.tags[b.change(0)] = s
+            delete b
+            assert.assertEqL(lentCount(s), 1, 224)
+        }
+
+        case "text added to a place the added text changes": {
+            LentBox b = new LentBox(s)
+            b.text += b.changeSay()
+            assert.assertStr(b.text, s + "<1>", 231)
+            b.text += "," + b.text
+            assert.assertStr(b.text, "{s}<1>,{s}<1>", 232)
+            b.tags[0] = s
+            b.tags[0] += str.len(b.replace(b.tags[0]) + "") > 0 ? "y" : "n"
+            assert.assertStr(b.tags[0], s + "y", 233)
+            string t = s
+            t += lentPass(t)
+            assert.assertStr(t, s + lentNew(21), 234)
+            delete b
+            assert.assertEqL(lentCount(s), 1, 235)
+        }
+
+        case "the two sides of a generic comparison": {
+            List<string> l = new List<string>()
+            l.add(lentNew(1))
+            l.add(s)
+            assert.assertTrue(lentEquals(l, s), 241)
+            assert.assertFalse(lentEquals(l, "no"), 242)
+            delete l
+            assert.assertEqL(lentCount(s), 1, 243)
+        }
+    }
+
+    void loopTest() {
+        string s = lentNew(0)
+
+        case "the array and the item": {
+            LentBox b = new LentBox(s)
+            string all = ""
+            for t in b.tags {
+                b.change(1)
+                all += t + ";"
+            }
+            assert.assertStr(all, s + ";second;", 301)
+            delete b
+            b = new LentBox(s)
+            int i = 0
+            for t in b.tags {
+                b.tags[i] = lentNew(i)
+                string _a = lentNew(9)
+                if i == 0 {
+                    assert.assertStr(t, s, 302)
+                    i++
+                    continue
+                }
+                assert.assertStr(t, "second", 303)
+                break
+            }
+            delete b
+            assert.assertEqL(lentCount(s), 1, 304)
+        }
+
+        case "an item that is a struct": {
+            LentBox b = new LentBox(s)
+            string all = ""
+            for r in b.recs {
+                b.recs[0].name = "gone"
+                b.change(1)
+                all += r.name + r.tags[0] + ";"
+            }
+            assert.assertStr(all, "{s}{s};otherx;", 311)
+            delete b
+            assert.assertEqL(lentCount(s), 1, 312)
+        }
+
+        case "a local array the body replaces": {
+            string[] a = {s, "b"}
+            string all = ""
+            for t in a {
+                a = {lentNew(2)}
+                string _b = lentNew(3)
+                all += t
+            }
+            assert.assertStr(all, s + "b", 321)
+            assert.assertEqL(lentCount(s), 1, 322)
+        }
+
+        case "a member of a local struct, written in the body": {
+            LentRec r = {name = "r", tags = {s, "b"}}
+            string all = ""
+            for t in r.tags {
+                r.tags = {lentNew(2)}
+                string _a = lentNew(3)
+                all += t
+            }
+            assert.assertStr(all, s + "b", 341)
+            r = lentRec(s)
+            string n = ""
+            for t in r.tags {
+                r, n = lentRecPair("x")
+                string _a = lentNew(4)
+                assert.assertStr(t + n, s + "x", 342)
+            }
+            assert.assertEqL(lentCount(s), 1, 343)
+        }
+
+        case "a member of the item, written in the body": {
+            LentRec r = lentRec(s)
+            LentRec[] rs = {r, r}
+            for x in rs {
+                x.name = lentNew(5)
+                assert.assertStr(x.name, lentNew(5), 351)
+            }
+            assert.assertStr(rs[0].name, s, 352)
+            assert.assertEqL(lentCount(s), 5, 353)
+        }
+
+        case "rows of an array": {
+            string[] a = {s, "b"}
+            string[][] rows = {a, a}
+            string all = ""
+            for row in rows {
+                string[] n = {lentNew(6), "n"}
+                rows[0] = n
+                rows[1] = n
+                a = n
+                for t in row {
+                    row[1] = "c"
+                    string _a = lentNew(7)
+                    all += t
+                }
+            }
+            assert.assertStr(all, s + "c" + lentNew(6) + "c", 361)
+            assert.assertEqL(lentCount(s), 1, 362)
+        }
+
+        case "in a constructor": {
+            LentMade m = new LentMade(s)
+            assert.assertStr(m.seen, s + "b", 371)
+            delete m
+            assert.assertEqL(lentCount(s), 1, 372)
+        }
+
+        case "left by a return": {
+            LentBox b = new LentBox(s)
+            assert.assertStr(lentLoopReturn(b), s, 331)
+            delete b
+            assert.assertEqL(lentCount(s), 1, 332)
+        }
+    }
+
+    void reachTest() {
+        string s = lentNew(0)
+
+        case "through an interface": {
+            LentBox b = new LentBox(s)
+            LentStill still = new LentStill()
+            LentChange change = new LentChange()
+            assert.assertStr(lentSame(b.text, still, b), s + ".", 401)
+            assert.assertStr(lentSame(b.text, change, b), s + ".", 402)
+            assert.assertStr(b.text, lentNew(90), 403)
+            delete still
+            delete change
+            delete b
+            assert.assertEqL(lentCount(s), 1, 404)
+        }
+
+        case "through a lambda": {
+            LentBox b = new LentBox(s)
+            assert.assertStr(lentAsk(b.text, (const int n) {
+                return b.change(n)
+            }), "3:" + s, 411)
+            delete b
+            assert.assertEqL(lentCount(s), 1, 412)
+        }
+
+        case "through another thread": {
+            LentBox b = new LentBox(s)
+            assert.assertStr(lentWait(b.text, b), s + ".", 421)
+            assert.assertStr(b.text, lentNew(93), 422)
+            delete b
+            assert.assertEqL(lentCount(s), 1, 423)
+        }
+
+        case "through a delete": {
+            LentBox b = new LentBox(s)
+            b.inner = new LentSub(lentNew(0))
+            assert.assertStr(lentAsk(b.inner.text, (const int n) {
+                delete b.inner
+                return n
+            }), "3:" + s, 431)
+            delete b
+            assert.assertEqL(lentCount(s), 1, 432)
+        }
+    }
+
+    void parameterTest() {
+        string s = lentNew(0)
+
+        case "a local": {
+            string t = s
+            assert.assertEqI(lentSet(t, 1), 1, 501)
+            assert.assertEqL(lentCount(s), 1, 502)
+            assert.assertStr(t, lentNew(2), 503)
+            assert.assertEqL(lentCount(t), 1, 504)
+            string[] tags = {s}
+            assert.assertEqI(lentSetTags(tags, s), 2, 505)
+            assert.assertEqL(lentCount(s), 3, 506)
+            LentRec r = {name = s, tags = tags}
+            assert.assertEqI(lentSetRec(r, s), 2, 507)
+            assert.assertEqL(lentCount(s), 5, 508)
+            (int)() f = () {
+                return str.len(s)
+            }
+            assert.assertEqI(lentSetAsk(f, "abc"), 7, 509)
+            assert.assertEqL(lentCount(s), 5, 510)
+            assert.assertEqI(f(), 4, 511)
+        }
+        assert.assertEqL(lentCount(s), 1, 512)
+
+        case "a value made for the call, a literal, a field, an element": {
+            LentBox b = new LentBox(s)
+            long before = lentCount(s)
+            assert.assertEqI(lentSet(lentNew(1), 2), 2, 521)
+            assert.assertEqI(lentSet("literal", 3), 3, 522)
+            assert.assertEqI(lentSet(b.text, 4), 4, 523)
+            assert.assertEqI(lentSet(b.tags[0], 5), 5, 524)
+            assert.assertStr(b.text, s, 525)
+            assert.assertStr(b.tags[0], s, 526)
+            assert.assertEqI(lentSetTags(b.tags, "x"), 2, 527)
+            assert.assertEqI(lentSetTags({s, s}, "x"), 2, 528)
+            assert.assertEqL(lentCount(s), before, 529)
+            assert.assertStr(b.replace(b.text), s, 530)
+            assert.assertEqL(lentCount(s), before, 531)
+            delete b
+            assert.assertEqL(lentCount(s), 1, 532)
+        }
+
+        case "given on, and written by several results": {
+            string t = s
+            assert.assertStr(lentPass(t), lentNew(21), 541)
+            assert.assertStr(t, lentNew(21), 542)
+            string u = s
+            lentInto(t, u, s)
+            assert.assertStr(u, s + "2", 543)
+            assert.assertEqL(lentCount(s), 2, 544)
+        }
+        assert.assertEqL(lentCount(s), 1, 545)
+    }
+
+    void staticTest() {
+        string s = lentNew(0)
+
+        case "a string, from its constant": {
+            LentBox.last = s
+            LentBox.last = s
+            assert.assertEqL(lentCount(s), 2, 601)
+            assert.assertStr(lentAsk(LentBox.last, (const int n) {
+                LentBox.last = lentNew(60)
+                return n
+            }), "3:" + s, 602)
+            assert.assertEqL(lentCount(s), 1, 603)
+            LentBox.last += "+"
+            assert.assertStr(LentBox.last, lentNew(60) + "+", 604)
+            LentBox.last = "first"
+            assert.assertStr(LentBox.last, "first", 605)
+        }
+
+        case "an array": {
+            LentBox.names = {s, s}
+            LentBox.names = {s}
+            LentBox.names[0] = s
+            assert.assertEqL(lentCount(s), 2, 611)
+            for n in LentBox.names {
+                LentBox.names = {"one", "two"}
+                string _a = lentNew(61)
+                assert.assertStr(n, s, 612)
+            }
+            assert.assertEqL(lentCount(s), 1, 613)
+        }
+
+        case "a struct": {
+            LentRec r = {name = s, tags = {s}}
+            LentBox.kept = r
+            LentBox.kept = r
+            assert.assertEqL(lentCount(s), 4, 621)
+            LentBox.kept = lentRec("x")
+            assert.assertEqL(lentCount(s), 3, 622)
+        }
+
+        case "changed by the initializer of another static field": {
+            LentBox.last = s
+            assert.assertStr(LentBox.last + LentLate.names[0], s + "late", 651)
+            assert.assertStr(LentBox.last, lentNew(72), 652)
+            assert.assertEqL(lentCount(s), 1, 653)
+        }
+
+        case "by several results": {
+            LentBox.takePair(s)
+            LentBox.takePair(s)
+            assert.assertEqL(lentCount(s), 2, 631)
+            LentBox.last = "first"
+        }
+        assert.assertEqL(lentCount(s), 1, 641)
+    }
+
+    void failureTest() {
+        string s = lentNew(0)
+
+        case "after the parameter was assigned": {
+            LentBox b = new LentBox(s)
+            string t = s
+            long before = lentCount(s)
+            int code = 0
+            handle {
+                lentFail(b.text, 6)
+            }
+            code = error.code
+            assert.assertEqI(code, 6, 701)
+            assert.assertStr(error.message, lentNew(40), 702)
+            assert.assertEqL(lentCount(s), before, 703)
+            handle {
+                lentFail(t, 7)
+            }
+            assert.assertEqI(error.code, 7, 704)
+            assert.assertStr(t, lentNew(40), 705)
+            assert.assertEqL(lentCount(s), before - 1, 706)
+            delete b
+            assert.assertEqL(lentCount(s), 1, 707)
+        }
+
+        case "in a loop over what it changed": {
+            LentBox b = new LentBox(s)
+            handle {
+                lentLoopFail(b, 2)
+            }
+            assert.assertEqI(error.code, 5, 711)
+            assert.assertStr(error.message, s + "other", 712)
+            delete b
+            assert.assertEqL(lentCount(s), 1, 713)
+        }
+
+        case "while an argument is kept": {
+            LentBox b = new LentBox(s)
+            handle {
+                b.showText(b.text, b.change(1) + lentLoopFail(b, 1))
+            }
+            assert.assertEqI(error.code, 5, 721)
+            handle {
+                b.text += "{b.change(1)}{lentLoopFail(b, 1)}"
+            }
+            assert.assertEqI(error.code, 5, 722)
+            delete b
+            assert.assertEqL(lentCount(s), 1, 723)
+        }
+    }
+}

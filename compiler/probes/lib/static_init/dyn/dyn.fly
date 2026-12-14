@@ -3,7 +3,14 @@ namespace probe.sinit.dyn
 // The dynamic library side (this directory is dyn/, so it is built with
 // --lib-dyn): the same across a dynamic library, whose static fields and their
 // initializers live in the library.
+public struct Scale {
+    int unit
+    string name
+}
+
 public class Meter {
+
+    public static Scale scale = {unit = 3, name = "cm"}
 
     public static int started = 0
     public static int base = Meter.start()
@@ -11,6 +18,10 @@ public class Meter {
     public static int start() {
         started = started + 1
         return 100
+    }
+
+    public static string scaleName() {
+        return scale.name
     }
 
     public static int read() {

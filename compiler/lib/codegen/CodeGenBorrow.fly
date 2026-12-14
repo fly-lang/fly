@@ -1,0 +1,460 @@
+namespace fly.compiler.codegen
+
+import fly.compiler.sema.*
+import fly.compiler.ast.ASTBinaryKind
+import fly.compiler.codegen.CodeGenArray
+import fly.compiler.codegen.CodeGenExpr
+import fly.compiler.codegen.CodeGenOwn
+import fly.data.List
+
+// ─────────────────────────────────────────────────────────────────────────────
+// CodeGenBorrow — a value read from a place other code can write, and still in use
+// while that code runs (fly-lang/fly#501).
+//
+// An argument, the operand of `+`, the array a subscript or a `for` reads are read
+// without taking a reference: the place they come from holds one. When the place is
+// a field, an element or a static field, what runs before the value is last used
+// (an argument after it, the function called, the body of the loop) may assign it,
+// and the only reference goes. So the value takes a reference of its own first, held
+// as a temporary (CodeGenExpr.hold) until it is last used.
+//
+// No reference is taken
+//   - when nothing but this function can write the place, and it does not: a local
+//     variable, a `const` parameter (the caller keeps its value for the whole call),
+//     a member of a local struct (steady);
+//   - when nothing that could write it runs: what follows calls no function and
+//     assigns nothing;
+//   - when what runs is known to give no value back: the reference is generated
+//     under a branch that CodeGenEffects drops at the end of the module.
+//
+// As a visitor the class looks for calls and assignments in an expression or a
+// statement, and for a write to one local variable.
+// ─────────────────────────────────────────────────────────────────────────────
+
+public class CodeGenBorrow : SemaVisitor {
+
+    SemaExpr target     // the local variable whose writes are looked for, or null
+    bool runs           // a call, an assignment or a `delete` was seen
+    bool writes         // a write to `target` or to a member of it: an assignment, or
+                        // a parameter that is not `const` and takes the variable itself
+
+    public CodeGenBorrow(const SemaExpr target) {
+        this.target = target
+        this.runs = false
+        this.writes = false
+    }
+
+    // ── the questions ─────────────────────────────────────────────────────────
+
+    // runsCode — does evaluating `e` call a function or assign something?
+    public static bool runsCode(const SemaExpr e) {
+        if e == null {
+            return false
+        }
+        CodeGenBorrow w = new CodeGenBorrow(null)
+        e.accept(w)
+        bool r = w.runs
+        delete w
+        return r
+    }
+
+    public static bool stmtRuns(const SemaStmt s) {
+        CodeGenBorrow w = new CodeGenBorrow(null)
+        s.accept(w)
+        bool r = w.runs
+        delete w
+        return r
+    }
+
+    // written — is the local variable `v` written by what runs: the expression `by`,
+    // or the statement `body` when `by` is null?
+    static bool written(const SemaExpr v, const SemaExpr by, const SemaStmt body) {
+        CodeGenBorrow w = new CodeGenBorrow(v)
+        w.walk(by)
+        w.walkStmt(body)
+        bool r = w.writes
+        delete w
+        return r
+    }
+
+    // localOf — the local variable whose storage holds the value of `e`: `e` itself,
+    // or the struct it is a member of, at any depth. Null for any other place.
+    static SemaExpr localOf(const SemaExpr e) {
+        SemaExpr r = e
+        while r != null && r.getKind() == SemaKind.MEMBER {
+            if r.isStaticStorage() {
+                return null
+            }
+            r = r.getParent()
+            if r == null || CodeGenOwn.structOf(r.getType()) == null {
+                return null
+            }
+        }
+        if r == null || r.getKind() != SemaKind.LOCAL_VAR {
+            return null
+        }
+        return r
+    }
+
+    // steady — does the value of `e` outlive what `by` (or `body`, see written) runs,
+    // whatever the functions it calls do?
+    static bool steady(const SemaExpr e, const SemaExpr by, const SemaStmt body) {
+        SemaKind k = e.getKind()
+        if k == SemaKind.VALUE || k == SemaKind.FUNC_REF || k == SemaKind.ENUM_ACCESSOR {
+            return true
+        }
+        if k == SemaKind.LOCAL_VAR || k == SemaKind.PARAM_VAR {
+            if e.isConstVar() || e.isCaptured() {
+                return true
+            }
+        }
+        SemaExpr v = CodeGenBorrow.localOf(e)
+        if v == null {
+            return false
+        }
+        return CodeGenBorrow.written(v, by, body) == false
+    }
+
+    // always — must the reference to the value of `e` be taken whatever the calls in
+    // `by` turn out to do: `by` writes the local variable the value sits in, and a
+    // local is no place CodeGenEffects follows?
+    static bool always(const SemaExpr e, const SemaExpr by, const SemaStmt body) {
+        SemaExpr v = CodeGenBorrow.localOf(e)
+        return v != null && CodeGenBorrow.written(v, by, body)
+    }
+
+    // ── taking a reference ────────────────────────────────────────────────────
+
+    // keep — the value `v` of `e` stays alive while `by` (or `body`) runs: take a reference, held
+    // until the caller releases what it holds. The caller closes the windows
+    // (CodeGenEffects.closeSince) when `by` has run. Returns the window, -1 when the
+    // reference is taken in any case, -2 when none is.
+    public static int keep(const CodeGenExpr cge, const SemaExpr e, const pointer v, const SemaExpr by,
+            const SemaStmt body) {
+        SemaType t = e.getType()
+        if e.isOwnedTemp() || CodeGenOwn.owns(t) == false || CodeGenOwn.structOf(t) != null {
+            return 0 - 2
+        }
+        if cge.getLLVM().isConstantValue(v) || CodeGenBorrow.steady(e, by, body) {
+            return 0 - 2
+        }
+        int w = CodeGenBorrow.openWindow(cge, CodeGenBorrow.always(e, by, body))
+        pointer off = cge.guardBegin(w)
+        if t.isArray() {
+            CodeGenArray.retainHeldValue(cge, v, e)
+        } else {
+            pointer _v = CodeGenOwn.retainValue(cge, v, t)
+        }
+        cge.guardEnd(off)
+        cge.holdWhile(v, t, false, w)
+        return w
+    }
+
+    // openWindow — what runs from here on; -1 (no window: the reference is taken in
+    // any case) when `always`.
+    static int openWindow(const CodeGenExpr cge, const bool always) {
+        if always {
+            return 0 - 1
+        }
+        return cge.getCgm().getEffects().open()
+    }
+
+    // keepOver — keep, for an operand already evaluated while `next` is.
+    public static int keepOver(const CodeGenExpr cge, const SemaExpr e, const pointer v, const SemaExpr next) {
+        if CodeGenBorrow.runsCode(next) == false {
+            return 0 - 2
+        }
+        return CodeGenBorrow.keep(cge, e, v, next, null)
+    }
+
+    // keepArg — keep, for the argument `a` of `call`, up to the end of the call. A
+    // struct is lent where it is, and read there: it goes only with the array it is
+    // an element of, so the array is kept (an object goes at its `delete`).
+    public static void keepArg(const CodeGenExpr cge, const SemaExpr a, const pointer v, const SemaExpr call) {
+        if CodeGenOwn.structOf(a.getType()) == null {
+            int _w = CodeGenBorrow.keep(cge, a, v, call, null)
+            return
+        }
+        SemaExpr held = a
+        while held.getKind() == SemaKind.MEMBER && held.isStaticStorage() == false {
+            held = held.getParent()
+            if held == null || CodeGenOwn.structOf(held.getType()) == null {
+                return
+            }
+        }
+        if held.getKind() != SemaKind.ARRAY_ACCESS || held.isOwnedTemp() {
+            return
+        }
+        // the array of the element just read (CodeGenArray.elementPtr)
+        SemaExpr arr = cge.getLastArray()
+        if arr.isOwnedTemp() || CodeGenBorrow.steady(arr, call, null) {
+            return
+        }
+        pointer data = cge.getLastArrayData()
+        int w = CodeGenBorrow.openWindow(cge, CodeGenBorrow.always(arr, call, null))
+        pointer off = cge.guardBegin(w)
+        CodeGenArray.emitRetain(cge, data)
+        cge.guardEnd(off)
+        cge.holdWhile(CodeGenArray.arrayOf(cge, data, cge.getLastArrayLen()), arr.getType(), false, w)
+    }
+
+    // keepItem — the `item` of a `for … in` over an array, its value of type `t` at
+    // `addr`, a copy of the element that took no reference: take one for the turn of the
+    // loop that runs `body`. Returns the window as keep does. The caller releases it
+    // (dropItem) where the turn ends. A struct item whose member the body assigns needs
+    // it in any case: the member's old value is given back.
+    public static int keepItem(const CodeGenExpr cge, const SemaExpr item, const pointer addr, const SemaType t,
+            const SemaStmt body) {
+        if CodeGenOwn.owns(t) == false {
+            return 0 - 2
+        }
+        if CodeGenBorrow.stmtRuns(body) == false {
+            return 0 - 2
+        }
+        int w = CodeGenBorrow.openWindow(cge, CodeGenBorrow.written(item, null, body))
+        pointer off = cge.guardBegin(w)
+        CodeGenOwn.deepenAt(cge, addr, t)
+        cge.guardEnd(off)
+        return w
+    }
+    public static void dropItem(const CodeGenExpr cge, const pointer addr, const SemaType t, const int w) {
+        pointer off = cge.guardBegin(w)
+        CodeGenOwn.releaseAt(cge, addr, t)
+        cge.guardEnd(off)
+    }
+
+    // ── what gives a value back ───────────────────────────────────────────────
+
+    // noteWrite — the assignment to `left` gives back the value it held, when a
+    // field, an element, a static field or a parameter held it (CodeGenEffects). A
+    // constructor that writes a field of the object it is making gives nothing back
+    // for its callers, who were lent nothing of it; for its own code it does.
+    public static void noteWrite(const CodeGenExpr cge, const SemaExpr left) {
+        SemaKind k = left.getKind()
+        if k == SemaKind.DISCARD || CodeGenOwn.owns(left.getType()) == false {
+            return
+        }
+        if k == SemaKind.PARAM_VAR && left.isOutSlot() {
+            return
+        }
+        if CodeGenBorrow.localOf(left) != null {
+            return
+        }
+        SemaFunctionBase fn = cge.getFailNode()
+        if fn != null && left.isStaticStorage() == false {
+            SemaClassMethod m = fn.asClassMethod()
+            if m != null && m.isConstructor() {
+                SemaExpr p = left.getParent()
+                if k == SemaKind.ATTRIBUTE ||
+                        (k == SemaKind.MEMBER && p.getKind() == SemaKind.INSTANCE_VAR) {
+                    fn = null
+                }
+            }
+        }
+        cge.getCgm().getEffects().touch(fn)
+    }
+
+    // ── the walk ──────────────────────────────────────────────────────────────
+
+    // write — `left` gets another value
+    void write(const SemaExpr left) {
+        if this.target != null && CodeGenBorrow.localOf(left) == this.target {
+            this.writes = true
+        }
+    }
+    void walk(const SemaExpr e) {
+        if e != null {
+            e.accept(this)
+        }
+    }
+    void walkStmt(const SemaStmt s) {
+        if s != null {
+            s.accept(this)
+        }
+    }
+    void walkStmts(const List<SemaStmt> l) {
+        if l != null {
+            for s in l {
+                this.walkStmt(s)
+            }
+        }
+    }
+    void walkExprs(const List<SemaExpr> l) {
+        if l != null {
+            for e in l {
+                this.walk(e)
+            }
+        }
+    }
+    void walkRules(const List<SemaRuleStmt> l) {
+        if l == null {
+            return
+        }
+        int i = 0
+        while i < l.size() {
+            SemaRuleStmt r = l.get(i)
+            this.walk(r.getExpr())
+            this.walkStmt(r.getStmt())
+            i = i + 1
+        }
+    }
+
+    // ── statements ────────────────────────────────────────────────────────────
+    public void visit(const SemaBlockStmt node) {
+        this.walkStmts(node.getContent())
+    }
+    public void visit(const SemaDeclStmt node) {
+        this.walk(node.getExpr())
+    }
+    public void visit(const SemaExprStmt node) {
+        this.walk(node.getExpr())
+    }
+    public void visit(const SemaReturnStmt node) {
+        this.walk(node.getExpr())
+    }
+    public void visit(const SemaIfStmt node) {
+        this.walk(node.getCond())
+        this.walkStmt(node.getThen())
+        this.walkRules(node.getElsif())
+        this.walkStmt(node.getElse())
+    }
+    public void visit(const SemaSwitchStmt node) {
+        this.walk(node.getExpr())
+        this.walkRules(node.getCases())
+        this.walkStmt(node.getDefault())
+    }
+    public void visit(const SemaLoopStmt node) {
+        this.walkStmts(node.getInit())
+        this.walk(node.getCond())
+        this.walkStmt(node.getBody())
+        this.walkStmts(node.getPost())
+    }
+    public void visit(const SemaLoopInStmt node) {
+        this.walk(node.getItem())
+        this.walk(node.getList())
+        this.walkStmt(node.getBody())
+    }
+    public void visit(const SemaBreakStmt node) { }
+    public void visit(const SemaContinueStmt node) { }
+    public void visit(const SemaFailStmt node) {
+        this.walk(node.getFirst())
+        this.walk(node.getSecond())
+    }
+    public void visit(const SemaHandleStmt node) {
+        this.walkStmt(node.getHandle())
+    }
+    public void visit(const SemaDeleteStmt node) {
+        this.runs = true
+        this.walk(node.getExpr())
+    }
+    public void visit(const SemaCaseStmt node) {
+        this.walkStmt(node.getBody())
+    }
+    public void visit(const SemaTestStmt node) {
+        this.walkStmt(node.getBody())
+    }
+
+    // ── expressions ───────────────────────────────────────────────────────────
+
+    public void visit(const SemaCall node) {
+        this.runs = true
+        this.walk(node.getCallee())
+        this.walk(node.getParent())
+        List<SemaExpr> args = node.getArgs()
+        List<SemaParam> ps = null
+        SemaFunctionBase fn = node.getFunction()
+        if fn != null {
+            ps = fn.getParams()
+        }
+        int i = 0
+        while i < args.size() {
+            // a receiver of several results is written too, and comes after the
+            // arguments the parameters take
+            SemaExpr a = args.get(i)
+            bool lent = false
+            if ps != null && i < ps.size() {
+                SemaParam p = ps.get(i)
+                lent = p.isConstant()
+            }
+            if lent == false && a.isVarExpr() {
+                this.write(a)
+            }
+            this.walk(a)
+            i = i + 1
+        }
+    }
+    static bool isAssign(const SemaBinary node) {
+        ASTBinaryKind k = node.getAST().getBinaryKind()
+        return k >= ASTBinaryKind.OP_BINARY_ASSIGN
+    }
+    public void visit(const SemaBinary node) {
+        if CodeGenBorrow.isAssign(node) {
+            this.runs = true
+            this.write(node.getLeft())
+        }
+        this.walk(node.getLeft())
+        this.walk(node.getRight())
+    }
+    public void visit(const SemaUnary node) {
+        this.walk(node.getExpr())
+    }
+    public void visit(const SemaTernary node) {
+        this.walk(node.getCond())
+        this.walk(node.getTrueExpr())
+        this.walk(node.getFalseExpr())
+    }
+    public void visit(const SemaMember node) {
+        if node.isStaticStorage() {
+            this.runs = true
+        }
+        this.walk(node.getRef())
+        this.walk(node.getParent())
+    }
+    public void visit(const SemaCast node) {
+        this.walk(node.getExpr())
+    }
+    public void visit(const SemaEnumEntry node) { }
+    public void visit(const SemaEnumList node) { }
+    public void visit(const SemaEnumAccessor node) { }
+
+    // values
+    public void visit(const SemaBoolValue node) { }
+    public void visit(const SemaIntValue node) { }
+    public void visit(const SemaFloatValue node) { }
+    public void visit(const SemaComplexValue node) { }
+    public void visit(const SemaStringValue node) { }
+    public void visit(const SemaArrayValue node) {
+        this.walkExprs(node.getValues())
+    }
+    public void visit(const SemaStructValue node) {
+        this.walkExprs(node.getExprs())
+    }
+    public void visit(const SemaNullValue node) { }
+
+    // variable references
+    public void visit(const SemaLocalVar node) {
+    }
+    public void visit(const SemaParam node) {
+    }
+    public void visit(const SemaClassInstance node) { }
+    // the first read of a static field may run the initializers of its class
+    public void visit(const SemaClassAttribute node) {
+        if node.isStaticStorage() {
+            this.runs = true
+        }
+    }
+    public void visit(const SemaError node) { }
+
+    public void visit(const SemaArrayAccess node) {
+        this.walk(node.getBase())
+        this.walk(node.getIndex())
+    }
+    public void visit(const SemaValueOp node) {
+        this.walk(node.getReceiver())
+        this.walk(node.getArg())
+    }
+    public void visit(const SemaFuncRef node) { }
+    public void visit(const SemaInterp node) {
+        this.walkExprs(node.getExprs())
+    }
+}

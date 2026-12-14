@@ -1,0 +1,56 @@
+namespace probe.lent
+
+import fly.str
+
+// The library side: functions that give back a value a field holds, and functions that
+// do not and say `keeps` in the header (fly-lang/fly#501); parameters that are not
+// `const`, whose old value the function releases (fly-lang/fly#502).
+
+public class Doc {
+    public string text
+
+    public Doc(const string t) {
+        this.text = t
+    }
+
+    public void clear() {
+        this.text = "cleared {1}"
+    }
+
+    public final int size() {
+        return str.len(this.text)
+    }
+}
+
+public int sizeOf(const string s) {
+    return str.len(s)
+}
+
+public string clearThenJoin(const Doc d, const string s) {
+    d.clear()
+    string _a = "new text in the freed place {1}"
+    return s + "."
+}
+
+public string callThenJoin(const string s, const (void)() f) {
+    f()
+    string _a = "new text in the freed place {2}"
+    return s + "."
+}
+
+public string same(const string s) {
+    return s
+}
+
+public int put(string s) {
+    s = "put {1}"
+    s = "put {2}"
+    return str.len(s)
+}
+
+public T keepSize<T>(const T v, const Doc d, const int n) {
+    if n > 0 {
+        d.clear()
+    }
+    return v
+}

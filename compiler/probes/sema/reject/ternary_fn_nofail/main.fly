@@ -1,0 +1,15 @@
+// A function that can fail on one side: the result can fail (fly-lang/fly#504).
+int safe(const int x) nofail {
+    return x
+}
+
+int twice(const int x) {
+    return x * 2
+}
+
+void main() {
+    bool c = true
+    (int)(const int) nofail f = c ? safe : twice
+    int r = f(1)
+    r = r + 1
+}

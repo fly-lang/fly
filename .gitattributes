@@ -7,7 +7,11 @@ ci/linux/** text eol=lf
 # Windows PowerShell scripts are fine either way; leave them native.
 *.ps1 text
 
+# The script that installs Fly is the same bytes in the release, on flylang.org and
+# in its SHA256SUMS, whoever checks the tree out.
+tools/installer/** text eol=lf
+
 # The case tables are read by the place of their digits in a raw literal: the line
 # ends are part of it.
-std/unicode/CaseTables.fly text eol=lf
+std/lib/unicode/CaseTables.fly text eol=lf
 std/test/fixtures/unicode-case.txt text eol=lf

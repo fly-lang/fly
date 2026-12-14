@@ -23,6 +23,22 @@ $ErrorActionPreference = 'Continue'
 $PSNativeCommandUseErrorActionPreference = $false
 Set-Location (Resolve-Path (Join-Path $PSScriptRoot '..\..'))
 
+# The cases that open a port on every address of the machine (NetSuite and UdpSuite,
+# anyAddressTest) make the Windows Firewall ask the user about std_all.exe, once per
+# checkout (fly-lang/fly#488). So a local run skips them, and says so below; set
+# $env:FLY_NET_ANY_ADDRESS_TESTS = '1' to run them. In the CI they always run.
+if ($env:GITHUB_ACTIONS -eq 'true') { $env:FLY_NET_ANY_ADDRESS_TESTS = '1' }
+
+# Show-AnyAddressCases - what became of those cases in the log of a run: their own
+# report lines, ok, FAIL or SKIPPED. Returns how many were skipped. A child process
+# of OsProcSuite reports again, hence -Unique.
+function Show-AnyAddressCases([string]$log) {
+    $lines = @(Select-String -Path $log -Pattern '^    a (listener|socket) on every address .* \.\.\. ' |
+               ForEach-Object { $_.Line.Trim() } | Sort-Object -Unique)
+    foreach ($l in $lines) { Write-Host "      $l" }
+    return @($lines | Where-Object { $_ -match ' \.\.\. SKIPPED' }).Count
+}
+
 $OUT = ".fly/bootstrap/test"
 $STD = "std/lib"
 New-Item -ItemType Directory -Force $OUT | Out-Null
@@ -158,13 +174,16 @@ if ($oneShot) {
         Write-Host "  NO REPORT     $($m2.BaseName) (run aborted before it? exit $code)"
     }
 
+    $skipped = Show-AnyAddressCases $log
     Write-Host ([string]::new([char]0x2500, 45))
     Write-Host "  $pass passed, $fail failed, $($missing.Count) unreported (one-shot, exit $code)"
+    if ($skipped -gt 0) { Write-Host "  $skipped cases SKIPPED, in the suites above" }
     if (($fail -eq 0) -and ($missing.Count -eq 0) -and ($code -eq 0)) { exit 0 } else { exit 1 }
 }
 
 $pass = 0
 $fail = 0
+$skipped = 0
 foreach ($t in $selected) {
     $name = $t.BaseName
     $log = "$OUT/_std_$name.log"
@@ -178,6 +197,7 @@ foreach ($t in $selected) {
     & $FLY --suite=$name --target x86_64-w64-windows-gnu --src-dir std -o "std_$name" --out-dir $OUT -L $STD *> $log
     if ($LASTEXITCODE -eq 0) {
         Write-Host "  PASS          $name"
+        $skipped += Show-AnyAddressCases $log
         $pass++
         continue
     }
@@ -201,4 +221,5 @@ foreach ($t in $selected) {
 
 Write-Host ([string]::new([char]0x2500, 45))
 Write-Host "  $pass passed, $fail failed"
+if ($skipped -gt 0) { Write-Host "  $skipped cases SKIPPED, in the suites above" }
 if ($fail -eq 0) { exit 0 } else { exit 1 }

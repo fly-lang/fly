@@ -573,8 +573,7 @@ suite HttpSuite {
             // 0x1A, 0x00 and line ends: what a text mode would change
             string body = "\x1f\x8b\r\n\x1a\0\xff end"
             string file = "fly_http_dl.bin"
-            Canned s = canned("HTTP/1.1 200 OK~Content-Length: {str.len(body)}~~")
-            s.replies.set(0, str.concat(s.replies.get(0), body))
+            Canned s = canned("HTTP/1.1 200 OK~Content-Length: {str.len(body)}~~{body}")
             Response r = http.download(s.url("/f"), file)
             delete s
             string got = fs.readBytes(file)

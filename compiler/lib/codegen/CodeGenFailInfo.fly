@@ -395,7 +395,7 @@ public class CodeGenFailInfo {
         pointer text
         llvm.buildLoad2(b, cgm.getStringTy(), out, "err.str", text)
         node.setLlvmValue(text)
-        node.setOwnedStrTemp(true)
+        node.setOwnedTemp(true)
     }
 
     // enumHash — the hash of the enum the failure `node` reads comes from (i64).

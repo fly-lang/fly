@@ -7,6 +7,7 @@ import fly.compiler.codegen.CodeGenLLVM
 import fly.compiler.codegen.CodeGenIntrinsics
 import fly.compiler.codegen.CodeGenError
 import fly.compiler.codegen.CodeGenClosure
+import fly.compiler.codegen.CodeGenBorrow
 import fly.compiler.codegen.CodeGenEscape
 import fly.compiler.codegen.CodeGenTrace
 import llvm.api.*
@@ -76,7 +77,7 @@ public class CodeGenCall {
         // holds yet (fly-lang/fly#378)
         if fn.hasCaptures() {
             node.setLlvmValue(CodeGenClosure.create(cge, fn, fn.getLlvmFn(), node.isStackEnv()))
-            node.setOwnedStrTemp(true)
+            node.setOwnedTemp(true)
             return
         }
         pointer ptrTy = cge.ptrType()
@@ -109,7 +110,7 @@ public class CodeGenCall {
         cge.nullCheck(callee, code, what)
         // the environment goes last (fly-lang/fly#378); a value nobody else
         // holds (a call's result) is released after the call
-        cge.setCallValue(fv, callee.isOwnedStrTemp())
+        cge.setCallValue(fv)
         CodeGenCall.emit(cge, node, sig, CodeGenCall.sigType(cge, sig), code, true)
     }
 
@@ -147,10 +148,14 @@ public class CodeGenCall {
         // (fly-lang/fly#378), read before the arguments, which may hold calls
         // through other values
         pointer callFv = 0
-        bool callFvOwned = false
+        // what this call borrows and nobody else holds is released after it
+        // (fly-lang/fly#497)
+        pointer mark = cge.tempMark()
+        int wins = cge.getCgm().getEffects().count()
         if indirect {
             callFv = cge.getCallValue()
-            callFvOwned = cge.isCallValueOwned()
+            cge.holdTemp(node.getCallee(), callFv)
+            int _w = CodeGenBorrow.keep(cge, node.getCallee(), callFv, node, null)
         }
 
         List<pointer> argAddrs = new List<pointer>()
@@ -191,13 +196,8 @@ public class CodeGenCall {
         }
         int realCount = (int)args.size() - outCount
 
-        // (2) actual arguments — fresh temp per arg, store the rvalue, pass &temp. The
-        // uniform convention passes every operand BY POINTER, so the temp must have the
-        // PARAM type, not the arg's: a narrower integer arg (int literal → long param)
-        // is sext/trunc'd to the param type first, else the callee reads a wrong-sized
-        // slot. Non-integer or exactly-matching args are stored as-is.
+        // (2) actual arguments (passValue)
         List<SemaParam> calleeParams = fn.getParams()
-        List<pointer> argTemps = new List<pointer>()
         List<pointer> recvCells = new List<pointer>()
         List<SemaExpr> recvExprs = new List<SemaExpr>()
         int i = 0
@@ -229,55 +229,11 @@ public class CodeGenCall {
             }
             if passedDirect == false {
                 CodeGenEscape.markArg(cge, node, i, a)
-                pointer av = cge.gen(a)
-                SemaType aTy = a.getType()
-                SemaType pTy = aTy
-                bool cpConst = false
+                SemaParam cp2 = null
                 if i < calleeParams.size() {
-                    SemaParam cp2 = calleeParams.get(i)
-                    SemaType cpt = cp2.getType()
-                    if cpt != null {
-                        pTy = cpt
-                    }
-                    cpConst = cp2.isConstant()
+                    cp2 = calleeParams.get(i)
                 }
-                // Calling convention: a CONST CLASS/INTERFACE/STRUCT argument is passed BY
-                // VALUE — the object pointer itself in the register — NOT wrapped in a
-                // temp. The rule keys on "the value is already a pointer", so it makes NO
-                // class/struct distinction. Passing a handle by &temp made an archive callee store
-                // the temp's ADDRESS (a stack ptr) where the handle belongs → later virtual
-                // dispatch jumped to garbage; keeping STRUCTs off the same rule was that
-                // defect one level down — a `const StructType` arg reached a SEED-built
-                // callee (the shipped std archive) as a pointer to a pointer and every
-                // field read came back garbage. Non-const params keep the by-pointer path,
-                // so callee writes reach the caller. Mirrors the callee split in
-                // CodeGenModule.genBody / CodeGenClass.genMethodBody.
-                SemaClassType pcls = null
-                if pTy != null {
-                    pcls = pTy.asClass()
-                }
-                bool byValHandle = false
-                if cpConst {
-                    if pcls != null {
-                        byValHandle = true
-                    }
-                }
-                if cpConst {
-                    CodeGenExprOps.noteArgTemp(argTemps, a, av)
-                }
-                if byValHandle {
-                    argAddrs.add(av)
-                } else {
-                    // bring the arg to the param's numeric type (coerce compares lowered
-                    // WIDTHS, so same-width rank pairs like int/uint don't emit bogus
-                    // same-type sext/trunc; it also covers int→float params)
-                    pointer storeVal = cge.coerce(av, aTy, pTy)
-                    pointer aty = cge.lowerType(pTy)
-                    pointer tmp
-                    llvm.buildAlloca(b, aty, "arg", tmp)
-                    llvm.buildStore(b, storeVal, tmp)
-                    argAddrs.add(tmp)
-                }
+                CodeGenCall.passValue(cge, a, cp2, argAddrs, node)
             }
             i = i + 1
         }
@@ -302,30 +258,30 @@ public class CodeGenCall {
             pointer callEnv
             llvm.buildExtractValue(b, callFv, 1, "fnenv", callEnv)
             argAddrs.add(callEnv)
-            if callFvOwned {
-                argTemps.add(callFv)
-            }
         }
 
         CodeGenModule m = cge.getCgm()
         CodeGenLLVM cg = m.getCg()
         pointer callV
         cg.buildCallN(b, fnTy, fnVal, argAddrs, "", callV)
-        CodeGenExprOps.freeArgTemps(cge, argTemps)
+        cge.releaseTemps(mark)
         if indirect {
             // in a program, the functions a value of this shape can hold are
             // known: the check goes when none of them can fail (fly-lang/fly#389)
+            SemaType vt = node.getCallee().getType()
+            SemaFunctionType vft = null
+            if vt != null {
+                vft = vt.asFunctionType()
+            }
+            int shape = m.valueGroup(vft)
+            m.getEffects().call(cge.getFailNode(), null, shape)
             if fn.isNofail() == false {
-                SemaType vt = node.getCallee().getType()
-                SemaFunctionType vft = null
-                if vt != null {
-                    vft = vt.asFunctionType()
-                }
-                CodeGenError.propagateTo(cge, null, m.valueGroup(vft))
+                CodeGenError.propagateTo(cge, null, shape)
             }
         } else {
             CodeGenError.propagateCall(cge, fn)
         }
+        m.getEffects().closeSince(wins)
         CodeGenExprOps.moveToReceivers(cge, recvCells, recvExprs)
         delete recvCells
         delete recvExprs
@@ -338,8 +294,100 @@ public class CodeGenCall {
             node.setLlvmValue(loaded)
             CodeGenExprOps.markOwnedResult(node, outVar.getType())
         }
-        delete argTemps
         delete argAddrs
+    }
+
+    // passValue — evaluate the argument `a` for the parameter `p` (null: unknown)
+    // and add what the call receives for it to `argAddrs`. Shared by function,
+    // method and constructor calls.
+    //
+    // Every operand goes BY POINTER: a fresh slot of the PARAMETER's type (a
+    // narrower integer, an int literal for a long, is brought to it first, or the
+    // callee reads a wrong-sized slot), holding the value. But a CONST CLASS,
+    // INTERFACE or STRUCT goes BY VALUE: the object pointer itself, with no
+    // class/struct distinction. Passing a handle by its slot made an archive callee
+    // store the slot's ADDRESS (a stack pointer) where the handle belongs, and a
+    // `const` struct reached a seed-built callee as a pointer to a pointer. It
+    // mirrors the callee's side in CodeGenModule.genBody / CodeGenClass.genMethodBody.
+    //
+    // A value nobody else holds is held until the call returns
+    // (CodeGenExpr.releaseTemps): the callee only borrows it, and anything that
+    // keeps it takes a reference or a copy. A value a field or an element holds is
+    // kept alive for the whole `call` (CodeGenBorrow, fly-lang/fly#501).
+    //
+    // The slot of a parameter that is not `const` OWNS its value, whoever the value
+    // comes from (fly-lang/fly#502): the callee releases it when it assigns the
+    // parameter, and what the slot holds AFTER the call is released here. A variable
+    // given to such a parameter is not copied (the callers of this function pass
+    // its own storage), and owns its value too.
+    public static void passValue(const CodeGenExpr cge, const SemaExpr a, const SemaParam p,
+            const List<pointer> argAddrs, const SemaExpr call) {
+        pointer av = CodeGenArray.elementArrayValue(cge, a, cge.gen(a))
+        SemaType aTy = a.getType()
+        SemaType pTy = aTy
+        bool isConst = false
+        if p != null {
+            if p.getType() != null {
+                pTy = p.getType()
+            }
+            isConst = p.isConstant()
+        }
+        bool byRef = false
+        if pTy != null {
+            byRef = pTy.asClass() != null
+        }
+        // a struct is released where it is: the callee writes into it
+        bool inPlace = isConst || CodeGenOwn.structOf(aTy) != null
+        if inPlace {
+            cge.holdTemp(a, av)
+            CodeGenBorrow.keepArg(cge, a, av, call)
+        }
+        if isConst && byRef {
+            argAddrs.add(av)
+            return
+        }
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        pointer storeVal = cge.coerce(av, aTy, pTy)
+        bool owned = inPlace == false && CodeGenOwn.owns(aTy)
+        if owned {
+            storeVal = CodeGenOwn.ownValue(cge, storeVal, a, aTy)
+        }
+        pointer tmp
+        llvm.buildAlloca(b, cge.lowerType(pTy), "arg", tmp)
+        llvm.buildStore(b, storeVal, tmp)
+        argAddrs.add(tmp)
+        if owned {
+            cge.hold(tmp, aTy, true)
+        }
+    }
+
+    // holdOtherResults — `e` is a statement of its own: when it is a call that
+    // returns several values, hold those after the first (the call's value), for
+    // the caller to release. The receivers of a multi-assignment have theirs.
+    public static void holdOtherResults(const CodeGenExpr cge, const SemaExpr e) {
+        if e.getKind() != SemaKind.CALL || cge.isTerminated() {
+            return
+        }
+        SemaCall call = e.asCall()
+        if call == null {
+            return
+        }
+        List<SemaLocalVar> outs = call.getOutVars()
+        int i = 1
+        while i < outs.size() {
+            SemaLocalVar ov = outs.get(i)
+            SemaType t = ov.getType()
+            if CodeGenOwn.owns(t) {
+                pointer at = ov.getLlvmAlloca()
+                if CodeGenOwn.structOf(t) != null {
+                    // the slot of a struct holds the address of its storage
+                    cge.getLLVM().buildLoad2(cge.getBuilder(), cge.ptrType(), ov.getLlvmAlloca(), "unused", at)
+                }
+                cge.hold(at, t, true)
+            }
+            i = i + 1
+        }
     }
 
     // outSlots — one zeroed slot per synthetic out var of a call, in declaration

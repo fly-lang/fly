@@ -1,0 +1,335 @@
+import fly.assert
+import fly.data.List
+import fly.regex.Match
+import fly.regex.Regex
+import fly.regex.RegexError
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// RegexFuzzSuite — fly.regex (fly-lang/fly#463) on random expressions and texts,
+// always the same ones: the generator starts from a fixed number.
+//
+// Each expression is made as a tree, and the tree answers by itself where a match
+// can end: after() keeps the places as the bits of a number and knows nothing of
+// steps, ways or order. The engine must agree on whether the whole text matches and
+// on where the first match starts, and end it in one of those places. The groups and
+// the order of the ways are checked between the engine for short texts and the one
+// for long texts, which have no code in common.
+//
+// Assert codes: 1xx the trees, 2xx expressions of random characters.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// RegexDice — numbers that look random, the same at every run.
+private class RegexDice {
+    private long state
+
+    public RegexDice(const long seed) {
+        this.state = seed
+    }
+
+    // roll — a number from 0 up to `sides`, not included.
+    public int roll(const int sides) {
+        this.state = (this.state * 1103515245 + 12345) % 2147483648
+        return (int)((this.state >> 12) % sides)
+    }
+}
+
+// RegexPart — a piece of an expression. Its kind: a character `c` of the text, `.`, the
+// class [^b], `^`, `$`, \b, two parts in a row (S), two ways (W), `a` from `least`
+// to `most` times (R, most -1 for no limit).
+private class RegexPart {
+    string kind
+    string c
+    RegexPart a
+    RegexPart b
+    int least
+    int most
+    bool lazy
+    bool group
+
+    public RegexPart(const string kind) {
+        this.kind = kind
+    }
+
+    delete() {
+        delete this.a
+        delete this.b
+    }
+}
+
+// grow — a random tree. With `closed` it takes only a, b, c and space and does not
+// look at the end of the text.
+private RegexPart grow(const RegexDice d, const int depth, const bool closed) {
+    int k = d.roll(10)
+    if depth == 0 || k < 4 {
+        int what = d.roll(12)
+        if what < 8 || (closed && what < 11) {
+            RegexPart p = new RegexPart("c")
+            p.c = str.charAt("abc ", d.roll(4))
+            return p
+        }
+        string[] kinds = {".", "[^b]", "$", "^"}
+        if closed || (what == 11 && d.roll(2) == 0) {
+            return new RegexPart("""\b""")
+        }
+        return new RegexPart(kinds[what - 8])
+    }
+    RegexPart p = null
+    if k < 6 {
+        p = new RegexPart("S")
+        p.a = grow(d, depth - 1, closed)
+        p.b = grow(d, depth - 1, closed)
+    } elsif k < 8 {
+        p = new RegexPart("W")
+        p.a = grow(d, depth - 1, closed)
+        p.b = grow(d, depth - 1, closed)
+    } else {
+        p = new RegexPart("R")
+        p.a = grow(d, depth - 1, closed)
+        p.least = d.roll(3)
+        p.most = d.roll(4) - 1
+        if p.most >= 0 {
+            p.most = p.most + p.least
+        }
+        p.lazy = d.roll(3) == 0
+    }
+    p.group = d.roll(2) == 0
+    return p
+}
+
+// written — the text of the expression.
+private string written(const RegexPart p) {
+    if p.kind == "c" {
+        return p.c
+    }
+    if p.a == null {
+        return p.kind
+    }
+    string inner = written(p.a)
+    if p.kind == "S" {
+        inner += written(p.b)
+    } elsif p.kind == "W" {
+        inner += "|" + written(p.b)
+    } else {
+        inner = "(?:" + inner + ")"
+        if p.most < 0 && p.least < 2 {
+            string[] signs = {"*", "+"}
+            inner += signs[p.least]
+        } elsif p.most < 0 {
+            inner += "\{{p.least},\}"
+        } else {
+            inner += "\{{p.least},{p.most}\}"
+        }
+        if p.lazy {
+            inner += "?"
+        }
+    }
+    if p.group {
+        return "(" + inner + ")"
+    }
+    return "(?:" + inner + ")"
+}
+
+private bool wordAt(const string s, const int i) {
+    if i < 0 || i >= str.len(s) {
+        return false
+    }
+    return str.byteAt(s, i) != 32 && str.byteAt(s, i) != 10
+}
+
+// after — where `p` can end when it starts at one of the places `from`: bit i is the
+// place before byte i of the text, which has at most 20.
+private long after(const RegexPart p, const string s, const long from) {
+    if p.kind == "S" {
+        return after(p.b, s, after(p.a, s, from))
+    }
+    if p.kind == "W" {
+        return after(p.a, s, from) | after(p.b, s, from)
+    }
+    if p.kind == "R" {
+        long now = from
+        for i in 1..p.least {
+            now = after(p.a, s, now)
+        }
+        long all = now
+        // one turn more than there are places adds nothing
+        int more = 21
+        if p.most >= 0 {
+            more = p.most - p.least
+        }
+        for i in 1..more {
+            now = after(p.a, s, now)
+            all = all | now
+        }
+        return all
+    }
+    long res = 0
+    int n = str.len(s)
+    for i in 0..n {
+        if (from & ((long)1 << i)) == 0 {
+            continue
+        }
+        bool stay = false
+        bool step = false
+        if p.kind == "^" {
+            stay = i == 0
+        } elsif p.kind == "$" {
+            stay = i == n
+        } elsif p.kind == """\b""" {
+            stay = wordAt(s, i - 1) != wordAt(s, i)
+        } elsif i < n {
+            int c = str.byteAt(s, i)
+            if p.kind == "." {
+                step = c != 10
+            } elsif p.kind == "[^b]" {
+                step = c != 98
+            } else {
+                step = c == str.byteAt(p.c, 0)
+            }
+        }
+        if stay {
+            res = res | ((long)1 << i)
+        }
+        if step {
+            res = res | ((long)1 << (i + 1))
+        }
+    }
+    return res
+}
+
+private string randomText(const RegexDice d) {
+    string s = ""
+    for i in 1..d.roll(12) {
+        s += str.charAt("aaabbc \n", d.roll(8))
+    }
+    return s
+}
+
+// differs — what the engine says otherwise than the tree; "" when they agree.
+private string differs(const RegexPart p, const Regex r, const string s) {
+    int n = str.len(s)
+    bool all = (after(p, s, 1) & ((long)1 << n)) != 0
+    if r.matches(s) != all {
+        return "matches() is not {all}"
+    }
+    for from in 0..n {
+        int start = from
+        while start <= n && after(p, s, (long)1 << start) == 0 {
+            start = start + 1
+        }
+        bool found = false
+        Match m
+        found, m = r.find(s, from)
+        if found != (start <= n) {
+            return "find() from {from} is not {start <= n}"
+        }
+        if found && (m.start != start || (after(p, s, (long)1 << start) & ((long)1 << m.end)) == 0) {
+            return "find() from {from} gives {m.start}-{m.end}, the start is {start}"
+        }
+    }
+    return ""
+}
+
+// joined — is the text back from the matches and the parts between them.
+private bool joined(const Regex r, const string s) {
+    if r.replace(s, "$0") != s {
+        return false
+    }
+    List<string> parts = r.split(s)
+    string out = ""
+    for part in parts {
+        out += part
+    }
+    delete parts
+    Regex none = new Regex("x")
+    bool same = out == r.replace(s, "") && none.replace(s, "y") == s
+    delete none
+    return same
+}
+
+suite RegexFuzzSuite {
+
+    void treesTest() {
+        case "the engine agrees with the tree": {
+            RegexDice d = new RegexDice(463)
+            for i in 1..3000 {
+                RegexPart p = grow(d, 4, false)
+                Regex r = new Regex(written(p))
+                string s = randomText(d)
+                string wrong = differs(p, r, s)
+                if wrong == "" && joined(r, s) == false {
+                    wrong = "replace() and split() do not give the text back"
+                }
+                if wrong != "" {
+                    fail 101, "{written(p)} on '{s}': {wrong}"
+                }
+                delete r
+                delete p
+            }
+            delete d
+        }
+        case "a long text gives the matches of a short one": {
+            // the tail can be no part of a match that starts before it, and makes the
+            // text too long for the engine of the short ones
+            string tail = str.repeat("#", 33000)
+            RegexDice d = new RegexDice(22)
+            for i in 1..400 {
+                RegexPart p = grow(d, 4, true)
+                Regex r = new Regex(written(p))
+                string s = randomText(d)
+                bool one = false
+                bool two = false
+                Match a
+                Match b
+                one, a = r.find(s)
+                two, b = r.find(s + tail)
+                bool same = one == two && a.start == b.start && a.end == b.end
+                if one == false {
+                    same = two == false || b.start >= str.len(s)
+                } elsif same {
+                    int g = 0
+                    for text in a.groups {
+                        same = same && text == b.groups[g]
+                        g = g + 1
+                    }
+                }
+                if same == false {
+                    fail 102, "{written(p)} on '{s}': {a.start}-{a.end}, long {b.start}-{b.end}"
+                }
+                delete r
+                delete p
+            }
+            delete d
+        }
+    }
+
+    void signsTest() {
+        case "random signs are read or refused": {
+            string signs = """ab01(((()))[[]]{{}},,--^$.|**++??\\\dwsbnxu:=!<é"""
+            int count = str.charCount(signs)
+            RegexDice d = new RegexDice(219)
+            int read = 0
+            for i in 1..5000 {
+                string pattern = ""
+                for k in 1..d.roll(14) {
+                    pattern += str.charAt(signs, d.roll(count))
+                }
+                handle {
+                    Regex r = new Regex(pattern)
+                    r.matches("ab01(\u{E9}")
+                    List<Match> all = r.findAll("a b\n-0\xFF1")
+                    delete all
+                    delete r
+                    read = read + 1
+                }
+                if error {
+                    if error.code != RegexError.BAD_PATTERN && error.code != RegexError.TOO_LARGE {
+                        fail error
+                    }
+                }
+            }
+            assert.assertGtI(read, 100, 201)
+            delete d
+        }
+    }
+}

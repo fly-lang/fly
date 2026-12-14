@@ -53,6 +53,8 @@ mkdir -p /tmp/cg
 STAGE="${STAGE:-2}"
 STAGE_PREV="stage$STAGE"
 STAGE_FLY=".fly/bootstrap/$STAGE_PREV/bin/fly"
+# the suites of the package cache write in one of their own, not in ~/.flylang
+export FLYLANG_CACHE="${FLYLANG_CACHE:-$PWD/.fly/bootstrap/test/package-cache}"
 FLY="${FLY:-$STAGE_FLY}"
 # The `fly.meta.package` module the compiler sources import (driver/lib/flyVersion.fly), as
 # `fly build` wrote it for the stage's own compiler from Manifest.fly.

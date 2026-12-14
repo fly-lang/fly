@@ -16,10 +16,10 @@ import fly.meta.*
 
 class Manifest : fly.meta.Manifest {
     string name = "fly"
-    string version = "0.21.0"
+    string version = "0.22.0"
     string description = "The Fly programming language: compiler, runtime, standard library and tools"
     string license = "Apache-2.0"
-    string flyVersion = "0.20.0"
+    string flyVersion = "0.21.0"
     string homepage = "https://flylang.org"
     string repository = "https://github.com/fly-lang/fly"
 
@@ -131,10 +131,11 @@ class Manifest : fly.meta.Manifest {
           files = { "runtime/lib/schannel/tls_connect.fly" }, libDirs = { "@out/lib" } },
         { name = "std", lib = "static", artifact = "fly_std_lib", dir = "lib",
           srcDirs = { "std/lib" }, libDirs = { "@out/lib" } },
-        // fly.unicode, an archive of its own: every program is linked with it, and
-        // only one that imports the module takes its tables (fly-lang/fly#459).
-        { name = "unicode", lib = "static", artifact = "fly_unicode_lib", dir = "lib",
-          srcDirs = { "std/unicode" }, libDirs = { "@out/lib" } },
+        // The script that installs Fly, the copy `fly upgrade`, `versions`, `use` and
+        // `uninstall` run (driver/lib/installation.fly, fly-lang/fly#261).
+        { name = "installer-windows", os = "windows", dir = "lib", copy = { "tools/installer/install.ps1" } },
+        { name = "installer-linux", os = "linux", dir = "lib", copy = { "tools/installer/install.sh" } },
+        { name = "installer-macos", os = "macos", dir = "lib", copy = { "tools/installer/install.sh" } },
         // The LLVM pieces a release ships, from .fly/bootstrap/ (stage 0). A `*` pattern
         // may match nothing (an optional file); a plain path must exist.
         { name = "llvm-windows", os = "windows",

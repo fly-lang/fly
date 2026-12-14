@@ -668,6 +668,17 @@ public class Frontend {
         return res
     }
 
+    // declaresNothing — does the header part `hm` declare no function and no type?
+    bool declaresNothing(const ASTModule hm) {
+        List<ASTModule> one = new List<ASTModule>()
+        one.add(hm)
+        List<string> decl = this.topLevelNames(one)
+        bool none = decl.size() == 0
+        delete decl
+        delete one
+        return none
+    }
+
     // declaresAny — does header module `hm` declare a function or class named in
     // `names`?
     public bool declaresAny(const ASTModule hm, const List<string> names) {
@@ -859,13 +870,18 @@ public class Frontend {
                         skip = false
                         hm.setDefinesAgain(true)
                     }
-                    // A header of another layout of strings or failures
+                    // A header of another layout or convention
                     // (HeaderGen.olderAbi) that is used: refused. The runtime's and the
                     // intrinsics' are exempt: the runtime never builds a string (it only
                     // reads the bytes), and at stage 1 it is always the seed's.
+                    // A part that declares nothing (a file of private names) passes
+                    // no value.
+                    if older && this.declaresNothing(hm) {
+                        skip = true
+                    }
                     if skip == false && older && HeaderGen.abiExempt(hnsStr) == false {
                         io.printErrLn(str.concat(str.concat("error: '", full),
-                                "' was written by an older Fly, whose strings or failures have another layout: rebuild the library"))
+                                "' was written by an older Fly, which lays out or passes values in another way: rebuild the library"))
                         this.walkFailed = true
                         skip = true
                     }

@@ -1,0 +1,147 @@
+namespace fly.driver.test
+
+import fly.driver.*
+import fly.assert
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// WinResourceSuite — the resources of a Windows program (fly-lang/fly#489), byte by
+// byte, on every system; ci/windows/test_version_info.ps1 has Windows read them.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// numbersOf — versionNumbers of `v`, as `a.b.c.d`.
+string numbersOf(const string v) {
+    int a = 0
+    int b = 0
+    int c = 0
+    int d = 0
+    a, b, c, d = versionNumbers(v)
+    return "{a}.{b}.{c}.{d}"
+}
+
+// word — the little-endian number of `n` bytes at `at`.
+int word(const string s, const int at, const int n) {
+    int v = 0
+    int i = n - 1
+    while i >= 0 {
+        int b = str.byteAt(s, at + i) & 255
+        v = (v << 8) | b
+        i = i - 1
+    }
+    return v
+}
+
+// narrow — the units of the UTF-16 text at `at`, up to its end mark, each as a byte:
+// what an ASCII text reads as.
+string narrow(const string s, const int at) {
+    string r = ""
+    int i = at
+    while word(s, i, 2) != 0 {
+        r = str.concat(r, str.substring(s, i, i + 1))
+        i = i + 2
+    }
+    return r
+}
+
+// valueOf — the text of the field `key` in the version data `s`; "-" when it has none.
+string valueOf(const string s, const string key) {
+    int at = 64
+    while at + 6 < str.len(s) {
+        if word(s, at + 4, 2) == 1 && str.equals(narrow(s, at + 6), key) {
+            int v = at + 6 + (str.len(key) + 1) * 2
+            if v % 4 != 0 {
+                v = v + 2
+            }
+            return narrow(s, v)
+        }
+        at = at + 4
+    }
+    return "-"
+}
+
+suite WinResourceSuite {
+
+    void versionNumbersTest() {
+        case "the numbers a version starts with, then zeros": {
+            assert.assertStr(numbersOf("1.4.0"), "1.4.0.0", 1)
+            assert.assertStr(numbersOf("1.4.0-RC1"), "1.4.0.0", 2)
+            assert.assertStr(numbersOf("2026.11-beta"), "2026.11.0.0", 3)
+            assert.assertStr(numbersOf("1.2.3.4.5"), "1.2.3.4", 4)
+            assert.assertStr(numbersOf("v7.1"), "7.1.0.0", 5)
+            assert.assertStr(numbersOf("1.2rc3"), "1.2.0.0", 6)
+            assert.assertStr(numbersOf("1..2"), "1.0.0.0", 7)
+            assert.assertStr(numbersOf("65535.1"), "65535.1.0.0", 8)
+        }
+        case "no number, or one that does not fit: all zeros": {
+            assert.assertStr(numbersOf(""), "0.0.0.0", 9)
+            assert.assertStr(numbersOf("nightly"), "0.0.0.0", 10)
+            assert.assertStr(numbersOf("v"), "0.0.0.0", 11)
+            assert.assertStr(numbersOf("65536"), "0.0.0.0", 12)
+            assert.assertStr(numbersOf("1.20261214"), "0.0.0.0", 13)
+            assert.assertStr(numbersOf("99999999999999999999"), "0.0.0.0", 14)
+        }
+    }
+
+    void fileTest() {
+        case "an executable: the empty entry, the version, the manifest": {
+            VersionInfo v = new VersionInfo()
+            assert.assertTrue(v.isEmpty(), 20)
+            assert.assertTrue(v.set("--product-name", "coffee"), 21)
+            assert.assertTrue(v.set("--product-version", "1.4.2-RC1"), 22)
+            assert.assertTrue(v.set("--file-description", "Counts"), 23)
+            assert.assertTrue(v.set("--publisher", "Rossi"), 24)
+            assert.assertFalse(v.set("--other", "x"), 25)
+            assert.assertFalse(v.isEmpty(), 26)
+            WinResource r = new WinResource()
+            r.addVersion(v, false, "app.exe")
+            r.addManifest()
+            string s = r.bytes()
+            delete r
+            assert.assertEqI(str.len(s) % 4, 0, 27)
+            assert.assertEqI(word(s, 0, 4), 0, 28)
+            assert.assertEqI(word(s, 4, 4), 32, 29)
+            assert.assertEqI(word(s, 42, 2), 16, 30)            // a version resource
+            assert.assertEqI(word(s, 46, 2), 1, 31)
+            assert.assertStr(narrow(s, 70), "VS_VERSION_INFO", 32)
+            assert.assertEqI(word(s, 64, 2), word(s, 32, 4), 33)
+            assert.assertEqI(word(s, 104, 4), 0 - 17890115, 34)
+            assert.assertEqI(word(s, 112, 4), 65540, 35)        // 1.4
+            assert.assertEqI(word(s, 116, 4), 131072, 36)       // 2.0
+            assert.assertEqI(word(s, 140, 4), 1, 37)            // a program
+            assert.assertStr(valueOf(s, "ProductName"), "coffee", 38)
+            assert.assertStr(valueOf(s, "ProductVersion"), "1.4.2-RC1", 39)
+            assert.assertStr(valueOf(s, "FileDescription"), "Counts", 40)
+            assert.assertStr(valueOf(s, "CompanyName"), "Rossi", 41)
+            assert.assertStr(valueOf(s, "OriginalFilename"), "app.exe", 42)
+            assert.assertStr(valueOf(s, "InternalName"), "app", 43)
+            assert.assertStr(valueOf(s, "LegalCopyright"), "-", 44)
+            // the manifest follows the version, on four bytes
+            int m = (64 + word(s, 32, 4) + 3) / 4 * 4
+            assert.assertEqI(word(s, m + 10, 2), 24, 45)
+            assert.assertEqI(m + 32 + (word(s, m, 4) + 3) / 4 * 4, str.len(s), 46)
+            assert.assertTrue(str.startsWith(str.substring(s, m + 32, str.len(s)), "<?xml "), 47)
+            assert.assertTrue(str.contains(s, ">UTF-8</activeCodePage>"), 48)
+            delete v
+        }
+        case "a text that is too long stops at a whole character, and the sizes hold": {
+            string text = "a"
+            for i in 1..4000 {
+                text += "🙂"
+            }
+            VersionInfo v = new VersionInfo()
+            v.set("--product-name", text)
+            v.set("--file-description", text)
+            v.set("--publisher", text)
+            v.set("--copyright", text)
+            WinResource r = new WinResource()
+            r.addVersion(v, true, "app.dll")
+            string s = r.bytes()
+            delete r
+            delete v
+            assert.assertEqI(word(s, 64, 2), word(s, 32, 4), 49)
+            assert.assertEqI(word(s, 140, 4), 2, 50)            // a library
+            assert.assertStr(valueOf(s, "OriginalFilename"), "app.dll", 51)
+            assert.assertFalse(str.contains(s, "<?xml"), 52)
+        }
+    }
+}

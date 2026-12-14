@@ -34,7 +34,11 @@
 #   the calling convention across releases. Suspended on the 0.16 line, whose
 #   seed (0.15.2) spelled a symbol without its namespace (fly-lang/fly#283,
 #   fly-lang/fly#288); back from 0.17, whose seed spells them as the tree does
-#   (fly-lang/fly#308).
+#   (fly-lang/fly#308). On the 0.22 line a parameter that is not `const`
+#   owns its value, where the 0.21.0 seed lends one (fly-lang/fly#502): the header of
+#   a library the seed built is REFUSED, and the probe checks that it is, until the
+#   seed is 0.22.0
+#   ($seedRefused).
 #
 # STAGE selects the self-host under test (default 2, the compiler that ships).
 # -----------------------------------------------------------------------------
@@ -71,6 +75,8 @@ if (-not (Test-Path $STDLIB)) { $STDLIB = Join-Path (Split-Path (Split-Path $FLY
 $OUT = '.fly/bootstrap/test/abi'
 New-Item -ItemType Directory -Force $OUT | Out-Null
 
+# the seed passes the values of parameters in another way: see above
+$seedRefused = $true
 $failed = 0
 $passed = 0
 $probes = @(Get-ChildItem 'ci/abi_probes' -Directory -ErrorAction SilentlyContinue | Sort-Object Name)
@@ -142,6 +148,16 @@ foreach ($probe in $probes) {
     $exe = Join-Path $dir "$stem.exe"
     & $FLY @FLY_TARGET_ARGS --src-dir (Join-Path $probe.FullName 'prog') `
            -o "$stem.exe" --out-dir $dir @libArgs -L $STDLIB *> "$dir/compile.log"
+    if ($seedSide -and $seedRefused) {
+        if ($LASTEXITCODE -ne 0 -and (Select-String -Path "$dir/compile.log" -SimpleMatch 'was written by an older Fly' -Quiet)) {
+            Write-Host "  ok    $name (refused: a library of the seed passes values in another way)"
+            $passed++
+        } else {
+            Write-Host "  FAIL  $name - a library built by the seed was not refused"
+            $failed++
+        }
+        continue
+    }
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path $exe)) {
         Write-Host "  FAIL  $name (program, exit $LASTEXITCODE)"
         Get-Content $dir/compile.log | Select-Object -Last 8 | ForEach-Object { "        $_" }

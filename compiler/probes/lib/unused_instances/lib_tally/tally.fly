@@ -1,0 +1,25 @@
+namespace probe.tally
+
+import fly.data.Map
+
+// A second library with the same instance, Map<string, int>: the program links
+// both, and its own copy.
+public class Tally {
+    Map<string, int> counts = new Map<string, int>()
+
+    public Tally() { }
+
+    public void add(const string name) {
+        int n = 0
+        _, n = this.counts.find(name)
+        this.counts.put(name, n + 1)
+    }
+
+    public Map<string, int> all() {
+        return this.counts
+    }
+
+    delete() {
+        delete this.counts
+    }
+}

@@ -19,6 +19,22 @@ public (string)() greeter(const string who) {
     }
 }
 
+// `? :` between function values (fly-lang/fly#504), compiled here and, in the
+// generic one, in the program
+public (string)() greeterOr(const bool c, const string who, const (string)() other) {
+    return c ? greeter(who) : other
+}
+
+public (T)() laterOr<T>(const bool c, const T x, const (T)() other) {
+    return c ? () {
+        return x
+    } : other
+}
+
+public int plusTen(const int x) {
+    return x + 10
+}
+
 public class Keeper {
 
     public (string)() f

@@ -3,8 +3,8 @@
 # ci/linux/stage1.sh):
 #
 #   stage0  the downloaded seed + its precompiled lib (.fly\bootstrap\stage0, set up by
-#           stage0.ps1 - which also fetches LLVM). From 0.21 the seed is the
-#           0.20.0 self-host release.
+#           stage0.ps1 - which also fetches LLVM). From 0.22 the seed is the
+#           0.21.0 self-host release.
 #   stage1  THIS SCRIPT: the seed runs `fly build` on the workspace - the root
 #           Manifest.fly (runtime, TLS archives, std, the LLVM pieces), then the
 #           packages of Workspace.fly (compiler, driver, tools\lsp,
@@ -99,8 +99,6 @@ if (-not (Select-String -Path $pkgFile -Pattern "return `"$rootVersion`"" -Quiet
 Write-Host "stage1: fly build --profile $FLY_PROFILE --target std --out-dir $OUT --force (the stage-1 fly)"
 & (Resolve-Path "$OUT/fly.exe").Path build --profile $FLY_PROFILE --target std --out-dir $absOut --force
 if ($LASTEXITCODE -ne 0) { Write-Host "error: fly build --target std failed (exit $LASTEXITCODE)"; exit 1 }
-& (Resolve-Path "$OUT/fly.exe").Path build --profile $FLY_PROFILE --target unicode --out-dir $absOut --force
-if ($LASTEXITCODE -ne 0) { Write-Host "error: fly build --target unicode failed (exit $LASTEXITCODE)"; exit 1 }
 
 # -- the stage-1 suites, bottom-up (runtime -> std -> compiler) ---------------------
 # No $env:FLY override: at STAGE=1 the test scripts default to

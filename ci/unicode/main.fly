@@ -16,7 +16,7 @@ import fly.str
 // where <dir> holds UnicodeData.txt, SpecialCasing.txt and CaseFolding.txt of that
 // version (https://www.unicode.org/Public/<version>/ucd/). It writes
 //
-//   std/unicode/CaseTables.fly       the tables the module reads
+//   std/lib/unicode/CaseTables.fly       the tables the module reads
 //   std/test/fixtures/unicode-case.txt   every mapping, one per line, which
 //                                        UnicodeSuite checks one by one
 //
@@ -292,7 +292,7 @@ class CaseTables {
     out += literal("FOLD", folded.rows, 10) + "\n"
     out += "    // what becomes two or three code points, of four digits each\n"
     out += literal("LONGER", longer, 9) + "\}\n"
-    fs.writeBytes("std/unicode/CaseTables.fly", out, 420)
+    fs.writeBytes("std/lib/unicode/CaseTables.fly", out, 420)
     fs.writeBytes("std/test/fixtures/unicode-case.txt", fixture, 420)
     io.printLn("Unicode {version}: {up.rows.size()} + {low.rows.size()} + {folded.rows.size()} rows, " +
             "{longer.size()} longer")

@@ -500,15 +500,14 @@ public class ResolverExpr {
         SemaExpr cond = r.getCurrentExpr()
         checkCondition(r, c.getLoc(), cond)
         ASTExpr te = node.getTrueExpr()
-        te.accept(r)
-        SemaExpr trueE = r.getCurrentExpr()
+        SemaExpr trueE = ResolverFunctionValue.arm(r, te)
         bool tLit = trueE != null && trueE == r.getLitExpr()
         bool tNeg = r.isLitNeg()
         ASTExpr fe = node.getFalseExpr()
-        fe.accept(r)
-        SemaExpr falseE = r.getCurrentExpr()
+        SemaExpr falseE = ResolverFunctionValue.arm(r, fe)
         bool fLit = falseE != null && falseE == r.getLitExpr()
         bool fNeg = r.isLitNeg()
+        ResolverFunctionValue.bindArms(r, trueE, te.getLoc(), falseE, fe.getLoc())
         SemaTernary t = SemaBuilder.CreateTernary(node, cond, trueE, falseE)
         if trueE != null && falseE != null {
             checkTernaryTypes(r, node.getLoc(), trueE.getType(), falseE.getType(), tLit, tNeg, fLit, fNeg)
@@ -1845,7 +1844,9 @@ public void checkSignCompare(const Resolver r, const SourceLocation loc, const D
 // signed and an unsigned of one width only as arithmetic allows them), two
 // strings, two arrays, one enum, a bool with a bool, two classes of which one
 // derives from the other (the base). A `null` branch has no type and goes with
-// a class; a type variable is checked at its specialization. `int x = c ? 1 :
+// a class; a type variable is checked at its specialization. Two function values
+// of the same parameters and returns (fly-lang/fly#504): one that never fails goes
+// with one that can, and the result can. `int x = c ? 1 :
 // "two"` used to compile and read the string as a number.
 public void checkTernaryTypes(const Resolver r, const SourceLocation loc, const SemaType a, const SemaType b,
         const bool aLit, const bool aNeg, const bool bLit, const bool bNeg) {
@@ -1871,6 +1872,8 @@ public void checkTernaryTypes(const Resolver r, const SourceLocation loc, const 
         ok = a.isEquals(b)
     } elsif a.isEnum() && b.isEnum() {
         ok = a.isEquals(b)
+    } elsif a.isFunction() && b.isFunction() {
+        ok = SemaFunctionType.sameShape(a.asFunctionType(), b.asFunctionType(), true)
     } elsif a.isClass() && b.isClass() {
         SemaClassType ac = a.asClass()
         SemaClassType bc = b.asClass()

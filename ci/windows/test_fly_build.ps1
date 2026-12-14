@@ -59,7 +59,7 @@ $want = @('fly.exe', 'fly-lsp.exe', 'fly-registry.exe', 'fly_compiler.dll', 'fly
           'LLVM-C.dll', 'ld.lld.exe', 'lldb.exe', 'liblldb.dll',
           'lldb-dap.exe', 'mingw/lib/crt2.o', 'lib/fly_std_lib.lib', 'lib/fly_runtime_lib.lib',
           'lib/fly_tls_stub.lib', 'lib/fly_tls_lib.lib', 'lib/fly_tls_lib.zone.lib', 'lib/llvm.fly.h', 'lib/fly/str.fly.h',
-          'lib/fly_unicode_lib.lib', 'lib/fly/unicode.fly.h')
+          'lib/fly/unicode.fly.h', 'lib/fly/regex.fly.h')
 foreach ($a in $want) {
     if (-not (Test-Path "$R/$a")) { Write-Host "  FAIL  $R/$a missing"; exit 1 }
 }
@@ -97,7 +97,7 @@ if ($run -notmatch '(?m)^hello 0\.25\s*$') { Write-Host "  FAIL  program built b
 Write-Host "  ok    the stage's fly compiles and runs a program with no options: std, runtime, linker, sysroot of its own"
 
 # -- 2a. only a program that imports fly.unicode carries its tables (fly-lang/fly#459) -
-# Its archive is apart from the standard library's, which every program takes whole.
+# The linker leaves them out of the others (fly-lang/fly#476).
 $U = (New-Item -ItemType Directory -Force "$OUT/unicode").FullName
 @'
 import fly.os.io
@@ -112,7 +112,7 @@ if ($c -notmatch 'rc=0') { Write-Host "  FAIL  the stage's fly compiling a progr
 $run = Invoke-Bare "& '$U/upper.exe'"
 if ($run -notmatch '(?m)^STRASSE\s*$') { Write-Host "  FAIL  the program that imports fly.unicode printed: $run"; exit 1 }
 # the second line of the first table, as it is in the source
-$row = (Select-String -Path 'std/unicode/CaseTables.fly' -Pattern 'UPPER = """' -Context 0, 1).Context.PostContext[0]
+$row = (Select-String -Path 'std/lib/unicode/CaseTables.fly' -Pattern 'UPPER = """' -Context 0, 1).Context.PostContext[0]
 $latin1 = [Text.Encoding]::Latin1
 $with = $latin1.GetString([IO.File]::ReadAllBytes("$U/upper.exe")).Contains($row)
 $without = $latin1.GetString([IO.File]::ReadAllBytes("$P/hello.exe")).Contains($row)
@@ -120,6 +120,34 @@ if (-not $with -or $without) {
     Write-Host "  FAIL  the tables of fly.unicode: in the program that imports it $with (want True), in the other $without (want False)"; exit 1
 }
 Write-Host '  ok    only the program that imports fly.unicode carries its tables'
+
+# the same for fly.regex (fly-lang/fly#463)
+$X = (New-Item -ItemType Directory -Force "$OUT/regex").FullName
+@'
+import fly.os.io
+import fly.regex.Regex
+
+void main() {
+    Regex r = new Regex("([a-z]+)=([0-9]+)")
+    io.printLn(r.replace("port=80", "$1: $2"))
+    delete r
+}
+'@ | Set-Content "$X/main.fly" -Encoding UTF8
+$c = Invoke-Bare "& '$FLY' --src-dir '$X' -o ports --out-dir '$X'"
+if ($c -notmatch 'rc=0') { Write-Host "  FAIL  the stage's fly compiling a program that imports fly.regex:"; Write-Host $c; exit 1 }
+$run = Invoke-Bare "& '$X/ports.exe'"
+if ($run -notmatch '(?m)^port: 80\s*$') { Write-Host "  FAIL  the program that imports fly.regex printed: $run"; exit 1 }
+# one of its messages, as it is in the source
+$row = 'a group that is never closed'
+if (-not (Select-String -Path 'std/lib/regex.fly' -SimpleMatch $row -Quiet)) {
+    Write-Host "  FAIL  std/lib/regex.fly no longer says: $row"; exit 1
+}
+$with = $latin1.GetString([IO.File]::ReadAllBytes("$X/ports.exe")).Contains($row)
+$without = $latin1.GetString([IO.File]::ReadAllBytes("$P/hello.exe")).Contains($row)
+if (-not $with -or $without) {
+    Write-Host "  FAIL  fly.regex: in the program that imports it $with (want True), in the other $without (want False)"; exit 1
+}
+Write-Host '  ok    only the program that imports fly.regex carries it'
 
 # -- 2b. -O1..-O3 run LLVM's optimization pipeline (fly-lang/fly#313) ---------------
 # It never ran: -O3 wrote the IR of -O0. A local of a small function is an alloca

@@ -14,7 +14,7 @@ import fly.llvm
 //   • CLOCK_MONOTONIC = 6 (Linux: 1)
 //   • futex → __ulock_wait / __ulock_wake
 //   • argv/env via _NSGetArgc / _NSGetArgv / _NSGetEnviron (no globals, no /proc)
-//   • uname fields are 256 bytes each; exe path via _NSGetExecutablePath
+//   • uname fields are 256 bytes each; exe path via proc_pidpath
 // Linked against libSystem (see ToolChain macOS link path).
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -84,6 +84,8 @@ public void execve(const pointer path, const pointer argv, const pointer envp, i
 public void pipe(const pointer fds, int out) {}
 public void kill(const int pid, const int sig, int out) {}
 public void proc_listchildpids(const int pid, const pointer buf, const int size, int out) {}
+public void getpid(int out) {}
+public void proc_pidpath(const int pid, const pointer buf, const uint size, int out) {}
 public void waitpid(const int pid, const pointer status, const int options, int out) {}
 public void dup2(const int oldfd, const int newfd, int out) {}
 public void sysconf(const int name, long out) {}
@@ -866,12 +868,31 @@ public void env_osname(const pointer buf, const ulong size, int out) {
     copyCStr(src, buf, size, out)
     fly.runtime.free(src)
 }
-// env_exe_path — _NSGetExecutablePath(buf, &bufsize); returns 0 on success.
+// env_exe_path — the path of the running executable, with no link in it, as Linux
+// gives it: the kernel's name of the file, also when the link the program was
+// started through leads elsewhere by now (`fly use` during a build). Where the
+// kernel does not know it, the path the program was started with.
 public void env_exe_path(const pointer buf, const ulong size, int out) {
     if size == 0 {
         out = 0 - 1
         return
     }
+    // PROC_PIDPATHINFO_MAXSIZE: the call refuses a larger buffer
+    pointer real = 0
+    fly.runtime.malloc(4096, real)
+    if real == 0 {
+        fly.runtime.mem_oom()
+    }
+    int pid = 0
+    fly.runtime.getpid(pid)
+    int n = 0
+    fly.runtime.proc_pidpath(pid, real, 4096, n)
+    if n > 0 && n < 4096 && (ulong)n < size {
+        copyCStr(real, buf, size, out)
+        fly.runtime.free(real)
+        return
+    }
+    fly.runtime.free(real)
     pointer bufsize = 0
     fly.runtime.malloc(4, bufsize)
     if bufsize == 0 {

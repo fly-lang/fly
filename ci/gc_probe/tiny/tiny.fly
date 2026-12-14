@@ -1,0 +1,8 @@
+namespace tiny
+
+// A library that uses nothing: its object holds its own function and no
+// instance of the generics the standard library's headers name
+// (fly-lang/fly#477).
+public int one() {
+    return 1
+}

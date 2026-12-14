@@ -105,7 +105,9 @@ function Split-Response([byte[]]$Raw) {
 $r = Split-Response (Invoke-Registry (Build-Request 'GET' '/v1/mypkg' $null $null))
 Check ($r.Head -match '404') 'GET an unknown package answers 404'
 
-# 2. publish WITHOUT the token
+# 2. publish WITHOUT the token: refused from the headers alone, the body never comes
+$r = Split-Response (Invoke-Registry ([System.Text.Encoding]::ASCII.GetBytes("POST /v1/mypkg/1.0.0 HTTP/1.1`r`nHost: x`r`nContent-Length: 50000000`r`n`r`n")))
+Check ($r.Head -match '401') 'a POST without the token is refused before its body'
 $r = Split-Response (Invoke-Registry (Build-Request 'POST' '/v1/mypkg/1.0.0' $null $tarball))
 Check ($r.Head -match '401') 'POST without a Bearer token answers 401'
 
@@ -149,7 +151,8 @@ Check (-not (Test-Path (Join-Path $STORAGE 'other/9.9.9.tar.gz'))) 'the rejected
 # 9b. a command line it cannot read stops it before it listens, and the message
 # names the option (fly-lang/fly#460)
 foreach ($bad in @(@('--prot 8080', "unknown option '--prot'"), @('--port', "option '--port' needs a value"),
-                   @('--port abc', "option '--port' needs a number"), @('--once=1', "option '--once' takes no value"),
+                   @('--port abc', "option '--port' needs a number"),
+                   @('--max-upload 0', "option '--max-upload' needs a number"), @('--once=1', "option '--once' takes no value"),
                    @('8080', "unexpected argument '8080'"))) {
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = $EXE
@@ -185,6 +188,23 @@ while ($true) {
     if ($line -match 'ready\s*:\s*port\s+(\d+)') { $port = [int]$Matches[1]; break }
 }
 Check ($port -ne 0) "the registry serves on a port ($port)"
+
+# 10b. uploads of one version at once, each its own file (the time in the gzip
+# header differs): one is published, the others are told it is there already
+if ($port -ne 0) {
+    $http = New-Object System.Net.Http.HttpClient
+    $http.DefaultRequestHeaders.Add('Authorization', "Bearer $TOKEN")
+    $ups = foreach ($i in 1..6) {
+        $up = [byte[]]$tarball.Clone()
+        $up[4] = $i
+        @{ Bytes = $up; Task = $http.PostAsync("http://127.0.0.1:$port/v1/race/1.0.0", [System.Net.Http.ByteArrayContent]::new($up)) }
+    }
+    $won = @($ups | Where-Object { [int]$_.Task.Result.StatusCode -eq 201 })
+    $lost = @($ups | Where-Object { [int]$_.Task.Result.StatusCode -eq 409 })
+    $http.Dispose()
+    $kept = [System.IO.File]::ReadAllBytes((Join-Path $STORAGE 'race/1.0.0.tar.gz'))
+    Check ($won.Count -eq 1 -and $lost.Count -eq 5 -and $kept[4] -eq $won[0].Bytes[4]) "of 6 uploads of one version at once, one is published ($($won.Count)) and 5 answer 409 ($($lost.Count))"
+}
 
 # a project whose one dependency is mypkg; returns fly lock's exit code
 function Invoke-Lock([string]$Name, [string]$Requirement) {

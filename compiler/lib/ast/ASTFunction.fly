@@ -37,6 +37,11 @@ public class ASTFunction : ASTNode {
     // and its header says `nofail` (set after codegen, read by HeaderGen).
     bool nofailFlag
     bool inferredNofail
+    // `keeps` after the parameters, in a header only (fly-lang/fly#501): a call
+    // gives back no value that a field, an element or a static field holds. Found by
+    // the compiler (CodeGenEffects), never written in a source.
+    bool keepsFlag
+    bool inferredKeeps
     // `wipe` written after the parameters (fly-lang/fly#429): every object the
     // call creates is freed when it returns or fails. A property of the body:
     // not part of the function's type, not written into a header.
@@ -56,6 +61,8 @@ public class ASTFunction : ASTNode {
         this.localNames = new List<string>()
         this.nofailFlag = false
         this.inferredNofail = false
+        this.keepsFlag = false
+        this.inferredKeeps = false
         this.wipeFlag = false
         this.waitFlag = false
     }
@@ -79,11 +86,21 @@ public class ASTFunction : ASTNode {
         this.waitFlag = v
     }
     // setSigMods — the modifiers after the parameters, as Parser.parseSigMods
-    // reads them: the sum of 1 `nofail`, 2 `wipe`, 4 `wait`.
+    // reads them: the sum of 1 `nofail`, 2 `wipe`, 4 `wait`, 8 `keeps`.
     public void setSigMods(const int mods) {
         this.nofailFlag = mods % 2 == 1
         this.wipeFlag = mods / 2 % 2 == 1
-        this.waitFlag = mods >= 4
+        this.waitFlag = mods / 4 % 2 == 1
+        this.keepsFlag = mods >= 8
+    }
+    public bool isKeeps() {
+        return this.keepsFlag
+    }
+    public bool isInferredKeeps() {
+        return this.inferredKeeps
+    }
+    public void setInferredKeeps(const bool v) {
+        this.inferredKeeps = v
     }
     public bool isInferredNofail() {
         return this.inferredNofail

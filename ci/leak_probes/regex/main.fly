@@ -1,0 +1,47 @@
+// fly.regex (fly-lang/fly#463): every method once per iteration, with the text of
+// the groups, the lists and the strings they give back, and an expression that is
+// refused after some of it was read. A buffer of the engine that is never freed, or
+// the parser of a refused expression, grows the heap by tens of MB over the run.
+import fly.data.List
+import fly.regex.Match
+import fly.regex.Regex
+import fly.str
+
+void main() {
+    Regex r = new Regex("([a-z]+)=([0-9]+)")
+    // too long for the engine of the short texts
+    string text = str.repeat("-", 8000) + "port=80, n=1"
+    string[] wrong = {"(a|[b-d]+", "[a-z]+(b", """a{3000}""", "[z-a]"}
+    long sum = 0
+    int i = 0
+    while i < 90000 {
+        bool found = false
+        Match m
+        found, m = r.find("port={i}")
+        sum = sum + m.end
+        List<Match> all = r.findAll("port={i}, n=1")
+        sum = sum + (long)all.size()
+        delete all
+        List<string> parts = r.split("a b=1 c d=2")
+        sum = sum + (long)parts.size()
+        delete parts
+        sum = sum + str.len(r.replace("port={i}", "$2: $1"))
+        if i % 10 == 0 {
+            found, m = r.find(text)
+            sum = sum + m.start
+        }
+        handle {
+            Regex bad = new Regex(wrong[i % 4])
+            delete bad
+        }
+        handle {
+            string s = r.replace("port={i}", "$1$7")
+            sum = sum + str.len(s)
+        }
+        i = i + 1
+    }
+    delete r
+    if sum == 0 {
+        fail 1, "nothing ran"
+    }
+}

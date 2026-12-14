@@ -1,0 +1,6 @@
+import fly.os.io
+import probe.gcgreet
+
+void main() {
+    io.printLn("{gcgreet.hello()} from the library")
+}
