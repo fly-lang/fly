@@ -84,11 +84,14 @@ public class ParserFunction {
             params.add(param)
             // default value: `= expr`, kept on the param (ASTVar.expr). Overload
             // lookup accepts a call that omits it (Registry.defaultsMatch) and the
-            // resolver appends it to the argument list (ResolverCall.addDefaultArgs).
+            // resolver checks that it is a constant (ResolverDefault) and appends
+            // its value to the argument list (ResolverCall.addDefaultArgs).
             if p.curIsPunct("=") {
                 p.bump()
+                int from = p.curLoc().getOffset()
                 ASTExpr dv = p.parseExpr()
                 param.setExpr(dv)
+                param.setDefaultSpan(from, p.curLoc().getOffset())
             }
             if p.curIsPunct(",") {
                 p.bump()

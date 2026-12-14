@@ -1,0 +1,7 @@
+int f(const int b = 2000000000 + 2000000000) {
+    return b
+}
+
+void main() {
+    int x = f()
+}

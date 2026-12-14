@@ -1,0 +1,8 @@
+// fly-lang/fly#486: up to 0.20.0 a call without b stopped in the LLVM verifier.
+int f(const int a, const int b = a * 2) {
+    return a + b
+}
+
+void main() {
+    int x = f(5)
+}

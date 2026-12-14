@@ -1,0 +1,5 @@
+import lib.defaults
+
+void main() {
+    defaults.Strict[2] xs
+}

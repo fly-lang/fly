@@ -1,0 +1,10 @@
+class C {
+
+    public C(const int a = 1, const int b) {
+    }
+}
+
+void main() {
+    C c = new C(1, 2)
+    delete c
+}

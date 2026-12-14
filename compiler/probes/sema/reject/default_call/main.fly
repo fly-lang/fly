@@ -1,0 +1,13 @@
+// fly-lang/fly#486: a default value is a constant, reported where it is written
+// although no call leaves the argument out.
+int next(const int n) {
+    return n + 1
+}
+
+int f(const int a, const int b = next(40)) {
+    return a + b
+}
+
+void main() {
+    int x = f(1, 2)
+}

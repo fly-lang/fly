@@ -1,0 +1,15 @@
+class A {
+
+    public A(const int x) {
+    }
+}
+
+class B {
+
+    public A[2] xs
+}
+
+void main() {
+    B b = new B()
+    delete b
+}

@@ -137,6 +137,11 @@ public class Resolver : ASTVisitor {
     bool deferInits
     List<SemaClassAttribute> pendingInits
 
+    // The fields declared with a sized array type and no initializer: whether the
+    // elements can be built waits for their class to have its members
+    // (fly-lang/fly#486).
+    List<SemaClassAttribute> pendingSized
+
     // The enums with a written value (fly-lang/fly#443): a value may name a
     // `static const` field, so it waits for every class to have its members.
     List<SemaEnumType> pendingEnums
@@ -163,6 +168,7 @@ public class Resolver : ASTVisitor {
         this.inBodies = false
         this.deferInits = false
         this.pendingInits = new List<SemaClassAttribute>()
+        this.pendingSized = new List<SemaClassAttribute>()
         this.pendingEnums = new List<SemaEnumType>()
         this.pendingBounds = new List<BoundCheck>()
         this.boundReports = new List<string>()
@@ -219,6 +225,7 @@ public class Resolver : ASTVisitor {
         delete this.seenSigs
         delete this.thisValues
         delete this.pendingInits
+        delete this.pendingSized
         delete this.pendingEnums
         int bi = (int)this.pendingBounds.size() - 1
         while bi >= 0 {
@@ -238,6 +245,10 @@ public class Resolver : ASTVisitor {
     }
     public void addPendingInit(const SemaClassAttribute attr) {
         this.pendingInits.add(attr)
+    }
+
+    public void addPendingSized(const SemaClassAttribute attr) {
+        this.pendingSized.add(attr)
     }
 
     public void addPendingEnum(const SemaEnumType en) {
@@ -1124,6 +1135,14 @@ public class Resolver : ASTVisitor {
             delete b
         }
     }
+    // errorCount — the errors reported so far.
+    public int errorCount() {
+        DiagnosticsEngine d = this.reg.getDiags()
+        if d == null {
+            return 0
+        }
+        return d.getNumErrors()
+    }
     public void diagStr(const SourceLocation loc, const DiagID id, const string arg) {
         DiagnosticsEngine d = this.reg.getDiags()
         if d != null {
@@ -1199,6 +1218,10 @@ public class Resolver : ASTVisitor {
             ci = ci + 1
         }
         this.deferInits = false
+        for sa in this.pendingSized {
+            ASTVar san = sa.getAST()
+            checkBornFull(this, san.getNameLoc(), sa.getType())
+        }
 
         // a struct that holds itself by value has no layout: nothing after this
         // can walk its fields (fly-lang/fly#341)
@@ -1210,6 +1233,9 @@ public class Resolver : ASTVisitor {
         for en in this.pendingEnums {
             ResolverClass.resolveEnumValues(this, en)
         }
+
+        // the default values of the parameters, before any call needs one
+        ResolverDefault.checkAll(this, this.reg)
 
         // the field initializers, now that every class has its members; one may
         // have been resolved already by an initializer that names its field

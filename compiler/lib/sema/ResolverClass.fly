@@ -108,11 +108,11 @@ public class ResolverClass {
             i = i + 1
         }
 
-        SemaClassMethod dc = cls.getDefaultConstructor()
-        if dc == null {
-            if cls.getClassKind() != SemaClassKind.INTERFACE {
-                ResolverClass.createDefaultConstructor(r, cls)
-            }
+        // a class that declares constructors is created only through them
+        // (fly-lang/fly#486): up to 0.20.0 one whose constructors all want an
+        // argument got the empty one too, and `new C()` ran none of its own
+        if cls.getClassKind() != SemaClassKind.INTERFACE && ResolverClass.declaresConstructor(cls) == false {
+            ResolverClass.createDefaultConstructor(r, cls)
         }
 
         ResolverClass.checkAbstractMethods(r, cls)
@@ -1054,6 +1054,12 @@ public class ResolverClass {
             } else {
                 ResolverClass.resolveInitIsolated(r, attr)
             }
+        } elsif t != null && t.isArray() && cls.isFromHeader() == false {
+            if r.isDeferringInits() {
+                r.addPendingSized(attr)
+            } else {
+                checkBornFull(r, node.getNameLoc(), t)
+            }
         }
 
         Symbol sym = new Symbol(node.getName(), SymbolKind.ATTRIBUTE, attr)
@@ -1760,6 +1766,16 @@ public class ResolverClass {
             i = i + 1
         }
         return ResolverClass.inheritedGenericMethod(cls, name)
+    }
+
+    // declaresConstructor — does the class have a constructor of its own?
+    public static bool declaresConstructor(const SemaClassType cls) {
+        for m in cls.getMethodList() {
+            if m.isConstructor() {
+                return true
+            }
+        }
+        return false
     }
 
     // createDefaultConstructor — synthesize a no-arg constructor for a class that

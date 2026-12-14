@@ -1,0 +1,1 @@
+The 0.20.0 seed has no check of default values where they are declared, and gives every class a constructor without arguments (fly-lang/fly#486).

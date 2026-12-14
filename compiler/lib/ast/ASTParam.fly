@@ -1,17 +1,65 @@
 namespace fly.compiler.ast
 
 import fly.compiler.basic.SourceLocation
+import fly.compiler.ast.ASTExpr
 import fly.compiler.ast.ASTType
 import fly.compiler.ast.ASTVar
 import fly.compiler.ast.ASTModifier
 import fly.compiler.ast.ASTVisitor
 import fly.data.List
 
+// ASTParam — a declared parameter. Its default value, as written, is getExpr();
+// the resolver adds the constant it stands for (ResolverDefault,
+// fly-lang/fly#486): getDefaultValue(), what a call that leaves the argument out
+// passes, and getDefaultText(), what a library's header writes.
 public class ASTParam : ASTVar {
+
+    ASTExpr defaultValue
+    string defaultText
+    bool badDefault
+    int defaultBegin    // the offsets of the written value in the source, for
+    int defaultEnd      // the text of a template in a header; 0 and 0 for none
 
     public ASTParam(const SourceLocation loc, const ASTType type, const string name,
             const List<ASTModifier> modifiers) {
         super(loc, type, name, modifiers)
+        this.defaultValue = null
+        this.defaultText = ""
+        this.badDefault = false
+        this.defaultBegin = 0
+        this.defaultEnd = 0
+    }
+
+    // getDefaultValue — null when the default value was not checked: a header's,
+    // or a declaration never resolved
+    public ASTExpr getDefaultValue() {
+        return this.defaultValue
+    }
+    public string getDefaultText() {
+        return this.defaultText
+    }
+    public void setDefaultValue(const ASTExpr value, const string text) {
+        this.defaultValue = value
+        this.defaultText = text
+    }
+
+    // hasBadDefault — the default value was reported as wrong where it is written
+    public bool hasBadDefault() {
+        return this.badDefault
+    }
+    public void setBadDefault(const bool bad) {
+        this.badDefault = bad
+    }
+
+    public int getDefaultBegin() {
+        return this.defaultBegin
+    }
+    public int getDefaultEnd() {
+        return this.defaultEnd
+    }
+    public void setDefaultSpan(const int begin, const int end) {
+        this.defaultBegin = begin
+        this.defaultEnd = end
     }
 
     public void accept(const ASTVisitor v) {

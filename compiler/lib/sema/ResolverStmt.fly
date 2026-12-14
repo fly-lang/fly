@@ -219,32 +219,7 @@ public class ResolverStmt {
                             r.diag(node.getLoc(), DiagID.err_sema_array_no_size_or_init)
                         }
                     } else {
-                        // A SIZED array of objects is born full: codegen puts one
-                        // `new C()` in every index, so the element must be
-                        // constructible with no arguments. Say so at the
-                        // declaration rather than letting codegen reach for a
-                        // constructor that does not exist.
-                        //
-                        // In practice this catches INTERFACES: every class gets a
-                        // synthesized no-argument constructor when it declares none
-                        // (ResolverClass.declareClass), so `new C()` is always
-                        // available — even for a class whose only written
-                        // constructor takes arguments. Interfaces are excluded from
-                        // that synthesis and so have nothing to build. Only the
-                        // no-initializer form preallocates; `C[3] xs = {a, b, c}`
-                        // takes its elements from the literal.
-                        SemaType det = dat.getElementType()
-                        SemaClassType dec = null
-                        if det != null {
-                            dec = det.asClass()
-                        }
-                        if dec != null {
-                            if dec.getClassKind() != SemaClassKind.STRUCT {
-                                if dec.getDefaultConstructor() == null {
-                                    r.diagStr(node.getLoc(), DiagID.err_sema_array_class_no_default_ctor, dec.getName())
-                                }
-                            }
-                        }
+                        checkBornFull(r, node.getLoc(), dt)
                     }
                 }
             }
@@ -1610,5 +1585,36 @@ public class ResolverStmt {
         if s != null {
             s.accept(r)
         }
+    }
+}
+
+// checkBornFull — a SIZED array of objects is born full: codegen puts one
+// `new C()` in every index, so the element must be constructible with no
+// arguments. Say so at the declaration, of a local or of a field, rather than
+// letting codegen reach for a constructor that does not exist.
+//
+// This catches interfaces, and the classes whose constructors all want an
+// argument (fly-lang/fly#486): a class gets a synthesized no-argument constructor
+// only when it declares none (ResolverClass.resolveClassType). Only the
+// no-initializer form preallocates; `C[3] xs = {a, b, c}` takes its elements from
+// the literal. Every dimension is built, down to the objects.
+public void checkBornFull(const Resolver r, const SourceLocation loc, const SemaType t) {
+    SemaType et = t
+    while et != null && et.asArray() != null {
+        SemaArrayType at = et.asArray()
+        if at.getSizeExpr() == null {
+            return
+        }
+        et = at.getElementType()
+    }
+    if et == null {
+        return
+    }
+    SemaClassType ec = et.asClass()
+    if ec == null {
+        return
+    }
+    if ec.getClassKind() != SemaClassKind.STRUCT && ec.getDefaultConstructor() == null {
+        r.diagStr(loc, DiagID.err_sema_array_class_no_default_ctor, ec.getName())
     }
 }

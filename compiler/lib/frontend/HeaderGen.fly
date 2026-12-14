@@ -232,7 +232,9 @@ public class HeaderGen {
         return ""
     }
 
-    // paramStr — `[const ]<type> <name>`.
+    // paramStr — `[const ]<type> <name>[ = <default value>]`. The default value is
+    // the constant the resolver found (fly-lang/fly#486), an enum's as the type is
+    // spelled.
     public static string paramStr(const ASTParam p) {
         string s = ""
         if HeaderGen.hasModifier(p.getModifiers(), ASTModifierKind.MOD_CONSTANT) {
@@ -241,7 +243,22 @@ public class HeaderGen {
         s = str.concat(s, HeaderGen.typeStr(p.getType()))
         s = str.concat(s, " ")
         s = str.concat(s, p.getName())
+        string dv = HeaderGen.defaultStr(p)
+        if str.isEmpty(dv) == false {
+            s = "{s} = {dv}"
+        }
         return s
+    }
+
+    // defaultStr — the default value of `p` as a header writes it, "" for none: the
+    // constant the resolver found, an enum's constant after the enum as the
+    // parameter's type spells it (ResolverDefault.text gives `.NAME`).
+    public static string defaultStr(const ASTParam p) {
+        string dv = p.getDefaultText()
+        if str.startsWith(dv, ".") {
+            return str.concat(HeaderGen.typeStr(p.getType()), dv)
+        }
+        return dv
     }
 
     // paramListStr — `p0, p1, …` for a function/method signature.
@@ -1147,11 +1164,57 @@ public class HeaderGen {
         int start = HeaderGen.declStart(src, b)
         string text = ""
         if start < 0 {
-            text = str.concat(HeaderGen.modifierPrefix(nd), str.substring(src, b, e + 1))
+            text = str.concat(HeaderGen.modifierPrefix(nd), HeaderGen.sliceDefaults(src, nd, b, e + 1))
         } else { // +1: take the closing brace
-            text = str.substring(src, start, e + 1)
+            text = HeaderGen.sliceDefaults(src, nd, start, e + 1)
         }
         return str.concat(text, str.concat(lf, lf))
+    }
+
+    // sliceDefaults — src[from, to), the text of the declaration `nd`, with the
+    // default values of its parameters written as the constants they stand for: the
+    // reader may not see what the source names (fly-lang/fly#486).
+    public static string sliceDefaults(const string src, const ASTNode nd, const int from, const int to) {
+        List<ASTParam> ps = new List<ASTParam>()
+        HeaderGen.addConstDefaults(nd, ps)
+        string text = ""
+        int at = from
+        int i = 0
+        while i < ps.size() {
+            ASTParam p = ps.get(i)
+            if p.getDefaultBegin() >= at && p.getDefaultEnd() <= to {
+                string written = str.substring(src, p.getDefaultBegin(), p.getDefaultEnd())
+                text += str.substring(src, at, p.getDefaultBegin())
+                text += HeaderGen.defaultStr(p)
+                // the blanks before the `,` or the `)` are not the value's
+                text += str.substring(written, str.len(str.trimRight(written)), str.len(written))
+                at = p.getDefaultEnd()
+            }
+            i = i + 1
+        }
+        delete ps
+        text += str.substring(src, at, to)
+        return text
+    }
+
+    // addConstDefaults — the parameters of `nd`, a function or a class, whose
+    // default value a header writes as a constant, in the order of the source.
+    public static void addConstDefaults(const ASTNode nd, List<ASTParam> into) {
+        ASTFunction f = nd.asFunction()
+        if f != null {
+            for p in f.getParams() {
+                if str.isEmpty(p.getDefaultText()) == false {
+                    into.add(p)
+                }
+            }
+            return
+        }
+        ASTClass c = nd.asClass()
+        if c != null {
+            for m in c.getNodes() {
+                HeaderGen.addConstDefaults(m, into)
+            }
+        }
     }
 
     // lineStartOf — the index just past the newline that precedes `i`, i.e. the

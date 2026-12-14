@@ -1,0 +1,12 @@
+// a static field that is not const can change
+class K {
+    static int n = 4
+}
+
+int f(const int b = K.n) {
+    return b
+}
+
+void main() {
+    int x = f()
+}

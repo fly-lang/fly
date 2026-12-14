@@ -1,0 +1,8 @@
+// fly-lang/fly#486: up to 0.20.0 a call without b got a meaningless number.
+int f(const int b = "hello") {
+    return b
+}
+
+void main() {
+    int x = f()
+}
