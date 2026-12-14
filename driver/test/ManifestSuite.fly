@@ -154,6 +154,8 @@ string fullManifestSrc() {
     s = str.concat(s, nlc(str.concat("  string homepage = ", qq("https://example.com"))))
     s = str.concat(s, nlc(str.concat("  string repository = ", qq("https://git.example.com/myapp"))))
     s = str.concat(s, nlc(str.concat("  string registry = ", qq("central"))))
+    s = str.concat(s, nlc(str.concat("  string publisher = ", qq("Example Ltd"))))
+    s = str.concat(s, nlc(str.concat("  string copyright = ", qq("© 2026 Example Ltd"))))
     s = str.concat(s, nlc("  Registry[] registries = \{ \{ name = \"central\", url = \"https://reg.example\" \} \}"))
     // string[] authors = {"alice", "bob"}
     string au = str.concat("  string[] authors = \{ ", str.concat(qq("alice"), str.concat(", ", qq("bob"))))
@@ -195,6 +197,12 @@ suite ManifestSuite {
             assert.assertStr(m.getHomepage(), "https://example.com", 7)
             assert.assertStr(m.getRepository(), "https://git.example.com/myapp", 8)
             assert.assertStr(m.getDefaultRegistry(), "central", 9)
+            assert.assertStr(m.getPublisher(), "Example Ltd", 1300)
+            assert.assertStr(m.getCopyright(), "© 2026 Example Ltd", 1301)
+            // written back as they were read
+            string again = m.serialize()
+            assert.assertTrue(str.contains(again, "string publisher = \"Example Ltd\""), 1302)
+            assert.assertTrue(str.contains(again, "string copyright = \"© 2026 Example Ltd\""), 1303)
             delete m
             delete mr
         }
@@ -1482,9 +1490,11 @@ suite ManifestSuite {
             fs.writeStr(path.join(ws, "Workspace.fly"),
                     "class W : fly.meta.Workspace \{\n    string[] packages = \{ \"tools/one\" \}\n\}\n", 420)
             string head = "class M : fly.meta.Manifest \{\n    string name = \""
-            string rootBody = "root\"\n    string version = \"4.5.6\"\n    string flyVersion = \"0.17.0\"\n\}\n"
+            string rootBody = "root\"\n    string version = \"4.5.6\"\n    string flyVersion = \"0.17.0\"\n"
+            rootBody += "    string publisher = \"Root Ltd\"\n    string copyright = \"© Root\"\n\}\n"
             fs.writeStr(path.join(ws, "Manifest.fly"), str.concat(head, rootBody), 420)
-            fs.writeStr(path.join(ws, "tools/one/Manifest.fly"), str.concat(head, "one\"\n\}\n"), 420)
+            string oneBody = "one\"\n    string publisher = \"One Ltd\"\n\}\n"
+            fs.writeStr(path.join(ws, "tools/one/Manifest.fly"), str.concat(head, oneBody), 420)
             fs.writeStr(path.join(ws, "other/Manifest.fly"), str.concat(head, "other\"\n\}\n"), 420)
 
             // the workspace as the system names it once entered: on macOS the
@@ -1512,6 +1522,14 @@ suite ManifestSuite {
             assert.assertStr(encl2, "", 1197)
             assert.assertEqI(e2, 0, 1198)
             assert.assertStr(other.getVersion(), "", 1199)
+            // what its Windows programs say (fly-lang/fly#489): the workspace's name
+            // and copyright, its own publisher; none of it is the package's to save
+            assert.assertStr(one.shownProduct(), "root", 1304)
+            assert.assertStr(one.shownPublisher(), "One Ltd", 1305)
+            assert.assertStr(one.shownCopyright(), "© Root", 1306)
+            assert.assertFalse(str.contains(one.serialize(), "copyright"), 1307)
+            assert.assertStr(other.shownProduct(), "other", 1308)
+            assert.assertStr(other.shownPublisher(), "", 1309)
             delete b
             delete one
             delete other

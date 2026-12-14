@@ -501,6 +501,13 @@ public class Builder {
                 pi = pi + 1
             }
         }
+        List<string> va = this.versionArgs(t)
+        int vi = 0
+        while vi < va.size() {
+            h.add(va.get(vi))
+            vi = vi + 1
+        }
+        delete va
         // an executable and a dynamic library keep their object: stage 3 compares
         // those of fly and of the compiler library (fly-lang/fly#354)
         if this.keepObjects && (t == null || t.isBin() || str.equals(t.getLib(), "dynamic")) {
@@ -532,6 +539,64 @@ public class Builder {
         int rc = quiet.exec(this.getFlyBinary(), h)
         delete h
         return rc == 0
+    }
+
+    // versionArgs — the options that describe a Windows program or library: the
+    // product (the workspace's name, or the package's), its version, the package's
+    // description, the publisher and the copyright (fly-lang/fly#489). None for
+    // another system, nor for the suites of `fly test`, which are not the product.
+    public List<string> versionArgs(const Target t) {
+        List<string> a = new List<string>()
+        if this.isTest || this.buildsWindows(t) == false {
+            return a
+        }
+        string what = this.manifest.getDescription()
+        if str.isEmpty(what) {
+            what = this.manifest.getName()
+        }
+        this.addOption(a, "--product-name", this.manifest.shownProduct())
+        this.addOption(a, "--product-version", this.manifest.getVersion())
+        this.addOption(a, "--file-description", what)
+        this.addOption(a, "--publisher", this.manifest.shownPublisher())
+        this.addOption(a, "--copyright", this.manifest.shownCopyright())
+        return a
+    }
+
+    // versionLine — versionArgs on one line, for the fingerprint; "" for a target that
+    // carries none of it, as a static library does not.
+    string versionLine(const Target t) {
+        if t.isLib() && str.equals(t.getLib(), "static") {
+            return ""
+        }
+        List<string> a = this.versionArgs(t)
+        string l = ""
+        for s in a {
+            l += " {s}"
+        }
+        delete a
+        return str.replace(l, "\n", " ")
+    }
+
+    // addOption — `opt` and its value, when there is one.
+    void addOption(const List<string> a, const string opt, const string value) {
+        if str.isEmpty(value) == false {
+            a.add(opt)
+            a.add(value)
+        }
+    }
+
+    // buildsWindows — the target is built for Windows: here, or by a --target among
+    // its own flags.
+    bool buildsWindows(const Target t) {
+        if t != null {
+            List<string> tf = t.getFlags()
+            for f in tf {
+                if str.contains(f, "-windows-") {
+                    return true
+                }
+            }
+        }
+        return str.equals(this.hostOs(), "windows")
     }
 
     // entryOf — the file that holds an executable's main(): the named form's
@@ -1286,12 +1351,20 @@ public class Builder {
             // the same directory builds another program
             string srcDir = path.dirname(path.absolute(t.getPath()))
             string what = "{t.getName()} path={t.getPath()}"
+            string said = this.versionLine(t)
+            if str.isEmpty(said) == false {
+                what += "\nversion{said}"
+            }
             return this.computeFpForDir(srcDir, kind, what)
         }
         // a named-form target: every root, and what else reaches the command line
         string head = this.fpHeader(kind, t.getName())
         head += "target {this.targetLine(t)}"
         head = str.concat(head, "\n")
+        string said = this.versionLine(t)
+        if str.isEmpty(said) == false {
+            head += "version{said}\n"
+        }
         List<string> roots = this.targetRoots(t)
         string all = ""
         Fingerprint fpr = new Fingerprint()

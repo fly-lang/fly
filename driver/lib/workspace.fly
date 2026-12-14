@@ -108,14 +108,12 @@ public bool listsPackage(const string wf, const string wsDir, const string pkg) 
     return found
 }
 
-// inheritFromWorkspace — a package of a workspace that writes no `version` or
-// `flyVersion` takes the workspace's: those of the Manifest.fly next to its
-// Workspace.fly. False, with the error printed, when that manifest is needed
-// and does not read.
+// inherit — a package of a workspace that writes no `version` or `flyVersion`
+// takes the workspace's: those of the Manifest.fly next to its Workspace.fly.
+// Its Windows programs name the workspace as their product, and its publisher
+// and copyright where the package writes none (fly-lang/fly#489). False, with the
+// error printed, when that manifest does not read.
 public bool inherit(const Manifest m) {
-    if str.isEmpty(m.getVersion()) == false && str.isEmpty(m.getFlyVersion()) == false {
-        return true
-    }
     string ws = enclosing()
     if str.isEmpty(ws) {
         return true
@@ -134,6 +132,7 @@ public bool inherit(const Manifest m) {
         if str.isEmpty(m.getFlyVersion()) {
             m.setFlyVersion(root.getFlyVersion())
         }
+        m.setWorkspace(root)
     } else {
         io.printErrLn("error: the manifest of the workspace, {mf}, is not valid")
     }

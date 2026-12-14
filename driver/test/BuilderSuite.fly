@@ -412,6 +412,35 @@ suite BuilderSuite {
             delete b
             delete m
         }
+        case "only a build for Windows says what the manifest says": {
+            Manifest m = new Manifest()
+            m.setName("demo")
+            m.setVersion("2.3.4")
+            m.setPublisher("Demo Ltd")
+            Target t = new Target("demo", "demo", "src/main.fly", "")
+            t.getFlags().add("--target=x86_64-w64-windows-gnu")
+            Builder b = new Builder(m, "debug", false)
+            List<string> a = b.versionArgs(t)
+            string said = ""
+            for s in a {
+                said += "{s} "
+            }
+            assert.assertStr(said, str.concat("--product-name demo --product-version 2.3.4 ",
+                    "--file-description demo --publisher Demo Ltd "), 1310)
+            delete a
+            Builder suites = new Builder(m, "debug", true)
+            List<string> none = suites.versionArgs(t)
+            assert.assertEqI((int)none.size(), 0, 1311)
+            delete none
+            t.getFlags().clear()
+            List<string> here = b.versionArgs(t)
+            assert.assertTrue(here.size() > 0 == str.equals(b.hostOs(), "windows"), 1312)
+            delete here
+            delete suites
+            delete b
+            delete t
+            delete m
+        }
         case "a quote or backslash in a manifest value is escaped": {
             Manifest m = new Manifest()
             string q = "\""

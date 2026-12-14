@@ -196,6 +196,7 @@ public class ToolChain {
     string sharedRt     // the shared runtime linked instead of the archives ("": the archives)
     bool linkingRt      // the link in progress builds the shared runtime itself
     int keys            // macOS: the keys of fly.crypto the program names (namedKeys)
+    VersionInfo info    // what a Windows program or library says about itself (the caller's)
 
     public ToolChain(const DiagnosticsEngine diags, const Triple t, const CodeGenOptions codeGenOpts) {
         this.diags = diags
@@ -204,6 +205,58 @@ public class ToolChain {
         this.sharedRt = ""
         this.linkingRt = false
         this.keys = 0
+        this.info = null
+    }
+
+    // setVersionInfo — the version data of the Windows program or library linked
+    // next. The caller keeps the object, and deletes it after the link.
+    public void setVersionInfo(const VersionInfo v) {
+        this.info = v
+    }
+
+    // writeResource — the `.res` file of the Windows artifact `outPath`, written next
+    // to it for the linker (fly-lang/fly#489): the version data, when there is any,
+    // and an executable's manifest. The shared runtime is Fly's own, whatever the
+    // program: it carries Fly's name and version. "" when there is nothing to add.
+    string writeResource(const string outPath, const bool dll) {
+        VersionInfo v = this.info
+        VersionInfo own = null
+        if this.linkingRt {
+            own = new VersionInfo()
+            own.set("--product-name", "fly")
+            own.set("--product-version", flyVersion())
+            own.set("--file-description", "The runtime of Fly programs")
+            v = own
+        }
+        bool hasVersion = v != null
+        if hasVersion {
+            hasVersion = v.isEmpty() == false
+        }
+        string file = ""
+        if hasVersion || dll == false {
+            WinResource r = new WinResource()
+            if hasVersion {
+                r.addVersion(v, dll, path.basename(outPath))
+            }
+            if dll == false {
+                r.addManifest()
+            }
+            file = str.concat(outPath, ".res")
+            string data = r.bytes()
+            delete r
+            fs.writeBytes(file, data, 420)
+        }
+        if own != null {
+            delete own
+        }
+        return file
+    }
+
+    // dropResource — remove what writeResource wrote, once linked.
+    void dropResource(const string file) {
+        if str.isEmpty(file) == false && fs.exists(file) {
+            fs.del(file)
+        }
     }
 
     // ── runLinker — exec `prog` (fallback `alt`) with the built ArgList. Returns
@@ -972,7 +1025,12 @@ public class ToolChain {
 
         bool ok = false
         if this.t.isOSBinFormatCOFF() {
+            string res = this.writeResource(outPath, buildDll)
+            if str.isEmpty(res) == false {
+                h.add(res)
+            }
             ok = this.runLinker("lld-link", "link", h)
+            this.dropResource(res)
         } else {
             io.printErrLn(str.concat("error: unsupported object format for target ", this.t.getTriple()))
         }
@@ -1138,10 +1196,15 @@ public class ToolChain {
         // spelling of /dll), everything else an .exe — windowsArtifactPath.
         string gnuOut = windowsArtifactPath(outFile, buildDll)
         h.add(gnuOut)
+        string res = this.writeResource(gnuOut, buildDll)
+        if str.isEmpty(res) == false {
+            h.add(res)
+        }
 
         // Already dispatched here via isOSWindows() → PE/COFF; ld.lld picks the GNU
         // flavour from argv[0] and `-m i386pep` selects x86_64 PE.
         bool ok = this.runLinker("ld.lld", "ld", h)
+        this.dropResource(res)
         delete h
         return ok
     }

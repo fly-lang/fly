@@ -422,6 +422,9 @@ public class FlyManifestReader {
         if str.equals(name, "repository") || str.equals(name, "registry") {
             return 1
         }
+        if str.equals(name, "publisher") || str.equals(name, "copyright") {
+            return 1
+        }
         if str.equals(name, "authors") || str.equals(name, "linkLibs") {
             return 2
         }
@@ -587,6 +590,14 @@ public class FlyManifestReader {
         }
         if str.equals(name, "repository") {
             m.setRepository(val)
+            return
+        }
+        if str.equals(name, "publisher") {
+            m.setPublisher(val)
+            return
+        }
+        if str.equals(name, "copyright") {
+            m.setCopyright(val)
             return
         }
         m.setDefaultRegistry(val)

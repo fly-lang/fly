@@ -289,6 +289,8 @@ suite ManifestSuite {
             m.homepage = "https://flylang.org"
             m.repository = "https://github.com/fly-lang/fly"
             m.registry = "default"
+            m.publisher = "Fly"
+            m.copyright = "(c) Fly"
             m.authors = {"Marco", "Contributors"}
             assert.assertStr(m.name, "fly", 401)
             assert.assertStr(m.version, "0.14.3", 402)
@@ -299,6 +301,8 @@ suite ManifestSuite {
             assert.assertStr(m.repository, "https://github.com/fly-lang/fly", 407)
             assert.assertStr(m.registry, "default", 408)
             assert.assertStr(joinAll(m.authors), "Marco|Contributors|", 409)
+            assert.assertStr(m.publisher, "Fly", 489)
+            assert.assertStr(m.copyright, "(c) Fly", 490)
             delete m
         }
         case "a manifest with every sub-section filled in": {

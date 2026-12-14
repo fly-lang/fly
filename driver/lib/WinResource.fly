@@ -1,0 +1,247 @@
+namespace fly.driver
+
+import fly.mem
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// WinResource — the resources Fly puts in a Windows program or library
+// (fly-lang/fly#489), as the bytes of a `.res` file, which the linker takes like
+// an object: the version data of the Properties window and the application
+// manifest. Nothing in it depends on the date, the machine or the user.
+// ─────────────────────────────────────────────────────────────────────────────
+
+public class WinResource {
+
+    // The longest text of a version field, in UTF-16 units: a version resource holds
+    // its sizes in 16 bits.
+    static const int MAX_TEXT = 2048
+
+    pointer buf
+    int len
+    int cap
+
+    // The empty entry a 32-bit .res file starts with.
+    public WinResource() {
+        this.cap = 4096
+        this.len = 0
+        this.buf = mem.alloc(this.cap)
+        int none = this.beginEntry(0, 0, 0, 0)
+        this.endEntry(none)
+    }
+
+    delete() {
+        mem.free(this.buf, this.cap)
+    }
+
+    // bytes — the file.
+    public string bytes() {
+        return str.fromBytes(this.buf, this.len)
+    }
+
+    void put8(const int v) {
+        if this.len == this.cap {
+            this.cap = this.cap * 2
+            this.buf = mem.realloc(this.buf, this.cap)
+        }
+        mem.writeByte(this.buf, this.len, (byte)(v & 255))
+        this.len = this.len + 1
+    }
+
+    void put16(const int v) {
+        this.put8(v)
+        this.put8(v >> 8)
+    }
+
+    void put32(const int v) {
+        this.put16(v)
+        this.put16(v >> 16)
+    }
+
+    void align4() {
+        while this.len % 4 != 0 {
+            this.put8(0)
+        }
+    }
+
+    // patch — `v` in the two bytes at `at`, or in four.
+    void patch16(const int at, const int v) {
+        mem.writeByte(this.buf, at, (byte)(v & 255))
+        mem.writeByte(this.buf, at + 1, (byte)((v >> 8) & 255))
+    }
+    void patch32(const int at, const int v) {
+        this.patch16(at, v)
+        this.patch16(at + 2, v >> 16)
+    }
+
+    // putText — `s` in UTF-16 with its end mark; the units written. A text longer
+    // than `max` units stops at the last whole character.
+    int putText(const string s, const int max) {
+        int units = 0
+        int at = 0
+        int n = str.len(s)
+        while at < n {
+            int cp = 0
+            int next = 0
+            cp, next = str.nextCode(s, at)
+            at = next
+            int need = 1
+            if cp > 65535 {
+                need = 2
+            }
+            if units + need > max {
+                break
+            }
+            if need == 2 {
+                int r = cp - 65536
+                this.put16(55296 + (r >> 10))
+                this.put16(56320 + (r & 1023))
+            } else {
+                this.put16(cp)
+            }
+            units = units + need
+        }
+        this.put16(0)
+        return units + 1
+    }
+
+    // ── .res entries ─────────────────────────────────────────────────────────
+
+    // beginEntry — the header of the resource `name` of type `type`; where its data
+    // starts, for endEntry.
+    int beginEntry(const int type, const int name, const int flags, const int lang) {
+        this.align4()
+        this.put32(0)               // the size of the data: endEntry
+        this.put32(32)              // the size of this header
+        this.put16(65535)           // the type is a number
+        this.put16(type)
+        this.put16(65535)           // and so is the name
+        this.put16(name)
+        this.put32(0)
+        this.put16(flags)
+        this.put16(lang)
+        this.put32(0)
+        this.put32(0)
+        return this.len
+    }
+
+    void endEntry(const int start) {
+        this.patch32(start - 32, this.len - start)
+        this.align4()
+    }
+
+    // ── the application manifest ─────────────────────────────────────────────
+
+    // addManifest — the manifest of every executable: no administrator rights, the
+    // Windows versions supported, and UTF-8 as the code page of the process, so that
+    // the text Fly hands to a C function arrives as it is. A DLL has none: the
+    // process takes these from its executable alone.
+    public void addManifest() {
+        string ms = "urn:schemas-microsoft-com"
+        string x = "<?xml version='1.0' encoding='UTF-8' standalone='yes'?>\n"
+        x += "<assembly xmlns='{ms}:asm.v1' manifestVersion='1.0'>\n"
+        x += "<trustInfo xmlns='{ms}:asm.v3'><security><requestedPrivileges>"
+        x += "<requestedExecutionLevel level='asInvoker' uiAccess='false'/>"
+        x += "</requestedPrivileges></security></trustInfo>\n"
+        x += "<compatibility xmlns='{ms}:compatibility.v1'><application>"
+        x += "<supportedOS Id='\{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a\}'/>"       // Windows 10 and 11
+        x += "</application></compatibility>\n"
+        x += "<application xmlns='{ms}:asm.v3'><windowsSettings>"
+        x += "<activeCodePage xmlns='http://schemas.microsoft.com/SMI/2019/WindowsSettings'>UTF-8</activeCodePage>"
+        x += "</windowsSettings></application>\n</assembly>\n"
+        int start = this.beginEntry(24, 1, 48, 0)
+        int n = str.len(x)
+        int i = 0
+        while i < n {
+            this.put8(str.byteAt(x, i))
+            i = i + 1
+        }
+        this.endEntry(start)
+    }
+
+    // ── the version resource ─────────────────────────────────────────────────
+
+    // beginNode — a block of the version resource: its size (endNode), the size of
+    // its value, whether that is text, its key. Where it starts, for endNode.
+    int beginNode(const string key, const int valueLen, const int text) {
+        this.align4()
+        int start = this.len
+        this.put16(0)
+        this.put16(valueLen)
+        this.put16(text)
+        this.putText(key, WinResource.MAX_TEXT)
+        this.align4()
+        return start
+    }
+
+    void endNode(const int start) {
+        this.patch16(start, this.len - start)
+    }
+
+    // addText — a field of the version data; none when its value is empty.
+    void addText(const string key, const string value) {
+        if str.isEmpty(value) {
+            return
+        }
+        int node = this.beginNode(key, 0, 1)
+        int units = this.putText(value, WinResource.MAX_TEXT)
+        this.patch16(node + 2, units)
+        this.endNode(node)
+    }
+
+    // addVersion — the version data of the file `fileName`, a DLL or an executable.
+    public void addVersion(const VersionInfo v, const bool dll, const string fileName) {
+        int a = 0
+        int b = 0
+        int c = 0
+        int d = 0
+        a, b, c, d = versionNumbers(v.getVersion())
+        int high = (a << 16) | b
+        int low = (c << 16) | d
+        int kind = 1
+        if dll {
+            kind = 2
+        }
+        string stem = fileName
+        if str.len(fileName) > 4 {
+            stem = str.substring(fileName, 0, str.len(fileName) - 4)     // .exe, .dll
+        }
+
+        int start = this.beginEntry(16, 1, 48, 0)
+        int root = this.beginNode("VS_VERSION_INFO", 52, 0)
+        this.put32(0 - 17890115)        // 0xFEEF04BD
+        this.put32(65536)
+        this.put32(high)                // the file's version
+        this.put32(low)
+        this.put32(high)                // the product's
+        this.put32(low)
+        this.put32(63)
+        this.put32(0)                   // no flag
+        this.put32(262148)              // Windows NT
+        this.put32(kind)
+        this.put32(0)
+        this.put32(0)                   // no date
+        this.put32(0)
+
+        int info = this.beginNode("StringFileInfo", 0, 1)
+        int table = this.beginNode("000004b0", 0, 1)    // no language, UTF-16
+        this.addText("CompanyName", v.getPublisher())
+        this.addText("FileDescription", v.getDescription())
+        this.addText("FileVersion", v.getVersion())
+        this.addText("InternalName", stem)
+        this.addText("LegalCopyright", v.getCopyright())
+        this.addText("OriginalFilename", fileName)
+        this.addText("ProductName", v.getProduct())
+        this.addText("ProductVersion", v.getVersion())
+        this.endNode(table)
+        this.endNode(info)
+
+        int vars = this.beginNode("VarFileInfo", 0, 1)
+        int lang = this.beginNode("Translation", 4, 0)
+        this.put16(0)
+        this.put16(1200)
+        this.endNode(lang)
+        this.endNode(vars)
+        this.endNode(root)
+        this.endEntry(start)
+    }
+}

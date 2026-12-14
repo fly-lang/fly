@@ -363,6 +363,11 @@ public class Manifest {
     string homepage
     string repository
     string defaultRegistry
+    string publisher
+    string copyright
+    string product          // the workspace's name, "" outside one (not written: setWorkspace)
+    string wsPublisher      // and what its manifest writes of these two
+    string wsCopyright
     List<string> authors
     List<Target> targets
     List<DepEntry> deps
@@ -380,6 +385,11 @@ public class Manifest {
         this.homepage = ""
         this.repository = ""
         this.defaultRegistry = ""
+        this.publisher = ""
+        this.copyright = ""
+        this.product = ""
+        this.wsPublisher = ""
+        this.wsCopyright = ""
         this.authors = new List<string>()
         this.targets = new List<Target>()
         this.deps = new List<DepEntry>()
@@ -413,6 +423,12 @@ public class Manifest {
     public string getDefaultRegistry() {
         return this.defaultRegistry
     }
+    public string getPublisher() {
+        return this.publisher
+    }
+    public string getCopyright() {
+        return this.copyright
+    }
     public void setName(const string v) {
         this.name = v
     }
@@ -436,6 +452,34 @@ public class Manifest {
     }
     public void setDefaultRegistry(const string v) {
         this.defaultRegistry = v
+    }
+    public void setPublisher(const string v) {
+        this.publisher = v
+    }
+    public void setCopyright(const string v) {
+        this.copyright = v
+    }
+
+    // setWorkspace — what the package takes from the manifest of its workspace to
+    // describe its Windows programs (fly-lang/fly#489). Kept apart from the
+    // package's own fields: save() does not write it.
+    public void setWorkspace(const Manifest root) {
+        this.product = root.getName()
+        this.wsPublisher = root.getPublisher()
+        this.wsCopyright = root.getCopyright()
+    }
+
+    // shownProduct, shownPublisher, shownCopyright — what the package's programs
+    // say: the workspace's name, and its publisher and copyright where the package
+    // writes none.
+    public string shownProduct() {
+        return firstOf(this.product, this.name)
+    }
+    public string shownPublisher() {
+        return firstOf(this.publisher, this.wsPublisher)
+    }
+    public string shownCopyright() {
+        return firstOf(this.copyright, this.wsCopyright)
     }
 
     public void addAuthor(const string a) {
@@ -667,6 +711,12 @@ public class Manifest {
         }
         if str.isEmpty(this.defaultRegistry) == false {
             s = str.concat(s, this.scalarField("registry", this.defaultRegistry, q, nl))
+        }
+        if str.isEmpty(this.publisher) == false {
+            s = str.concat(s, this.scalarField("publisher", this.publisher, q, nl))
+        }
+        if str.isEmpty(this.copyright) == false {
+            s = str.concat(s, this.scalarField("copyright", this.copyright, q, nl))
         }
         if this.authors.size() > 0 {
             s = str.concat(s, this.strArray("string[] authors", this.authors, q, nl))
@@ -927,6 +977,14 @@ public bool nameValid(const string s) {
         i = i + 1
     }
     return true
+}
+
+// firstOf — `a`, or `b` when it is empty.
+string firstOf(const string a, const string b) {
+    if str.isEmpty(a) {
+        return b
+    }
+    return a
 }
 
 // versionValid — non-empty, all chars in [A-Za-z0-9._-]. The form of a version is

@@ -141,6 +141,10 @@ public class Driver {
     // --keep-object: a linked build leaves its object (<output>.o) next to the
     // output instead of deleting it (the stage 3 fixpoint compares objects).
     bool keepObject
+    // What `fly build` says of the program or library being linked: --product-name,
+    // --product-version, --file-description, --publisher, --copyright. Only a Windows
+    // artifact carries it (fly-lang/fly#489).
+    VersionInfo versionInfo
     // The arguments of a subcommand, read by parsePackageArgs: the value options
     // given (names and values, two ";"-lists in step), the flags given, the
     // positional arguments.
@@ -155,10 +159,15 @@ public class Driver {
         this.discPending = ";"
         this.discFailed = false
         this.keepObject = false
+        this.versionInfo = new VersionInfo()
         this.pkgNames = ";"
         this.pkgValues = ";"
         this.pkgFlags = ";"
         this.pkgPos = ";"
+    }
+
+    delete() {
+        delete this.versionInfo
     }
 
     // walkFailed — did the last collectFlySources leave something unread?
@@ -499,6 +508,12 @@ public class Driver {
                     return this.missingValue(a)
                 }
                 packageName = args.get(i)
+            } elsif versionOption(a) {
+                i = i + 1
+                if i >= n {
+                    return this.missingValue(a)
+                }
+                this.versionInfo.set(a, args.get(i))
             } elsif str.equals(a, "--indirect-ns") {
                 // a namespace of a package the one compiled does not depend on,
                 // `<ns>=<package>`: importing it is an error (fly-lang/fly#416)
@@ -1492,6 +1507,7 @@ public class Driver {
             di = di + 1
         }
         ToolChain tc = new ToolChain(null, tr, lcgo)
+        tc.setVersionInfo(this.versionInfo)
         // Link inputs = the emitted object, followed by any .a/.lib positionals the user
         // passed (e.g. the compiler archive when building the driver). BuildOutput links
         // every .a/.lib input it finds in this ";"-delimited list.

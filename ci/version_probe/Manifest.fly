@@ -1,0 +1,19 @@
+import fly.meta.*
+
+// The project of ci/windows/test_version_info.ps1, which reads these values back
+// from what it builds.
+class Manifest : fly.meta.Manifest {
+    string name = "coffee"
+    string version = "1.4.0-RC1"
+    string description = "Conta i caffè 日本 🙂"
+    string publisher = "Rossi \"R\" Srl"
+    string copyright = "© 2026 Rossi Srl"
+    // the place of a trap is written relative to the project, so the directory it is
+    // built in is not in the program
+    Profile[] profiles = { { name = "release", optLevel = 2, debugPrefixMap = "@root=." } }
+    Target[] targets = {
+        new Target("coffee", "src/main.fly", ""),
+        { name = "beans", lib = "dynamic", artifact = "beans", srcDirs = { "lib" } },
+        { name = "flat", lib = "static", artifact = "flat", srcDirs = { "lib" } }
+    }
+}
