@@ -494,28 +494,33 @@ public class ToolChain {
         return true
     }
 
-    // addUnicodeLib — the library of fly.unicode, when one of the files to link names
-    // the module (fly-lang/fly#459). It is apart from the standard library, which
-    // every program takes whole, so that only a program that uses the module
-    // carries its tables. Never in the shared runtime, for the same reason: what uses
-    // the module gets a copy of its own, and the module keeps no state. An older lib
-    // dir has none.
-    public void addUnicodeLib(const List<string> h, const string inFilesSemi) {
+    // addModuleLibs — the libraries of fly.unicode (fly-lang/fly#459) and fly.regex
+    // (fly-lang/fly#463), each when one of the files to link names the module. They are
+    // apart from the standard library, which every program takes whole, so that only a
+    // program that uses a module carries it. Never in the shared runtime, for the same
+    // reason: what uses a module gets a copy of its own, and the modules keep no state.
+    // An older lib dir has none.
+    public void addModuleLibs(const List<string> h, const string inFilesSemi) {
         if this.linkingRt {
             return
         }
-        string lib = this.GetUnicodeLibPath()
-        if str.isEmpty(lib) {
-            return
-        }
+        string unicode = this.GetModuleLibPath("unicode")
+        string regex = this.GetModuleLibPath("regex")
         int n = strlist.segCount(inFilesSemi)
-        for i in 0..n - 1 {
+        int i = 0
+        while i < n && (str.isEmpty(unicode) == false || str.isEmpty(regex) == false) {
             // the symbols of a namespace start with its length and its name, and an
             // object file of any system keeps them as plain text
-            if str.contains(quiet.readBytes(strlist.segAt(inFilesSemi, i)), "_F11fly.unicode") {
-                h.add(lib)
-                return
+            string bytes = quiet.readBytes(strlist.segAt(inFilesSemi, i))
+            if str.isEmpty(unicode) == false && str.contains(bytes, "_F11fly.unicode") {
+                h.add(unicode)
+                unicode = ""
             }
+            if str.isEmpty(regex) == false && str.contains(bytes, "_F9fly.regex") {
+                h.add(regex)
+                regex = ""
+            }
+            i = i + 1
         }
     }
 
@@ -729,7 +734,7 @@ public class ToolChain {
             delete h
             return false
         }
-        this.addUnicodeLib(h, inFilesSemi)
+        this.addModuleLibs(h, inFilesSemi)
         this.addDynLibs(h)
 
         // -L for every path in the list
@@ -875,7 +880,7 @@ public class ToolChain {
             delete h
             return false
         }
-        this.addUnicodeLib(h, inFilesSemi)
+        this.addModuleLibs(h, inFilesSemi)
         this.addDynLibs(h)
 
         string lo = this.linkerOptions()
@@ -963,7 +968,7 @@ public class ToolChain {
         h.add(this.GetStdLibPath())
         h.add(this.GetRuntimeLibPath())
         this.addTlsArchives(h, "secur32.lib", "crypt32.lib")
-        this.addUnicodeLib(h, inFilesSemi)
+        this.addModuleLibs(h, inFilesSemi)
 
         // -lNAME → NAME.lib
         string lo = this.linkerOptions()
@@ -1096,7 +1101,7 @@ public class ToolChain {
             delete h
             return false
         }
-        this.addUnicodeLib(h, inFilesSemi)
+        this.addModuleLibs(h, inFilesSemi)
         // ld.lld reads a .dll as it is: no import library is written or needed.
         this.addDynLibs(h)
 
@@ -1575,14 +1580,15 @@ public class ToolChain {
         return ""
     }
 
-    // GetUnicodeLibPath — the archive of fly.unicode; "" when absent.
-    public string GetUnicodeLibPath() {
+    // GetModuleLibPath — the archive of a module that is apart from the standard
+    // library (`module` is unicode or regex); "" when absent.
+    public string GetModuleLibPath(const string module) {
         string base = this.codeGenOpts.getRuntimeLibDir()
-        string p1 = path.join(base, "fly_unicode_lib.a")
+        string p1 = path.join(base, "fly_{module}_lib.a")
         if fs.exists(p1) {
             return p1
         }
-        string p2 = path.join(base, "fly_unicode_lib.lib")
+        string p2 = path.join(base, "fly_{module}_lib.lib")
         if fs.exists(p2) {
             return p2
         }

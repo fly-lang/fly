@@ -135,6 +135,9 @@ class Manifest : fly.meta.Manifest {
         // only one that imports the module takes its tables (fly-lang/fly#459).
         { name = "unicode", lib = "static", artifact = "fly_unicode_lib", dir = "lib",
           srcDirs = { "std/unicode" }, libDirs = { "@out/lib" } },
+        // fly.regex, for the same reason (fly-lang/fly#463).
+        { name = "regex", lib = "static", artifact = "fly_regex_lib", dir = "lib",
+          srcDirs = { "std/regex" }, libDirs = { "@out/lib" } },
         // The LLVM pieces a release ships, from .fly/bootstrap/ (stage 0). A `*` pattern
         // may match nothing (an optional file); a plain path must exist.
         { name = "llvm-windows", os = "windows",

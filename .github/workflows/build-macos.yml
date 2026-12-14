@@ -69,13 +69,22 @@ jobs:
           FLY_STAGE1_TESTS: "0"
         run: ./ci/linux/stage1.sh
 
-      - name: Test stage 1 (self-host built by the reference)
+      # One step per group: when the runner is lost, the step that was running says
+      # in which group it happened.
+      - name: Test stage 1, runtime (self-host built by the seed)
         env:
           STAGE: "1"
-        run: |
-          ./ci/linux/test_runtime.sh
-          ./ci/linux/test_std.sh
-          ./ci/linux/test_compiler.sh
+        run: ./ci/linux/test_runtime.sh
+
+      - name: Test stage 1, std
+        env:
+          STAGE: "1"
+        run: ./ci/linux/test_std.sh
+
+      - name: Test stage 1, compiler
+        env:
+          STAGE: "1"
+        run: ./ci/linux/test_compiler.sh
 
       - name: Stage 2 (self-host rebuilds the shipped artifacts)
         env:

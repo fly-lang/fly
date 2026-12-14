@@ -1,0 +1,515 @@
+import fly.assert
+import fly.data.List
+import fly.os.time
+import fly.regex.Match
+import fly.regex.Regex
+import fly.regex.RegexError
+import fly.str
+import fly.sync
+
+// ─────────────────────────────────────────────────────────────────────────────
+// RegexSuite — fly.regex (std/regex/regex.fly, fly-lang/fly#463): each construct,
+// the choice among the matches, every method, each failure with its message, the
+// limits, and the texts that block an engine which tries one way after the other.
+//
+// shown() writes all the matches of a text as `0-2(ab,b)`, so a case compares one
+// string: where each starts and ends, then its groups from the whole match on.
+// RegexFuzzSuite compares the engine with a second one on random expressions.
+//
+// Assert codes: 1xx characters and classes, 2xx repetitions, 3xx groups and ways,
+// 4xx conditions, 5xx methods, 6xx BAD_PATTERN, 7xx TOO_LARGE, 8xx long texts.
+// ─────────────────────────────────────────────────────────────────────────────
+
+private string shown(const string pattern, const string text) {
+    string out = ""
+    Regex r = new Regex(pattern)
+    List<Match> all = r.findAll(text)
+    for m in all {
+        if out != "" {
+            out += " "
+        }
+        out += "{m.start}-{m.end}("
+        bool first = true
+        for g in m.groups {
+            if first == false {
+                out += ","
+            }
+            first = false
+            out += g
+        }
+        out += ")"
+    }
+    delete all
+    delete r
+    return out
+}
+
+// whole — does `pattern` match the whole `text`.
+private bool whole(const string pattern, const string text) {
+    Regex r = new Regex(pattern)
+    bool yes = r.matches(text)
+    delete r
+    return yes
+}
+
+private string replaced(const string pattern, const string text, const string to) {
+    Regex r = new Regex(pattern)
+    string out = r.replace(text, to)
+    delete r
+    return out
+}
+
+// cut — split(), the parts joined by `|`.
+private string cut(const string pattern, const string text) {
+    Regex r = new Regex(pattern)
+    List<string> parts = r.split(text)
+    string out = str.join(parts, "|")
+    delete parts
+    delete r
+    return out
+}
+
+// refused — the code and the message of the failure of new Regex(pattern).
+private string refused(const string pattern) {
+    string out = "accepted"
+    handle {
+        Regex r = new Regex(pattern)
+        delete r
+    }
+    if error {
+        out = "BAD_PATTERN"
+        if error.code == RegexError.TOO_LARGE {
+            out = "TOO_LARGE"
+        } elsif error.code != RegexError.BAD_PATTERN {
+            out = "{error.code}"
+        }
+        out += " {error.message}"
+    }
+    return out
+}
+
+// badAt — is `pattern` refused with BAD_PATTERN at character `place`.
+private bool badAt(const string pattern, const int place) {
+    return str.startsWith(refused(pattern), "BAD_PATTERN character {place}: ")
+}
+
+private bool tooLarge(const string pattern) {
+    return str.startsWith(refused(pattern), "TOO_LARGE ")
+}
+
+// badReplacement — the message of the BAD_REPLACEMENT failure of replace(); "" when
+// it does not fail that way.
+private string badReplacement(const string pattern, const string text, const string to) {
+    string message = ""
+    Regex r = new Regex(pattern)
+    string out = ""
+    handle {
+        out = r.replace(text, to)
+    }
+    if error {
+        if error.code == RegexError.BAD_REPLACEMENT {
+            message = error.message
+        }
+    }
+    delete r
+    return message
+}
+
+// spent — the nanoseconds that find() takes at best in three runs.
+private long spent(const string pattern, const string text) {
+    Regex r = new Regex(pattern)
+    long best = -1
+    for i in 1..3 {
+        time.Time from = time.monotonic()
+        bool found = false
+        Match m
+        found, m = r.find(text)
+        time.Duration d = time.diff(from, time.monotonic())
+        if best < 0 || d.nsec < best {
+            best = d.nsec
+        }
+        if found && m.end < 0 {
+            best = -1
+        }
+    }
+    delete r
+    return best
+}
+
+suite RegexSuite {
+
+    void charactersTest() {
+        case "plain characters": {
+            assert.assertStr(shown("bc", "abcbc"), "1-3(bc) 3-5(bc)", 101)
+            assert.assertStr(shown("bd", "abcbc"), "", 102)
+        }
+        case "a dot is any character but the line feed": {
+            assert.assertStr(shown("a.", "ab a\na\u{20AC}"), "0-2(ab) 5-9(a\u{20AC})", 103)
+            assert.assertStr(shown(".", "\r\n"), "0-1(\r)", 104)
+        }
+        case "a character is a code point": {
+            assert.assertStr(shown("\u{E9}+", "x\u{E9}\u{E9}y"), "1-5(\u{E9}\u{E9})", 105)
+            assert.assertTrue(whole("....", "a\u{E9}\u{20AC}\u{1F600}"), 106)
+            assert.assertTrue(whole("""\u{1F600}""", "\u{1F600}"), 107)
+            assert.assertTrue(whole("""\xE9""", "\u{E9}"), 108)
+        }
+        case "a byte that is no character is U+FFFD": {
+            assert.assertTrue(whole("..", "\xFF\xC3"), 109)
+            assert.assertTrue(whole("""\u{FFFD}""", "\xFF"), 110)
+            assert.assertStr(shown("a", "\xE2a\xFFa"), "1-2(a) 3-4(a)", 111)
+        }
+        case "signs after a backslash": {
+            assert.assertTrue(whole("""\.\*\+\?\(\)\[\]\{\}\|\^\$\\\/\-\_\ """, """.*+?()[]{}|^$\/-_ """), 112)
+            assert.assertTrue(whole("""\n\t\r""", "\n\t\r"), 113)
+            assert.assertTrue(whole("""\x41\u{42}\u{00043}""", "ABC"), 114)
+        }
+        case "braces and brackets that close nothing are plain": {
+            assert.assertTrue(whole("""a]b}""", """a]b}"""), 115)
+        }
+    }
+
+    void classesTest() {
+        case "characters and ranges": {
+            assert.assertStr(shown("[abx-z]", "czb"), "1-2(z) 2-3(b)", 120)
+            assert.assertStr(shown("[0-9a-f]+", "xBEEFcafe12g"), "5-11(cafe12)", 121)
+            assert.assertStr(shown("[\u{E0}-\u{FC}]+", "a\u{E8}\u{F9}z"), "1-5(\u{E8}\u{F9})", 122)
+        }
+        case "all but": {
+            assert.assertStr(shown("[^a-c]+", "abxyc\nb"), "2-4(xy) 5-6(\n)", 123)
+            assert.assertTrue(whole("[^a]", "\u{20AC}"), 124)
+            assert.assertFalse(whole("[^\u{20AC}]", "\u{20AC}"), 125)
+        }
+        case "the named ones know A to Z only": {
+            assert.assertStr(shown("""\d+""", "a12b\u{661}3"), "1-3(12) 6-7(3)", 126)
+            assert.assertStr(shown("""\w+""", "a_1-\u{E9}Z"), "0-3(a_1) 6-7(Z)", 127)
+            assert.assertStr(shown("""\s""", "a b\t\u{A0}\x0B"), "1-2( ) 3-4(\t) 6-7(\x0B)", 128)
+        }
+        case "their contraries": {
+            assert.assertStr(shown("""\D""", "1a2"), "1-2(a)", 129)
+            assert.assertStr(shown("""\W""", "a\u{E9}b"), "1-3(\u{E9})", 130)
+            assert.assertStr(shown("""\S+""", " ab "), "1-3(ab)", 131)
+        }
+        case "named ones in a class": {
+            assert.assertStr(shown("""[\d.]+""", "v1.2,"), "1-4(1.2)", 132)
+            assert.assertStr(shown("""[^\s,]+""", "a, b"), "0-1(a) 3-4(b)", 133)
+            assert.assertStr(shown("""[\D]""", "1a"), "1-2(a)", 134)
+            assert.assertTrue(whole("""[\w-]+""", "a-b"), 135)
+        }
+        case "a hyphen at an end, and signs, are plain": {
+            assert.assertTrue(whole("[-a]+", "a-"), 136)
+            assert.assertTrue(whole("[a-]+", "a-"), 137)
+            assert.assertTrue(whole("""[.*+?()|$\]^[{}]+""", """.*+?()|$]^[{}"""), 138)
+            assert.assertTrue(whole("""[\--0]+""", "-./0"), 139)
+        }
+        case "ranges that overlap": {
+            assert.assertTrue(whole("[c-ma-db]+", "abcdm"), 140)
+            assert.assertFalse(whole("[^c-ma-db]", "e"), 141)
+        }
+    }
+
+    void repetitionsTest() {
+        case "* + ? as many times as they can": {
+            assert.assertStr(shown("ab*", "abbba"), "0-4(abbb) 4-5(a)", 201)
+            assert.assertStr(shown("ab+", "abbba"), "0-4(abbb)", 202)
+            assert.assertStr(shown("ab?", "abbba"), "0-2(ab) 4-5(a)", 203)
+        }
+        case "counts": {
+            assert.assertStr(shown("""a{2}""", "aaaaa"), "0-2(aa) 2-4(aa)", 204)
+            assert.assertStr(shown("""a{2,}""", "a aaaaa"), "2-7(aaaaa)", 205)
+            assert.assertStr(shown("""a{2,3}""", "aaaaa"), "0-3(aaa) 3-5(aa)", 206)
+            assert.assertTrue(whole("""a{0}b""", "b"), 207)
+            assert.assertFalse(whole("""a{0}b""", "ab"), 208)
+            assert.assertTrue(whole("""(?:ab){0,2}""", "abab"), 209)
+            assert.assertFalse(whole("""(?:ab){0,2}""", "ababab"), 210)
+        }
+        case "the short forms": {
+            assert.assertStr(shown("<.*>", "<a><b>"), "0-6(<a><b>)", 211)
+            assert.assertStr(shown("<.*?>", "<a><b>"), "0-3(<a>) 3-6(<b>)", 212)
+            assert.assertStr(shown("a+?", "aa"), "0-1(a) 1-2(a)", 213)
+            assert.assertStr(shown("a??b", "ab"), "0-2(ab)", 214)
+            assert.assertStr(shown("""a{1,3}?""", "aaa"), "0-1(a) 1-2(a) 2-3(a)", 215)
+            assert.assertStr(shown("""a{2,}?""", "aaaa"), "0-2(aa) 2-4(aa)", 216)
+            assert.assertTrue(whole("a*?", "aaa"), 217)
+        }
+        case "a repeated part that can be empty": {
+            assert.assertTrue(whole("(?:a*)*", "aaa"), 218)
+            assert.assertTrue(whole("(?:a|b*)*c", "abbac"), 219)
+            assert.assertTrue(whole("""(?:a?){3}""", "aa"), 220)
+            assert.assertStr(shown("(?:)*", "a"), "0-0() 1-1()", 221)
+        }
+        case "the highest count": {
+            assert.assertTrue(whole("""a{1000}""", str.repeat("a", 1000)), 222)
+            assert.assertFalse(whole("""a{1000}""", str.repeat("a", 999)), 223)
+        }
+    }
+
+    void groupsTest() {
+        case "groups by their number": {
+            assert.assertStr(shown("([a-z]+)=([0-9]+)", "port=80;n=1"), "0-7(port=80,port,80) 8-11(n=1,n,1)", 301)
+            assert.assertStr(shown("((a)(b))", "ab"), "0-2(ab,ab,a,b)", 302)
+            assert.assertStr(shown("(?:a)(b)", "ab"), "0-2(ab,b)", 303)
+        }
+        case "the last turn of a repeated group": {
+            assert.assertStr(shown("(?:([ab])x)+", "axbx"), "0-4(axbx,b)", 304)
+        }
+        case "a group that takes no part is empty": {
+            assert.assertStr(shown("(a)|(b)", "b"), "0-1(b,,b)", 305)
+            assert.assertStr(shown("(a)?b", "b"), "0-1(b,)", 306)
+        }
+        case "the first way that fits": {
+            assert.assertStr(shown("a|ab", "ab"), "0-1(a)", 307)
+            assert.assertStr(shown("ab|a", "ab"), "0-2(ab)", 308)
+            assert.assertStr(shown("b|abc|a", "abc"), "0-3(abc)", 309)
+            assert.assertStr(shown("(a|ab)(c|bcd)", "abcd"), "0-4(abcd,a,bcd)", 310)
+        }
+        case "the whole text looks at every way": {
+            assert.assertTrue(whole("a|ab", "ab"), 311)
+            assert.assertTrue(whole("a*?|b", "aaa"), 312)
+        }
+        case "an empty way": {
+            assert.assertTrue(whole("a(?:b|)c", "ac"), 313)
+            assert.assertTrue(whole("", ""), 314)
+            assert.assertFalse(whole("", "a"), 315)
+            assert.assertStr(shown("()", "a"), "0-0(,) 1-1(,)", 316)
+        }
+    }
+
+    void conditionsTest() {
+        case "the start and the end of the text": {
+            assert.assertStr(shown("^a", "aa\na"), "0-1(a)", 401)
+            assert.assertStr(shown("a$", "a\naa"), "3-4(a)", 402)
+            assert.assertStr(shown("^$", ""), "0-0()", 403)
+            assert.assertStr(shown("^$", "\n"), "", 404)
+        }
+        case "$ is not before a last line feed": {
+            assert.assertStr(shown("^[0-9]+$", "12\n"), "", 405)
+        }
+        case "in the middle of an expression": {
+            assert.assertStr(shown("(?:^|,)([^,]*)", "a,b"), "0-1(a,a) 1-3(,b,b)", 406)
+            assert.assertStr(shown("a^b", "ab"), "", 407)
+            assert.assertStr(shown("(?:^a|b)", "aab"), "0-1(a) 2-3(b)", 408)
+        }
+        case "the edges of a word": {
+            assert.assertStr(shown("""\bcat\b""", "cat concat cats cat"), "0-3(cat) 16-19(cat)", 409)
+            assert.assertStr(shown("""\Bcat""", "cat concat"), "7-10(cat)", 410)
+            assert.assertStr(shown("""\b""", "ab c"), "0-0() 2-2() 3-3() 4-4()", 411)
+            assert.assertStr(shown("""a\b""", "a\u{E9}"), "0-1(a)", 412)
+        }
+    }
+
+    void methodsTest() {
+        case "find from a byte": {
+            Regex r = new Regex("""\b[ab]""")
+            bool found = false
+            Match m
+            found, m = r.find("ab b")
+            assert.assertTrue(found && m.start == 0 && m.end == 1 && m.groups[0] == "a", 501)
+            found, m = r.find("ab b", 1)
+            assert.assertTrue(found && m.start == 3, 502)
+            found, m = r.find("ab b", -5)
+            assert.assertTrue(found && m.start == 0, 503)
+            found, m = r.find("ab b", 4)
+            assert.assertFalse(found, 504)
+            found, m = r.find("ab b", 5)
+            assert.assertFalse(found, 505)
+            delete r
+        }
+        case "find at the end of the text": {
+            Regex r = new Regex("x*")
+            bool found = false
+            Match m
+            found, m = r.find("ab", 2)
+            assert.assertTrue(found && m.start == 2 && m.end == 2, 506)
+            delete r
+        }
+        case "^ is the start of the text, not of the search": {
+            Regex r = new Regex("^a")
+            bool found = false
+            Match m
+            found, m = r.find("aa", 1)
+            assert.assertFalse(found, 507)
+            delete r
+        }
+        case "all the matches, the empty ones too": {
+            assert.assertStr(shown("a*", "baac"), "0-0() 1-3(aa) 4-4()", 508)
+            assert.assertStr(shown("", "\u{E9}a"), "0-0() 2-2() 3-3()", 509)
+        }
+        case "replace": {
+            assert.assertStr(replaced("([a-z]+)=([0-9]+)", "port=80 n=1", "$1: $2"), "port: 80 n: 1", 510)
+            assert.assertStr(replaced("[aeiou]", "regular", "_"), "r_g_l_r", 511)
+            assert.assertStr(replaced("x", "regular", "_"), "regular", 512)
+            assert.assertStr(replaced("a", "aa", ""), "", 513)
+            assert.assertStr(replaced("", "ab", "-"), "-a-b-", 514)
+            assert.assertStr(replaced("a", "", "-"), "", 515)
+        }
+        case "the marks of replace": {
+            assert.assertStr(replaced("(a)(b)?", "a", "[$0|$1|$2]"), "[a|a|]", 516)
+            assert.assertStr(replaced("(a)", "a", """${1}2$$"""), "a2$", 517)
+            assert.assertStr(replaced("[0-9]+", "80 EUR", "$$$0"), "$80 EUR", 518)
+        }
+        case "a wrong mark fails, even with no match": {
+            assert.assertStr(badReplacement("(a)(b)", "x", "$5"), "there is no group 5: the expression has 2", 519)
+            assert.assertStr(badReplacement("(a)", "a", "$12"), "there is no group 12: the expression has 1", 520)
+            assert.assertNotEmpty(badReplacement("a", "a", "5 $"), 521)
+            assert.assertNotEmpty(badReplacement("a", "a", "$x"), 522)
+            assert.assertNotEmpty(badReplacement("(a)", "a", """${1"""), 523)
+            assert.assertNotEmpty(badReplacement("(a)", "a", """${}"""), 524)
+            assert.assertNotEmpty(badReplacement("(a)", "a", "$99999999999999999999"), 525)
+        }
+        case "split": {
+            assert.assertStr(cut("""\s*,\s*""", "a , b,c"), "a|b|c", 526)
+            assert.assertStr(cut(",", ",a,,b,"), "|a||b|", 527)
+            assert.assertStr(cut(",", ""), "", 528)
+            assert.assertStr(cut("x", "ab"), "ab", 529)
+            assert.assertStr(cut("", "a\u{E9}b"), "a|\u{E9}|b", 530)
+            assert.assertStr(cut("(,)", "a,b"), "a|b", 531)
+        }
+        case "threads share an expression": {
+            Regex r = new Regex("([a-z]+)([0-9]+)")
+            sync.Group g = new sync.Group()
+            for t in 1..4 {
+                g.spawn(() {
+                    for i in 1..2000 {
+                        if r.replace("abc{i}", "$2$1") != "{i}abc" {
+                            fail 532, "a thread read another one's match"
+                        }
+                    }
+                })
+            }
+            g.wait()
+            delete g
+            delete r
+        }
+    }
+
+    void badPatternsTest() {
+        case "the message says where and what": {
+            assert.assertStr(refused("ab(c"), "BAD_PATTERN character 3: a group that is never closed", 601)
+            assert.assertStr(refused("\u{E9}[z-a]"), "BAD_PATTERN character 3: a range that goes backwards", 602)
+        }
+        case "groups": {
+            assert.assertTrue(badAt("(", 1), 603)
+            assert.assertTrue(badAt("a)", 2), 604)
+            assert.assertTrue(badAt("(a))b", 4), 605)
+        }
+        case "what would make the time grow without a limit": {
+            assert.assertTrue(badAt("""(a)\1""", 4), 606)
+            assert.assertTrue(badAt("a(?=b)", 2), 607)
+            assert.assertTrue(badAt("a(?!b)", 2), 608)
+            assert.assertTrue(badAt("(?<=a)b", 1), 609)
+            assert.assertTrue(badAt("(?<!a)b", 1), 610)
+        }
+        case "other forms of (?": {
+            assert.assertTrue(badAt("(?<name>a)", 1), 611)
+            assert.assertTrue(badAt("(?i)a", 1), 612)
+            assert.assertTrue(badAt("(?", 1), 613)
+        }
+        case "repetitions": {
+            assert.assertTrue(badAt("*a", 1), 614)
+            assert.assertTrue(badAt("a|+", 3), 615)
+            assert.assertTrue(badAt("(?)", 1), 616)
+            assert.assertTrue(badAt("a**", 3), 617)
+            assert.assertTrue(badAt("a+??", 4), 618)
+            assert.assertTrue(badAt("""a{2}{3}""", 5), 619)
+            assert.assertTrue(badAt("""{2}""", 1), 620)
+            assert.assertTrue(badAt("""a{""", 2), 621)
+            assert.assertTrue(badAt("""a{,3}""", 2), 622)
+            assert.assertTrue(badAt("""a{x}""", 2), 623)
+            assert.assertTrue(badAt("""a{1,2""", 2), 624)
+            assert.assertTrue(badAt("""a{3,2}""", 2), 625)
+        }
+        case "classes": {
+            assert.assertTrue(badAt("a[b", 2), 626)
+            assert.assertTrue(badAt("[]", 1), 627)
+            assert.assertTrue(badAt("[^]", 1), 628)
+            assert.assertTrue(badAt("""[a-\d]""", 2), 629)
+            assert.assertTrue(badAt("""[\d-z]""", 2), 630)
+            assert.assertTrue(badAt("[[:alpha:]]", 2), 631)
+            assert.assertTrue(badAt("""[\b]""", 2), 632)
+            assert.assertTrue(badAt("[a-", 1), 633)
+        }
+        case "backslashes": {
+            assert.assertTrue(badAt("""a\""", 2), 634)
+            assert.assertTrue(badAt("""\q""", 1), 635)
+            assert.assertTrue(badAt("""\0""", 1), 636)
+            assert.assertTrue(badAt("""\x4""", 1), 637)
+            assert.assertTrue(badAt("""\u0041""", 1), 638)
+            assert.assertTrue(badAt("""\u{}""", 1), 639)
+            assert.assertTrue(badAt("""\u{110000}""", 1), 640)
+            assert.assertTrue(badAt("""\u{D800}""", 1), 641)
+            assert.assertTrue(badAt("""\u{0000041}""", 1), 642)
+            assert.assertTrue(badAt("\\\u{E9}", 1), 643)
+        }
+        case "an expression that is not UTF-8": {
+            assert.assertTrue(badAt("\u{E9}\xFF", 2), 644)
+        }
+    }
+
+    void tooLargeTest() {
+        case "counts above the limit": {
+            assert.assertTrue(tooLarge("""a{1001}"""), 701)
+            assert.assertTrue(tooLarge("""a{1,99999999999999999999}"""), 702)
+        }
+        case "counts one inside the other": {
+            assert.assertTrue(tooLarge("""(?:a{1000}){1000}"""), 703)
+            assert.assertTrue(tooLarge("""(((((a{1000}){1000}){1000}){1000}){1000}){1000}"""), 704)
+        }
+        case "counts of nothing": {
+            assert.assertTrue(tooLarge("""(?:(?:(?:(?:){1000}){1000}){1000}){1000}"""), 705)
+        }
+        case "a very long expression": {
+            assert.assertTrue(tooLarge(str.repeat("a", 10000)), 706)
+            assert.assertStr(refused(str.repeat("a", 9999)), "accepted", 707)
+        }
+        case "groups one inside the other": {
+            assert.assertStr(refused(str.repeat("(", 200) + str.repeat(")", 200)), "accepted", 708)
+            assert.assertTrue(tooLarge(str.repeat("(", 201) + str.repeat(")", 201)), 709)
+            assert.assertTrue(tooLarge(str.repeat("(", 1000000)), 710)
+        }
+    }
+
+    void longTextsTest() {
+        case "the groups of a long match": {
+            // too long for trace(): scan() finds it, the table its groups
+            string body = str.repeat("ab", 150000)
+            assert.assertTrue(shown("x((?:(a)|(b))+)y", "--x" + body + "y") ==
+                    "2-300004(x" + body + "y," + body + ",a,b)", 801)
+        }
+        case "the groups of a match in a long text": {
+            string text = str.repeat("-", 60000) + "port=80" + str.repeat("-", 60000) + "n=1"
+            assert.assertStr(shown("([a-z]+)=([0-9]+)", text),
+                    "60000-60007(port=80,port,80) 120007-120010(n=1,n,1)", 802)
+        }
+        case "the whole of a long text": {
+            string text = str.repeat("ab", 100000)
+            assert.assertTrue(whole("(?:a|ab|b)*", text), 803)
+            assert.assertFalse(whole("(?:a|ab|b)*", text + "c"), 804)
+        }
+        case "matches whose search reads up to the end each time": {
+            // without the table of the whole text: 200000 x 200000 characters
+            string text = str.repeat("a", 200000)
+            assert.assertTrue(replaced("(a)*b|(a)", text, "$2c") == str.repeat("ac", 200000), 805)
+            Regex r = new Regex("a*b|a")
+            List<Match> all = r.findAll(text)
+            assert.assertEqL((long)all.size(), 200000, 806)
+            Match last = all.get(199999)
+            assert.assertTrue(last.start == 199999 && last.end == 200000, 807)
+            delete all
+            List<string> parts = r.split(text)
+            assert.assertEqL((long)parts.size(), 200001, 808)
+            delete parts
+            delete r
+        }
+        case "the time grows with the text": {
+            // eight times the text: 8 times the time, 64 if it grew with the square,
+            // and no end at all for an engine that tries one way after the other
+            string[] known = {"(a+)+$", "(a|aa)+$", "(a*)*$", "(?:a|a?)+$", "(.*)(.*)(.*)(.*)(.*)x",
+                    """a{0,30}a{30}$"""}
+            for pattern in known {
+                long one = spent(pattern, str.repeat("a", 10000) + "b")
+                long eight = spent(pattern, str.repeat("a", 80000) + "b")
+                assert.assertTrue(eight < 40 * (one + 100000), 809)
+            }
+        }
+    }
+}

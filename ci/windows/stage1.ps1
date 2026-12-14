@@ -101,6 +101,8 @@ Write-Host "stage1: fly build --profile $FLY_PROFILE --target std --out-dir $OUT
 if ($LASTEXITCODE -ne 0) { Write-Host "error: fly build --target std failed (exit $LASTEXITCODE)"; exit 1 }
 & (Resolve-Path "$OUT/fly.exe").Path build --profile $FLY_PROFILE --target unicode --out-dir $absOut --force
 if ($LASTEXITCODE -ne 0) { Write-Host "error: fly build --target unicode failed (exit $LASTEXITCODE)"; exit 1 }
+& (Resolve-Path "$OUT/fly.exe").Path build --profile $FLY_PROFILE --target regex --out-dir $absOut --force
+if ($LASTEXITCODE -ne 0) { Write-Host "error: fly build --target regex failed (exit $LASTEXITCODE)"; exit 1 }
 
 # -- the stage-1 suites, bottom-up (runtime -> std -> compiler) ---------------------
 # No $env:FLY override: at STAGE=1 the test scripts default to
