@@ -264,7 +264,9 @@ public class CodeGenError {
     // check is recorded with its callee, and dropped at the end of the module
     // (CodeGenModule.dropDeadChecks) when no failure can come back from it.
     // A null callee is one this module cannot know (a check that always stays).
+    // The call is recorded for CodeGenEffects too, as in propagateGroup.
     public static void propagateCall(const CodeGenExpr cge, const SemaFunctionBase callee) {
+        cge.getCgm().getEffects().call(cge.getFailNode(), callee, 0 - 1)
         if callee != null {
             if callee.isNofail() {
                 return
@@ -278,6 +280,7 @@ public class CodeGenError {
     // `nofail` (or there are none); else one recorded with the group, dropped
     // when none of them can fail.
     public static void propagateGroup(const CodeGenExpr cge, const int g) {
+        cge.getCgm().getEffects().call(cge.getFailNode(), null, g)
         if cge.getCgm().groupNofail(g) {
             return
         }

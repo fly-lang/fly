@@ -1,0 +1,197 @@
+namespace fly.compiler.codegen
+
+import fly.compiler.sema.SemaFunctionBase
+import fly.compiler.codegen.CodeGenModule
+import llvm.api.*
+import fly.data.List
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// CodeGenEffects — which code can give back a value that a field, an element or
+// a static field holds (fly-lang/fly#501).
+//
+// A value read from such a place is only lent to the code that uses it: while
+// that code runs, an assignment to the place, or a `delete`, gives the value
+// back. CodeGenBorrow takes a reference first. The reference is not needed when
+// nothing that runs in the meantime can give a value back, and that is known
+// only once every body is emitted: so the retain and the release are generated
+// under a branch, and settle() turns the branch into one never taken (as
+// CodeGenModule.dropDeadChecks does with the checks after a call).
+//
+// What runs is recorded as it is emitted, as a list of EDGES, in order: a call
+// (its callee, or the group of the functions it can reach) or an operation that
+// may give a value back by itself (touch). A WINDOW is the stretch of the list
+// between two points: what runs while a value is lent.
+//
+// A function may give a value back when one of its own edges may (a least
+// fixpoint, so a recursion that gives nothing back is known for what it is). One
+// of a library says so in its header: `keeps` after the parameters is a function
+// that gives nothing back; without the word it may.
+// ─────────────────────────────────────────────────────────────────────────────
+
+public class CodeGenEffects {
+
+    // the edges
+    List<SemaFunctionBase> callers      // null: code outside every function
+    List<SemaFunctionBase> callees      // null: the group says
+    List<int> groups                    // CodeGenModule.addGroup, -2 - a shape, -1 unknown: it may
+    // the windows: the edges [from, to)
+    List<int> from
+    List<int> to
+    // the branches around the retains and the releases, and their windows
+    List<pointer> branches
+    List<int> windows
+
+    public CodeGenEffects() {
+        this.callers = new List<SemaFunctionBase>()
+        this.callees = new List<SemaFunctionBase>()
+        this.groups = new List<int>()
+        this.from = new List<int>()
+        this.to = new List<int>()
+        this.branches = new List<pointer>()
+        this.windows = new List<int>()
+    }
+
+    delete() {
+        delete this.callers
+        delete this.callees
+        delete this.groups
+        delete this.from
+        delete this.to
+        delete this.branches
+        delete this.windows
+    }
+
+    // call — `caller` calls `callee`, or, when it is null, one of the group `g`
+    // (-1: a function nothing is known of).
+    public void call(const SemaFunctionBase caller, const SemaFunctionBase callee, const int g) {
+        this.callers.add(caller)
+        this.callees.add(callee)
+        this.groups.add(g)
+    }
+
+    // touch — `caller` may give back a value held by a field, an element or a static
+    // field, or let code of which nothing is known run.
+    public void touch(const SemaFunctionBase caller) {
+        this.call(caller, null, 0 - 1)
+    }
+
+    // open / close — a window from here on, and its end.
+    public int open() {
+        this.from.add((int)this.callers.size())
+        this.to.add(0 - 1)
+        return (int)this.from.size() - 1
+    }
+    public void close(const int w) {
+        this.to.set(w, (int)this.callers.size())
+    }
+
+    // closeSince — close the windows opened since there were `n`.
+    public void closeSince(const int n) {
+        int w = n
+        while w < this.from.size() {
+            if this.to.get(w) < 0 {
+                this.close(w)
+            }
+            w = w + 1
+        }
+    }
+    public int count() {
+        return (int)this.from.size()
+    }
+
+    // guard — the branch `br` is needed only if the window `w` may give a value back.
+    public void guard(const pointer br, const int w) {
+        this.branches.add(br)
+        this.windows.add(w)
+    }
+
+    // mayRelease — can a call to `fn` give back a value held somewhere? As found so
+    // far for a function defined here.
+    public static bool mayRelease(const SemaFunctionBase fn) {
+        if fn.isBodyEmitted() {
+            return fn.isReleasing()
+        }
+        return fn.isFromHeader() == false || fn.isKeeping() == false
+    }
+
+    bool edge(const CodeGenModule cgm, const pointer i) {
+        SemaFunctionBase fn = this.callees.get(i)
+        if fn != null {
+            return CodeGenEffects.mayRelease(fn)
+        }
+        int g = this.groups.get(i)
+        if g == 0 - 1 {
+            return true
+        }
+        return cgm.groupReleases(g)
+    }
+
+    bool window(const CodeGenModule cgm, const int w) {
+        pointer i = this.from.get(w)
+        pointer end = this.to.get(w)
+        while i < end {
+            if this.edge(cgm, i) {
+                return true
+            }
+            i = i + 1
+        }
+        return false
+    }
+
+    // settle — once every body is emitted: find the functions that may give a value
+    // back, then drop the branches whose window gives nothing back.
+    public void settle(const CodeGenModule cgm) {
+        bool changed = true
+        while changed {
+            changed = false
+            pointer i = 0
+            while i < this.callers.size() {
+                SemaFunctionBase fn = this.callers.get(i)
+                if fn != null && fn.isReleasing() == false && this.edge(cgm, i) {
+                    fn.setReleasing(true)
+                    changed = true
+                }
+                i = i + 1
+            }
+        }
+        LLVM llvm = cgm.getCg().getLLVM()
+        pointer i1
+        llvm.int1TypeInContext(cgm.getCtx(), i1)
+        pointer never
+        llvm.constInt(i1, 0, false, never)
+        pointer j = 0
+        int last = 0 - 1
+        bool releases = true
+        while j < this.branches.size() {
+            int w = this.windows.get(j)
+            if w != last {
+                last = w
+                releases = this.window(cgm, w)
+            }
+            if releases == false {
+                llvm.setCondition(this.branches.get(j), never)
+            }
+            j = j + 1
+        }
+    }
+
+    // plainRuntime — is `name`, a function of fly.runtime, one that runs no code of
+    // the program and waits for no other thread: between its start and its end no
+    // value held somewhere can be given back.
+    public static bool plainRuntime(const string name) {
+        for p in {"str_", "mem_", "fs_", "dir_", "io_", "env_", "os_error", "num_", "time_now", "time_mono", "zone_",
+                "rand_", "aes_", "ecdsa_", "cpu_"} {
+            if str.startsWith(name, p) {
+                return true
+            }
+        }
+        for m in {"tgamma", "hypot", "erf", "erfc", "sinh", "cosh", "tanh", "asin", "acos", "atan", "atan2", "asinh",
+                "acosh", "atanh"} {
+            if name == m {
+                return true
+            }
+        }
+        return false
+    }
+}

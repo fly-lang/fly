@@ -40,11 +40,11 @@ public class SemaExpr : SemaNode {
                         // mirrored here as a plain field, like escapedFlag.
     bool staticStorage  // this expression names a STATIC field (the attribute
                         // itself, or a member access to one): its storage is a
-                        // module global whose first value may be a constant, so
-                        // an assignment does not release what it held
-                        // (fly-lang/fly#324). A plain field, like escapedFlag.
+                        // module global. A plain field, like escapedFlag.
     bool capturedFlag   // a lambda's copy of a variable of the code around it
                         // (fly-lang/fly#378): read-only, like a const
+    bool outSlot        // this expression is the parameter a `return` writes
+                        // (SemaParam.isSynthetic): a plain field, like escapedFlag
     int nameReads       // a local or a parameter: how many times its name was
                         // resolved as a value, a lambda's capture of it included
                         // (fly-lang/fly#379, CodeGenEscape). A plain field, like
@@ -60,6 +60,7 @@ public class SemaExpr : SemaNode {
         this.staticStorage = false
         this.capturedFlag = false
         this.nameReads = 0
+        this.outSlot = false
     }
 
     public SemaType getType() {
@@ -101,6 +102,12 @@ public class SemaExpr : SemaNode {
     }
     public void addNameRead() {
         this.nameReads = this.nameReads + 1
+    }
+    public bool isOutSlot() {
+        return this.outSlot
+    }
+    public void setOutSlot(const bool o) {
+        this.outSlot = o
     }
     public bool isStaticStorage() {
         return this.staticStorage

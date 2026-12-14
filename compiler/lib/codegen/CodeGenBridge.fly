@@ -127,6 +127,8 @@ public class CodeGenBridge {
         CodeGenLLVM cg = cgm.getCg()
         CodeGenType types = cgm.getTypes()
         List<SemaExpr> args = node.getArgs()
+        // C code may call back into the program
+        cgm.getEffects().touch(cge.getFailNode())
 
         if args.size() < 2 {
             io.printErrLn("error: CLang.call needs (sym, args[, out])")

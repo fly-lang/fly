@@ -22,6 +22,7 @@ public class SemaParam : SemaVar {
     }
     public void setSynthetic(const bool s) {
         this.synthetic = s
+        this.setOutSlot(s)
     }
     public void accept(const SemaVisitor v) {
         v.visit(this)

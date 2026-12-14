@@ -1,0 +1,63 @@
+// A value of a field or an element in use while the code that runs changes the place
+// it came from (fly-lang/fly#501): an argument, an operand, the array and the item of
+// a loop, a text added to its own place, with a failure in the middle too.
+class Note {
+    string text
+    string[] tags
+    int hits
+
+    int change(const int i) {
+        this.text = "another text for the note {i}"
+        this.tags = {"first tag {i}", "second tag {i}"}
+        return i
+    }
+
+    string say(const int i) {
+        this.change(i)
+        return "said {i}"
+    }
+
+    void read(const string s, const string[] t, const int i) {
+        this.change(i)
+        if s != "" && t[0] != "" {
+            this.hits = this.hits + 1
+        }
+    }
+}
+
+int stop(const Note n, const string s, const int i) {
+    n.change(i)
+    if s != "" {
+        fail 3
+    }
+    return 0
+}
+
+void main() {
+    Note n = new Note()
+    n.change(0)
+    int failed = 0
+    for int i = 1; i < 200000; i++ {
+        n.read(n.text, n.tags, i)
+        n.read(n.text + n.say(i), n.tags, n.change(i))
+        n.text += n.say(i)
+        string all = "{n.text} {n.change(i)} {n.tags[n.change(1)]}"
+        for t in n.tags {
+            n.change(i)
+            if t == all {
+                break
+            }
+        }
+        handle {
+            stop(n, n.text, i)
+        }
+        if error.code == 3 {
+            failed++
+        }
+    }
+    int seen = n.hits
+    delete n
+    if failed != 199999 || seen != 399998 {
+        fail 1, "lent_values"
+    }
+}

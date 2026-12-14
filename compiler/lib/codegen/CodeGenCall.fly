@@ -7,6 +7,7 @@ import fly.compiler.codegen.CodeGenLLVM
 import fly.compiler.codegen.CodeGenIntrinsics
 import fly.compiler.codegen.CodeGenError
 import fly.compiler.codegen.CodeGenClosure
+import fly.compiler.codegen.CodeGenBorrow
 import fly.compiler.codegen.CodeGenEscape
 import fly.compiler.codegen.CodeGenTrace
 import llvm.api.*
@@ -150,9 +151,11 @@ public class CodeGenCall {
         // what this call borrows and nobody else holds is released after it
         // (fly-lang/fly#497)
         pointer mark = cge.tempMark()
+        int wins = cge.getCgm().getEffects().count()
         if indirect {
             callFv = cge.getCallValue()
             cge.holdTemp(node.getCallee(), callFv)
+            int _w = CodeGenBorrow.keep(cge, node.getCallee(), callFv, node, null)
         }
 
         List<pointer> argAddrs = new List<pointer>()
@@ -230,7 +233,7 @@ public class CodeGenCall {
                 if i < calleeParams.size() {
                     cp2 = calleeParams.get(i)
                 }
-                CodeGenCall.passValue(cge, a, cp2, argAddrs)
+                CodeGenCall.passValue(cge, a, cp2, argAddrs, node)
             }
             i = i + 1
         }
@@ -265,17 +268,20 @@ public class CodeGenCall {
         if indirect {
             // in a program, the functions a value of this shape can hold are
             // known: the check goes when none of them can fail (fly-lang/fly#389)
+            SemaType vt = node.getCallee().getType()
+            SemaFunctionType vft = null
+            if vt != null {
+                vft = vt.asFunctionType()
+            }
+            int shape = m.valueGroup(vft)
+            m.getEffects().call(cge.getFailNode(), null, shape)
             if fn.isNofail() == false {
-                SemaType vt = node.getCallee().getType()
-                SemaFunctionType vft = null
-                if vt != null {
-                    vft = vt.asFunctionType()
-                }
-                CodeGenError.propagateTo(cge, null, m.valueGroup(vft))
+                CodeGenError.propagateTo(cge, null, shape)
             }
         } else {
             CodeGenError.propagateCall(cge, fn)
         }
+        m.getEffects().closeSince(wins)
         CodeGenExprOps.moveToReceivers(cge, recvCells, recvExprs)
         delete recvCells
         delete recvExprs
@@ -306,11 +312,16 @@ public class CodeGenCall {
     //
     // A value nobody else holds is held until the call returns
     // (CodeGenExpr.releaseTemps): the callee only borrows it, and anything that
-    // keeps it takes a reference or a copy. With a parameter that is not `const` it
-    // is what the slot holds AFTER the call that is released: the callee may have
-    // assigned it.
+    // keeps it takes a reference or a copy. A value a field or an element holds is
+    // kept alive for the whole `call` (CodeGenBorrow, fly-lang/fly#501).
+    //
+    // The slot of a parameter that is not `const` OWNS its value, whoever the value
+    // comes from (fly-lang/fly#502): the callee releases it when it assigns the
+    // parameter, and what the slot holds AFTER the call is released here. A variable
+    // given to such a parameter is not copied (the callers of this function pass
+    // its own storage), and owns its value too.
     public static void passValue(const CodeGenExpr cge, const SemaExpr a, const SemaParam p,
-            const List<pointer> argAddrs) {
+            const List<pointer> argAddrs, const SemaExpr call) {
         pointer av = CodeGenArray.elementArrayValue(cge, a, cge.gen(a))
         SemaType aTy = a.getType()
         SemaType pTy = aTy
@@ -329,6 +340,7 @@ public class CodeGenCall {
         bool inPlace = isConst || CodeGenOwn.structOf(aTy) != null
         if inPlace {
             cge.holdTemp(a, av)
+            CodeGenBorrow.keepArg(cge, a, av, call)
         }
         if isConst && byRef {
             argAddrs.add(av)
@@ -337,11 +349,15 @@ public class CodeGenCall {
         LLVM llvm = cge.getLLVM()
         pointer b = cge.getBuilder()
         pointer storeVal = cge.coerce(av, aTy, pTy)
+        bool owned = inPlace == false && CodeGenOwn.owns(aTy)
+        if owned {
+            storeVal = CodeGenOwn.ownValue(cge, storeVal, a, aTy)
+        }
         pointer tmp
         llvm.buildAlloca(b, cge.lowerType(pTy), "arg", tmp)
         llvm.buildStore(b, storeVal, tmp)
         argAddrs.add(tmp)
-        if inPlace == false && a.isOwnedTemp() {
+        if owned {
             cge.hold(tmp, aTy, true)
         }
     }

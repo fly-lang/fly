@@ -2,6 +2,7 @@ namespace fly.compiler.codegen
 
 import fly.compiler.sema.*
 import fly.compiler.ast.*
+import fly.compiler.codegen.CodeGenBorrow
 import fly.compiler.codegen.CodeGenExpr
 import fly.compiler.codegen.CodeGenIntrinsics
 import fly.compiler.codegen.CodeGenError
@@ -30,6 +31,7 @@ public class CodeGenExprOps {
     public static void assign(const CodeGenExpr cge, const SemaBinary node) {
         SemaExpr left = node.getLeft()
         SemaExpr right = node.getRight()
+        CodeGenBorrow.noteWrite(cge, left)
         // `s = s + t` on a local: `s += t`, the buffer grown in place when s is
         // its only holder (fly-lang/fly#369)
         SemaExpr tail = CodeGenExprOps.selfAppendTail(left, right)
@@ -75,12 +77,8 @@ public class CodeGenExprOps {
         // would drive `k = k` (and `k = f(k)`) through zero and free a buffer about
         // to be stored straight back.
         //
-        // The release is for a slot that owns its value (CodeGenOwn.ownedSlot: a
-        // local, a field, an element), as the string free-old is: a PARAMETER's
-        // slot is the CALLER's storage. For a synthetic `out` the caller allocas
-        // it without initialising it, so reading a "previous" buffer there would
-        // decrement whatever garbage was on the stack; for an ordinary array
-        // parameter the buffer is borrowed and belongs to the caller.
+        // The release is for a slot that owns its value (CodeGenOwn.ownedSlot), as
+        // for a string: not the return slot, which holds nothing yet.
         SemaType alt = left.getType()
         if alt != null {
             if alt.isArray() {
@@ -150,9 +148,8 @@ public class CodeGenExprOps {
         LLVM llvm = cge.getLLVM()
         // release-old-on-reassign: a string local or field holds one reference to
         // its current value, given back before overwriting — otherwise each
-        // reassignment leaks the previous value. Not a parameter: its initial value
-        // is BORROWED from the caller; not a static field (CodeGenOwn.ownedSlot). The
-        // {null,0} default before the first real assignment holds nothing.
+        // reassignment leaks the previous value (CodeGenOwn.ownedSlot). The {null,0}
+        // default before the first real assignment holds nothing.
         SemaType lt = left.getType()
         if lt != null {
             if lt.isString() {
@@ -193,9 +190,8 @@ public class CodeGenExprOps {
     // The storage is the one the destination already has. A local or a parameter
     // is a cell holding the address of its storage (its own, the caller's for a
     // parameter or an NRVO local, whose return storage the caller zeroed); a
-    // field or an element holds the struct inline. A static field's first value
-    // may be a constant, so it is not released. False (nothing emitted) when the
-    // struct has no layout, for the caller's fallback.
+    // field, a static field or an element holds the struct inline. False (nothing
+    // emitted) when the struct has no layout, for the caller's fallback.
     public static bool assignStruct(const CodeGenExpr cge, const SemaExpr left, const SemaExpr right,
             const pointer rhs) {
         SemaClassType sc = CodeGenOwn.structOf(left.getType())
@@ -239,9 +235,7 @@ public class CodeGenExprOps {
             llvm.buildLoad2(b, cge.ptrType(), cell, "own.dst", dst)
         }
         if owning {
-            if left.isStaticStorage() == false {
-                CodeGenOwn.releaseFields(cge, sc, dst)
-            }
+            CodeGenOwn.releaseFields(cge, sc, dst)
         }
         // the objects the struct holds go into a field or a static
         // (fly-lang/fly#431)
@@ -333,6 +327,7 @@ public class CodeGenExprOps {
             pointer cell = cells.get(i)
             SemaExpr r = recvs.get(i)
             SemaType t = r.getType()
+            CodeGenBorrow.noteWrite(cge, r)
             // `_`: the value is dropped, released as the value of a call
             // nobody takes (an object is left alone: it goes at its `delete`)
             if r.getKind() == SemaKind.DISCARD {
@@ -356,7 +351,7 @@ public class CodeGenExprOps {
                 if k == SemaKind.LOCAL_VAR || k == SemaKind.PARAM_VAR {
                     llvm.buildLoad2(b, cge.ptrType(), addr, "recv.dst", dst)
                 }
-                if CodeGenOwn.fieldsOwn(sc) && r.isStaticStorage() == false {
+                if CodeGenOwn.fieldsOwn(sc) {
                     CodeGenOwn.releaseFields(cge, sc, dst)
                 }
                 CodeGenOwn.copyStruct(cge, sc, dst, src, true)
@@ -1084,12 +1079,18 @@ public class CodeGenExprOps {
         SemaExpr le = node.getLeft()
         pointer v1 = cge.gen(le)
         pointer mark = cge.tempMark()
+        int wins = cge.getCgm().getEffects().count()
         cge.holdTemp(le, v1)
+        int w = CodeGenBorrow.keepOver(cge, le, v1, node.getRight())
         pointer v2 = cge.gen(node.getRight())
+        cge.getCgm().getEffects().closeSince(wins)
         if le.isOwnedTemp() {
             cge.forget(mark)
         }
         pointer sval = CodeGenExprOps.concatValues(cge, v1, v2, node.getLeft(), node.getRight())
+        if w > 0 - 2 {
+            cge.releaseTemps(mark)
+        }
         node.setLlvmValue(sval)
         // Mark this result as a fresh OWNED heap buffer so an enclosing concat can
         // free it once it has copied the bytes out (see freeOwnedConcatTemp).
@@ -1145,17 +1146,30 @@ public class CodeGenExprOps {
     // element) hands its reference to str_grow, which grows the buffer in place,
     // with room for the appends that follow (fly-lang/fly#455), when nobody else
     // holds it and otherwise copies and gives the reference back (fly-lang/fly#369);
-    // `s += s` reads its own bytes from the grown buffer. A
-    // slot that does not own its value (a parameter, a static field) keeps it and
-    // gets a copy, as before.
+    // `s += s` reads its own bytes from the grown buffer. The return slot keeps
+    // nothing and gets a copy.
+    //
+    // `right` may run code that assigns the same place (`this.text += this.take()`):
+    // the value read first is then the left operand all the same, and what the slot
+    // holds by now is what goes (appendChanged, fly-lang/fly#501).
     public static void appendTo(const CodeGenExpr cge, const SemaExpr node, const SemaExpr left,
             const SemaExpr right) {
         LLVM llvm = cge.getLLVM()
         CodeGenModule cgm = cge.getCgm()
+        CodeGenBorrow.noteWrite(cge, left)
         pointer addr = cge.genAddr(left)
         pointer cur
         llvm.buildLoad2(cge.getBuilder(), cgm.getStringTy(), addr, "appold", cur)
+        pointer mark = cge.tempMark()
+        int wins = cgm.getEffects().count()
+        int w = CodeGenBorrow.keepOver(cge, left, cur, right)
         pointer v2 = cge.gen(right)
+        cgm.getEffects().closeSince(wins)
+        if w > 0 - 2 {
+            cge.forget(mark)
+            CodeGenExprOps.appendChanged(cge, node, left, addr, cur, v2, right, w)
+            return
+        }
         pointer sval = 0
         if CodeGenOwn.ownedSlot(left) {
             sval = CodeGenExprOps.appendValues(cge, cur, v2, right, "str_grow")
@@ -1164,6 +1178,63 @@ public class CodeGenExprOps {
             sval = CodeGenExprOps.concatValues(cge, cur, v2, null, right)
         }
         llvm.buildStore(cge.getBuilder(), sval, addr)
+        node.setLlvmValue(sval)
+    }
+
+    // appendChanged — the end of appendTo when the code `right` ran may have changed
+    // the slot at `addr`: `cur`, read before it, was kept (CodeGenBorrow.keep, `w`).
+    // The slot still holds `cur`: the reference goes back, and the buffer grows in
+    // place as ever. It holds another value: `cur + v2` is a new string, and that
+    // value is released. When nothing `right` ran gives a value back, only the first
+    // way is left.
+    static void appendChanged(const CodeGenExpr cge, const SemaExpr node, const SemaExpr left, const pointer addr,
+            const pointer cur, const pointer v2, const SemaExpr right, const int w) {
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        pointer strTy = cge.getCgm().getStringTy()
+        SemaType t = left.getType()
+        pointer res
+        llvm.buildAlloca(b, strTy, "app.v", res)
+        pointer doneBB = cge.newBlock("app.done")
+        pointer growBB = cge.guardBegin(w)
+        if growBB == 0 {
+            growBB = cge.newBlock("app.grow")
+        }
+        pointer now
+        llvm.buildLoad2(b, strTy, addr, "app.now", now)
+        pointer nowP
+        llvm.buildExtractValue(b, now, 0, "app.nowp", nowP)
+        pointer curP
+        llvm.buildExtractValue(b, cur, 0, "app.curp", curP)
+        pointer same
+        llvm.buildICmp(b, 32, nowP, curP, "app.same", same)     // EQ
+        pointer sameBB = cge.newBlock("app.kept")
+        pointer newBB = cge.newBlock("app.changed")
+        pointer cbr
+        llvm.buildCondBr(b, same, sameBB, newBB, cbr)
+        cge.setTerminated(true)
+
+        cge.position(newBB)
+        pointer joined = CodeGenExprOps.concatValues(cge, cur, v2, null, right)
+        CodeGenOwn.releaseAt(cge, addr, t)
+        CodeGenOwn.releaseValue(cge, cur, t)
+        llvm.buildStore(b, joined, addr)
+        llvm.buildStore(b, joined, res)
+        cge.br(doneBB)
+
+        cge.position(sameBB)
+        CodeGenOwn.releaseValue(cge, cur, t)
+        cge.br(growBB)
+
+        cge.position(growBB)
+        pointer grown = CodeGenExprOps.appendValues(cge, cur, v2, right, "str_grow")
+        llvm.buildStore(b, grown, addr)
+        llvm.buildStore(b, grown, res)
+        cge.br(doneBB)
+
+        cge.position(doneBB)
+        pointer sval
+        llvm.buildLoad2(b, strTy, res, "app.value", sval)
         node.setLlvmValue(sval)
     }
 
@@ -1284,7 +1355,10 @@ public class CodeGenExprOps {
         pointer mark = cge.tempMark()
         pointer l = cge.gen(left)
         cge.holdTemp(left, l)
+        int wins = cge.getCgm().getEffects().count()
+        int _w = CodeGenBorrow.keepOver(cge, left, l, right)
         pointer r = cge.gen(right)
+        cge.getCgm().getEffects().closeSince(wins)
         cge.holdTemp(right, r)
         LLVM llvm = cge.getLLVM()
         pointer b = cge.getBuilder()

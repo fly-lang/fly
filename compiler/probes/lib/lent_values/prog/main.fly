@@ -1,0 +1,56 @@
+namespace probe.prog
+
+// The program side: it lends the library values of fields the call changes, and gives
+// its parameters values the library releases.
+import probe.lent
+import probe.lent.Doc
+
+// intact — is `s` still the text it was, after new texts took the memory of the
+// ones released?
+bool intact(const string s) {
+    string a = "a new text in freed place {1}"
+    string b = "a new text in freed place {2}"
+    return a != b && s == "a text of the program {0}"
+}
+
+void main() {
+    string s = "a text of the program {0}"
+    Doc d = new Doc(s)
+    if lent.sizeOf(d.text) != 23 || d.size() != 23 {
+        fail 1
+    }
+    if lent.clearThenJoin(d, d.text) != s + "." {
+        fail 2
+    }
+    d.text = s
+    if lent.callThenJoin(d.text, () {
+        d.clear()
+    }) != s + "." {
+        fail 3
+    }
+    d.text = s
+    if lent.keepSize(d.text, d, 1) != s {
+        fail 4
+    }
+    if intact(s) == false {
+        fail 5
+    }
+    d.text = s
+    string t = s
+    if lent.put(t) != 5 || t != "put 2" {
+        fail 6
+    }
+    if lent.put(d.text) != 5 || d.text != s {
+        fail 7
+    }
+    if lent.put(lent.same(s)) != 5 || lent.put("literal") != 5 {
+        fail 8
+    }
+    if intact(s) == false {
+        fail 9
+    }
+    delete d
+    if intact(s) == false {
+        fail 10
+    }
+}

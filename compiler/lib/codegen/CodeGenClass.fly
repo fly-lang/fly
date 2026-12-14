@@ -2092,6 +2092,7 @@ public class CodeGenClass {
             List<SemaExpr> args = node.getArgs()
             List<SemaParam> cparams = ctor.getParams()
             pointer mark = cge.tempMark()
+            int wins = cgm.getEffects().count()
             int i = 0
             while i < args.size() {
                 SemaExpr a = args.get(i)
@@ -2100,7 +2101,7 @@ public class CodeGenClass {
                 if i < cparams.size() {
                     cp = cparams.get(i)
                 }
-                CodeGenCall.passValue(cge, a, cp, argAddrs)
+                CodeGenCall.passValue(cge, a, cp, argAddrs, node)
                 i = i + 1
             }
             pointer cty = ctor.getLlvmFnType()
@@ -2108,6 +2109,7 @@ public class CodeGenClass {
             cg.buildCallN(b, cty, cf, argAddrs, "", cv)
             cge.releaseTemps(mark)
             CodeGenError.propagateCall(cge, ctor)
+            cgm.getEffects().closeSince(wins)
             delete argAddrs
         }
         cge.setHandleSafe(savedSafe)
@@ -2264,6 +2266,7 @@ public class CodeGenClass {
         int realCount = (int)args.size() - outCount
         List<SemaParam> mParams = fn.getParams()
         pointer mark = cge.tempMark()
+        int wins = cgm.getEffects().count()
         List<pointer> recvCells = new List<pointer>()
         List<SemaExpr> recvExprs = new List<SemaExpr>()
         int i = 0
@@ -2299,7 +2302,7 @@ public class CodeGenClass {
                 if i < mParams.size() {
                     mp2 = mParams.get(i)
                 }
-                CodeGenCall.passValue(cge, a, mp2, argAddrs)
+                CodeGenCall.passValue(cge, a, mp2, argAddrs, node)
             }
             i = i + 1
         }
@@ -2321,18 +2324,18 @@ public class CodeGenClass {
         if direct == false && asMeth != null {
             if CodeGenModule.overridable(asMeth) && cls.isFinal() == false {
                 reached = null
-                if fn.isNofail() {
-                    reached = fn
-                } else {
-                    overrides = cgm.virtualGroup(cls, fn, vslot, cls.getClassKind() == SemaClassKind.INTERFACE)
-                }
+                overrides = cgm.virtualGroup(cls, fn, vslot, cls.getClassKind() == SemaClassKind.INTERFACE)
             }
         }
-        if overrides >= 0 {
+        if reached == null && fn.isNofail() {
+            // no check, but an override may give values back (CodeGenEffects)
+            cgm.getEffects().call(cge.getFailNode(), null, overrides)
+        } elsif overrides >= 0 {
             CodeGenError.propagateGroup(cge, overrides)
         } else {
             CodeGenError.propagateCall(cge, reached)
         }
+        cgm.getEffects().closeSince(wins)
         CodeGenExprOps.moveToReceivers(cge, recvCells, recvExprs)
         delete recvCells
         delete recvExprs

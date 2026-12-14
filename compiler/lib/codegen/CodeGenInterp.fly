@@ -2,6 +2,7 @@ namespace fly.compiler.codegen
 
 import fly.compiler.sema.*
 import fly.compiler.ast.ASTFormat
+import fly.compiler.codegen.CodeGenBorrow
 import fly.compiler.codegen.CodeGenExpr
 import fly.compiler.codegen.CodeGenModule
 import fly.compiler.codegen.CodeGenLLVM
@@ -78,12 +79,17 @@ public class CodeGenInterp {
         llvm.constInt(i64t, fixed, false, size)
         i = 0
         pointer mark = cge.tempMark()
+        int wins = cgm.getEffects().count()
         while i < exprs.size() {
             SemaExpr e = exprs.get(i)
             SemaType t = e.getType()
             ASTFormat f = formats.get(i)
             pointer v = cge.gen(e)
             cge.holdTemp(e, v)
+            if CodeGenInterp.runsAfter(exprs, i) {
+                // a value written after this one may change the place it is in
+                int _w = CodeGenBorrow.keep(cge, e, v, node, null)
+            }
             int kind = CodeGenInterp.bytesPart()
             long width = 0
             pointer room = 0                // the room of a value only known when it runs
@@ -155,6 +161,8 @@ public class CodeGenInterp {
             i = i + 1
         }
 
+        cgm.getEffects().closeSince(wins)
+
         // 2. one buffer
         pointer data = cgm.emitStrAlloc(size)
 
@@ -211,6 +219,18 @@ public class CodeGenInterp {
         llvm.buildInsertValue(b, s0, len32, 1, "interp.s", sval)
         node.setLlvmValue(sval)
         node.setOwnedTemp(true)
+    }
+
+    // runsAfter — does one of the values after number `i` run code?
+    static bool runsAfter(const List<SemaExpr> exprs, const int i) {
+        int k = i + 1
+        while k < exprs.size() {
+            if CodeGenBorrow.runsCode(exprs.get(k)) {
+                return true
+            }
+            k = k + 1
+        }
+        return false
     }
 
     // intWidth — the most bytes an integer of type `t` takes in decimal.

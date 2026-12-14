@@ -865,13 +865,16 @@ public class HeaderGen {
     // the values the library's declarations pass. Version 2: a string's buffer
     // carries a reference count before its bytes. Version 3: a failure carries the
     // descriptor of its `fail`, no object (fly-lang/fly#444, fly-lang/fly#445).
+    // Version 4: a parameter that is not `const` owns the value it is given, and
+    // the function releases it when it assigns the parameter (fly-lang/fly#502).
     public static string abiMark() {
-        return "// fly-abi 3"
+        return "// fly-abi 4"
     }
 
     // olderAbi — is the header text `src` written before abiMark? One with an
-    // earlier mark is: a failure of that library holds an object where a program of
-    // today reads a descriptor. One with no mark (written by hand, or before
+    // earlier mark is: its calls may lend a value where a function of today releases
+    // it, and before version 3 a failure holds an object where a program of today
+    // reads a descriptor. One with no mark (written by hand, or before
     // version 2) is when it passes strings, which had no count in front then.
     public static bool olderAbi(const string src) {
         if str.startsWith(src, HeaderGen.abiMark()) {
@@ -1987,12 +1990,18 @@ public class HeaderGen {
 
     // nofailStr — " nofail" after the parameters of a function no failure can
     // leave (fly-lang/fly#317): written so, or found so by the compiler. A caller
-    // reading the header then skips the check after the call.
+    // reading the header then skips the check after the call. Then " keeps" when
+    // the compiler found that a call gives back no value a field, an element or a
+    // static field holds (fly-lang/fly#501): a caller lends it one as it is.
     public static string nofailStr(const ASTFunction f) {
+        string s = ""
         if f.isNofail() || f.isInferredNofail() {
-            return " nofail"
+            s = " nofail"
         }
-        return ""
+        if f.isInferredKeeps() {
+            s += " keeps"
+        }
+        return s
     }
 
 }

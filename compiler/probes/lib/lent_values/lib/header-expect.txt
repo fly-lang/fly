@@ -1,0 +1,9 @@
+sizeOf(const string s) nofail keeps
+int size() nofail keeps
+same(const string s) nofail keeps
+void clear()
+!void clear() nofail keeps
+clearThenJoin(const Doc d, const string s)
+!clearThenJoin(const Doc d, const string s) nofail keeps
+!callThenJoin(const string s, const (void)() f) keeps
+!put(string s) nofail keeps

@@ -1,0 +1,83 @@
+// What a parameter that is not `const` and a static field held, released when they get
+// another value (fly-lang/fly#502): a string, an array, a struct, a function value;
+// given as a variable, a value made for the call, a literal, a field.
+import fly.str
+
+struct Rec {
+    string name
+    string[] tags
+}
+
+class Last {
+    static string text = "first"
+    static string[] tags = {"one", "two"}
+    static Rec rec = {name = "none"}
+    string own
+}
+
+string make(const int i) {
+    return "a string long enough {i}"
+}
+
+string[] makeTags(const int i) {
+    string[] t = {make(i), make(i + 1)}
+    return t
+}
+
+Rec makeRec(const int i) {
+    Rec r = {name = make(i), tags = makeTags(i)}
+    return r
+}
+
+int setText(string s, const int i) {
+    s = make(i)
+    s = "other {i}"
+    s += "!"
+    return 1
+}
+
+int setTags(string[] t, const int i) {
+    t = makeTags(i)
+    t = makeTags(i + 1)
+    return 1
+}
+
+int setRec(Rec r, const int i) {
+    r = makeRec(i)
+    r = makeRec(i + 1)
+    return 1
+}
+
+int setCall((int)() f, const string s) {
+    f = () {
+        return str.len(s)
+    }
+    return f()
+}
+
+void main() {
+    Last l = new Last()
+    l.own = make(0)
+    int n = 0
+    for int i = 0; i < 150000; i++ {
+        string s = make(i)
+        n += setText(s, i) + setText(make(i), i) + setText("literal", i) + setText(l.own, i)
+        string[] t = makeTags(i)
+        n += setTags(t, i) + setTags(makeTags(i), i)
+        Rec r = makeRec(i)
+        n += setRec(r, i) + setRec(makeRec(i), i)
+        (int)() f = () {
+            return str.len(s)
+        }
+        n += setCall(f, s)
+        Last.text = make(i)
+        Last.text += "."
+        Last.tags = makeTags(i)
+        Last.rec = makeRec(i)
+        Last.rec = r
+    }
+    delete l
+    if n == 0 {
+        fail 1, "given_values"
+    }
+}

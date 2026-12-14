@@ -2,6 +2,7 @@ namespace fly.compiler.codegen
 
 import fly.compiler.sema.*
 import fly.compiler.codegen.CodeGenOwn
+import fly.compiler.codegen.CodeGenBorrow
 import fly.compiler.codegen.CodeGenExpr
 import fly.compiler.codegen.CodeGenModule
 import fly.compiler.codegen.CodeGenLLVM
@@ -101,7 +102,7 @@ public class CodeGenArray {
 
     // arrayOf — the %array value `{ data, len }`, by two insertvalue on a null
     // aggregate.
-    static pointer arrayOf(const CodeGenExpr cge, const pointer dataPtr, const pointer lenV) {
+    public static pointer arrayOf(const CodeGenExpr cge, const pointer dataPtr, const pointer lenV) {
         LLVM llvm = cge.getLLVM()
         pointer b = cge.getBuilder()
         pointer base
@@ -1039,7 +1040,12 @@ public class CodeGenArray {
         // The index is written in whatever integer width the source used; the len
         // field is i64, so the comparison happens there.
         SemaExpr idxE = node.getIndex()
+        int wins = cgm.getEffects().count()
+        if baseE.isOwnedTemp() == false {
+            int _w = CodeGenBorrow.keepOver(cge, baseE, CodeGenArray.arrayOf(cge, dataPtr, lenV), idxE)
+        }
         pointer idxRaw = cge.gen(idxE)
+        cgm.getEffects().closeSince(wins)
         pointer idxV = cge.coerce(idxRaw, idxE.getType(), SemaBuiltin.getLongType())
 
         pointer zero64
@@ -1067,6 +1073,7 @@ public class CodeGenArray {
         cg.buildGEP2N(b, elemLL, dataPtr, gidx, "arr.elem", elemPtr)
         delete gidx
         cge.setLastArrayData(dataPtr)
+        cge.setLastArray(baseE, lenV)
         return elemPtr
     }
 
@@ -1164,6 +1171,13 @@ public class CodeGenArray {
         pointer sizeV
         llvm.buildLoad2(b, i64t, f1, "arrlen", sizeV)
 
+        // the array, and at every turn the item, stay while the body runs, whatever
+        // it assigns (fly-lang/fly#501)
+        int wins = cgm.getEffects().count()
+        if CodeGenBorrow.stmtRuns(node.getBody()) {
+            int _w = CodeGenBorrow.keep(cge, listE, CodeGenArray.arrayOf(cge, dataPtr, sizeV), null, node.getBody())
+        }
+
         pointer idxA
         llvm.buildAlloca(b, i64t, "forin.i", idxA)
         pointer zero64
@@ -1174,6 +1188,8 @@ public class CodeGenArray {
         pointer bodyBB = cge.newBlock("forin.body")
         pointer incBB = cge.newBlock("forin.inc")
         pointer endBB = cge.newBlock("forin.end")
+        // where a `break` goes: the item goes too
+        pointer outBB = cge.newBlock("forin.out")
 
         // `continue` goes to the increment, not straight to the test: jumping to
         // condBB re-read the same index and looped forever.
@@ -1181,7 +1197,7 @@ public class CodeGenArray {
         pointer savedCont = cge.getContinueTarget()
         pointer savedBreakDepth = cge.getBreakDepth()
         pointer savedContDepth = cge.getContinueDepth()
-        cge.setBreakTarget(endBB)
+        cge.setBreakTarget(outBB)
         cge.setContinueTarget(incBB)
         cge.setBreakDepth(cge.getFrameDepth())
         cge.setContinueDepth(cge.getFrameDepth())
@@ -1217,16 +1233,35 @@ public class CodeGenArray {
                 }
             }
         }
+        pointer itemAt = itemAddr       // where the item's value is
         if structItem {
-            llvm.buildStore(b, CodeGenIntrinsics.cloneIfStruct(cge, elemPtr, itemT), itemAddr)
+            itemAt = CodeGenIntrinsics.cloneIfStruct(cge, elemPtr, itemT)
+            llvm.buildStore(b, itemAt, itemAddr)
         } else {
             pointer elemVal
             llvm.buildLoad2(b, elemLL, elemPtr, "forin.ev", elemVal)
             llvm.buildStore(b, elemVal, itemAddr)
         }
+        pointer imark = cge.tempMark()
+        int iw = CodeGenBorrow.keepItem(cge, node.getItem(), itemAt, itemT, node.getBody())
+        if iw > 0 - 2 {
+            cge.holdWhile(itemAt, itemT, true, iw)
+        }
         node.getBody().accept(cge)
+        cgm.getEffects().closeSince(wins)
         cge.br(incBB)
+        if iw > 0 - 2 {
+            cge.forget(imark)
+        }
+        cge.position(outBB)
+        if iw > 0 - 2 {
+            CodeGenBorrow.dropItem(cge, itemAt, itemT, iw)
+        }
+        cge.br(endBB)
         cge.position(incBB)
+        if iw > 0 - 2 {
+            CodeGenBorrow.dropItem(cge, itemAt, itemT, iw)
+        }
         if incBB != 0 {
             pointer iNext0
             llvm.buildLoad2(b, i64t, idxA, "in", iNext0)

@@ -91,17 +91,18 @@ public class CodeGenOwn {
 
     // ownedSlot — does an assignment to `left` replace a value its container
     // owns, so that the old one is released: a local, an instance field (`o.f`,
-    // a bare `f` in a method), an element. Not a parameter: its slot is the
-    // caller's (a borrowed string, or the synthetic `out` the caller has not
-    // filled). Not a static field: its first value may be a constant.
+    // a bare `f` in a method), a static field (the count of a constant first value
+    // never reaches zero), an element, and a parameter, whose slot owns what the
+    // caller put there (CodeGenCall.passValue, fly-lang/fly#502). Not the return
+    // slot: nothing was put there.
     public static bool ownedSlot(const SemaExpr left) {
         if left == null {
             return false
         }
-        if left.isStaticStorage() {
-            return false
-        }
         SemaKind k = left.getKind()
+        if k == SemaKind.PARAM_VAR {
+            return left.isOutSlot() == false
+        }
         if k == SemaKind.LOCAL_VAR || k == SemaKind.MEMBER {
             return true
         }

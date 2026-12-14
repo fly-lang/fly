@@ -6,6 +6,7 @@ import fly.compiler.basic.SourceLocation
 import fly.compiler.basic.SourceManager
 import fly.compiler.basic.CodeGenOptions
 import fly.compiler.codegen.CodeGenOwn
+import fly.compiler.codegen.CodeGenBorrow
 import fly.compiler.codegen.CodeGenModule
 import fly.compiler.codegen.CodeGenLLVM
 import fly.compiler.codegen.CodeGenDebug
@@ -40,6 +41,7 @@ struct HeldTemp {
     pointer value
     SemaType type
     bool atAddr
+    int window          // needed only if the window may give a value back (CodeGenEffects); -1: always
 }
 
 public class CodeGenExpr : SemaVisitor {
@@ -49,6 +51,8 @@ public class CodeGenExpr : SemaVisitor {
     pointer builder
     bool addrMode
     bool terminated            // current block already has a terminator?
+    SemaExpr lastArray         // that array, and its length (fly-lang/fly#501)
+    pointer lastArrayLen
     pointer lastArrayData      // the data of the array the last element address indexed (fly-lang/fly#437)
     pointer breakTarget    // innermost loop/switch exit block
     pointer continueTarget // innermost loop post block
@@ -133,6 +137,8 @@ public class CodeGenExpr : SemaVisitor {
         this.staticInitAt = 0
         this.nn = new NullFacts()
         this.movedVar = null
+        this.lastArray = null
+        this.lastArrayLen = 0
         this.callValue = 0
         this.failCleanup = false
         this.returnCleanup = false
@@ -157,9 +163,42 @@ public class CodeGenExpr : SemaVisitor {
     // hold — hold the value `v` of type `t`: `v` is its address (`atAddr`), else
     // the value itself. Returns its place, for forget.
     public pointer hold(const pointer v, const SemaType t, const bool atAddr) {
-        HeldTemp h = {value = v, type = t, atAddr = atAddr}
+        return this.holdWhile(v, t, atAddr, 0 - 1)
+    }
+
+    // holdWhile — hold, for a reference taken only if the window `w` may give a
+    // value back (CodeGenBorrow): so is its release. -1: in any case.
+    public pointer holdWhile(const pointer v, const SemaType t, const bool atAddr, const int w) {
+        HeldTemp h = {value = v, type = t, atAddr = atAddr, window = w}
         this.temps.add(h)
         return this.temps.size() - 1
+    }
+
+    // guardBegin / guardEnd — the code between the two runs only if the window `w`
+    // may give a value back (CodeGenEffects.guard). guardBegin returns the block
+    // guardEnd goes on from; 0 for `w` -1: the code always runs.
+    public pointer guardBegin(const int w) {
+        if w < 0 {
+            return 0
+        }
+        pointer i1
+        this.llvm.int1TypeInContext(this.cgm.getCtx(), i1)
+        pointer yes
+        this.llvm.constInt(i1, 1, false, yes)
+        pointer onBB = this.newBlock("keep.on")
+        pointer offBB = this.newBlock("keep.off")
+        pointer br
+        this.llvm.buildCondBr(this.builder, yes, onBB, offBB, br)
+        this.cgm.getEffects().guard(br, w)
+        this.setTerminated(true)
+        this.position(onBB)
+        return offBB
+    }
+    public void guardEnd(const pointer offBB) {
+        if offBB != 0 {
+            this.br(offBB)
+            this.position(offBB)
+        }
     }
 
     // holdTemp — hold the value `v` of `e` if nobody else holds it. A struct is
@@ -196,11 +235,13 @@ public class CodeGenExpr : SemaVisitor {
         while i > mark {
             i = i - 1
             HeldTemp h = this.temps.get(i)
+            pointer off = this.guardBegin(h.window)
             if h.atAddr {
                 CodeGenOwn.releaseAt(this, h.value, h.type)
             } else {
                 CodeGenOwn.releaseValue(this, h.value, h.type)
             }
+            this.guardEnd(off)
         }
     }
 
@@ -560,6 +601,16 @@ public class CodeGenExpr : SemaVisitor {
     // element store for the wipe check (fly-lang/fly#437).
     public pointer getLastArrayData() {
         return this.lastArrayData
+    }
+    public SemaExpr getLastArray() {
+        return this.lastArray
+    }
+    public pointer getLastArrayLen() {
+        return this.lastArrayLen
+    }
+    public void setLastArray(const SemaExpr e, const pointer len) {
+        this.lastArray = e
+        this.lastArrayLen = len
     }
     public void setLastArrayData(const pointer d) {
         this.lastArrayData = d
@@ -1410,7 +1461,10 @@ public class CodeGenExpr : SemaVisitor {
             res = CodeGenIntrinsics.hashValue(this, rv, t)
         } else {
             SemaExpr ae = node.getArg()
+            int wins = this.cgm.getEffects().count()
+            int _w = CodeGenBorrow.keepOver(this, re, rv, ae)
             pointer av = this.gen(ae)
+            this.cgm.getEffects().closeSince(wins)
             this.holdTemp(ae, av)
             pointer cmp = 0
             SemaClassType sc = CodeGenOwn.structOf(t)
@@ -1511,6 +1565,8 @@ public class CodeGenExpr : SemaVisitor {
         this.nn.loopEnd(this)
     }
     public void visit(const SemaDeleteStmt node) {
+        // the object's values are given back (fly-lang/fly#501)
+        this.cgm.getEffects().touch(this.getFailNode())
         CodeGenStmt.deleteStmt(this, node)
     }
 

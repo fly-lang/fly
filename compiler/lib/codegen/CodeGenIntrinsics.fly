@@ -4,6 +4,7 @@ import fly.compiler.sema.*
 import fly.compiler.codegen.CodeGenExpr
 import fly.compiler.codegen.CodeGenModule
 import fly.compiler.codegen.CodeGenOwn
+import fly.compiler.codegen.CodeGenEffects
 import fly.compiler.codegen.CodeGenClass
 import llvm.api.*
 import fly.data.List
@@ -340,6 +341,9 @@ public class CodeGenIntrinsics {
         if str.equals(bn, "slotFreeT") {
             SemaExpr se = args.get(2)
             SemaType st = se.getType()
+            if CodeGenOwn.owns(st) {
+                cge.getCgm().getEffects().touch(cge.getFailNode())
+            }
             bool owned = false
             if st != null {
                 owned = st.isString()
@@ -502,6 +506,10 @@ public class CodeGenIntrinsics {
     // non-const param receives the C return value, no error param. The archive
     // fly_runtime_lib.a defines these as unmangled C symbols.
     public static void genRuntime(const CodeGenExpr cge, const SemaCall node) {
+        string rname = node.getFunction().getName()
+        if CodeGenEffects.plainRuntime(rname) == false {
+            cge.getCgm().getEffects().touch(cge.getFailNode())
+        }
         if CodeGenIntrinsics.genAtomicBuiltin(cge, node) {
             return
         }

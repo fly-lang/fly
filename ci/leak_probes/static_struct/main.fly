@@ -1,7 +1,7 @@
 // A static field of a struct type (fly-lang/fly#503): copied, given to a
-// function, one member read and one assigned, once per iteration. A copy that is
-// never released, or the old value of a member, grows the heap by tens of MB over
-// the run.
+// function, one member read and one assigned, then assigned whole
+// (fly-lang/fly#502), once per iteration. A copy that is never released, or the old
+// value of a member or of the struct, grows the heap by tens of MB over the run.
 struct Inner {
     string name
     int[] nums
@@ -43,6 +43,7 @@ void main() {
         string n = Keep.rec.name
         sum = sum + idOf(Keep.rec) + idOf(whole()) + whole().inner.nums[1]
         Rec pick = i % 2 == 0 ? Keep.rec : copy
+        Keep.rec = copy
         if pick.id + sum > 1000000000 || n == "" {
             sum = 0
         }
