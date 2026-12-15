@@ -3,8 +3,8 @@
 # stage1.sh — stage 1 of the Rust-style staged bootstrap (Linux and macOS):
 #
 #   stage0  the downloaded seed + its precompiled lib (.fly/bootstrap/stage0, set up by
-#           stage0.sh — which also fetches LLVM). From 0.22 the seed is the
-#           0.21.0 self-host release.
+#           stage0.sh — which also fetches LLVM). From 0.23 the seed is the
+#           0.22.0 self-host release.
 #   stage1  THIS SCRIPT: the seed runs `fly build` on the workspace — the root
 #           Manifest.fly (runtime, TLS archives, std, the LLVM pieces), then the
 #           packages of Workspace.fly (compiler, driver, tools/lsp,
