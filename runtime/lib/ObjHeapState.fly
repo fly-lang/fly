@@ -46,7 +46,7 @@ import fly.llvm
 // objHeapThreaded): a single-threaded program pays no atomic operation.
 //
 // Control block (span 0), byte offsets:
-//   0 ticket next (int)   4 ticket serving (int)   8 bump   16 commit top
+//   0 lock (int, word_lock)   4 free (int)   8 bump   16 commit top
 //   24 limit   32 live objects   40 live bytes   64 tearing   72 span pool
 //   80 pool size   88 free large runs   96 raw base   104 raw size
 //   112 iterator span   120 iterator slot   128 iterator phase   136 release walk
@@ -300,25 +300,73 @@ public void thread_number(int out) {
     out = (int)(long)v
 }
 
-// waitLock / waitUnlock — the lock of a wait frame's list: a spin on its word.
-public void waitLock(const pointer frame) {
-    if ObjHeapState.threaded == 0 {
+// word_lock / word_unlock — the one lock of the runtime, on the 4-byte word `w`:
+// 0 free, 1 taken, 2 taken and somebody may be asleep. A thread that does not get it
+// looks a few times and then sleeps in the system until the word changes: with more
+// threads than processors the one that has the lock may be the one that does not run,
+// and threads that only look keep the processors from it (fly-lang/fly#506). The
+// thread's error code stays as it was: a block is freed between a call that failed and
+// the report of it.
+public void word_lock(const pointer w) {
+    int old = 0
+    fly.runtime.atomic_cas_i32(w, 0, 1, old)
+    if old == 0 {
         return
     }
+    int looks = 0
+    while looks < 100 {
+        fly.runtime.__atomic_load_4(w, 2, old)
+        if old == 0 {
+            fly.runtime.atomic_cas_i32(w, 0, 1, old)
+            if old == 0 {
+                return
+            }
+        }
+        looks = looks + 1
+    }
+    int code = 0
+    fly.runtime.os_error(code)
+    // from here on the word becomes 2, also when this thread takes it: others may sleep
     bool mine = false
     while mine == false {
-        int old = 0
-        fly.runtime.atomic_cas_i32(frame + 4, 0, 1, old)
+        fly.runtime.atomic_cas_i32(w, 0, 2, old)
         if old == 0 {
             mine = true
+        } else {
+            if old == 1 {
+                fly.runtime.atomic_cas_i32(w, 1, 2, old)
+            }
+            if old != 0 {
+                fly.runtime.futex_wait(w, 2)
+            }
         }
+    }
+    fly.runtime.os_error_set(code)
+}
+public void word_unlock(const pointer w) {
+    int old = 0
+    fly.runtime.__atomic_fetch_add_4(w, 0 - 1, 4, old)
+    if old == 1 {
+        return
+    }
+    int code = 0
+    fly.runtime.os_error(code)
+    fly.runtime.__atomic_store_4(w, 0, 3)
+    int woken = 0
+    fly.runtime.futex_wake(w, 1, woken)
+    fly.runtime.os_error_set(code)
+}
+
+// waitLock / waitUnlock — the lock of a wait frame's list.
+public void waitLock(const pointer frame) {
+    if ObjHeapState.threaded != 0 {
+        fly.runtime.word_lock(frame + 4)
     }
 }
 public void waitUnlock(const pointer frame) {
-    if ObjHeapState.threaded == 0 {
-        return
+    if ObjHeapState.threaded != 0 {
+        fly.runtime.word_unlock(frame + 4)
     }
-    fly.runtime.atomic_store_i32(frame + 4, 0)
 }
 
 // thread_wait_enter — a `wait` function begins: `frame`, 64 bytes on its
@@ -579,23 +627,11 @@ public void thread_wait_all() {
 // ── locking ──────────────────────────────────────────────────────────────────
 
 private void ohLock() {
-    pointer cb = ObjHeapState.base
-    int ticket = 0
-    fly.runtime.__atomic_fetch_add_4(cb, 1, 4, ticket)
-    bool wait = true
-    while wait {
-        int serving = 0
-        fly.runtime.__atomic_load_4(cb + 4, 2, serving)
-        if serving == ticket {
-            wait = false
-        }
-    }
+    fly.runtime.word_lock(ObjHeapState.base)
 }
 
 private void ohUnlock() {
-    pointer cb = ObjHeapState.base
-    int prev = 0
-    fly.runtime.__atomic_fetch_add_4(cb + 4, 1, 4, prev)
+    fly.runtime.word_unlock(ObjHeapState.base)
 }
 
 // ── bitmaps ──────────────────────────────────────────────────────────────────
@@ -4645,7 +4681,7 @@ class ErrChainState {
     static pointer buf = 0          // the entries
     static long count = 0
     static long cap = 0
-    static pointer lock = 0         // ticket lock (next, serving), once threaded
+    static pointer lock = 0         // the word of word_lock, once threaded
     public ErrChainState() { }
 }
 
@@ -4654,16 +4690,7 @@ private void ecLock() {
     if lk == 0 {
         return
     }
-    int ticket = 0
-    fly.runtime.__atomic_fetch_add_4(lk, 1, 4, ticket)
-    bool wait = true
-    while wait {
-        int serving = 0
-        fly.runtime.__atomic_load_4(lk + 4, 2, serving)
-        if serving == ticket {
-            wait = false
-        }
-    }
+    fly.runtime.word_lock(lk)
 }
 
 private void ecUnlock() {
@@ -4671,8 +4698,7 @@ private void ecUnlock() {
     if lk == 0 {
         return
     }
-    int prev = 0
-    fly.runtime.__atomic_fetch_add_4(lk + 4, 1, 4, prev)
+    fly.runtime.word_unlock(lk)
 }
 
 // ecAppend — one more entry at the end (the lock is held).

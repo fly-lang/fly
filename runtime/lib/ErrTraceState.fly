@@ -121,22 +121,14 @@ private void etEntry(const long key, const int k, pointer out) {
 }
 
 private void etLock(const pointer e) {
-    if ObjHeapState.threaded == 0 {
-        return
-    }
-    bool mine = false
-    while mine == false {
-        int old = 0
-        fly.runtime.atomic_cas_i32(e, 0, 1, old)
-        if old == 0 {
-            mine = true
-        }
+    if ObjHeapState.threaded != 0 {
+        fly.runtime.word_lock(e)
     }
 }
 
 private void etUnlock(const pointer e) {
     if ObjHeapState.threaded != 0 {
-        fly.runtime.atomic_store_i32(e, 0)
+        fly.runtime.word_unlock(e)
     }
 }
 

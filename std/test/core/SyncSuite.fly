@@ -2,6 +2,7 @@ import fly.sync
 import fly.data.DataError
 import fly.data.Iterator
 import fly.str
+import fly.os.proc
 import fly.os.time
 import fly.assert
 
@@ -369,6 +370,20 @@ suite SyncSuite {
             delete g
             delete m
             delete box
+        }
+        case "more threads than processors make, delete and fail": {
+            // the locks of the runtime: a thread that waits for one must not keep
+            // the processor from the one that has it (fly-lang/fly#506). With locks
+            // that only looked this did not end in minutes.
+            sync.Group g = new sync.Group()
+            int threads = proc.cpuCount() * 4
+            for t in 1..threads {
+                g.spawn(() {
+                    syncChurn(2000)
+                })
+            }
+            g.wait()
+            delete g
         }
         case "an empty group waits for nothing": {
             sync.Group g = new sync.Group()
@@ -1035,6 +1050,26 @@ suite SyncSuite {
             delete a
         }
     }
+}
+
+// syncChurn — `rounds` times: an object made and deleted, a failure made and handled.
+void syncChurn(const int rounds) {
+    for i in 1..rounds {
+        SyncBox box = new SyncBox()
+        box.n = i
+        handle {
+            syncRefuse(box.n)
+        }
+        bool caught = error
+        if caught == false || box.n != i {
+            fail 1, "round {i} went wrong"
+        }
+        delete box
+    }
+}
+
+void syncRefuse(const int n) {
+    fail 77, "refused {n}"
 }
 
 void syncNothing() {
