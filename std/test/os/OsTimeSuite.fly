@@ -312,6 +312,32 @@ suite OsTimeSuite {
                 k = k + 1
             }
         }
+        case "a date that does not exist fails with BAD_FORMAT": {
+            // found by TimeFuzzSuite: they were read as another date
+            string p = "2006-01-02 15:04:05"
+            string[] texts = {"2026-13-01 00:00:00", "2026-00-10 00:00:00", "2026-02-29 00:00:00",
+                "2026-04-31 00:00:00", "2026-01-00 00:00:00", "2026-01-01 24:00:00", "2026-01-01 00:60:00",
+                "2026-01-01 00:00:60", "8130-22-22 04:03:23"}
+            int k = 0
+            for text in texts {
+                handle {
+                    time.parseToSec(text, p)
+                }
+                assert.assertTrue(error.code == TimeError.BAD_FORMAT, 540 + k)
+                k = k + 1
+            }
+            handle {
+                time.parseToSec("1970-01-01T00:00:00+24:00", "2006-01-02T15:04:05-07:00")
+            }
+            assert.assertTrue(error.code == TimeError.BAD_FORMAT, 550)
+            handle {
+                time.parseToSec("1970-01-01T00:00:00-01:60", "2006-01-02T15:04:05-07:00")
+            }
+            assert.assertTrue(error.code == TimeError.BAD_FORMAT, 551)
+            assert.assertEqL(time.parseToSec("2024-02-29 23:59:59", p), 1709251199, 552)
+            long far = time.parseToSec("2000-12-31T23:59:59+23:59", "2006-01-02T15:04:05-07:00")
+            assert.assertEqL(far, 978220859, 553)
+        }
         case "the year-2000 boundary": {
             assert.assertEqL(time.parseToSec("2000-01-01T00:00:00", "2006-01-02T15:04:05"),
                              946684800, 504)
@@ -491,8 +517,10 @@ suite OsTimeSuite {
                     Zone z = time.localZone()
                     got += "{time.offset(z, time.fromUnix(1610712000))} {time.offset(z, time.fromUnix(1626350400))};"
                 }
+                // the last four found by TimeFuzzSuite: hours past the limits made changes out of order
                 string[] bad = {"No/Where", "CE-1", "CET-1CEST,M13.5.0,M10.5.0", "CET-1CEST,M3.5.0",
-                    "CET-1CEST,M3.5.0,M10.5.0x"}
+                    "CET-1CEST,M3.5.0,M10.5.0x", "XXX3YYY9167,J60/2,300/259:59:59", "CET-25", "CET-1:60",
+                    "CET-1CEST,M3.5.0/168,M10.5.0"}
                 int refused = 0
                 for r in bad {
                     env.set("TZ", r)
@@ -510,7 +538,7 @@ suite OsTimeSuite {
                 string want = "3600 7200;-10800 -10800;-18000 -14400;7200 10800;"
                 want += "39600 36000;-12600 -9000;-18000 -14400;0 0;"
                 assert.assertStr(got, want, 931)
-                assert.assertEqI(refused, 5, 932)
+                assert.assertEqI(refused, 9, 932)
             }
         }
     }

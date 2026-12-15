@@ -1,0 +1,159 @@
+namespace fly.test.fuzz
+
+import fly.csv
+import fly.csv.CsvError
+import fly.csv.CsvReader
+import fly.data.List
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// CsvFuzzSuite — fly.csv (std/lib/csv.fly) on damaged texts and separators
+// (fly-lang/fly#491).
+//
+// A damaged text gives rows up to its end, or fails with a CsvError; never more rows
+// than it has bytes. The rows read, written again with line(), read back the same.
+//
+// Assert codes: 1xx damaged texts, 2xx separators.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// CsvSeeds — good texts, with "," as the separator; the cases put others in its place.
+private class CsvSeeds {
+    static string[] texts = {
+        "name,version,size\nfly,0.23.0,4096\nstd,,0\n",
+        "\"Rossi, \"\"Ada\"\"\",\"a\nb\",c\r\n\"\",x\r\n",
+        "\xEF\xBB\xBFone\n\ntwo,\"three\"\n",
+        "a,b,c,d,e,f,g,h,i,j\n1,2,3,4,5,6,7,8,9,10",
+        "\"é,ü\",\"\"\"\",\"\r\n\"\n\"last\""
+    }
+    static string[] words = {",", "\"", "\"\"", "\n", "\r", "\r\n", ";", "\t", "|", "é", "\xEF\xBB\xBF", " ", "\x00"}
+    static string[] seps = {",", ";", "\t", "|", "é", "€", " ", "a"}
+    static string[] badSeps = {"", "\"", "\n", "\r", ",,", "ab", "\xFF", "\xC3"}
+}
+
+// rowsOf — every row of `text` with `sep`, each field ended by "\x01" and each row by
+// "\x02"; how many rows.
+private string, int rowsOf(const string text, const string sep) {
+    string out = ""
+    int count = 0
+    List<string> row = new List<string>()
+    CsvReader reader = null
+    handle {
+        reader = new CsvReader(text, sep)
+        while reader.next(row) {
+            for field in row {
+                out += field
+                out += "\x01"
+            }
+            out += "\x02"
+            count = count + 1
+            if count > str.len(text) + 1 {
+                fail 101, "more rows than bytes"
+            }
+        }
+    }
+    if error {
+        delete reader
+        delete row
+        fail error
+    }
+    delete reader
+    delete row
+    return out, count
+}
+
+// written — the rows of `text` written again with line(), one a line.
+private string written(const string text, const string sep) {
+    string out = ""
+    List<string> row = new List<string>()
+    CsvReader reader = new CsvReader(text, sep)
+    handle {
+        while reader.next(row) {
+            out += csv.line(row, sep)
+            out += "\n"
+        }
+    }
+    if error {
+        delete reader
+        delete row
+        fail error
+    }
+    delete reader
+    delete row
+    return out
+}
+
+// csvRound — "" when the damaged `src` is read with `sep` and its rows read back the
+// same once written again, or is refused with a CsvError; what went wrong otherwise.
+private string csvRound(const string src, const string sep) {
+    string rows = ""
+    int count = 0
+    handle {
+        rows, count = rowsOf(src, sep)
+    }
+    if error {
+        if error.code == CsvError.BAD_QUOTE {
+            return ""
+        }
+        return "reading fails with code {error.code}: {error.message}"
+    }
+    string again = ""
+    handle {
+        string text = written(src, sep)
+        again, count = rowsOf(text, sep)
+    }
+    if error {
+        return "the rows written again fail with code {error.code}: {error.message}"
+    }
+    if again != rows {
+        return "the rows {shown(rows)} read back as {shown(again)}"
+    }
+    return ""
+}
+
+suite CsvFuzzSuite {
+
+    void damagedTest() {
+        case "damaged texts are read or refused": {
+            long seed = fuzzSeed(21)
+            bool trace = fuzzTrace()
+            for r in 1..fuzzRounds(10000) {
+                FuzzDice d = new FuzzDice(seed, r)
+                string sep = d.pick(CsvSeeds.seps)
+                string src = damage(d, d.pick(CsvSeeds.texts), CsvSeeds.words, 1024)
+                src = str.replace(src, ",", sep)
+                fuzzSays(trace, d, src)
+                string wrong = csvRound(src, sep)
+                if wrong != "" {
+                    fail 102, fuzzWrong(d, src, "separator {shown(sep)}: {wrong}")
+                }
+                delete d
+            }
+        }
+    }
+
+    void separatorTest() {
+        case "a separator that is not one character is refused": {
+            long seed = fuzzSeed(22)
+            for r in 1..fuzzRounds(500) {
+                FuzzDice d = new FuzzDice(seed, r)
+                string sep = d.pick(CsvSeeds.badSeps)
+                List<string> row = new List<string>()
+                row.add("a")
+                handle {
+                    CsvReader reader = new CsvReader(d.pick(CsvSeeds.texts), sep)
+                    delete reader
+                }
+                bool refused = error && error.code == CsvError.BAD_SEPARATOR
+                handle {
+                    csv.line(row, sep)
+                }
+                refused = refused && error && error.code == CsvError.BAD_SEPARATOR
+                delete row
+                if refused == false {
+                    fail 201, fuzzWrong(d, sep, "the separator is not refused with BAD_SEPARATOR")
+                }
+                delete d
+            }
+        }
+    }
+}

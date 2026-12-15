@@ -247,6 +247,11 @@ suite CsvSuite {
             assert.assertTrue(refusesSeparator("\r"), 415)
             assert.assertTrue(refusesSeparator("\r\n"), 416)
             assert.assertFalse(refusesSeparator("\t"), 417)
+            // a byte that starts no whole character (found by CsvFuzzSuite)
+            assert.assertTrue(refusesSeparator("\xC3"), 418)
+            assert.assertTrue(refusesSeparator("\xFF"), 419)
+            assert.assertFalse(refusesSeparator("é"), 420)
+            assert.assertFalse(refusesSeparator("\xEF\xBF\xBD"), 421)
         }
     }
 

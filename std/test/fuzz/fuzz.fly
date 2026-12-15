@@ -1,0 +1,334 @@
+namespace fly.test.fuzz
+
+import fly.codec
+import fly.mem
+import fly.os.env
+import fly.os.io
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Fuzz — what the fuzz suites of std/test/fuzz share (fly-lang/fly#491): how long
+// they run, numbers that look random, and the damage they do to a good input.
+//
+// A suite starts from inputs that are right and damages them: cut short, bytes
+// changed, pieces repeated, moved or taken away, words of the format put where they
+// do not belong, numbers out of range. A module must answer each with a right value or
+// with a failure of its own codes: never a crash, an endless loop or a wrong read.
+//
+// Every round makes its own dice from the seed and its number, so one round can be
+// made again alone. A round that fails prints the seed, the round and the input.
+//
+// The environment changes a run without changing the code:
+//   FLY_FUZZ_PERCENT   how many of the rounds the suites write run: 100 by default
+//                      (FuzzBudget.PERCENT), less under Valgrind, more by hand
+//   FLY_FUZZ_SEED      another seed: other inputs, the same checks
+//   FLY_FUZZ_TRACE=1   every input printed before it is tried, for a run that
+//                      crashes: the last one printed is the one
+// ─────────────────────────────────────────────────────────────────────────────
+
+// FuzzBudget — how long the fuzz suites run at every push.
+public class FuzzBudget {
+
+    // PERCENT — of the rounds each suite writes. At 100 the fuzz suites add about
+    // ten seconds to the std suites of a push, on each system.
+    public static const int PERCENT = 100
+
+    // SEED — where the dice start; each suite adds its own number.
+    public static const long SEED = 491
+}
+
+// fuzzRounds — how many rounds to run of the `written` a suite asks for: never fewer
+// than one.
+public int fuzzRounds(const int written) {
+    int percent = FuzzBudget.PERCENT
+    bool found = false
+    string text = ""
+    // OsProcSuite runs the whole test program again in a child: the same rounds, with
+    // the same inputs, would only double the time
+    found, text = env.find("FLY_PROC_SUITE_CHILD")
+    if found {
+        return 1
+    }
+    found, text = env.find("FLY_FUZZ_PERCENT")
+    if found {
+        handle {
+            percent = str.toInt(text)
+        }
+    }
+    long n = (long)written * percent / 100
+    if n < 1 {
+        return 1
+    }
+    if n > 2000000000 {
+        return 2000000000
+    }
+    return (int)n
+}
+
+// fuzzSeed — the seed of the case numbered `which`.
+public long fuzzSeed(const long which) {
+    long seed = FuzzBudget.SEED
+    bool found = false
+    string text = ""
+    found, text = env.find("FLY_FUZZ_SEED")
+    if found {
+        handle {
+            seed = str.toLong(text)
+        }
+    }
+    return (seed % 1000000007 + 1000000007) % 1000000007 * 100 + which % 100
+}
+
+// fuzzTrace — does every input go to the output before it is tried?
+public bool fuzzTrace() {
+    bool found = false
+    string text = ""
+    found, text = env.find("FLY_FUZZ_TRACE")
+    return found && text == "1"
+}
+
+// FuzzDice — numbers that look random, the same at every run for the same seed and
+// round.
+public class FuzzDice {
+
+    public long seed
+    public int round
+    private long state
+
+    public FuzzDice(const long seed, const int round) {
+        this.seed = seed
+        this.round = round
+        this.state = (seed % 2147483648 + (long)round * 7919) % 2147483648
+        // the first numbers of near seeds are near: throw them away
+        for i in 1..8 {
+            this.next()
+        }
+    }
+
+    private void next() {
+        this.state = (this.state * 1103515245 + 12345) % 2147483648
+    }
+
+    // roll — a number from 0 up to `sides`, not included; 0 when `sides` is 0 or less.
+    public int roll(const int sides) {
+        if sides <= 0 {
+            return 0
+        }
+        this.next()
+        long high = this.state >> 8
+        this.next()
+        long low = this.state >> 8
+        return (int)(((high << 23) | low) % sides)
+    }
+
+    // chance — true `percent` times in 100.
+    public bool chance(const int percent) {
+        return this.roll(100) < percent
+    }
+
+    // pick — one of `words`; "" when there is none.
+    public string pick(const string[] words) {
+        int n = 0
+        for w in words {
+            n = n + 1
+        }
+        if n == 0 {
+            return ""
+        }
+        return words[this.roll(n)]
+    }
+
+    // where — the seed and round, for a message.
+    public string where() {
+        return "seed {this.seed}, round {this.round}"
+    }
+}
+
+// byteText — the string of the one byte `b`.
+public string byteText(const int b) {
+    pointer p = mem.alloc(1)
+    mem.writeByte(p, 0, (byte)(b & 255))
+    string s = str.fromBytes(p, 1)
+    mem.free(p, 1)
+    return s
+}
+
+// fuzzBytes — `n` bytes of any value.
+public string fuzzBytes(const FuzzDice d, const int n) {
+    if n <= 0 {
+        return ""
+    }
+    pointer p = mem.alloc(n)
+    for i in 0..n - 1 {
+        mem.writeByte(p, i, (byte)d.roll(256))
+    }
+    string s = str.fromBytes(p, n)
+    mem.free(p, n)
+    return s
+}
+
+// fuzzText — `n` bytes, each one of the bytes of `alphabet`.
+public string fuzzText(const FuzzDice d, const string alphabet, const int n) {
+    int size = str.len(alphabet)
+    if n <= 0 || size == 0 {
+        return ""
+    }
+    pointer p = mem.alloc(n)
+    for i in 0..n - 1 {
+        mem.writeByte(p, i, str.byteAt(alphabet, d.roll(size)))
+    }
+    string s = str.fromBytes(p, n)
+    mem.free(p, n)
+    return s
+}
+
+// FuzzWords — numbers that are out of the range of some type, and bytes that most
+// formats treat apart.
+private class FuzzWords {
+
+    static string[] numbers = {"0", "-0", "-1", "+1", "00", "255", "256", "65536", "2147483647",
+        "2147483648", "-2147483649", "4294967295", "4294967296", "9223372036854775807",
+        "9223372036854775808", "-9223372036854775809", "18446744073709551616",
+        "99999999999999999999999999999999", "1e999", "-1e-999", "0.0000000000000000000001", "1.5", "-"}
+    static string[] bytes = {"\x00", "\x01", "\x7F", "\x80", "\xBF", "\xC0", "\xFF", "\xF0\x9F", "\xED\xA0\x80",
+        "\r", "\n", "\r\n", "\t", " ", "\"", "\\", "/", "%", "+", "-", ".", ":", ";", ",", "="}
+}
+
+// damage — `s` with one to four kinds of damage; `words` are pieces of the format
+// (keywords, signs) that the damage may put anywhere. The result is never longer
+// than `limit` bytes.
+public string damage(const FuzzDice d, const string s, const string[] words, const int limit) {
+    string out = s
+    int times = 1 + d.roll(4)
+    for t in 1..times {
+        out = damageOnce(d, out, words, limit)
+    }
+    if str.len(out) > limit {
+        out = str.substring(out, 0, limit)
+    }
+    return out
+}
+
+// damageOnce — one damage.
+private string damageOnce(const FuzzDice d, const string s, const string[] words, const int limit) {
+    int n = str.len(s)
+    int at = d.roll(n + 1)
+    int to = at + d.roll(n - at + 1)
+    int k = d.roll(10)
+    if k == 0 {
+        // cut short
+        return str.substring(s, 0, at)
+    }
+    if k == 1 || n == 0 {
+        // one byte changed, or a byte put in
+        string b = byteText(d.roll(256))
+        if d.chance(50) {
+            b = d.pick(FuzzWords.bytes)
+        }
+        if at < n && d.chance(60) {
+            return str.substring(s, 0, at) + b + str.substring(s, at + 1, n)
+        }
+        return str.substring(s, 0, at) + b + str.substring(s, at, n)
+    }
+    if k == 2 {
+        // a piece taken away
+        return str.substring(s, 0, at) + str.substring(s, to, n)
+    }
+    if k == 3 {
+        // a piece repeated
+        string piece = str.substring(s, at, to)
+        int times = 1 + d.roll(8)
+        if d.chance(10) {
+            times = 1 + d.roll(200)
+        }
+        if str.len(piece) * times + n > limit {
+            times = 1
+        }
+        return str.substring(s, 0, to) + str.repeat(piece, times) + str.substring(s, to, n)
+    }
+    if k == 4 {
+        // a piece moved
+        string piece = str.substring(s, at, to)
+        string rest = str.substring(s, 0, at) + str.substring(s, to, n)
+        int where = d.roll(str.len(rest) + 1)
+        return str.substring(rest, 0, where) + piece + str.substring(rest, where, str.len(rest))
+    }
+    if k == 5 || k == 6 {
+        // a word of the format put in
+        return str.substring(s, 0, at) + d.pick(words) + str.substring(s, at, n)
+    }
+    if k == 7 {
+        // a number out of range in place of the digits there
+        int from = at
+        while from < n && isDigit(str.byteAt(s, from)) == false {
+            from = from + 1
+        }
+        int end = from
+        while end < n && isDigit(str.byteAt(s, end)) {
+            end = end + 1
+        }
+        return str.substring(s, 0, from) + d.pick(FuzzWords.numbers) + str.substring(s, end, n)
+    }
+    if k == 8 {
+        // a byte that differs in one bit
+        if at < n {
+            int b = str.byteAt(s, at) & 255
+            int bit = 1 << d.roll(8)
+            return str.substring(s, 0, at) + byteText(b ^ bit) + str.substring(s, at + 1, n)
+        }
+        return s
+    }
+    // two pieces swapped: an end before its start
+    string first = str.substring(s, 0, at)
+    return str.substring(s, at, n) + first
+}
+
+private bool isDigit(const byte b) {
+    int c = b & 255
+    return c >= 48 && c <= 57
+}
+
+// shown — `s` for a message: printable bytes as they are, the others as \xHH, at most
+// 400 bytes of it.
+public string shown(const string s) {
+    int n = str.len(s)
+    int upTo = n
+    if upTo > 400 {
+        upTo = 400
+    }
+    string out = "\""
+    for i in 0..upTo - 1 {
+        int c = str.byteAt(s, i) & 255
+        if c < 32 || c > 126 || c == 92 || c == 34 {
+            out += "\\x" + codec.hexEncode(byteText(c))
+        } else {
+            out += byteText(c)
+        }
+    }
+    out += "\""
+    if n > upTo {
+        out += " … ({n} bytes)"
+    }
+    return out
+}
+
+// fuzzSays — the input before it is tried, when FLY_FUZZ_TRACE asks for it.
+public void fuzzSays(const bool trace, const FuzzDice d, const string input) {
+    if trace {
+        io.printLn("  fuzz {d.where()}: {shown(input)}")
+    }
+}
+
+// fuzzWrong — the message of a round that went wrong.
+public string fuzzWrong(const FuzzDice d, const string input, const string what) {
+    return "{what}, {d.where()}, input {shown(input)}"
+}
+
+// fuzzShare — fail with `code` unless `count` is more than one in `part` of `rounds`: a
+// damage that leaves every input readable, or none, tests little. Fewer than 100
+// rounds say nothing.
+public void fuzzShare(const int count, const int rounds, const int part, const int code) {
+    if rounds >= 100 && count <= rounds / part {
+        fail code, "{count} of {rounds} rounds, expected more than {rounds / part}"
+    }
+}

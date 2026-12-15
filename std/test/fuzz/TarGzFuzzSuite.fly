@@ -1,0 +1,366 @@
+namespace fly.test.fuzz
+
+import fly.assert
+import fly.mem
+import fly.os.env
+import fly.os.fs
+import fly.os.fs.DirEntry
+import fly.os.fs.FsError
+import fly.os.path
+import fly.str
+import fly.targz
+import fly.targz.TarGzError
+import fly.targz.TarReader
+import fly.data.List
+
+// ─────────────────────────────────────────────────────────────────────────────
+// TarGzFuzzSuite — fly.targz (std/lib/targz.fly) on damaged packages
+// (fly-lang/fly#491): the gzip wrapper, the DEFLATE stream inside it, the tar
+// headers, and the unpacking of an archive to disk.
+//
+// The packages of a registry come from the network: a damaged one must fail with a
+// TarGzError, never read memory past its bytes, give more bytes than the limit asked
+// or write a file outside the directory it is unpacked to. The headers are damaged
+// with their checksum made right again half of the times, or the checksum alone would
+// stop almost every damage.
+//
+// Assert codes: 1xx gzip, 2xx DEFLATE, 3xx tar, 4xx unpacking.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// TarWords — pieces of tar headers: names that leave the directory, sizes, types.
+private class TarWords {
+    static string[] words = {"../", "..\\", "/", "\\", "C:", "C:\\", "..", "a/../../b", "\x00", "0", "7", "8",
+        "77777777777", "00000001000", "-1", " ", "ustar\x0000", "ustar  \x00", "L", "x", "g", "5", "2", "././@LongLink",
+        "\x1F\x8B\x08", "\xFF\xFF\xFF\xFF", "\x00\x00\x00\x00"}
+}
+
+// TarFiles — the two archives of std/test/fixtures, read once.
+private class TarFiles {
+    static string pkg = ""
+    static string ustar = ""
+}
+
+// fixtures — the gzip archives the damage starts from.
+private string[] fixtures() {
+    if str.isEmpty(TarFiles.pkg) {
+        TarFiles.pkg = fs.readBytes("std/test/fixtures/pkg.tar.gz")
+        TarFiles.ustar = fs.readBytes("std/test/fixtures/ustar.tar.gz")
+    }
+    string[] all = {TarFiles.pkg, TarFiles.ustar}
+    return all
+}
+
+// deflateOf — the DEFLATE stream inside a gzip member: after the header (and the
+// fields its flags announce), before the 8 bytes of the trailer.
+private string deflateOf(const string gz) {
+    int flags = str.byteAt(gz, 3) & 255
+    int at = 10
+    if (flags & 4) != 0 {
+        at = at + 2 + (str.byteAt(gz, 10) & 255) + (str.byteAt(gz, 11) & 255) * 256
+    }
+    if (flags & 8) != 0 {
+        while str.byteAt(gz, at) != 0 {
+            at = at + 1
+        }
+        at = at + 1
+    }
+    if (flags & 16) != 0 {
+        while str.byteAt(gz, at) != 0 {
+            at = at + 1
+        }
+        at = at + 1
+    }
+    if (flags & 2) != 0 {
+        at = at + 2
+    }
+    return str.substring(gz, at, str.len(gz) - 8)
+}
+
+// withChecksums — `tar` with the checksum of every header block made right for the
+// bytes it has: the header at 0 and those its sizes lead to.
+private string withChecksums(const string tar) {
+    int n = str.len(tar)
+    pointer p = mem.alloc(n + 1)
+    for i in 0..n - 1 {
+        mem.writeByte(p, i, str.byteAt(tar, i))
+    }
+    int at = 0
+    int blocks = 0
+    while at + 512 <= n && blocks < 64 {
+        long sum = 256
+        for i in 0..511 {
+            if i < 148 || i >= 156 {
+                sum = sum + (mem.readByte(p, at + i) & 255)
+            }
+        }
+        for k in 0..5 {
+            mem.writeByte(p, at + 148 + k, (byte)(48 + ((sum >> ((5 - k) * 3)) & 7)))
+        }
+        mem.writeByte(p, at + 154, 0)
+        mem.writeByte(p, at + 155, 32)
+        // the size, as octal digits after any spaces
+        long size = 0
+        int k = 124
+        while k < 136 && mem.readByte(p, at + k) == 32 {
+            k = k + 1
+        }
+        bool digit = true
+        while k < 136 && digit && size < 100000000 {
+            int c = mem.readByte(p, at + k) & 255
+            digit = c >= 48 && c <= 55
+            if digit {
+                size = size * 8 + c - 48
+                k = k + 1
+            }
+        }
+        at = at + 512 + (int)((size + 511) / 512 * 512)
+        blocks = blocks + 1
+    }
+    string res = str.fromBytes(p, n)
+    mem.free(p, n + 1)
+    return res
+}
+
+// pathParts — the parts of an entry's path between / and \.
+private List<string> pathParts(const string name) {
+    List<string> parts = new List<string>()
+    string part = ""
+    for i in 0..str.len(name) - 1 {
+        int c = str.byteAt(name, i) & 255
+        if c == 47 || c == 92 {
+            parts.add(part)
+            part = ""
+        } else {
+            part += byteText(c)
+        }
+    }
+    parts.add(part)
+    return parts
+}
+
+// leaves — would writing `name` under a directory leave it: a path from the root, a
+// drive, or a part "..".
+private bool leaves(const string name) {
+    if str.isEmpty(name) {
+        return true
+    }
+    int c = str.byteAt(name, 0) & 255
+    if c == 47 || c == 92 || (str.len(name) > 1 && str.byteAt(name, 1) == 58) {
+        return true
+    }
+    List<string> parts = pathParts(name)
+    bool out = false
+    for part in parts {
+        out = out || part == ".."
+    }
+    delete parts
+    return out
+}
+
+// walkWrong — "" when every entry of the damaged `tar` is read whole and right, up to
+// the end or to a TarGzError; what went wrong otherwise. How many entries in `seen`.
+private string walkWrong(const string tar, const TarTally seen) {
+    TarReader t = null
+    handle {
+        t = new TarReader(tar)
+    }
+    if error {
+        if error.code == TarGzError.TRUNCATED {
+            return ""
+        }
+        return "new TarReader fails with code {error.code}"
+    }
+    string wrong = ""
+    handle {
+        int entries = 0
+        while t.next() && wrong == "" {
+            entries = entries + 1
+            seen.entries = seen.entries + 1
+            string name = t.name()
+            long size = t.size()
+            if size < 0 || size > str.len(tar) {
+                wrong = "entry {shown(name)} of {size} bytes"
+            } elsif str.len(t.data()) != (int)size {
+                wrong = "entry {shown(name)}: {str.len(t.data())} bytes, the size says {size}"
+            } elsif targz.safeName(name) == leaves(name) {
+                wrong = "safeName({shown(name)}) is {targz.safeName(name)}"
+            } elsif t.isFile() && t.isDir() {
+                wrong = "a file and a directory"
+            }
+            if entries > str.len(tar) / 512 {
+                wrong = "more entries than blocks"
+            }
+        }
+    }
+    if error {
+        if error.code != TarGzError.BAD_HEADER {
+            wrong = "next() fails with code {error.code}: {error.message}"
+        }
+    }
+    delete t
+    return wrong
+}
+
+// TarTally — what the tar case has seen.
+private class TarTally {
+    int entries
+}
+
+// inside — the names under `dir`, and under its directories, one a line.
+private string inside(const string dir) {
+    string out = ""
+    List<DirEntry> list = fs.dirRead(dir)
+    for e in list {
+        out += e.name + "\n"
+    }
+    delete list
+    return out
+}
+
+suite TarGzFuzzSuite {
+
+    void gzipTest() {
+        case "damaged gzip packages are read within the limit, or refused": {
+            long seed = fuzzSeed(51)
+            bool trace = fuzzTrace()
+            string[] good = fixtures()
+            int rounds = fuzzRounds(2000)
+            int read = 0
+            for r in 1..rounds {
+                FuzzDice d = new FuzzDice(seed, r)
+                string gz = damage(d, d.pick(good), TarWords.words, 8192)
+                int limit = 268435456
+                if d.chance(30) {
+                    limit = d.roll(20000)
+                }
+                fuzzSays(trace, d, gz)
+                string out = ""
+                handle {
+                    out = targz.gunzipMax(gz, limit)
+                    read = read + 1
+                }
+                if error {
+                    bool known = error.code == TarGzError.TRUNCATED || error.code == TarGzError.NOT_GZIP
+                        || error.code == TarGzError.UNSUPPORTED || error.code == TarGzError.BAD_BLOCK
+                        || error.code == TarGzError.BAD_CODE || error.code == TarGzError.BAD_DISTANCE
+                        || error.code == TarGzError.BAD_CHECKSUM || error.code == TarGzError.BAD_SIZE
+                        || error.code == TarGzError.BAD_LENGTH || error.code == TarGzError.TOO_LARGE
+                    if known == false {
+                        fail 101, fuzzWrong(d, gz, "gunzipMax fails with code {error.code}: {error.message}")
+                    }
+                } elsif str.len(out) > limit {
+                    fail 102, fuzzWrong(d, gz, "{str.len(out)} bytes, the limit is {limit}")
+                }
+                delete d
+            }
+            fuzzShare(read, rounds, 1000, 103)
+            fuzzShare(rounds - read, rounds, 2, 104)
+        }
+    }
+
+    void deflateTest() {
+        case "damaged DEFLATE streams are read within the limit, or refused": {
+            long seed = fuzzSeed(52)
+            bool trace = fuzzTrace()
+            string[] gz = fixtures()
+            string[] raw = {deflateOf(gz[0]), deflateOf(gz[1])}
+            assert.assertTrue(targz.inflate(raw[0]) == targz.gunzip(gz[0]), 201)
+            assert.assertTrue(targz.inflate(raw[1]) == targz.gunzip(gz[1]), 202)
+            int rounds = fuzzRounds(2000)
+            int read = 0
+            for r in 1..rounds {
+                FuzzDice d = new FuzzDice(seed, r)
+                string src = damage(d, d.pick(raw), TarWords.words, 8192)
+                if d.chance(10) {
+                    src = fuzzBytes(d, d.roll(200))
+                }
+                int limit = 268435456
+                if d.chance(30) {
+                    limit = d.roll(20000)
+                }
+                fuzzSays(trace, d, src)
+                string out = ""
+                handle {
+                    out = targz.inflateMax(src, limit)
+                    read = read + 1
+                }
+                if error {
+                    bool known = error.code == TarGzError.TRUNCATED || error.code == TarGzError.BAD_BLOCK
+                        || error.code == TarGzError.BAD_CODE || error.code == TarGzError.BAD_DISTANCE
+                        || error.code == TarGzError.BAD_LENGTH || error.code == TarGzError.TOO_LARGE
+                    if known == false {
+                        fail 203, fuzzWrong(d, src, "inflateMax fails with code {error.code}: {error.message}")
+                    }
+                } elsif str.len(out) > limit {
+                    fail 204, fuzzWrong(d, src, "{str.len(out)} bytes, the limit is {limit}")
+                }
+                delete d
+            }
+            fuzzShare(read, rounds, 100, 205)
+        }
+    }
+
+    void tarTest() {
+        case "damaged tar archives are walked or refused": {
+            long seed = fuzzSeed(53)
+            bool trace = fuzzTrace()
+            string[] gz = fixtures()
+            string[] tars = {targz.gunzip(gz[0]), targz.gunzip(gz[1])}
+            TarTally seen = new TarTally()
+            int rounds = fuzzRounds(1500)
+            for r in 1..rounds {
+                FuzzDice d = new FuzzDice(seed, r)
+                string tar = damage(d, d.pick(tars), TarWords.words, 65536)
+                if d.chance(50) {
+                    tar = withChecksums(tar)
+                }
+                fuzzSays(trace, d, tar)
+                string wrong = walkWrong(tar, seen)
+                if wrong != "" {
+                    fail 301, fuzzWrong(d, tar, wrong)
+                }
+                delete d
+            }
+            fuzzShare(seen.entries, rounds, 10, 302)
+            delete seen
+        }
+    }
+
+    void unpackTest() {
+        case "a damaged archive is unpacked inside its directory, or refused": {
+            long seed = fuzzSeed(54)
+            bool trace = fuzzTrace()
+            string[] gz = fixtures()
+            string[] tars = {targz.gunzip(gz[0]), targz.gunzip(gz[1])}
+            string root = fs.tempDir(env.cwdGet(), "fly_fuzz_tar_")
+            string dest = path.join(root, "in")
+            for r in 1..fuzzRounds(60) {
+                FuzzDice d = new FuzzDice(seed, r)
+                string tar = withChecksums(damage(d, d.pick(tars), TarWords.words, 65536))
+                fuzzSays(trace, d, tar)
+                handle {
+                    targz.extractTar(tar, dest)
+                }
+                if error {
+                    bool known = error.code == TarGzError.TRUNCATED || error.code == TarGzError.BAD_HEADER
+                        || error.code == TarGzError.UNSAFE_PATH || error.code == TarGzError.NOT_WRITTEN
+                        || error.code == FsError.NOT_FOUND || error.code == FsError.ACCESS_DENIED
+                        || error.code == FsError.ALREADY_EXISTS || error.code == FsError.NOT_A_DIRECTORY
+                        || error.code == FsError.IS_A_DIRECTORY || error.code == FsError.OTHER
+                    if known == false {
+                        fail 401, fuzzWrong(d, tar, "extractTar fails with code {error.code}: {error.message}")
+                    }
+                }
+                string there = inside(root)
+                if there != "in\n" && there != "" {
+                    fail 402, fuzzWrong(d, tar, "unpacked next to its directory: {shown(there)}")
+                }
+                if fs.exists(dest) {
+                    fs.dirDeleteAll(dest)
+                }
+                delete d
+            }
+            fs.dirDeleteAll(root)
+        }
+    }
+}

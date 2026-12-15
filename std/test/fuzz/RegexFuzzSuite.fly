@@ -1,4 +1,5 @@
-import fly.assert
+namespace fly.test.fuzz
+
 import fly.data.List
 import fly.regex.Match
 import fly.regex.Regex
@@ -7,7 +8,8 @@ import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
 // RegexFuzzSuite — fly.regex (fly-lang/fly#463) on random expressions and texts,
-// always the same ones: the generator starts from a fixed number.
+// always the same ones: the generator starts from a fixed number. One of the fuzz
+// suites (fly-lang/fly#491): fuzzRounds sets how many it runs.
 //
 // Each expression is made as a tree, and the tree answers by itself where a match
 // can end: after() keeps the places as the bits of a number and knows nothing of
@@ -252,7 +254,7 @@ suite RegexFuzzSuite {
     void treesTest() {
         case "the engine agrees with the tree": {
             RegexDice d = new RegexDice(463)
-            for i in 1..3000 {
+            for i in 1..fuzzRounds(3000) {
                 RegexPart p = grow(d, 4, false)
                 Regex r = new Regex(written(p))
                 string s = randomText(d)
@@ -273,7 +275,7 @@ suite RegexFuzzSuite {
             // text too long for the engine of the short ones
             string tail = str.repeat("#", 33000)
             RegexDice d = new RegexDice(22)
-            for i in 1..400 {
+            for i in 1..fuzzRounds(400) {
                 RegexPart p = grow(d, 4, true)
                 Regex r = new Regex(written(p))
                 string s = randomText(d)
@@ -309,7 +311,8 @@ suite RegexFuzzSuite {
             int count = str.charCount(signs)
             RegexDice d = new RegexDice(219)
             int read = 0
-            for i in 1..5000 {
+            int rounds = fuzzRounds(5000)
+            for i in 1..rounds {
                 string pattern = ""
                 for k in 1..d.roll(14) {
                     pattern += str.charAt(signs, d.roll(count))
@@ -328,7 +331,7 @@ suite RegexFuzzSuite {
                     }
                 }
             }
-            assert.assertGtI(read, 100, 201)
+            fuzzShare(read, rounds, 50, 201)
             delete d
         }
     }

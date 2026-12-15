@@ -1,0 +1,146 @@
+namespace fly.test.fuzz
+
+import fly.codec
+import fly.codec.CodecError
+
+// ─────────────────────────────────────────────────────────────────────────────
+// CodecFuzzSuite — fly.codec (std/lib/codec.fly) on random and damaged texts
+// (fly-lang/fly#491).
+//
+// Every encoder is undone by its decoder, for bytes of any value. A damaged text is
+// decoded or refused with a CodecError; what is decoded, encoded again, decodes to the
+// same bytes.
+//
+// Assert codes: 1xx there and back, 2xx damaged base64, 3xx damaged percent and hex.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// CodecWords — pieces of the three formats.
+private class CodecWords {
+    static string[] words = {"=", "==", "===", "+", "/", "-", "_", "A", "z", "0", "9", "%", "%2", "%2F", "%zz",
+        "%%", "ff", "FF", "f", "g", " ", "\n", "\r\n", "\x00", "\xFF"}
+}
+
+// decoded — `kind` (0 base64, 1 base64url, 2 percent, 3 hex) of `s`.
+private string decoded(const int kind, const string s) {
+    if kind == 0 {
+        return codec.base64Decode(s)
+    }
+    if kind == 1 {
+        return codec.base64UrlDecode(s)
+    }
+    if kind == 2 {
+        return codec.percentDecode(s)
+    }
+    return codec.hexDecode(s)
+}
+
+// encoded — the encoder of `kind`; for percent, `whole` keeps the signs of a URL.
+private string encoded(const int kind, const string s, const bool whole) {
+    if kind == 0 {
+        return codec.base64Encode(s)
+    }
+    if kind == 1 {
+        return codec.base64UrlEncode(s)
+    }
+    if kind == 2 && whole {
+        return codec.percentEncode(s)
+    }
+    if kind == 2 {
+        return codec.percentEncodeComponent(s)
+    }
+    return codec.hexEncode(s)
+}
+
+// damagedDecodes — "" when the damaged text `src` of `kind` is refused with a
+// CodecError, or decodes to bytes that come back the same through the encoder;
+// what went wrong otherwise.
+private string damagedDecodes(const int kind, const string src) {
+    string bytes = ""
+    handle {
+        bytes = decoded(kind, src)
+    }
+    if error {
+        if error.code == CodecError.BAD_CHARACTER || error.code == CodecError.BAD_LENGTH
+                || error.code == CodecError.BAD_PADDING || error.code == CodecError.TRUNCATED_ESCAPE {
+            return ""
+        }
+        return "the decoder fails with code {error.code}: {error.message}"
+    }
+    string again = ""
+    handle {
+        again = decoded(kind, encoded(kind, bytes, false))
+    }
+    if error {
+        return "decoding what was encoded fails with code {error.code}"
+    }
+    if again != bytes {
+        return "decoded {shown(bytes)}, encoded and decoded again {shown(again)}"
+    }
+    return ""
+}
+
+suite CodecFuzzSuite {
+
+    void backTest() {
+        case "every encoder is undone by its decoder": {
+            long seed = fuzzSeed(11)
+            bool trace = fuzzTrace()
+            for r in 1..fuzzRounds(5000) {
+                FuzzDice d = new FuzzDice(seed, r)
+                string bytes = fuzzBytes(d, d.roll(70))
+                fuzzSays(trace, d, bytes)
+                for kind in 0..3 {
+                    string text = encoded(kind, bytes, d.chance(50))
+                    if decoded(kind, text) != bytes {
+                        fail 101, fuzzWrong(d, bytes, "kind {kind}: {shown(text)} decodes to another text")
+                    }
+                }
+                delete d
+            }
+        }
+    }
+
+    void base64Test() {
+        case "damaged base64 is decoded or refused": {
+            long seed = fuzzSeed(12)
+            bool trace = fuzzTrace()
+            int rounds = fuzzRounds(10000)
+            int read = 0
+            for r in 1..rounds {
+                FuzzDice d = new FuzzDice(seed, r)
+                int kind = d.roll(2)
+                string src = damage(d, encoded(kind, fuzzBytes(d, d.roll(40)), false), CodecWords.words, 256)
+                fuzzSays(trace, d, src)
+                string wrong = damagedDecodes(kind, src)
+                if wrong != "" {
+                    fail 201, fuzzWrong(d, src, wrong)
+                }
+                handle {
+                    decoded(kind, src)
+                    read = read + 1
+                }
+                delete d
+            }
+            fuzzShare(read, rounds, 50, 202)
+            fuzzShare(rounds - read, rounds, 50, 203)
+        }
+    }
+
+    void percentHexTest() {
+        case "damaged percent and hex texts are decoded or refused": {
+            long seed = fuzzSeed(13)
+            bool trace = fuzzTrace()
+            for r in 1..fuzzRounds(10000) {
+                FuzzDice d = new FuzzDice(seed, r)
+                int kind = 2 + d.roll(2)
+                string src = damage(d, encoded(kind, fuzzBytes(d, d.roll(40)), d.chance(50)), CodecWords.words, 256)
+                fuzzSays(trace, d, src)
+                string wrong = damagedDecodes(kind, src)
+                if wrong != "" {
+                    fail 301, fuzzWrong(d, src, wrong)
+                }
+                delete d
+            }
+        }
+    }
+}

@@ -1,0 +1,346 @@
+namespace fly.test.fuzz
+
+import fly.str
+import fly.str.StrError
+
+// ─────────────────────────────────────────────────────────────────────────────
+// StrNumberFuzzSuite — the numbers of fly.str (std/lib/str.fly) on damaged texts
+// (fly-lang/fly#491): toInt, toUInt, toLong, toULong in every base, toDouble, and the
+// formats of str.format, which may come from outside the program.
+//
+// The integers are checked against a reader written here, which says for each text
+// whether it is a number, its sign and its size: the value must be the same, the
+// failure NOT_A_NUMBER, OUT_OF_RANGE or BAD_BASE as that reader says.
+//
+// Assert codes: 1xx integers, 2xx doubles, 3xx formats.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// NumberWords — pieces of a number.
+private class NumberWords {
+    static string[] words = {"-", "+", "0", "1", "9", "a", "z", "Z", "e", "E", "e-", ".", " ", "0x", "_", "\x00",
+        "٣", "1e309", "-1e-400"}
+    static string[] formats = {"%d", "%08d", "%-8d", "%x", "%X", "%b", "%f", "%.3f", "%10.2f", "%s", "%%", "%5s",
+        "%0-5d", "%.100f", "%1000d", "n=%d;", "%"}
+}
+
+// Reading — what the reader of this suite makes of a text: is it a number, its sign,
+// and its size, or that it is too large for a ulong.
+private struct Reading {
+    bool number
+    bool negative
+    bool signed
+    bool over
+    ulong size
+}
+
+// digitIn — the value of byte `c` as a digit; 99 when it is none.
+private int digitIn(const int c) {
+    if c >= 48 && c <= 57 {
+        return c - 48
+    }
+    if c >= 97 && c <= 122 {
+        return c - 87
+    }
+    if c >= 65 && c <= 90 {
+        return c - 55
+    }
+    return 99
+}
+
+// readNumber — `s` read in `base`: an optional sign, then one digit or more.
+private Reading readNumber(const string s, const int base) {
+    Reading r = new Reading()
+    int n = str.len(s)
+    int i = 0
+    if n > 0 {
+        int c = str.byteAt(s, 0) & 255
+        if c == 45 || c == 43 {
+            r.signed = true
+            r.negative = c == 45
+            i = 1
+        }
+    }
+    if i >= n {
+        return r
+    }
+    ulong top = 18446744073709551615
+    ulong v = 0
+    while i < n {
+        int d = digitIn(str.byteAt(s, i) & 255)
+        if d >= base {
+            return r
+        }
+        if r.over == false {
+            if v > (top - (ulong)d) / (ulong)base {
+                r.over = true
+            } else {
+                v = v * (ulong)base + (ulong)d
+            }
+        }
+        i = i + 1
+    }
+    r.number = true
+    r.size = v
+    return r
+}
+
+// writtenIn — `v` in `base`, the digits past 9 in lower or upper case.
+private string writtenIn(const ulong v, const int base, const bool upper) {
+    if v == 0 {
+        return "0"
+    }
+    string digits = "0123456789abcdefghijklmnopqrstuvwxyz"
+    if upper {
+        digits = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    }
+    string out = ""
+    ulong left = v
+    while left > 0 {
+        int d = (int)(left % (ulong)base)
+        out = str.substring(digits, d, d + 1) + out
+        left = left / (ulong)base
+    }
+    return out
+}
+
+// IntRead — the result of one of the four readers, as the reader of this suite
+// sees it: failed with which code, or the value's sign and size.
+private struct IntRead {
+    bool failed
+    bool notNumber
+    bool outOfRange
+    bool badBase
+    bool negative
+    ulong size
+}
+
+// readAs — `s` read in `base` by toInt (kind 0), toUInt (1), toLong (2), toULong (3);
+// base 10 calls the readers without a base.
+private IntRead readAs(const int kind, const string s, const int base) {
+    IntRead got = new IntRead()
+    handle {
+        if kind == 0 || kind == 2 {
+            long v = 0
+            if kind == 0 && base == 10 {
+                v = str.toInt(s)
+            } elsif kind == 0 {
+                v = str.toInt(s, base)
+            } elsif base == 10 {
+                v = str.toLong(s)
+            } else {
+                v = str.toLong(s, base)
+            }
+            if v < 0 {
+                got.negative = true
+                got.size = (ulong)(0 - (v + 1)) + 1
+            } else {
+                got.size = (ulong)v
+            }
+        } elsif kind == 1 && base == 10 {
+            got.size = str.toUInt(s)
+        } elsif kind == 1 {
+            got.size = str.toUInt(s, base)
+        } elsif base == 10 {
+            got.size = str.toULong(s)
+        } else {
+            got.size = str.toULong(s, base)
+        }
+    }
+    if error {
+        got.failed = true
+        got.notNumber = error.code == StrError.NOT_A_NUMBER
+        got.outOfRange = error.code == StrError.OUT_OF_RANGE
+        got.badBase = error.code == StrError.BAD_BASE
+    }
+    return got
+}
+
+// intWrong — "" when the reader `kind` read `s` in `base` as it should; what it did
+// otherwise.
+private string intWrong(const int kind, const string s, const int base) {
+    string[] names = {"toInt", "toUInt", "toLong", "toULong"}
+    IntRead got = readAs(kind, s, base)
+    string who = "{names[kind]}(base {base})"
+    if base < 2 || base > 36 {
+        if got.badBase == false {
+            return "{who} does not fail with BAD_BASE"
+        }
+        return ""
+    }
+    Reading r = readNumber(s, base)
+    bool unsigned = kind == 1 || kind == 3
+    if r.number == false || (unsigned && r.negative) {
+        if got.notNumber == false {
+            return "{who} does not fail with NOT_A_NUMBER"
+        }
+        return ""
+    }
+    // the largest size of the type, one more below zero
+    ulong[] tops = {2147483647, 4294967295, 9223372036854775807, 18446744073709551615}
+    ulong top = tops[kind]
+    bool fits = r.over == false && (r.size <= top || (r.negative && r.size - 1 <= top && kind != 1 && kind != 3))
+    if fits == false {
+        if got.outOfRange == false {
+            return "{who} does not fail with OUT_OF_RANGE"
+        }
+        return ""
+    }
+    if got.failed {
+        return "{who} fails"
+    }
+    bool negative = r.negative && r.size != 0
+    if got.size != r.size || got.negative != negative {
+        return "{who} reads another number: {got.size}, negative {got.negative}"
+    }
+    return ""
+}
+
+// decimalShape — is `s` the text toDouble reads: a sign, digits with a fraction (at
+// least one digit), an exponent with digits.
+private bool decimalShape(const string s) {
+    int n = str.len(s)
+    int i = 0
+    if n > 0 && (str.byteAt(s, 0) == 45 || str.byteAt(s, 0) == 43) {
+        i = 1
+    }
+    int digits = 0
+    while i < n && digitIn(str.byteAt(s, i) & 255) < 10 {
+        digits = digits + 1
+        i = i + 1
+    }
+    if i < n && str.byteAt(s, i) == 46 {
+        i = i + 1
+        while i < n && digitIn(str.byteAt(s, i) & 255) < 10 {
+            digits = digits + 1
+            i = i + 1
+        }
+    }
+    if digits == 0 {
+        return false
+    }
+    if i < n && (str.byteAt(s, i) == 101 || str.byteAt(s, i) == 69) {
+        i = i + 1
+        if i < n && (str.byteAt(s, i) == 45 || str.byteAt(s, i) == 43) {
+            i = i + 1
+        }
+        int e = 0
+        while i < n && digitIn(str.byteAt(s, i) & 255) < 10 {
+            e = e + 1
+            i = i + 1
+        }
+        if e == 0 {
+            return false
+        }
+    }
+    return i == n
+}
+
+suite StrNumberFuzzSuite {
+
+    void integersTest() {
+        case "integers in every base are read as they are written, or refused": {
+            long seed = fuzzSeed(31)
+            bool trace = fuzzTrace()
+            for r in 1..fuzzRounds(20000) {
+                FuzzDice d = new FuzzDice(seed, r)
+                int base = 10
+                if d.chance(50) {
+                    base = 2 + d.roll(35)
+                }
+                ulong v = (ulong)d.roll(1000)
+                if d.chance(70) {
+                    v = (ulong)d.roll(2147483647) * (ulong)d.roll(2147483647) * (ulong)(1 + d.roll(4))
+                }
+                string s = writtenIn(v, base, d.chance(30))
+                if d.chance(40) {
+                    s = d.pick(NumberWords.words) + s
+                }
+                if d.chance(60) {
+                    s = damage(d, s, NumberWords.words, 80)
+                }
+                int asked = base
+                if d.chance(3) {
+                    asked = d.roll(40) - 2
+                }
+                fuzzSays(trace, d, s)
+                for kind in 0..3 {
+                    string wrong = intWrong(kind, s, asked)
+                    if wrong != "" {
+                        fail 101, fuzzWrong(d, s, wrong)
+                    }
+                }
+                delete d
+            }
+        }
+    }
+
+    void doublesTest() {
+        case "decimal texts are read or refused as their shape says": {
+            long seed = fuzzSeed(32)
+            bool trace = fuzzTrace()
+            string[] good = {"0", "-1.5", "3.14159265358979", "6.02214076e23", "1e-7", ".5", "5.", "+2E+8",
+                "1.7976931348623157e308", "4.9e-324", "123456789012345678901234567890"}
+            for r in 1..fuzzRounds(20000) {
+                FuzzDice d = new FuzzDice(seed, r)
+                string s = damage(d, d.pick(good), NumberWords.words, 400)
+                fuzzSays(trace, d, s)
+                double v = 0.0
+                handle {
+                    v = str.toDouble(s)
+                }
+                if error {
+                    bool refused = error.code == StrError.NOT_A_NUMBER && decimalShape(s) == false
+                    bool tooLarge = error.code == StrError.OUT_OF_RANGE && decimalShape(s)
+                    if refused == false && tooLarge == false {
+                        fail 201, fuzzWrong(d, s, "toDouble fails with code {error.code}")
+                    }
+                } elsif decimalShape(s) == false {
+                    fail 202, fuzzWrong(d, s, "toDouble reads {v}")
+                }
+                delete d
+            }
+        }
+        case "short integers read as doubles are exact": {
+            long seed = fuzzSeed(33)
+            for r in 1..fuzzRounds(5000) {
+                FuzzDice d = new FuzzDice(seed, r)
+                long n = (long)d.roll(2147483647) * (long)d.roll(4194304) - 4503599627370496
+                string s = "{n}"
+                if str.toDouble(s) != (double)n {
+                    fail 203, fuzzWrong(d, s, "toDouble reads {str.toDouble(s)}")
+                }
+                delete d
+            }
+        }
+    }
+
+    void formatsTest() {
+        case "damaged formats write a text or fail with BAD_FORMAT": {
+            long seed = fuzzSeed(34)
+            bool trace = fuzzTrace()
+            for r in 1..fuzzRounds(10000) {
+                FuzzDice d = new FuzzDice(seed, r)
+                string f = damage(d, d.pick(NumberWords.formats), NumberWords.formats, 64)
+                fuzzSays(trace, d, f)
+                int k = d.roll(4)
+                handle {
+                    if k == 0 {
+                        str.format(f, d.roll(2000000) - 1000000)
+                    } elsif k == 1 {
+                        str.format(f, (double)d.roll(2000000) / 7.0 - 100000.0)
+                    } elsif k == 2 {
+                        str.format(f, "text")
+                    } else {
+                        str.format(f, (ulong)18446744073709551615)
+                    }
+                }
+                if error {
+                    if error.code != StrError.BAD_FORMAT {
+                        fail 301, fuzzWrong(d, f, "str.format fails with code {error.code}")
+                    }
+                }
+                delete d
+            }
+        }
+    }
+}
