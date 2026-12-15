@@ -1,45 +1,56 @@
-namespace fly.registry
+namespace fly.registry.main
 
+import fly.registry.Fetcher
+import fly.registry.RegistryHandler
+import fly.registry.Store
 import fly.args.Args
 import fly.str
+import fly.json
+import fly.json.JsonValue
+import fly.codec
+import fly.crypto
+import fly.sync
+import fly.sync.AtomicInt
+import fly.sync.AtomicLong
+import fly.sync.Mutex
+import fly.sync.Thread
 import fly.net
 import fly.net.Address
-import fly.data.List
+import fly.net.http
 import fly.net.http.Request
+import fly.net.http.Response
 import fly.net.http.Server
+import fly.meta.package
 import fly.os.io
 import fly.os.env
+import fly.os.fs
 import fly.os.path
-import fly.registry.RegistryHandler
+import fly.os.time
+import fly.os.time.Duration
+import fly.data.List
 
 // ─────────────────────────────────────────────────────────────────────────────
-// fly-registry — minimal REST package registry for Fly: the command line, the
-// server around RegistryHandler.fly.
+// fly-registry — the local registry of a machine (fly-lang/fly#494): the one
+// program that downloads packages and writes them, for every `fly` that builds.
 //
-//   fly-registry [--storage DIR] [--port PORT] [--host HOST] [--token TOK]
-//                [--max-upload MB] [--once]
+//   fly-registry [<address>:<port>] [--idle <seconds>]
 //
-// An option it does not know, a missing value, a port that is not a number or a
-// stray argument stops it with exit code 1 before it listens (fly-lang/fly#460).
+// It serves the registry of the directory of Fly: `registry` in FLYLANG_HOME,
+// else in ~/.flylang. With no address it listens on 127.0.0.1, on a free port: an
+// address is the only way to open it to a network. `fly` starts it by itself,
+// with --idle, and it then stops after that time with no request.
 //
-// The server is fly.net.http.Server: a client that is slow, or sends nothing, holds
-// nobody (fly-lang/fly#483). The handler runs on one thread, so two uploads never
-// write at once. A request that may not publish is answered from its headers alone,
-// before it sends a body.
-//
-// --token, or FLY_REGISTRY_TOKEN, guards POST only; GET is always public. With no
-// token, uploads are taken only by a server that listens on this machine alone.
+// One fly-registry serves a registry at a time. The one that runs holds the
+// directory `lock` of the registry, which only one program can make, and writes
+// in the file `server` its address and the token its requests need; a second
+// one finds it there, says so and ends. What a registry that was killed left
+// behind is taken over: its address no longer answers.
 // ─────────────────────────────────────────────────────────────────────────────
 
 // options — the command line of fly-registry.
 Args options() {
-    Args a = new Args("fly-registry", "Serves Fly packages over HTTP")
-    a.option("storage", "", "", "where the packages are kept (default: registry in $FLY_HOME, or in ~/.fly)")
-    a.option("host", "", "0.0.0.0", "address to listen on")
-    a.option("port", "p", "5000", "TCP port, 0 for any free one")
-    a.option("token", "", "", "token that uploads must carry (default: $FLY_REGISTRY_TOKEN)")
-    a.option("max-upload", "", "64", "the largest package taken, in MB, from 1 to 256")
-    a.flag("once", "", "serve one request and stop")
+    Args a = new Args("fly-registry", "The local registry of Fly packages")
+    a.option("idle", "", "0", "stop after this many seconds with no request, 0 for never")
     a.flag("help", "h", "show this text and stop")
     return a
 }
@@ -54,8 +65,8 @@ string problemIn(const Args a) {
     if error {
         problem = error.message
     }
-    if problem == "" && a.rest().size() > 0 {
-        problem = "unexpected argument '{a.rest().get(0)}'"
+    if problem == "" && a.rest().size() > 1 {
+        problem = "unexpected argument '{a.rest().get(1)}'"
     }
     return problem
 }
@@ -80,17 +91,213 @@ bool isLocal(const Address a) {
     return a.low / 16777216 == 127
 }
 
-// addressOf — the address `host` is, or is the name of.
-Address addressOf(const string host) {
-    List<Address> found = net.resolve(host)
-    Address address = found.get(0)
-    delete found
-    return address
+// registryRoot — the registry of the directory of Fly: `registry` in FLYLANG_HOME,
+// else in .flylang of the user's directory; "" when the user has none.
+string registryRoot() {
+    string dir = ""
+    _, dir = env.find("FLYLANG_HOME")
+    if str.isEmpty(dir) {
+        _, dir = env.find("HOME")
+        if str.isEmpty(dir) {
+            _, dir = env.find("USERPROFILE")
+        }
+        if str.isEmpty(dir) {
+            return ""
+        }
+        dir = path.join(dir, ".flylang")
+    }
+    return path.join(dir, "registry")
 }
 
-// Door — the server, for the function that has to stop it.
-class Door {
+// answers — does the registry whose `server` file is `file` still run?
+bool answers(const string file) {
+    bool alive = false
+    handle {
+        JsonValue o = json.parse(fs.readStr(file))
+        Request q = new Request()
+        q.url = "{o.get("url").asString()}/api/status"
+        q.timeoutMs = 2000
+        http.setHeader(q, "Authorization", "Bearer {o.get("token").asString()}")
+        delete o
+        Response r = http.send(q)
+        alive = r.status == 200
+    }
+    return alive
+}
+
+// made — make the directory `dir`: false when it is already there.
+bool made(const string dir) {
+    handle {
+        fs.dirCreate(dir, 493)
+    }
+    return error == false
+}
+
+// held — take the lock of the registry in `root`: true when this program now
+// serves it, false when another one does. A lock nobody answers for is taken
+// over: at once when its `server` file names an address that is silent, after
+// five seconds when it has none yet, which is a registry that is starting.
+bool held(const string root) {
+    string lock = path.join(root, "lock")
+    string file = path.join(root, "server")
+    if made(lock) {
+        return true
+    }
+    int waited = 0
+    while waited < 50 {
+        if path.isFile(file) {
+            if answers(file) {
+                return false
+            }
+            waited = 50
+        } else {
+            Duration nap = {nsec = 100000000}
+            time.sleep(nap)
+            waited = waited + 1
+        }
+    }
+    if path.isFile(file) && answers(file) {
+        return false
+    }
+    handle {
+        fs.del(file)
+    }
+    handle {
+        fs.dirDelete(lock)
+    }
+    return made(lock)
+}
+
+// release — give the lock back, with the file that told the address.
+void release(const string root) {
+    handle {
+        fs.del(path.join(root, "server"))
+    }
+    handle {
+        fs.dirDelete(path.join(root, "lock"))
+    }
+}
+
+// Desk — what the threads that answer share with each other and with the thread
+// that watches the time: the server to stop, the one handler and the mutex that
+// keeps it to one request at a time, when the last request ended, how many are
+// being answered, and whether the server has ended.
+class Desk {
+
     Server server
+    RegistryHandler handler
+    Mutex turn
+    AtomicLong last
+    AtomicInt busy
+    AtomicInt closed
+
+    Desk(const RegistryHandler handler) {
+        this.handler = handler
+        this.turn = new Mutex()
+        this.last = new AtomicLong(time.nowSec())
+        this.busy = new AtomicInt(0)
+        this.closed = new AtomicInt(0)
+    }
+
+    // answer — the response to one request. A RegistryHandler answers one at a
+    // time: the registry has one writer. Who the registry is, it tells at once
+    // all the same, on another thread: a `fly` that asks while a package is
+    // being downloaded must not take the registry for gone, and start another.
+    Response answer(const Request q) {
+        if q.path == "/api/status" {
+            return this.handler.route(q)
+        }
+        this.busy.add(1)
+        this.turn.lock()
+        Response r = this.handler.route(q)
+        bool stop = this.handler.isStopAsked()
+        this.turn.unlock()
+        this.last.set(time.nowSec())
+        this.busy.add(0 - 1)
+        if stop {
+            this.server.stop()
+        }
+        return r
+    }
+
+    delete() {
+        delete this.turn
+        delete this.last
+        delete this.busy
+        delete this.closed
+    }
+}
+
+// serve — answer on `address`:`port` until the registry is asked to stop, or for
+// `idle` seconds no request came (0: never). False when it cannot listen.
+bool serve(const string root, const Address address, const string host, const int port, const int idle,
+        const RegistryHandler handler, const string token) {
+    Desk desk = new Desk(handler)
+    Server server = new Server((const Request q) {
+        return desk.answer(q)
+    }, 4)
+    desk.server = server
+    server.maxHeaders = 16384
+    server.maxBody = 1048576
+    handle {
+        server.listen(address, port)
+    }
+    if error {
+        io.printErrLn("error: cannot listen on {host}:{port}: {error.message}")
+        delete server
+        delete desk
+        return false
+    }
+    // the address a fly of this machine uses
+    string reach = host
+    if isLocal(address) || host == "0.0.0.0" || host == "::" {
+        reach = "127.0.0.1"
+    }
+    string url = "http://{reach}:{server.port()}"
+    JsonValue o = json.newObject()
+    o.put("url", url)
+    o.put("token", token)
+    o.put("version", package.version())
+    o.put("idle", idle)
+    o.put("listen", "{host}:{server.port()}")
+    string text = o.write()
+    delete o
+    string file = path.join(root, "server")
+    string part = path.join(root, "server.part")
+    // the token is for this user alone
+    fs.writeStr(part, text, 384)
+    fs.rename(part, file)
+
+    io.printLn("fly-registry {package.version()}")
+    io.printLn("  registry : {root}")
+    io.printLn("  address  : {url}")
+    if reach != host {
+        io.printLn("  network  : {host}:{server.port()}")
+    }
+
+    Thread watch = sync.spawn(() {
+        Duration nap = {nsec = 200000000}
+        while desk.closed.get() == 0 {
+            time.sleep(nap)
+            bool silent = desk.busy.get() == 0 && time.nowSec() - desk.last.get() >= idle
+            if idle > 0 && silent {
+                desk.server.stop()
+            }
+        }
+    })
+    handle {
+        server.run()
+    }
+    bool failed = error
+    if failed {
+        io.printErrLn("error: {error.message}")
+    }
+    desk.closed.set(1)
+    watch.join()
+    delete watch
+    delete server
+    delete desk
+    return failed == false
 }
 
 void main() {
@@ -104,112 +311,87 @@ void main() {
         return
     }
     bool help = a.has("help")
-    bool once = a.has("once")
-    string storage = a.get("storage")
-    string host = a.get("host")
-    string token = a.get("token")
-    string portText = a.get("port")
-    string maxText = a.get("max-upload")
+    string idleText = a.get("idle")
+    string listen = ""
+    if a.rest().size() > 0 {
+        listen = a.rest().get(0)
+    }
     delete a
     if help {
         io.printLn(usage)
         return
     }
-    int port = numberIn(portText, 0, 65535)
-    if port < 0 {
-        io.printErrLn("error: option '--port' needs a number from 0 to 65535")
+    int idle = numberIn(idleText, 0, 86400)
+    if idle < 0 {
+        io.printErrLn("error: option '--idle' needs a number of seconds from 0 to 86400")
         env.exit(1)
         return
     }
-    int maxUpload = numberIn(maxText, 1, 256)
-    if maxUpload < 0 {
-        io.printErrLn("error: option '--max-upload' needs a number from 1 to 256")
-        env.exit(1)
-        return
-    }
-    if str.isEmpty(storage) {
-        string home = ""
-        _, home = env.find("FLY_HOME")
-        if str.isEmpty(home) == false {
-            storage = path.join(home, "registry")
-        } else {
-            string h = ""
-            _, h = env.find("HOME")
-            if str.isEmpty(h) {
-                _, h = env.find("USERPROFILE")
-            }
-            if str.isEmpty(h) {
-                h = "."
-            }
-            storage = path.join(path.join(h, ".fly"), "registry")
+    string host = "127.0.0.1"
+    int port = 0
+    if listen != "" {
+        bool found = false
+        int at = 0
+        found, at = str.findLast(listen, ":")
+        if found {
+            host = str.substring(listen, 0, at)
+            port = numberIn(str.substring(listen, at + 1, str.len(listen)), 0, 65535)
+        }
+        if found == false || host == "" || port < 0 {
+            io.printErrLn("error: '{listen}' is not an address: write <address>:<port>, as 127.0.0.1:4567")
+            env.exit(1)
+            return
         }
     }
-    if str.isEmpty(host) {
-        host = "0.0.0.0"
-    }
-    if str.isEmpty(token) {
-        _, token = env.find("FLY_REGISTRY_TOKEN")
-    }
-
-    Address address = net.anyAddress()
+    Address address = net.loopback()
     handle {
-        address = addressOf(host)
+        List<Address> all = net.resolve(host)
+        address = all.get(0)
+        delete all
     }
     if error {
         io.printErrLn("error: cannot listen on {host}:{port}: {error.message}")
         env.exit(1)
         return
     }
-    RegistryHandler handler = new RegistryHandler(storage, token, isLocal(address))
-
-    string auth = "Bearer token"
-    if handler.requiresAuth() == false {
-        auth = "no token: uploads are refused (use --token, or --host 127.0.0.1)"
-        if isLocal(address) {
-            auth = "no token: this machine can publish"
-        }
+    string root = registryRoot()
+    if root == "" {
+        io.printErrLn("error: no directory for the registry: set FLYLANG_HOME")
+        env.exit(1)
+        return
     }
-    io.printLn("fly-registry")
-    io.printLn("  storage : {storage}")
-    io.printLn("  listen  : {host}:{port}")
-    io.printLn("  auth    : {auth}")
-
-    // --once serves a single request, refused or not, and exits: that is what makes an
-    // end-to-end test end without signals
-    Door door = new Door()
-    Server server = new Server((const Request q) {
-        if once {
-            door.server.stop()
-        }
-        return handler.route(q)
-    })
-    door.server = server
-    server.admit = (const Request q) {
-        int refused = handler.admit(q)
-        if once && refused != 0 {
-            door.server.stop()
-        }
-        return refused
-    }
-    server.maxHeaders = 16384
-    server.maxBody = maxUpload * 1048576
-    // the time a whole package has to arrive, and to be taken
-    server.timeoutMs = 300000
     handle {
-        server.listen(address, port)
+        fs.dirCreateAll(root, 493)
     }
-    bool deaf = error
     if error {
-        io.printErrLn("error: cannot listen on {host}:{port}: {error.message}")
-    } else {
-        // Port 0 asks the OS to choose; report it so a caller (a test) can find us.
-        io.printLn("  ready   : port {server.port()}")
-        server.run()
+        io.printErrLn("error: cannot make '{root}': {error.message}")
+        env.exit(1)
+        return
     }
-    delete server
-    delete door
+    if held(root) == false {
+        io.printLn("fly-registry already runs for {root}")
+        return
+    }
+    Store store = null
+    handle {
+        store = new Store(root)
+    }
+    if error {
+        io.printErrLn("error: {error.message}")
+        release(root)
+        env.exit(1)
+        return
+    }
+    Fetcher fetcher = new Fetcher(store.tmpDir())
+    string token = codec.hexEncode(crypto.randomBytes(16))
+    RegistryHandler handler = new RegistryHandler(store, fetcher, token, package.version())
+    handler.setIdle(idle)
+    bool ok = serve(root, address, host, port, idle, handler, token)
+    release(root)
     delete handler
-    if deaf {
+    delete fetcher
+    delete store
+    if ok == false {
         env.exit(1)
     }
 }

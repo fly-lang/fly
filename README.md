@@ -40,7 +40,7 @@ are written in Fly.
 | `driver/` | the `fly` command, linked against the compiler library, and its suites |
 | `runtime/` | the per-platform runtime layer (`fly.runtime`) |
 | `std/` | the standard library (`fly.*`) and its suites |
-| `tools/` | `fly-lsp` (language server) and `fly-registry` (package registry): packages of their own, each with its `Manifest.fly` |
+| `tools/` | `fly-lsp` (language server) and `fly-registry` (the local package registry): packages of their own, each with its `Manifest.fly` |
 | `ci/` | the staged bootstrap and every test script, for Linux, macOS and Windows |
 
 There is no garbage collector: structs live on the stack, strings are released

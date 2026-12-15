@@ -293,7 +293,7 @@ $greetSource | Set-Content "$P/greet/src/greet.fly" -Encoding UTF8
 class Manifest : fly.meta.Manifest {
     string name = "app"
     string version = "0.1.0"
-    Dependency[] dependencies = { new Dependency("greet", "", "", "", "", "", "", "../greet") }
+    Dependency[] dependencies = { new Dependency("greet", "", "", "", "../greet") }
     Target[] targets = { { name = "app", srcDirs = { "src" } } }
 }
 '@ | Set-Content "$P/app/Manifest.fly" -Encoding UTF8
@@ -306,14 +306,14 @@ void main() {
 }
 '@ | Set-Content "$P/app/src/main.fly" -Encoding UTF8
 function Invoke-AppBuild([string]$Log) {
-    $env:FLYLANG_CACHE = "$P/cache"
+    $env:FLYLANG_HOME = "$P/home"
     Push-Location "$P/app"
     try {
         & $FLY build *> $Log
         return $LASTEXITCODE
     } finally {
         Pop-Location
-        Remove-Item Env:FLYLANG_CACHE
+        Remove-Item Env:FLYLANG_HOME
     }
 }
 if ((Invoke-AppBuild "$P/build.log") -ne 0) { Write-Host '  FAIL  fly build of a project with a path dependency'; Get-Content "$P/build.log" | Select-Object -Last 10; exit 1 }
@@ -351,9 +351,9 @@ public string other() {
 }
 '@
 $helloSource | Set-Content "$P/hello/src/hello.fly" -Encoding UTF8
-$twoDeps = 'new Dependency("greet", "", "", "", "", "", "", "../greet"), new Dependency("hello", "", "", "", "", "", "", "../hello")'
+$twoDeps = 'new Dependency("greet", "", "", "", "../greet"), new Dependency("hello", "", "", "", "../hello")'
 $appManifest = Get-Content "$P/app/Manifest.fly" -Raw
-$appManifest.Replace('new Dependency("greet", "", "", "", "", "", "", "../greet")', $twoDeps) | Set-Content "$P/app/Manifest.fly" -Encoding UTF8
+$appManifest.Replace('new Dependency("greet", "", "", "", "../greet")', $twoDeps) | Set-Content "$P/app/Manifest.fly" -Encoding UTF8
 $nrc = Invoke-AppBuild "$P/build5.log"
 $nlog = Get-Content "$P/build5.log" -Raw
 if ($nrc -eq 0 -or -not $nlog.Contains("error: namespace 'greet' is declared by package 'greet' and by package 'hello'") -or $nlog.Contains('  fly greet')) {
@@ -377,7 +377,7 @@ Write-Host '  ok    two dependencies with namespaces of their own build'
 class Manifest : fly.meta.Manifest {
     string name = "greet"
     string version = "1.0.0"
-    Dependency[] dependencies = { new Dependency("hello", "", "", "", "", "", "", "../hello") }
+    Dependency[] dependencies = { new Dependency("hello", "", "", "", "../hello") }
     Target[] targets = { { name = "greet", lib = "static", srcDirs = { "src" } } }
 }
 '@ | Set-Content "$P/greet/Manifest.fly" -Encoding UTF8
@@ -408,7 +408,7 @@ if ($nrc -eq 0 -or -not $log8.Contains($want) -or $log8.Contains('greet.fly.h'))
     Write-Host "  FAIL  importing the namespace of a dependency of a dependency (exit $nrc):"; Get-Content "$P/build8.log"; exit 1
 }
 Write-Host '  ok    a namespace reached only through a dependency is not importable, and the error names both packages'
-$appManifest.Replace('new Dependency("greet", "", "", "", "", "", "", "../greet")', $twoDeps) | Set-Content "$P/app/Manifest.fly" -Encoding UTF8
+$appManifest.Replace('new Dependency("greet", "", "", "", "../greet")', $twoDeps) | Set-Content "$P/app/Manifest.fly" -Encoding UTF8
 if ((Invoke-AppBuild "$P/build9.log") -ne 0) { Write-Host '  FAIL  the program with the dependency declared'; Get-Content "$P/build9.log" | Select-Object -Last 10; exit 1 }
 $dr = (& "$P/app/.fly/debug/app.exe" 2>&1 | Out-String).Trim() -replace "`r", ''
 if ($dr -ne "other`nother") { Write-Host "  FAIL  with the dependency declared: the program printed '$dr'"; exit 1 }

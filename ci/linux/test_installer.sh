@@ -15,7 +15,7 @@
 #      attestation: the install fails and the version before still works;
 #   4. sh, bash, zsh and fish find fly (zsh and fish where they are installed; a
 #      GitHub runner must have them both on Linux, zsh on macOS);
-#   5. uninstall: no Fly, the profiles as they were, to the byte; the cache and
+#   5. uninstall: no Fly, the profiles as they were, to the byte; the registry and
 #      what others put there stay;
 #   6. a script cut half-way runs nothing.
 # Nothing of this machine is touched: the home and PATH are temporary.
@@ -175,7 +175,8 @@ for SH in $shells; do
     wants "$t" "building and running a program in the new home" "Hello, world!" rc=0
     ok "the installed fly builds and runs a program under '$(basename "$H")'"
 
-    # the packages a project downloads go to ~/.flylang/cache
+    # a project with a dependency builds; the local registry is in ~/.flylang, and
+    # `fly clean` leaves it alone
     mkdir -p "$H/greet/src"
     printf 'namespace greet\n\npublic string word() {\n    return "hello from greet"\n}\n' > "$H/greet/src/greet.fly"
     cat > "$H/greet/Manifest.fly" << 'MANIFEST'
@@ -189,18 +190,19 @@ MANIFEST
 class Manifest : fly.meta.Manifest {
     string name = "hello"
     string version = "0.1.0"
-    Dependency[] dependencies = { new Dependency("greet", "", "", "", "", "", "", "../greet") }
+    Dependency[] dependencies = { new Dependency("greet", "", "", "", "../greet") }
     Target[] targets = { { name = "hello", srcDirs = { "src" } } }
 }
 MANIFEST
     printf 'import fly.os.io\nimport greet\n\nvoid main() {\n    io.printLn(greet.word())\n}\n' > "$H/my project/src/main.fly"
     wants "$(run_in /bin/sh -lc 'cd "my project" && fly run')" "a project with a dependency" "hello from greet" rc=0
-    [ -d "$F/cache" ] && [ ! -e "$H/.fly" ] || fail "the package cache is not in ~/.flylang"
-    echo x > "$F/cache/kept"
+    [ ! -e "$H/.fly" ] || fail "a build wrote in ~/.fly"
+    mkdir -p "$F/registry"
+    echo x > "$F/registry/kept"
     wants "$(run_in /bin/sh -lc 'cd "my project" && fly clean')" "fly clean" rc=0
-    [ -f "$F/cache/kept" ] || fail "fly clean deleted the package cache"
-    rm -f "${F:?}/cache/kept"
-    ok "the package cache is in ~/.flylang, and fly clean leaves it alone"
+    [ -f "$F/registry/kept" ] || fail "fly clean deleted the local registry"
+    rm -rf "${F:?}/registry"
+    ok "a project with a dependency builds, and fly clean leaves the local registry alone"
 
     # the same again, with no archive to download
     mkdir "$T/again$round"
@@ -317,15 +319,15 @@ MANIFEST
     ok "a version before 0.22.0: the script says it has no commands, and is the way back"
 
     # 5. uninstall
-    mkdir -p "$F/cache/github.com" "$F/versions/1.2.3"
-    echo x > "$F/cache/github.com/x"
+    mkdir -p "$F/registry/packages" "$F/versions/1.2.3"
+    echo x > "$F/registry/packages/x"
     echo mine > "$F/versions/1.2.3/mine.txt"
     wants "$(script --from "$T/rel-$V" --version 1.2.3)" "a version directory of others" "the installer did not make it" rc=1
     t="$(run_in "$F/current/bin/fly" uninstall --all)"
-    wants "$t" "fly uninstall --all" "Removed Fly $V" "1.2.3 stays" "The package cache stays" rc=0
+    wants "$t" "fly uninstall --all" "Removed Fly $V" "1.2.3 stays" "The local registry stays" rc=0
     no_leftover "fly uninstall --all"
     left="$(cd "$F" && find . ! -type d | sort | tr '\n' ' ')"
-    [ "$left" = "./cache/github.com/x ./versions/1.2.3/mine.txt " ] || fail "fly uninstall --all left" "$left"
+    [ "$left" = "./registry/packages/x ./versions/1.2.3/mine.txt " ] || fail "fly uninstall --all left" "$left"
     rm -rf "${H:?}/my project" "${H:?}/greet"
     mv "$F" "$T/flylang$round"
     rmdir "$H/.config/fish/conf.d"
@@ -338,7 +340,7 @@ MANIFEST
     [ -L "$H/.bash_profile" ] || fail ".bash_profile is no longer a link"
     [ -z "$(find "$H/.bashrc" ! -perm 600)" ] || fail ".bashrc changed its mode"
     wants "$(script --uninstall)" "a second uninstall" "nothing was removed" rc=1
-    ok "uninstall: no Fly, the profiles as they were; the cache and what the installer did not make stay"
+    ok "uninstall: no Fly, the profiles as they were; the registry and what the installer did not make stay"
 
     # a directory of someone else's, named by FLYLANG_HOME
     mine="$T/mine$round"

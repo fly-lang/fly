@@ -7,7 +7,8 @@
 #
 #   versions\<version>\   a release archive, unpacked as it is
 #   current               directory junction to one of them
-#   cache\                the packages `fly` downloads; never touched here
+#   registry\             the local registry: the releases made on this machine and the
+#                         packages `fly` downloads; never touched here
 #
 # The user's PATH gets <home>\current once: another version only moves the
 # junction. A version in use is never written over: Windows would refuse it. An
@@ -82,7 +83,7 @@ usage: install.ps1 [-Version <version>] [-NoModifyPath]
   -Version <version>  install this version, not the latest one; $OldestVersion or later
   -NoModifyPath       leave the user's PATH alone
   -Uninstall          remove Fly and its PATH entry, or only the version given;
-                      the package cache stays
+                      the local registry stays
   -Help               this text
 "@
     }
@@ -521,7 +522,7 @@ usage: install.ps1 [-Version <version>] [-NoModifyPath]
         }
         Show-Commands $v
         if ($env:FLYLANG_HOME) {
-            Say "Keep FLYLANG_HOME set to $Root, or fly keeps its package cache in %USERPROFILE%\.flylang."
+            Say "Keep FLYLANG_HOME set to $Root, or fly keeps its registry in %USERPROFILE%\.flylang."
         }
         if (-not $NoModifyPath) { Show-OtherFly }
     }
@@ -614,6 +615,9 @@ usage: install.ps1 [-Version <version>] [-NoModifyPath]
         foreach ($item in $left) {
             if ((Test-Path -LiteralPath $item) -or (Get-Link $item)) { Warn "$item stays: the installer did not make it" }
         }
+        $registry = Join-Path $Root 'registry'
+        if (Test-Path -LiteralPath $registry) { Say "The local registry stays in ${registry}: delete it if you do not need it." }
+        # what a release up to 0.22 downloaded
         $cache = Join-Path $Root 'cache'
         if (Test-Path -LiteralPath $cache) { Say "The package cache stays in ${cache}: delete it if you do not need it." }
     }

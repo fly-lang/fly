@@ -1,0 +1,310 @@
+namespace fly.registry
+
+import fly.str
+import fly.json
+import fly.json.JsonValue
+import fly.codec
+import fly.targz
+import fly.uuid
+import fly.net.http.Client
+import fly.net.http.Request
+import fly.net.http.Response
+import fly.os.fs
+import fly.os.path
+import fly.os.proc
+import fly.os.proc.Command
+import fly.os.proc.Output
+import fly.data.List
+import fly.data.Map
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Fetcher — brings the files of a package from where it lives: a git repository
+// at a tag, or another fly-registry over HTTP.
+//
+// git is the one external program: it is run directly, with its arguments as
+// they are, never through a shell. A repository is asked for a tag and nothing
+// else (fly-lang/fly#494): a branch or a commit is refused. Whatever goes wrong
+// fails with RegistryError.UPSTREAM and a message that names the package's
+// address; nothing is left in the directory the files were going to.
+//
+// A fly-registry serves the releases made on its machine (RegistryHandler):
+//   GET <url>/packages/<name>                         the versions, a JSON array
+//   GET <url>/packages/<name>/<version>               its checksum and its files
+//   GET <url>/packages/<name>/<version>/files/<path>  one file
+// ─────────────────────────────────────────────────────────────────────────────
+
+public class Fetcher {
+
+    // where the repositories are cloned, and removed once read
+    protected string work
+
+    public Fetcher(const string work) {
+        this.work = work
+    }
+
+    // ── git ──────────────────────────────────────────────────────────────────
+
+    // git — the files of the repository `url` at the tag `tag`, written below
+    // `dest`: the commit the tag names.
+    public string git(const string url, const string tag, const string dest) {
+        if str.isEmpty(url) || str.startsWith(url, "-") {
+            fail RegistryError.BAD_REQUEST, "'{url}' is not the address of a git repository"
+        }
+        if isVersion(tag) == false {
+            fail RegistryError.BAD_REQUEST, "'{tag}' cannot be a tag of '{url}'"
+        }
+        string dir = path.join(this.work, "git-{uuid.v4()}")
+        fs.dirCreateAll(dir, 493)
+        string head = ""
+        handle {
+            head = this.gitIn(dir, url, tag, dest)
+        }
+        this.dropTree(dir)
+        if error {
+            fail error
+        }
+        return head
+    }
+
+    private string gitIn(const string dir, const string url, const string tag, const string dest) {
+        string bare = path.join(dir, "repo.git")
+        string[] clone = {"clone", "--quiet", "--bare", "--depth=1", "--branch", tag, "--", url, bare}
+        Output cloned = this.runGit(clone)
+        if cloned.code != 0 {
+            string why = this.lastLine(cloned.err)
+            fail RegistryError.UPSTREAM, "cannot get tag '{tag}' of '{url}': {why}"
+        }
+        // --branch takes a branch too: only a tag has this name
+        string[] resolve = {"-C", bare, "rev-parse", "--verify", "--quiet", "refs/tags/{tag}^\{commit\}"}
+        Output resolved = this.runGit(resolve)
+        string head = str.trim(resolved.out)
+        if resolved.code != 0 || str.len(head) != 40 {
+            fail RegistryError.UPSTREAM, "'{tag}' is not a tag of '{url}': a git dependency names a tag"
+        }
+        // The files as the repository holds them: with core.autocrlf a Windows
+        // machine would write other line ends, and another checksum.
+        string tar = path.join(dir, "tree.tar")
+        string[] archive = {"-c", "core.autocrlf=false", "-C", bare, "archive", "--format=tar", "-o", tar, head}
+        Output archived = this.runGit(archive)
+        if archived.code != 0 {
+            string why = this.lastLine(archived.err)
+            fail RegistryError.UPSTREAM, "cannot read tag '{tag}' of '{url}': {why}"
+        }
+        handle {
+            targz.extractTar(fs.readBytes(tar), dest)
+        }
+        if error {
+            fail RegistryError.UPSTREAM, "cannot unpack tag '{tag}' of '{url}': {error.message}"
+        }
+        return head
+    }
+
+    // runGit — run git with these arguments and wait for it. It asks nothing on
+    // the terminal, and takes a repository only through the transports a
+    // package address may name: `ext::` would run a command of the address.
+    private Output runGit(const string[] args) {
+        List<string> all = new List<string>()
+        all.add("-c")
+        all.add("protocol.allow=never")
+        string[] allowed = {"https", "http", "ssh", "git", "file"}
+        for p in allowed {
+            all.add("-c")
+            all.add("protocol.{p}.allow=always")
+        }
+        for a in args {
+            all.add(a)
+        }
+        Map<string, string> vars = new Map<string, string>()
+        vars.put("GIT_TERMINAL_PROMPT", "0")
+        Command c = new Command()
+        c.program = "git"
+        c.args = all
+        c.env = vars
+        c.timeoutMs = 600000
+        Output o = new Output()
+        handle {
+            o = proc.capture(c)
+        }
+        delete all
+        delete vars
+        if error {
+            fail RegistryError.UPSTREAM, "git did not run: {error.message}"
+        }
+        return o
+    }
+
+    // lastLine — the last line git wrote, which is the one that tells why.
+    private string lastLine(const string text) {
+        string t = str.trim(text)
+        bool found = false
+        int at = 0
+        found, at = str.findLast(t, "\n")
+        if found {
+            t = str.trim(str.substring(t, at + 1, str.len(t)))
+        }
+        if str.isEmpty(t) {
+            return "git gave no reason"
+        }
+        return t
+    }
+
+    // ── another fly-registry ─────────────────────────────────────────────────
+
+    // versions — the versions the registry at `url` has of a package; none when
+    // it does not have it. The caller deletes the list.
+    public List<string> versions(const string url, const string name) {
+        Client client = new Client()
+        Response r = new Response()
+        handle {
+            r = this.ask(client, "{this.base(url)}/packages/{name}")
+        }
+        delete client
+        if error {
+            fail error
+        }
+        List<string> found = new List<string>()
+        if r.status == 404 {
+            return found
+        }
+        handle {
+            this.wantOk(r, url)
+            JsonValue v = this.parsed(r.body, url)
+            int i = 0
+            while v.isArray() && i < v.size() {
+                JsonValue el = v.at(i)
+                if el.isString() && isVersion(el.asString()) {
+                    found.add(el.asString())
+                }
+                i = i + 1
+            }
+            delete v
+        }
+        if error {
+            delete found
+            fail error
+        }
+        return found
+    }
+
+    // remote — the files of a version the registry at `url` has, written below
+    // `dest`: the checksum the registry gives for them. It fails with
+    // RegistryError.NOT_FOUND when the registry does not have the version.
+    public string remote(const string url, const string name, const string version, const string dest) {
+        Client client = new Client()
+        string sum = ""
+        handle {
+            sum = this.remoteWith(client, url, name, version, dest)
+        }
+        delete client
+        if error {
+            fail error
+        }
+        return sum
+    }
+
+    private string remoteWith(const Client client, const string url, const string name, const string version,
+            const string dest) {
+        string at = "{this.base(url)}/packages/{name}/{codec.percentEncodeComponent(version)}"
+        Response r = this.ask(client, at)
+        if r.status == 404 {
+            fail RegistryError.NOT_FOUND, "the registry at '{url}' has no '{name}' {version}"
+        }
+        this.wantOk(r, url)
+        JsonValue v = this.parsed(r.body, url)
+        string sum = ""
+        List<string> files = new List<string>()
+        handle {
+            if v.isObject() == false || v.has("hash") == false || v.has("files") == false {
+                fail RegistryError.UPSTREAM, "the registry at '{url}' does not describe '{name}' {version}"
+            }
+            sum = v.get("hash").asString()
+            JsonValue list = v.get("files")
+            int i = 0
+            while list.isArray() && i < list.size() {
+                string f = list.at(i).asString()
+                if isFilePath(f) == false {
+                    fail RegistryError.UPSTREAM, "the registry at '{url}' names a file '{f}' in '{name}' {version}"
+                }
+                files.add(f)
+                i = i + 1
+            }
+        }
+        delete v
+        if error {
+            delete files
+            fail error
+        }
+        handle {
+            for f in files {
+                Response got = this.ask(client, "{at}/files/{this.encodedPath(f)}")
+                this.wantOk(got, url)
+                string to = path.join(dest, f)
+                fs.dirCreateAll(path.dirname(to), 493)
+                fs.writeBytes(to, got.body, 420)
+            }
+        }
+        delete files
+        if error {
+            fail error
+        }
+        return sum
+    }
+
+    // base — the address of a registry, without the '/' that may end it.
+    private string base(const string url) {
+        string b = url
+        while str.endsWith(b, "/") {
+            b = str.substring(b, 0, str.len(b) - 1)
+        }
+        return b
+    }
+
+    private string encodedPath(const string file) {
+        List<string> parts = str.split(file, "/")
+        string out = ""
+        string slash = ""
+        for p in parts {
+            out += "{slash}{codec.percentEncodeComponent(p)}"
+            slash = "/"
+        }
+        delete parts
+        return out
+    }
+
+    private Response ask(const Client client, const string url) {
+        Request q = new Request()
+        q.url = url
+        q.timeoutMs = 60000
+        Response r = new Response()
+        handle {
+            r = client.send(q)
+        }
+        if error {
+            fail RegistryError.UPSTREAM, "cannot reach '{url}': {error.message}"
+        }
+        return r
+    }
+
+    private void wantOk(const Response r, const string url) {
+        if r.status < 200 || r.status >= 300 {
+            fail RegistryError.UPSTREAM, "the registry at '{url}' answered {r.status}"
+        }
+    }
+
+    private JsonValue parsed(const string body, const string url) {
+        JsonValue v = null
+        handle {
+            v = json.parse(body)
+        }
+        if error {
+            fail RegistryError.UPSTREAM, "the registry at '{url}' gave an answer that is not JSON"
+        }
+        return v
+    }
+
+    private void dropTree(const string dir) {
+        handle {
+            fs.dirDeleteAll(dir)
+        }
+    }
+}

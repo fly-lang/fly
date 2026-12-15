@@ -299,7 +299,7 @@ cat > "$P/app/Manifest.fly" <<'EOF'
 class Manifest : fly.meta.Manifest {
     string name = "app"
     string version = "0.1.0"
-    Dependency[] dependencies = { new Dependency("greet", "", "", "", "", "", "", "../greet") }
+    Dependency[] dependencies = { new Dependency("greet", "", "", "", "../greet") }
     Target[] targets = { { name = "app", srcDirs = { "src" } } }
 }
 EOF
@@ -311,7 +311,7 @@ void main() {
     io.printLn(greet.word())
 }
 EOF
-if ! (cd "$P/app" && FLYLANG_CACHE="$P/cache" "$FLY" build > "$P/build.log" 2>&1); then
+if ! (cd "$P/app" && FLYLANG_HOME="$P/home" "$FLY" build > "$P/build.log" 2>&1); then
     echo "  FAIL  fly build of a project with a path dependency"
     tail -10 "$P/build.log"
     exit 1
@@ -321,16 +321,16 @@ dr="$("$P/app/.fly/debug/app" 2>&1 || true)"
 [ -f "$P/app/Lock.fly" ] || { echo "  FAIL  the build did not write Lock.fly"; exit 1; }
 echo "  ok    a project builds with a path dependency, and calls it"
 sed -i.bak 's/"hello"/"ciao"/' "$P/greet/src/greet.fly"; rm -f "$P/greet/src/greet.fly.bak"
-(cd "$P/app" && FLYLANG_CACHE="$P/cache" "$FLY" build > "$P/build2.log" 2>&1) || { echo "  FAIL  the second build"; tail -10 "$P/build2.log"; exit 1; }
+(cd "$P/app" && FLYLANG_HOME="$P/home" "$FLY" build > "$P/build2.log" 2>&1) || { echo "  FAIL  the second build"; tail -10 "$P/build2.log"; exit 1; }
 dr="$("$P/app/.fly/debug/app" 2>&1 || true)"
 [ "$dr" = "ciao" ] || { echo "  FAIL  a changed dependency: the program printed '$dr'"; cat "$P/build2.log"; exit 1; }
 echo "  ok    a changed source of the dependency rebuilds it and the program"
-(cd "$P/app" && FLYLANG_CACHE="$P/cache" "$FLY" build > "$P/build3.log" 2>&1) || true
+(cd "$P/app" && FLYLANG_HOME="$P/home" "$FLY" build > "$P/build3.log" 2>&1) || true
 grep -q 'up-to-date app' "$P/build3.log" || { echo "  FAIL  a third build is not up to date:"; cat "$P/build3.log"; exit 1; }
 echo "  ok    with nothing changed, everything is up to date"
 # a dependency with no library is told so
 sed -i.bak 's/lib = "static", //' "$P/greet/Manifest.fly"; rm -f "$P/greet/Manifest.fly.bak"
-nl="$(cd "$P/app" && FLYLANG_CACHE="$P/cache" "$FLY" build 2>&1)" && nrc=0 || nrc=$?
+nl="$(cd "$P/app" && FLYLANG_HOME="$P/home" "$FLY" build 2>&1)" && nrc=0 || nrc=$?
 case "$nl" in
     *"error: dependency 'greet' has no library target"*) ;;
     *) nrc=0 ;;
@@ -351,9 +351,9 @@ public string other() {
     return "other"
 }
 EOF
-sed -i.bak 's#new Dependency("greet", "", "", "", "", "", "", "../greet")#&, new Dependency("hello", "", "", "", "", "", "", "../hello")#' "$P/app/Manifest.fly"
+sed -i.bak 's#new Dependency("greet", "", "", "", "../greet")#&, new Dependency("hello", "", "", "", "../hello")#' "$P/app/Manifest.fly"
 rm -f "$P/app/Manifest.fly.bak"
-nl="$(cd "$P/app" && FLYLANG_CACHE="$P/cache" "$FLY" build 2>&1)" && nrc=0 || nrc=$?
+nl="$(cd "$P/app" && FLYLANG_HOME="$P/home" "$FLY" build 2>&1)" && nrc=0 || nrc=$?
 case "$nl" in
     *"  fly greet"*) nrc=0 ;;
     *"error: namespace 'greet' is declared by package 'greet' and by package 'hello'"*) ;;
@@ -362,7 +362,7 @@ esac
 [ "$nrc" != 0 ] || { echo "  FAIL  two packages declaring one namespace:"; echo "$nl"; exit 1; }
 echo "  ok    two packages declaring one namespace stop the build before it compiles, naming both"
 sed -i.bak 's/^namespace greet$/namespace fly.str/' "$P/hello/src/hello.fly"; rm -f "$P/hello/src/hello.fly.bak"
-nl="$(cd "$P/app" && FLYLANG_CACHE="$P/cache" "$FLY" build 2>&1)" && nrc=0 || nrc=$?
+nl="$(cd "$P/app" && FLYLANG_HOME="$P/home" "$FLY" build 2>&1)" && nrc=0 || nrc=$?
 case "$nl" in
     *"error: package 'hello' declares namespace 'fly.str': 'fly.*' belongs to the Fly toolchain"*) ;;
     *) nrc=0 ;;
@@ -370,7 +370,7 @@ esac
 [ "$nrc" != 0 ] || { echo "  FAIL  a dependency declaring fly.str:"; echo "$nl"; exit 1; }
 echo "  ok    a dependency declaring a namespace of fly.* stops the build"
 sed -i.bak 's/^namespace fly.str$/namespace hello/' "$P/hello/src/hello.fly"; rm -f "$P/hello/src/hello.fly.bak"
-(cd "$P/app" && FLYLANG_CACHE="$P/cache" "$FLY" build > "$P/build7.log" 2>&1) || {
+(cd "$P/app" && FLYLANG_HOME="$P/home" "$FLY" build > "$P/build7.log" 2>&1) || {
     echo "  FAIL  two dependencies with namespaces of their own"; tail -10 "$P/build7.log"; exit 1
 }
 echo "  ok    two dependencies with namespaces of their own build"
@@ -382,7 +382,7 @@ cat > "$P/greet/Manifest.fly" <<'EOF'
 class Manifest : fly.meta.Manifest {
     string name = "greet"
     string version = "1.0.0"
-    Dependency[] dependencies = { new Dependency("hello", "", "", "", "", "", "", "../hello") }
+    Dependency[] dependencies = { new Dependency("hello", "", "", "", "../hello") }
     Target[] targets = { { name = "greet", lib = "static", srcDirs = { "src" } } }
 }
 EOF
@@ -396,7 +396,7 @@ public string word() {
 }
 EOF
 cp "$P/app/Manifest.fly" "$P/app/Manifest.two"
-sed -i.bak 's#, new Dependency("hello", "", "", "", "", "", "", "../hello")##' "$P/app/Manifest.fly"
+sed -i.bak 's#, new Dependency("hello", "", "", "", "../hello")##' "$P/app/Manifest.fly"
 rm -f "$P/app/Manifest.fly.bak"
 cat > "$P/app/src/main.fly" <<'EOF'
 import fly.os.io
@@ -408,7 +408,7 @@ void main() {
     io.printLn(hello.other())
 }
 EOF
-nl="$(cd "$P/app" && FLYLANG_CACHE="$P/cache" "$FLY" build 2>&1)" && nrc=0 || nrc=$?
+nl="$(cd "$P/app" && FLYLANG_HOME="$P/home" "$FLY" build 2>&1)" && nrc=0 || nrc=$?
 case "$nl" in
     *greet.fly.h*) nrc=0 ;;
     *"namespace 'hello' belongs to package 'hello', which is not a dependency of 'app'"*) ;;
@@ -417,7 +417,7 @@ esac
 [ "$nrc" != 0 ] || { echo "  FAIL  importing the namespace of a dependency of a dependency:"; echo "$nl"; exit 1; }
 echo "  ok    a namespace reached only through a dependency is not importable, and the error names both packages"
 mv "$P/app/Manifest.two" "$P/app/Manifest.fly"
-(cd "$P/app" && FLYLANG_CACHE="$P/cache" "$FLY" build > "$P/build9.log" 2>&1) || {
+(cd "$P/app" && FLYLANG_HOME="$P/home" "$FLY" build > "$P/build9.log" 2>&1) || {
     echo "  FAIL  the program with the dependency declared"; tail -10 "$P/build9.log"; exit 1
 }
 dr="$("$P/app/.fly/debug/app" 2>&1 || true)"

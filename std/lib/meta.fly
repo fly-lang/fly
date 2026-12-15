@@ -11,20 +11,17 @@ namespace fly.meta
 // values live in each project's own Manifest.fly.
 // ─────────────────────────────────────────────────────────────────────────────
 
-// Dependency — one [dependencies] / [dev-dependencies] entry. Holds every kind of
-// dependency source; the relevant fields are set per kind:
-//   • registry dep → name + version (+ optional registry alias)
-//   • git dep      → name + git + one of {tag, branch, rev}
-//   • path dep     → name + path
+// Dependency — one [dependencies] / [dev-dependencies] entry. It comes from one
+// place, and the fields say which (fly-lang/fly#494):
+//   • a registry       → name + version (+ the name of the registry)
+//   • a git repository → name + version + git: the version is the tag to take
+//   • a directory      → name + path
 public class Dependency {
     string name         // dependency name (was the [dependencies] table key)
-    string version      // semver requirement, e.g. "^1.2.0" (registry deps)
-    string registry     // name of one of the manifest's `registries`; empty = its default `registry`
-    string git          // git URL (git deps)
-    string tag          // git tag  ref (git deps; one of tag/branch/rev)
-    string branch       // git branch ref
-    string rev          // git commit ref
-    string path         // local path (path deps)
+    string version      // a requirement, e.g. "^1.2.0"; for a git repository its tag, e.g. "v1.2.0"
+    string registry     // one of the manifest's `registries`, or "local"; empty = its default `registry`
+    string git          // the address of a git repository
+    string path         // a directory of this machine
 }
 
 // Target — one [targets.*] entry: a compilable unit (binary or library). Written
@@ -93,7 +90,7 @@ public class Manifest {
     string   flyVersion     // required fly toolchain version ([package].fly-version)
     string   homepage
     string   repository
-    string   registry       // the registry of a dependency that names none (one of `registries`)
+    string   registry       // the registry of a dependency that names none: one of `registries`; empty = "local"
     string[] authors         // [package].authors
     string   publisher      // 0.22: the company a Windows program names in its Properties
     string   copyright      // 0.22: and its copyright line
@@ -105,6 +102,9 @@ public class Manifest {
     Profile[]    profiles         // [profiles.*]
     Registry[]   registries       // the registries dependencies are fetched from
     string[]     linkLibs         // [link].libs
+    // the directories and files of the project a release holds (`fly release`), next
+    // to Manifest.fly and Lock.fly, which it always holds; not written, it is { "src" }
+    string[]     release
 }
 
 // Workspace — the packages built with the one next to it (fly-lang/fly#297). A
@@ -119,14 +119,13 @@ public class Workspace {
     string[] packages       // directories below this one, each holding a Manifest.fly
 }
 
-// LockedPackage — one resolved dependency in a Lock.fly (machine-generated).
+// LockedPackage — one resolved dependency in a Lock.fly (machine-generated): its
+// name, the version chosen and the checksum of its files. Where it comes from is
+// in the Manifest.fly that asks for it, not here (fly-lang/fly#494).
 public class LockedPackage {
     string   name
     string   version
-    string   source          // "git+<url>" | "registry+<name>"
-    string   rev
-    string   tag
-    string   checksum
+    string   checksum        // "sha256:<hex>" of its files; "" for a path dependency
     string[] dependencies    // "<name> <version>" entries
 }
 
@@ -134,7 +133,7 @@ public class LockedPackage {
 // fly.meta.Lockfile and the tool round-trips it with the same parser as the
 // manifest. Machine-generated: "do not edit".
 public class Lockfile {
+    string          format       // the number of this layout, "2"
     string          flyVersion
-    string          checksum     // checksum of the project's Manifest.fly
     LockedPackage[] packages
 }

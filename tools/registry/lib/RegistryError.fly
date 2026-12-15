@@ -1,0 +1,19 @@
+namespace fly.registry
+
+// ─────────────────────────────────────────────────────────────────────────────
+// RegistryError — why the registry refuses what it is asked. RegistryHandler
+// answers each with an HTTP status and the message of the failure.
+// ─────────────────────────────────────────────────────────────────────────────
+
+public enum RegistryError {
+    // a name, a version or a request that cannot be read
+    BAD_REQUEST = 1,
+    // the package, or the version, is not there
+    NOT_FOUND = 2,
+    // the name and the version are in the registry with another content
+    CONFLICT = 3,
+    // the place the package comes from did not give it
+    UPSTREAM = 4,
+    // the directory belongs to a registry of another format
+    FORMAT = 5
+}

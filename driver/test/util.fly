@@ -16,7 +16,7 @@ public string mkToml(const string tpl) {
     return str.replace(tpl, "|", "\"")
 }
 
-// tagDep / branchDep — build a git GitDep (free functions returning a class with
+// tagDep — build a git GitDep (free functions returning a class with
 // only string params are safe; class params in free functions are not).
 public GitDep tagDep(const string url, const string tag) {
     GitDep d = new GitDep()
@@ -28,11 +28,5 @@ public GitDep tagDep(const string url, const string tag) {
 public GitDep regDep(const string req) {
     GitDep d = new GitDep()
     d.setRegistry("", "", req)
-    return d
-}
-public GitDep branchDep(const string url, const string branch) {
-    GitDep d = new GitDep()
-    d.setGitUrl(url)
-    d.setRef(1, branch)
     return d
 }

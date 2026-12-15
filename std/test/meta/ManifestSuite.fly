@@ -61,12 +61,13 @@ suite ManifestSuite {
 
             Dependency git = new Dependency()
             git.name = "flyjson"
+            // the version of a git dependency is the tag to take
+            git.version = "v0.3.1"
             git.git = "https://example.invalid/flyjson.git"
-            git.tag = "v0.3.1"
             assert.assertStr(git.git, "https://example.invalid/flyjson.git", 106)
-            assert.assertStr(git.tag, "v0.3.1", 107)
-            assert.assertEmpty(git.branch, 108)
-            assert.assertEmpty(git.rev, 109)
+            assert.assertStr(git.version, "v0.3.1", 107)
+            assert.assertEmpty(git.registry, 108)
+            assert.assertEmpty(git.path, 109)
 
             Dependency local = new Dependency()
             local.name = "sibling"
@@ -377,33 +378,26 @@ suite ManifestSuite {
             LockedPackage p = new LockedPackage()
             p.name = "flyjson"
             p.version = "0.3.1"
-            p.source = "registry+default"
-            p.rev = "abc123"
-            p.tag = "v0.3.1"
             p.checksum = "sha256-deadbeef"
             p.dependencies = {"alpha 1.0.0", "beta 2.0.0"}
             assert.assertStr(p.name, "flyjson", 501)
             assert.assertStr(p.version, "0.3.1", 502)
-            assert.assertStr(p.source, "registry+default", 503)
-            assert.assertStr(p.rev, "abc123", 504)
-            assert.assertStr(p.tag, "v0.3.1", 505)
             assert.assertStr(p.checksum, "sha256-deadbeef", 506)
             assert.assertStr(joinAll(p.dependencies), "alpha 1.0.0|beta 2.0.0|", 507)
             delete p
         }
-        case "a git-sourced LockedPackage": {
+        case "a path dependency is locked with no checksum": {
             LockedPackage p = new LockedPackage()
             p.name = "sibling"
-            p.source = "git+https://example.invalid/sibling.git"
-            p.rev = "0123456789abcdef"
-            assert.assertTrue(str.startsWith(p.source, "git+"), 508)
-            assert.assertEmpty(p.tag, 509)
+            p.version = "0.1.0"
+            assert.assertStr(p.version, "0.1.0", 508)
+            assert.assertEmpty(p.checksum, 509)
             delete p
         }
         case "a Lockfile holding several packages": {
             Lockfile lf = new Lockfile()
             lf.flyVersion = "0.14.3"
-            lf.checksum = "sha256-manifest"
+            lf.format = "2"
             LockedPackage a = new LockedPackage()
             a.name = "alpha"
             a.version = "1.0.0"
@@ -412,7 +406,7 @@ suite ManifestSuite {
             b.version = "2.0.0"
             lf.packages = {a, b}
             assert.assertStr(lf.flyVersion, "0.14.3", 510)
-            assert.assertStr(lf.checksum, "sha256-manifest", 511)
+            assert.assertStr(lf.format, "2", 511)
             string seen = ""
             int n = 0
             for pkg in lf.packages {
@@ -429,7 +423,7 @@ suite ManifestSuite {
         case "an empty Lockfile": {
             Lockfile lf = new Lockfile()
             assert.assertEmpty(lf.flyVersion, 514)
-            assert.assertEmpty(lf.checksum, 515)
+            assert.assertEmpty(lf.format, 515)
             delete lf
         }
     }

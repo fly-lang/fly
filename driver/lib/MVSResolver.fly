@@ -221,7 +221,8 @@ public class MVSResolver {
     List<QueueEntry> queue
     string rootName                  // the project, named in a conflict without a version
     List<string> choiceNames         // the version chosen for each package (fly-lang/fly#417)
-    List<string> choiceVers          // "" = none to choose (a path, a branch, a revision)
+    List<string> choiceVers          // "" = none to choose (a path)
+    Lockfile pins                    // the versions Lock.fly holds, kept while they fit; null for none
 
     public MVSResolver(const bool dev) {
         this.includeDev = dev
@@ -232,6 +233,26 @@ public class MVSResolver {
         this.rootName = "root"
         this.choiceNames = new List<string>()
         this.choiceVers = new List<string>()
+        this.pins = null
+    }
+
+    // setPins — the versions to keep (fly-lang/fly#494): a package `pins` holds
+    // stays at that version as long as it satisfies every requirement on it, so
+    // a build takes no newer version by itself. null (the default) for none.
+    public void setPins(const Lockfile pins) {
+        this.pins = pins
+    }
+
+    // pinFor — the version Lock.fly holds for `name`, "" for none.
+    public string pinFor(const string name) {
+        if this.pins == null {
+            return ""
+        }
+        LockedPackage p = this.pins.find(name)
+        if p == null {
+            return ""
+        }
+        return p.getVersion()
     }
 
     public int errorCount() {
@@ -483,12 +504,13 @@ public class MVSResolver {
     }
 
     // choose — the version of the package of group `g` that satisfies every
-    // requirement on it (fly-lang/fly#417): for a registry, the highest it has
-    // within every range; for git tags, the highest tag asked for, which every
-    // other one must reach within its major (`v1.2.0` takes `v1.3.0`, not
-    // `v2.0.0`). A free version (`nightly`, `1.0.0-RC1`) agrees only with
-    // itself. "" when there is nothing to choose (a path, a branch, a
-    // revision); a conflict is recorded, naming each requirement.
+    // requirement on it (fly-lang/fly#417): for a registry, the one Lock.fly
+    // holds while it is within every range (fly-lang/fly#494), else the highest
+    // the registry has within them; for git tags, the highest tag asked for,
+    // which every other one must reach within its major (`v1.2.0` takes
+    // `v1.3.0`, not `v2.0.0`). A free version (`nightly`, `1.0.0-RC1`) agrees
+    // only with itself. "" when there is nothing to choose (a path); a conflict
+    // is recorded, naming each requirement.
     public string choose(const ConstraintGroup g, const ManifestFetcher fetcher) {
         int n = g.count()
         if n == 0 {
@@ -540,6 +562,21 @@ public class MVSResolver {
                 i = i + 1
             }
             return free
+        }
+        // the version Lock.fly holds stays while every requirement takes it
+        string pin = this.pinFor(g.getName())
+        if str.isEmpty(pin) == false {
+            bool fits = true
+            i = 0
+            while i < n {
+                if rangeMatchesStr(g.at(i).getDep().getVersionReq(), pin) == false {
+                    fits = false
+                }
+                i = i + 1
+            }
+            if fits {
+                return pin
+            }
         }
         // what the registry has, and the exact versions asked for
         List<string> cands = fetcher.versions(g.getName(), g.at(0).getDep())

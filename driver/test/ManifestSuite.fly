@@ -64,17 +64,12 @@ string fld(const string decl, const string rhs) {
     return nlc(s)
 }
 
-// dep8 — a full positional `new Dependency(name, version, registry, git, tag,
-// branch, rev, path)` (the fly.meta.Dependency field order the reader expects).
-string dep8(const string n, const string v, const string reg, const string git, const string tg, const string br,
-        const string rv, const string pt) {
+// dep5 — a full positional `new Dependency(name, version, registry, git, path)`.
+string dep5(const string n, const string v, const string reg, const string git, const string pt) {
     string s = str.concat("new Dependency(", qq(n))
     s = qarg(s, v)
     s = qarg(s, reg)
     s = qarg(s, git)
-    s = qarg(s, tg)
-    s = qarg(s, br)
-    s = qarg(s, rv)
     s = qarg(s, pt)
     return str.concat(s, ")")
 }
@@ -98,19 +93,13 @@ string tmpBase() {
 string depKindsSrc() {
     string d = str.concat("new Dependency(", str.concat(qq("solo"), ")"))
     d = str.concat(d, ", ")
-    d = str.concat(d, dep8("rdep", "^1.0", "myreg", "", "", "", "", ""))
+    d = str.concat(d, dep5("rdep", "^1.0", "myreg", "", ""))
     d = str.concat(d, ", ")
-    d = str.concat(d, dep8("gtag", "", "", "https://g/x.git", "v1.0", "", "", ""))
+    d = str.concat(d, dep5("gtag", "v1.0", "", "https://g/x.git", ""))
     d = str.concat(d, ", ")
-    d = str.concat(d, dep8("gbr", "", "", "https://g/b.git", "", "main", "", ""))
+    d = str.concat(d, dep5("gfree", "nightly", "", "https://g/n.git", ""))
     d = str.concat(d, ", ")
-    d = str.concat(d, dep8("grev", "", "", "https://g/r.git", "", "", "abc123", ""))
-    d = str.concat(d, ", ")
-    d = str.concat(d, dep8("gprec", "", "", "https://g/p.git", "v9", "dev", "", ""))
-    d = str.concat(d, ", ")
-    d = str.concat(d, dep8("pdep", "", "", "", "", "", "", "../local"))
-    d = str.concat(d, ", ")
-    d = str.concat(d, dep8("pwin", "", "", "https://g/w.git", "", "", "", "vendor/x"))
+    d = str.concat(d, dep5("pdep", "", "", "", "../local"))
     string s = manHead()
     s = str.concat(s, fld("Registry[] registries", "\{ \{ name = \"myreg\", url = \"https://reg.example\" \} \}"))
     s = str.concat(s, fld("string registry", qq("myreg")))
@@ -223,6 +212,34 @@ suite ManifestSuite {
             delete m
             delete mr
         }
+        case "release: what a release holds; not written, it is src (fly-lang/fly#509)": {
+            int e = 0
+            FlyManifestReader mr = new FlyManifestReader()
+            Manifest none = mr.read(fullManifestSrc(), e)
+            assert.assertFalse(none.isReleaseWritten(), 17)
+            assert.assertEqI(none.releaseCount(), 1, 18)
+            assert.assertStr(none.releaseAt(0), "src", 19)
+            delete none
+            string s = manHead()
+            s = str.concat(s, fld("string[] release", "\{ \"lib\", \"docs/guide.md\" \}"))
+            s = str.concat(s, "\}")
+            Manifest two = mr.read(s, e)
+            assert.assertEqI(e, 0, 20)
+            assert.assertTrue(two.isReleaseWritten(), 21)
+            assert.assertEqI(two.releaseCount(), 2, 22)
+            assert.assertStr(two.releaseAt(0), "lib", 23)
+            assert.assertStr(two.releaseAt(1), "docs/guide.md", 24)
+            delete two
+            // an empty list is written too: Manifest.fly and Lock.fly alone
+            string t = manHead()
+            t = str.concat(t, fld("string[] release", "\{ \}"))
+            t = str.concat(t, "\}")
+            Manifest empty = mr.read(t, e)
+            assert.assertTrue(empty.isReleaseWritten(), 25)
+            assert.assertEqI(empty.releaseCount(), 0, 26)
+            delete empty
+            delete mr
+        }
     }
 
     void targetTest() {
@@ -302,13 +319,10 @@ suite ManifestSuite {
             string s = nlc("namespace pkg.lock")
             s = str.concat(s, nlc("import fly.meta.*"))
             s = str.concat(s, nlc("class Lockfile : fly.meta.Lockfile \{"))
+            s = str.concat(s, nlc(str.concat("  string format = ", qq("2"))))
             s = str.concat(s, nlc(str.concat("  string flyVersion = ", qq("0.14.0"))))
-            s = str.concat(s, nlc(str.concat("  string checksum = ", qq("abc123"))))
             string p1 = str.concat("new LockedPackage(", qq("bar"))
             p1 = str.concat(p1, str.concat(", ", qq("1.2.3")))
-            p1 = str.concat(p1, str.concat(", ", qq("registry+default")))
-            p1 = str.concat(p1, str.concat(", ", qq("")))
-            p1 = str.concat(p1, str.concat(", ", qq("")))
             p1 = str.concat(p1, str.concat(", ", qq("deadbeef")))
             p1 = str.concat(p1, ")")
             s = str.concat(s, nlc(str.concat("  LockedPackage[] packages = \{ ", str.concat(p1, " \}"))))
@@ -323,6 +337,7 @@ suite ManifestSuite {
             assert.assertStr(p.getName(), "bar", 53)
             assert.assertStr(p.getVersion(), "1.2.3", 54)
             assert.assertStr(p.getChecksum(), "deadbeef", 55)
+            assert.assertTrue(lf.isCurrent(), 56)
             delete lr
             delete casePool
         }
@@ -369,7 +384,7 @@ suite ManifestSuite {
             FlyManifestReader mr = new FlyManifestReader()
             Manifest m = mr.read(depKindsSrc(), e)
             assert.assertEqI(e, 0, 63)
-            assert.assertEqI(m.depCount(), 8, 64)
+            assert.assertEqI(m.depCount(), 5, 64)
             // name-only dep: version defaults "*", from the default registry
             DepEntry d0 = m.depAt(0)
             GitDep g0 = d0.getDep()
@@ -388,45 +403,33 @@ suite ManifestSuite {
             delete m
             delete mr
         }
-        case "git deps: tag, branch, rev + tag>branch precedence": {
+        case "a git dependency: its version is the tag (fly-lang/fly#494)": {
             int e = 0
             FlyManifestReader mr = new FlyManifestReader()
             Manifest m = mr.read(depKindsSrc(), e)
             DepEntry d2 = m.depAt(2)
             GitDep g2 = d2.getDep()
             assert.assertTrue(g2.isGitDep(), 74)
+            assert.assertFalse(g2.isRegistryDep(), 78)
             assert.assertStr(g2.getGitUrl(), "https://g/x.git", 75)
             assert.assertEqI(g2.getRefKind(), 0, 76)
             assert.assertStr(g2.getRefValue(), "v1.0", 77)
             DepEntry d3 = m.depAt(3)
             GitDep g3 = d3.getDep()
-            assert.assertEqI(g3.getRefKind(), 1, 78)
-            assert.assertStr(g3.getRefValue(), "main", 79)
-            DepEntry d4 = m.depAt(4)
-            GitDep g4 = d4.getDep()
-            assert.assertEqI(g4.getRefKind(), 2, 80)
-            assert.assertStr(g4.getRefValue(), "abc123", 81)
-            DepEntry d5 = m.depAt(5)
-            GitDep g5 = d5.getDep()
-            assert.assertEqI(g5.getRefKind(), 0, 82)
-            assert.assertStr(g5.getRefValue(), "v9", 83)
+            assert.assertEqI(g3.getRefKind(), 0, 82)
+            assert.assertStr(g3.getRefValue(), "nightly", 83)
             delete m
             delete mr
         }
-        case "path deps win over git": {
+        case "a path dependency": {
             int e = 0
             FlyManifestReader mr = new FlyManifestReader()
             Manifest m = mr.read(depKindsSrc(), e)
-            DepEntry d6 = m.depAt(6)
-            GitDep g6 = d6.getDep()
-            assert.assertTrue(g6.isPathDep(), 84)
-            assert.assertStr(g6.getPath(), "../local", 85)
-            assert.assertFalse(g6.isGitDep(), 86)
-            DepEntry d7 = m.depAt(7)
-            GitDep g7 = d7.getDep()
-            assert.assertTrue(g7.isPathDep(), 87)
-            assert.assertFalse(g7.isGitDep(), 88)
-            assert.assertStr(g7.getPath(), "vendor/x", 89)
+            DepEntry d4 = m.depAt(4)
+            GitDep g4 = d4.getDep()
+            assert.assertTrue(g4.isPathDep(), 84)
+            assert.assertStr(g4.getPath(), "../local", 85)
+            assert.assertFalse(g4.isGitDep(), 86)
             delete m
             delete mr
         }
@@ -437,9 +440,9 @@ suite ManifestSuite {
             string s = manHead()
             s = str.concat(s, fld("Registry[] registries", "\{ \{ name = \"r\", url = \"https://reg.example\" \} \}"))
             s = str.concat(s, fld("string registry", qq("r")))
-            string d1 = dep8("mainx", "^1", "", "", "", "", "", "")
+            string d1 = dep5("mainx", "^1", "", "", "")
             s = str.concat(s, fld("Dependency[] dependencies", str.concat("\{ ", str.concat(d1, " \}"))))
-            string d2 = dep8("devx", "^2", "", "", "", "", "", "")
+            string d2 = dep5("devx", "^2", "", "", "")
             s = str.concat(s, fld("Dependency[] devDependencies", str.concat("\{ ", str.concat(d2, " \}"))))
             s = str.concat(s, "\}")
             int e = 0
@@ -601,7 +604,7 @@ suite ManifestSuite {
                     "212 1 6:9 profile 'p' is declared twice", 1128)
             assert.assertStr(firstIssue(str.concat("    Dependency[] dependencies = \{\n",
                     "        new Dependency(\"d\", \"1\"),\n        new Dependency(\"d\", \"2\")\n    \}")),
-                    "212 2 6:9 dependency 'd' is declared twice", 1129)
+                    "212 1 6:9 dependency 'd' is declared twice", 1129)
         }
         case "a target, a profile and a dependency need a name": {
             assert.assertStr(firstIssue("    Target[] targets = \{ \{ path = \"a.fly\" \} \}"),
@@ -615,7 +618,7 @@ suite ManifestSuite {
             assert.assertStr(firstIssue("    Target[] targets = \{ new Target(\"a\", \"b\", \"\", \"x\") \}"),
                     "212 1 4:26 a target is written '\{ name = ..., ... \}' or 'new Target(name, path, lib)'", 1133)
             assert.assertStr(firstIssue("    Dependency[] dependencies = \{ new Dependency(\"d\", 1) \}"),
-                    "212 1 4:35 a dependency is written 'new Dependency(name, version, ...)', from 1 to 8 strings",
+                    "212 1 4:35 a dependency is written 'new Dependency(name, version, ...)', from 1 to 5 strings",
                     1134)
         }
         case "every issue is reported, in the order written": {
@@ -780,10 +783,17 @@ suite ManifestSuite {
                     "    string registry = \"c\"\n    Registry[] registries = \{ \{ name = \"c\", url = \"u\" \} \}")),
                     "0 0", 1152)
         }
-        case "a dependency with no registry needs a default": {
+        case "a dependency with no registry comes from the local one (fly-lang/fly#494)": {
             assert.assertStr(firstIssue("    Dependency[] dependencies = \{ new Dependency(\"json\", \"^1.2\") \}"),
-                    str.concat("212 1 4:35 dependency 'json' names no registry, git or path,",
-                    " and the manifest has no default 'registry'"), 1153)
+                    "0 0", 1153)
+            string named = "    Dependency[] dependencies = \{ new Dependency(\"j\", \"1\", \"local\") \}"
+            assert.assertStr(firstIssue(named), "0 0", 1163)
+            assert.assertStr(firstIssue("    string registry = \"local\""), "0 0", 1164)
+        }
+        case "no manifest defines the registry 'local'": {
+            assert.assertStr(firstIssue("    Registry[] registries = \{ \{ name = \"local\", url = \"u\" \} \}"),
+                    "212 1 4:31 registry 'local' is the local registry of the machine: a manifest cannot define it",
+                    1165)
         }
         case "a registry that is named is one of the registries": {
             assert.assertStr(firstIssue("    Dependency[] dependencies = \{ new Dependency(\"j\", \"1\", \"corp\") \}"),
@@ -793,8 +803,26 @@ suite ManifestSuite {
         }
         case "a git or a path dependency needs no registry": {
             assert.assertStr(firstIssue(str.concat("    Dependency[] dependencies = \{\n",
-                    "        new Dependency(\"g\", \"\", \"\", \"https://g/x.git\", \"nightly\") \}")),
+                    "        new Dependency(\"g\", \"nightly\", \"\", \"https://g/x.git\") \}")),
                     "0 0", 1156)
+        }
+        case "a git dependency names one tag, and nothing else (fly-lang/fly#494)": {
+            string open = "    Dependency[] dependencies = \{ new Dependency(\"g\", "
+            assert.assertStr(firstIssue(str.concat(open, "\"\", \"\", \"https://g/x.git\") \}")),
+                    str.concat("212 1 4:35 dependency 'g' comes from a git repository:",
+                    " its version is the tag to take, as \"v1.2.0\""), 1166)
+            assert.assertStr(firstIssue(str.concat(open, "\"^1.2\", \"\", \"https://g/x.git\") \}")),
+                    str.concat("212 1 4:35 the version '^1.2' of dependency 'g' is not a tag:",
+                    " a git dependency names one tag, with no operator"), 1167)
+            assert.assertStr(firstIssue(str.concat(open, "\"v1\", \"corp\", \"https://g/x.git\") \}")),
+                    "212 1 4:35 dependency 'g' names more than one of a registry, a git repository and a path", 1168)
+            assert.assertStr(firstIssue(str.concat(open, "\"v1\", \"\", \"https://g/x.git\", \"../g\") \}")),
+                    "212 1 4:35 dependency 'g' names more than one of a registry, a git repository and a path", 1169)
+            // a branch and a commit had arguments of their own: there are five now
+            string six = "\"\", \"\", \"https://g/x.git\", \"\", \"main\") \}"
+            assert.assertStr(firstIssue(str.concat(open, six)),
+                    "212 1 4:35 a dependency is written 'new Dependency(name, version, ...)', from 1 to 5 strings",
+                    1173)
         }
         case "the fields of a registry": {
             assert.assertStr(firstIssue("    Registry[] registries = \{ \{ name = \"c\", uri = \"x\" \} \}"),
@@ -838,22 +866,16 @@ suite ManifestSuite {
             string s = nlc("namespace pkg.lock")
             s = str.concat(s, nlc("import fly.meta.*"))
             s = str.concat(s, nlc("class Lockfile : fly.meta.Lockfile \{"))
+            s = str.concat(s, nlc(str.concat("  string format = ", qq("2"))))
             s = str.concat(s, nlc(str.concat("  string flyVersion = ", qq("0.14.5"))))
-            s = str.concat(s, nlc(str.concat("  string checksum = ", qq("sha256:aa"))))
             string p1 = str.concat("new LockedPackage(", qq("alpha"))
             p1 = qarg(p1, "1.0.0")
-            p1 = qarg(p1, "git+https://g/a.git")
-            p1 = qarg(p1, "deadbeef")
-            p1 = qarg(p1, "v1")
             p1 = qarg(p1, "sha256:bb")
             p1 = qarg(p1, "x 1.0.0")
             p1 = qarg(p1, "y ^2")
             p1 = str.concat(p1, ")")
             string p2 = str.concat("new LockedPackage(", qq("beta"))
             p2 = qarg(p2, "2.0.0")
-            p2 = qarg(p2, "registry+central")
-            p2 = qarg(p2, "")
-            p2 = qarg(p2, "")
             p2 = qarg(p2, "sha256:cc")
             p2 = str.concat(p2, ")")
             string arr = str.concat("\{ ", str.concat(p1, str.concat(", ", str.concat(p2, " \}"))))
@@ -863,14 +885,13 @@ suite ManifestSuite {
             FlyLockReader lr = new FlyLockReader()
             Lockfile lf = lr.read(s, e)
             assert.assertEqI(e, 0, 233)
-            assert.assertEqI(lf.getFormatVersion(), 1, 234)
-            assert.assertStr(lf.getTomlChecksum(), "sha256:aa", 235)
+            assert.assertStr(lf.getFormat(), "2", 234)
+            assert.assertStr(lf.getFlyVersion(), "0.14.5", 235)
             assert.assertEqI(lf.packageCount(), 2, 236)
             LockedPackage a = lf.packageAt(0)
-            assert.assertStr(a.getSource(), "git+https://g/a.git", 237)
-            assert.assertStr(a.getRev(), "deadbeef", 238)
-            assert.assertStr(a.getTag(), "v1", 239)
+            assert.assertStr(a.getVersion(), "1.0.0", 237)
             assert.assertStr(a.getChecksum(), "sha256:bb", 240)
+            assert.assertStr(lf.packageAt(1).getChecksum(), "sha256:cc", 238)
             assert.assertEqI(a.depCount(), 2, 241)
             assert.assertStr(a.depAt(0), "x 1.0.0", 242)
             assert.assertStr(a.depAt(1), "y ^2", 243)
@@ -902,30 +923,31 @@ suite ManifestSuite {
             casePool.activate()
             Lockfile src = new Lockfile()
             src.setFlyVersion("0.14.5")
-            src.setTomlChecksum("sha256:manifest")
             LockedPackage p = new LockedPackage()
             p.setName("alpha")
             p.setVersion("1.2.3")
-            p.setSource("git+https://g/a.git")
-            p.setRev("deadbeef")
-            p.setTag("v1.2.3")
             p.setChecksum("sha256:pkg")
             p.addDep("x 1.0.0")
             p.addDep("y ^2")
             src.addPackage(p)
+            LockedPackage p2 = new LockedPackage()
+            p2.setName("beta")
+            p2.setVersion("0.1.0")
+            src.addPackage(p2)
             string ser = src.serialize()
             int e = 0
             FlyLockReader lr = new FlyLockReader()
             Lockfile back = lr.read(ser, e)
             assert.assertEqI(e, 0, 246)
-            assert.assertStr(back.getTomlChecksum(), "sha256:manifest", 247)
-            assert.assertEqI(back.packageCount(), 1, 248)
+            assert.assertTrue(back.isCurrent(), 247)
+            assert.assertEqI(back.packageCount(), 2, 248)
+            // each package has a line of its own
+            assert.assertTrue(str.contains(ser, "\{\n    new LockedPackage(\"alpha\""), 251)
+            assert.assertTrue(str.contains(ser, ",\n    new LockedPackage(\"beta\", \"0.1.0\", \"\")\n  \}"), 252)
+            assert.assertTrue(back.samePackages(src), 253)
             LockedPackage b = back.packageAt(0)
             assert.assertStr(b.getName(), "alpha", 249)
             assert.assertStr(b.getVersion(), "1.2.3", 250)
-            assert.assertStr(b.getSource(), "git+https://g/a.git", 251)
-            assert.assertStr(b.getRev(), "deadbeef", 252)
-            assert.assertStr(b.getTag(), "v1.2.3", 253)
             assert.assertStr(b.getChecksum(), "sha256:pkg", 254)
             assert.assertEqI(b.depCount(), 2, 255)
             // 256 skipped: exit codes wrap at 256 on POSIX, 256 would read as 0
@@ -936,26 +958,53 @@ suite ManifestSuite {
         }
     }
 
-    void lockStaleTest() {
-        case "isStale tracks the manifest checksum": {
-            string fp = path.join(tmpBase(), "man_suite_stale.txt")
-            fs.writeStr(fp, "manifest body", 420)
-            string h = shell.sha256File(fp)
-            Lockfile lf = new Lockfile()
-            bool s1 = lf.isStale(fp)
-            lf.setTomlChecksum(h)
-            bool s2 = lf.isStale(fp)
-            lf.setTomlChecksum("sha256:bogus")
-            bool s3 = lf.isStale(fp)
-            string fpMiss = path.join(tmpBase(), "man_suite_stale_missing.txt")
-            bool s4 = lf.isStale(fpMiss)
-            quiet.del(fp)
-            assert.assertNotEmpty(h, 259)
-            assert.assertTrue(s1, 260)
-            assert.assertFalse(s2, 261)
-            assert.assertTrue(s3, 262)
-            assert.assertTrue(s4, 263)
-            delete lf
+    void lockFormatTest() {
+        case "a Lock.fly an earlier release wrote is not current (fly-lang/fly#494)": {
+            Pool casePool = new Pool()
+            casePool.activate()
+            string s = nlc("namespace pkg.lock")
+            s = str.concat(s, nlc("import fly.meta.*"))
+            s = str.concat(s, nlc("class Lockfile : fly.meta.Lockfile \{"))
+            s = str.concat(s, nlc(str.concat("  string flyVersion = ", qq("0.22.0"))))
+            s = str.concat(s, nlc(str.concat("  string checksum = ", qq("sha256:aa"))))
+            s = str.concat(s, nlc("  LockedPackage[] packages = \{ \}"))
+            s = str.concat(s, "\}")
+            int e = 0
+            FlyLockReader lr = new FlyLockReader()
+            Lockfile lf = lr.read(s, e)
+            assert.assertEqI(e, 0, 259)
+            assert.assertFalse(lf.isCurrent(), 260)
+            assert.assertStr(lf.getFormat(), "", 261)
+            Lockfile fresh = new Lockfile()
+            assert.assertTrue(fresh.isCurrent(), 262)
+            delete lr
+            delete casePool
+        }
+        case "samePackages: names, versions and checksums, in their order": {
+            Pool casePool = new Pool()
+            casePool.activate()
+            Lockfile a = new Lockfile()
+            Lockfile b = new Lockfile()
+            assert.assertTrue(a.samePackages(b), 270)
+            LockedPackage pa = new LockedPackage()
+            pa.setName("alpha")
+            pa.setVersion("1.0.0")
+            pa.setChecksum("sha256:one")
+            a.addPackage(pa)
+            assert.assertFalse(a.samePackages(b), 271)
+            LockedPackage pb = new LockedPackage()
+            pb.setName("alpha")
+            pb.setVersion("1.0.0")
+            pb.setChecksum("sha256:two")
+            b.addPackage(pb)
+            assert.assertFalse(a.samePackages(b), 272)
+            pb.setChecksum("sha256:one")
+            // the version of Fly that wrote it is not what it holds
+            b.setFlyVersion("9.9.9")
+            assert.assertTrue(a.samePackages(b), 273)
+            pb.setVersion("1.0.1")
+            assert.assertFalse(a.samePackages(b), 274)
+            delete casePool
         }
     }
 
@@ -970,7 +1019,6 @@ suite ManifestSuite {
             int cMissing = missing.packageCount()
             Lockfile src = new Lockfile()
             src.setFlyVersion("0.14.5")
-            src.setTomlChecksum("sha256:m")
             LockedPackage p = new LockedPackage()
             p.setName("gamma")
             p.setVersion("3.0.0")

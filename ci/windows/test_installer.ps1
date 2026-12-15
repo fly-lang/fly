@@ -13,7 +13,7 @@
 #   3. an archive or a SHA256SUMS that was changed, a missing line, a failed
 #      attestation: the install fails and the version before still works;
 #   4. PATH keeps its %NAME% entries and values longer than 1024 characters;
-#   5. uninstall: no Fly, PATH as it was, the cache and what others put there stay;
+#   5. uninstall: no Fly, PATH as it was, the registry and what others put there stay;
 #   6. a script cut half-way runs nothing.
 # Nothing of this machine is touched: the home is temporary, and a file stands for
 # the user's PATH (FLYLANG_INSTALL_PATH_FILE). The registry is read and written in
@@ -103,7 +103,7 @@ function Invoke-In([string]$Program, [string[]]$Arguments, [string]$Cwd = $scrip
     $i.RedirectStandardOutput = $true
     $i.RedirectStandardError = $true
     $i.RedirectStandardInput = $true
-    foreach ($n in 'HOME', 'FLYLANG_HOME', 'FLYLANG_INSTALL_ROOT', 'FLYLANG_CACHE', 'FLYLANG_INSTALL_FROM', 'GH_TOKEN', 'GITHUB_TOKEN') {
+    foreach ($n in 'HOME', 'FLYLANG_HOME', 'FLYLANG_INSTALL_ROOT', 'FLYLANG_INSTALL_FROM', 'GH_TOKEN', 'GITHUB_TOKEN') {
         [void]$i.Environment.Remove($n)
     }
     $i.Environment['USERPROFILE'] = $script:UserHome
@@ -154,7 +154,7 @@ function Start-Build([string]$Exe, [string]$Cwd) {
     $i.UseShellExecute = $false
     $i.RedirectStandardOutput = $true
     $i.RedirectStandardError = $true
-    foreach ($n in 'HOME', 'FLYLANG_HOME', 'FLYLANG_CACHE') { [void]$i.Environment.Remove($n) }
+    foreach ($n in 'HOME', 'FLYLANG_HOME') { [void]$i.Environment.Remove($n) }
     $i.Environment['USERPROFILE'] = $script:UserHome
     return [Diagnostics.Process]::Start($i)
 }
@@ -205,8 +205,8 @@ foreach ($script:Shell in $PS5, $PS7) {
     Assert-Has $t 'Hello, world!', 'rc=0' 'building and running a program in the new home'
     Ok "install: fly $V runs in a new shell and builds a program, under '$(Split-Path -Leaf $script:UserHome)'"
 
-    # the packages a project downloads go to ~/.flylang/cache, with HOME not set too:
-    # it used to be .fly\cache of the project, which `fly clean` deletes
+    # a project with a dependency builds; the local registry is in ~/.flylang, with HOME
+    # not set too, and `fly clean` leaves it alone
     [void](New-Item -ItemType Directory "$script:UserHome\greet\src")
     "namespace greet`n`npublic string word() {`n    return `"hello from greet`"`n}`n" | Set-Content -LiteralPath "$script:UserHome\greet\src\greet.fly" -NoNewline
     @'
@@ -220,18 +220,18 @@ class Manifest : fly.meta.Manifest {
 class Manifest : fly.meta.Manifest {
     string name = "hello"
     string version = "0.1.0"
-    Dependency[] dependencies = { new Dependency("greet", "", "", "", "", "", "", "../greet") }
+    Dependency[] dependencies = { new Dependency("greet", "", "", "", "../greet") }
     Target[] targets = { { name = "hello", srcDirs = { "src" } } }
 }
 '@ | Set-Content -LiteralPath "$proj\Manifest.fly"
     "import fly.os.io`nimport greet`n`nvoid main() {`n    io.printLn(greet.word())`n}`n" | Set-Content -LiteralPath "$proj\src\main.fly" -NoNewline
     Assert-Has (Invoke-In $exe @('run') $proj) 'hello from greet', 'rc=0' 'a project with a dependency'
-    if (-not (Test-Path -LiteralPath "$FH\cache") -or (Test-Path -LiteralPath "$proj\.fly\cache")) { Fail 'the package cache is not in ~/.flylang' }
-    'x' | Set-Content -LiteralPath "$FH\cache\kept"
+    [void](New-Item -ItemType Directory -Force "$FH\registry")
+    'x' | Set-Content -LiteralPath "$FH\registry\kept"
     Assert-Has (Invoke-In $exe @('clean') $proj) 'rc=0' 'fly clean'
-    if (-not (Test-Path -LiteralPath "$FH\cache\kept")) { Fail 'fly clean deleted the package cache' }
-    Remove-Item -LiteralPath "$FH\cache\kept"
-    Ok 'the package cache is in ~/.flylang, and fly clean leaves it alone'
+    if (-not (Test-Path -LiteralPath "$FH\registry\kept")) { Fail 'fly clean deleted the local registry' }
+    Remove-Item -LiteralPath "$FH\registry" -Recurse
+    Ok 'a project with a dependency builds, and fly clean leaves the local registry alone'
 
     # the same again, with no archive to download
     $again = (New-Item -ItemType Directory "$OUT\again$round").FullName
@@ -355,13 +355,13 @@ class Manifest : fly.meta.Manifest {
     Ok "a version before 0.22.0: the script says it has no commands, and is the way back"
 
     # 5. uninstall
-    [void](New-Item -ItemType Directory -Force "$FH\cache\github.com")
-    'x' | Set-Content -LiteralPath "$FH\cache\github.com\x"
+    [void](New-Item -ItemType Directory -Force "$FH\registry\packages")
+    'x' | Set-Content -LiteralPath "$FH\registry\packages\x"
     [void](New-Item -ItemType Directory "$FH\versions\1.2.3")
     'mine' | Set-Content -LiteralPath "$FH\versions\1.2.3\mine.txt"
     Assert-Has (Invoke-Script '-From', $REL, '-Version', '1.2.3') 'the installer did not make it', 'rc=1' 'a version directory of others'
     $t = Invoke-In "$FH\current\fly.exe" 'uninstall', '--all'
-    Assert-Has $t "Removed Fly $V", '1.2.3 stays', 'The package cache stays', 'rc=0' 'fly uninstall --all'
+    Assert-Has $t "Removed Fly $V", '1.2.3 stays', 'The local registry stays', 'rc=0' 'fly uninstall --all'
     for ($i = 0; $i -lt 120 -and (Get-ChildItem -LiteralPath $FH -Force -Filter '.installing.*'); $i++) { Start-Sleep -Milliseconds 500 }
     Assert-NoLeftover 'fly uninstall --all'
     $left = (Get-ChildItem -LiteralPath $FH -Force -Recurse -File | ForEach-Object Name | Sort-Object) -join ' '
@@ -369,7 +369,7 @@ class Manifest : fly.meta.Manifest {
     if (Get-Current) { Fail 'fly uninstall --all left current' }
     if ([IO.File]::ReadAllText($script:PathFile) -cne $TRICKY) { Fail 'the PATH after the uninstall' ([IO.File]::ReadAllText($script:PathFile)) }
     Assert-Has (Invoke-Script '-Uninstall') 'nothing was removed', 'rc=1' 'a second uninstall'
-    Ok 'uninstall: no Fly, PATH as it was; the cache and what the installer did not make stay'
+    Ok 'uninstall: no Fly, PATH as it was; the registry and what the installer did not make stay'
 
     # a directory of someone else's, named by FLYLANG_HOME
     $mine = (New-Item -ItemType Directory "$OUT\mine$round\versions\$V").FullName

@@ -395,6 +395,59 @@ suite MVSResolverSuite {
             delete r
             delete casePool
         }
+        case "a version Lock.fly holds stays while every requirement takes it (fly-lang/fly#494)": {
+            Pool casePool = new Pool()
+            casePool.activate()
+            MVSResolver r = new MVSResolver(false)
+            Manifest root = new Manifest()
+            root.setName("app")
+            root.setVersion("0.1.0")
+            root.addDep("libA", regDep("^1.0"))
+            root.addDep("libB", regDep("^1.0"))
+            Lockfile pins = new Lockfile()
+            LockedPackage held = new LockedPackage()
+            held.setName("libA")
+            held.setVersion("1.1.0")
+            pins.addPackage(held)
+            r.setPins(pins)
+            RegistryMock f = new RegistryMock("^1.1")
+            List<ResolvedPackage> res = r.resolve(root, f)
+            assert.assertTrue(r.errorsEmpty(), 110)
+            // without the lock it would be 1.3.0, the highest of the major
+            assert.assertStr(r.findResolved(res, "libA").getVersion(), "1.1.0", 111)
+            assert.assertStr(r.pinFor("libA"), "1.1.0", 112)
+            assert.assertStr(r.pinFor("libB"), "", 113)
+            delete res
+            delete f
+            delete root
+            delete r
+            delete casePool
+        }
+        case "a version Lock.fly holds goes when a requirement no longer takes it": {
+            Pool casePool = new Pool()
+            casePool.activate()
+            MVSResolver r = new MVSResolver(false)
+            Manifest root = new Manifest()
+            root.setName("app")
+            root.setVersion("0.1.0")
+            root.addDep("libA", regDep("^1.0"))
+            root.addDep("libB", regDep("^1.0"))
+            Lockfile pins = new Lockfile()
+            LockedPackage held = new LockedPackage()
+            held.setName("libA")
+            held.setVersion("1.0.0")
+            pins.addPackage(held)
+            r.setPins(pins)
+            RegistryMock f = new RegistryMock("^1.1")
+            List<ResolvedPackage> res = r.resolve(root, f)
+            assert.assertTrue(r.errorsEmpty(), 114)
+            assert.assertStr(r.findResolved(res, "libA").getVersion(), "1.3.0", 115)
+            delete res
+            delete f
+            delete root
+            delete r
+            delete casePool
+        }
         case "incompatible ranges: no version, each requirement named": {
             Pool casePool = new Pool()
             casePool.activate()

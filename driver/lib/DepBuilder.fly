@@ -13,15 +13,15 @@ import fly.os.path
 
 // ─────────────────────────────────────────────────────────────────────────────
 // DepBuilder — the dependencies of a project, built before its targets
-// (fly-lang/fly#301). `fly lock` resolved and fetched them; nothing built them,
-// so a source of the project could not import a namespace of a dependency.
+// (fly-lang/fly#301).
 //
 // prepare():
-//   1. Lock.fly is read; missing, or no longer the lock of this manifest (it
-//      stores the manifest's checksum), the dependencies are resolved first and
-//      it is written again — a build never asks for `fly lock` by hand.
-//   2. each locked package is found where its source says: a path dependency
-//      where it is, a git or registry one in the cache.
+//   1. the packages the project needs are resolved (commands.resolveDeps): one
+//      version of each, in the local registry of the machine, which downloads
+//      what it does not have; Lock.fly is followed, and written when what it
+//      holds changes - there is no command to write it (fly-lang/fly#494).
+//   2. the manifest of each is read where its files are: a path dependency
+//      where it is, any other in the registry.
 //   3. the packages the project reaches (its dependencies, theirs, ...; the
 //      dev-dependencies of the project for `fly test` alone) are ordered so
 //      that a package comes after the ones it depends on.
@@ -41,7 +41,7 @@ public class DepBuilder {
     bool includeDev
     bool force
     string outBase                 // absolute <output>/deps
-    List<string> names             // every locked package
+    List<string> names             // every package of the build
     List<string> versions
     List<string> dirs              // ... where its sources are (absolute)
     List<Manifest> manifests       // ... its manifest
@@ -49,7 +49,7 @@ public class DepBuilder {
     List<string> visiting          // the walk's stack (a cycle is an error)
     List<string> libDirs           // the directories of the libraries built
     string stamp
-    string missing                 // a locked package that is not on disk
+    string missing                 // a package whose manifest does not read
     List<string> nsNames           // every namespace the build declares ...
     List<string> nsOwners          // ... and the package declaring it (checkNamespaces)
 
@@ -158,30 +158,12 @@ public class DepBuilder {
         if this.hasWork() == false {
             return 0
         }
-        int le = 0
-        Lockfile lf = readLock("Lock.fly", le)
-        bool relock = le != 0
-        if relock == false {
-            relock = lf.isStale(commands.manifestPath())
+        if commands.resolveDeps(this.root, this.names, this.versions, this.dirs) != 0 {
+            return 1
         }
-        if relock == false {
-            // a lock whose packages are not all on disk (a cleared cache, a lock
-            // written by an older fly) is resolved again, once
-            relock = this.locate(lf) == false
-        }
-        if relock {
-            if commands.doLock(this.root, commands.manifestPath()) != 0 {
-                return 1
-            }
-            lf = readLock("Lock.fly", le)
-            if le != 0 {
-                io.printErrLn("error: Lock.fly cannot be read back")
-                return 1
-            }
-            if this.locate(lf) == false {
-                io.printErrLn("error: dependency '{this.missing}' is not on disk")
-                return 1
-            }
+        if this.readManifests() == false {
+            io.printErrLn("error: the Manifest.fly of dependency '{this.missing}' cannot be read")
+            return 1
         }
         if this.walkRoot() == false {
             return 1
@@ -388,73 +370,24 @@ public class DepBuilder {
         return false
     }
 
-    // dirOf — where the sources of a locked package are: `path+<dir>`,
-    // `registry+<url>` (the cache entry <name>/<version>) or `git+<url>` (the
-    // cache entry of its commit). Empty for a source this fly does not write.
-    string dirOf(const LockedPackage p, const Cache cache) {
-        string src = p.getSource()
-        if str.startsWith(src, "path+") {
-            return path.absolute(str.substring(src, 5, str.len(src)))
-        }
-        if str.startsWith(src, "registry+") {
-            string url = str.substring(src, 9, str.len(src))
-            if str.contains(url, "://") == false {
-                return ""
-            }
-            string key = "{p.getName()}/{p.getVersion()}"
-            RegistryFetcher rf = new RegistryFetcher(cache)
-            string result = rf.packageRoot(cache.entryPath(url, key))
-            delete rf
-            return result
-        }
-        if str.startsWith(src, "git+") {
-            return cache.entryPath(str.substring(src, 4, str.len(src)), p.getRev())
-        }
-        return ""
-    }
-
-    // locate — every locked package found on disk with a manifest that reads;
-    // false with `missing` set otherwise.
-    bool locate(const Lockfile lf) {
-        this.names.clear()
-        this.versions.clear()
-        this.dirs.clear()
-        int mi = 0
-        while mi < this.manifests.size() {
-            Manifest om = this.manifests.get(mi)
-            delete om
-            mi = mi + 1
-        }
-        this.manifests.clear()
-        Cache cache = new Cache()
+    // readManifests — the manifest of every package of `names`, read in its
+    // directory; false with `missing` set to the one that does not read.
+    bool readManifests() {
         int i = 0
-        while i < lf.packageCount() {
-            LockedPackage p = lf.packageAt(i)
-            string dir = this.dirOf(p, cache)
-            string mf = path.join(dir, "Manifest.fly")
-            if str.isEmpty(dir) || manifestState(dir) != 0 {
-                this.missing = p.getName()
-                delete cache
-                return false
-            }
+        while i < this.names.size() {
+            string dir = this.dirs.get(i)
             int e = 0
             FlyManifestReader r = new FlyManifestReader()
-            Manifest m = r.read(quiet.readStr(mf), e)
-            if e != 0 {
+            Manifest m = r.read(quiet.readStr(path.join(dir, "Manifest.fly")), e)
+            delete r
+            if manifestState(dir) != 0 || e != 0 {
                 delete m
-                this.missing = p.getName()
-                delete r
-                delete cache
+                this.missing = this.names.get(i)
                 return false
             }
-            this.names.add(p.getName())
-            this.versions.add(p.getVersion())
-            this.dirs.add(dir)
             this.manifests.add(m)     // deleted by the destructor
             i = i + 1
-            delete r
         }
-        delete cache
         return true
     }
 

@@ -9,7 +9,8 @@
 #   versions/<version>/   a release archive, unpacked as it is
 #   current               symbolic link to one of them
 #   env                   the PATH line the shell profiles read
-#   cache/                the packages `fly` downloads; never touched here
+#   registry/             the local registry: the releases made on this machine and the
+#                         packages `fly` downloads; never touched here
 #
 # The PATH gets <home>/current/bin once: another version only moves the link. A
 # version in use is never written over. An archive is unpacked only when its
@@ -66,7 +67,7 @@ usage: install.sh [--version <version>] [--no-modify-path]
   --version <version>  install this version, not the latest one; $OLDEST_VERSION or later
   --no-modify-path     leave the shell profiles alone
   --uninstall          remove Fly and its PATH entry, or only the version given;
-                       the package cache stays
+                       the local registry stays
   --help               this text
 USAGE
 }
@@ -569,7 +570,7 @@ cmd_install() {
     fi
     say_commands "$version"
     if [ -n "${FLYLANG_HOME:-}" ]; then
-        say "Keep FLYLANG_HOME set to $ROOT, or fly keeps its package cache in ~/.flylang."
+        say "Keep FLYLANG_HOME set to $ROOT, or fly keeps its registry in ~/.flylang."
     fi
     warn_other_fly
     warn_linker
@@ -653,6 +654,10 @@ cmd_uninstall_all() {
             warn "$dir stays: the installer did not make it"
         fi
     done
+    if [ -d "$ROOT/registry" ]; then
+        say "The local registry stays in $ROOT/registry: delete it if you do not need it."
+    fi
+    # what a release up to 0.22 downloaded
     if [ -d "$ROOT/cache" ]; then
         say "The package cache stays in $ROOT/cache: delete it if you do not need it."
     fi

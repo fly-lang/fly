@@ -1,293 +1,503 @@
 # -----------------------------------------------------------------------------
-# test_registry.ps1 - end-to-end test of fly-registry over real HTTP.
+# test_registry.ps1 - end-to-end test of the local registry (fly-lang/fly#494):
+# fly-registry as a program, over real sockets, and `fly` building projects whose
+# dependencies it brings.
 #
-# Starts the server on an OS-chosen port (--port 0, the bound port is printed on
-# stdout), then drives it with real requests over a real socket:
-#   1. GET  /v1/mypkg              on an empty registry -> 404
-#   2. POST /v1/mypkg/1.0.0        without a token      -> 401
-#   3. POST /v1/mypkg/1.0.0        with the token       -> 201
-#   4. GET  /v1/mypkg                                   -> ["1.0.0"]
-#   5. GET  /v1/mypkg/1.0.0                             -> Manifest.fly content,
-#                                                          extracted IN-PROCESS
-#   6. GET  /v1/mypkg/1.0.0/download                    -> the tarball, byte-exact
-#   7. GET  /v1/search?q=my                             -> ["mypkg"]
-#   8. GET  /v1/..%2f..%2fetc                           -> 400 (path traversal)
-#   9. POST of a non-gzip body                          -> 400
+# Two directories of Fly, each with its registry:
+#   corp/   stands for a registry on another machine. Its releases are made here
+#           by hand, and a fly-registry started on a port serves them.
+#   home/   is the machine of the developer (FLYLANG_HOME for every `fly` run
+#           below). Nobody starts its fly-registry: `fly` does.
 #
-# The server serves ONE request per run (--once) so nothing is left listening;
-# the storage directory carries state across the runs, which is what makes the
-# publish→list→download sequence a real integration test rather than nine
-# independent unit checks.
+#   1. fly-registry refuses a command line it cannot read
+#   2. another machine reads the releases of corp/, and only reads
+#   3. a second fly-registry on a registry that is served says so and ends
+#   4. a project with a dependency from corp, one from a git tag and one that is
+#      a release of this machine builds; `fly` started the registry by itself;
+#      Lock.fly holds name, version and checksum of each
+#   5. Lock.fly is followed: a newer version is taken only with --update
+#   6. a package that is no longer the one Lock.fly holds stops the build;
+#      --refresh takes it, and says so
+#   7. what cannot be: a branch, a package its registry does not have, a
+#      registry named `local`, a Lock.fly of an earlier release, `fly lock`
+#   8. `fly registry clean` removes what was downloaded, never a release
+#   9. a download that fails leaves nothing in the registry
+#  10. two builds at once, with no registry running, start one and both succeed
+#  11. `fly registry stop` stops it; one started with --idle stops by itself
+#  12. `fly release` makes a release of a project, which another project uses at
+#      once: what it holds, what stops it, --override, the `release` of the manifest
+#  13. `fly registry start` and `list`, and the page of the registry
+#  14. `fly verify`, and a file of a package changed on the disk
 # -----------------------------------------------------------------------------
 $ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $false
 Set-Location (Resolve-Path (Join-Path $PSScriptRoot '..\..'))
-
 $STAGE = if ($env:STAGE) { $env:STAGE } else { '2' }
-$EXE = ".fly/bootstrap/stage$STAGE/fly-registry.exe"
-if (-not (Test-Path $EXE)) { Write-Host "error: '$EXE' not found - run ci/windows/stage2.ps1 first."; exit 1 }
-$EXE = (Resolve-Path $EXE).Path
+$BIN = ".fly/bootstrap/stage$STAGE"
+if (-not (Test-Path "$BIN/fly-registry.exe")) { Write-Host "error: '$BIN/fly-registry.exe' not found - run ci/windows/stage2.ps1 first."; exit 1 }
+$BIN = (Resolve-Path $BIN).Path
+$REG = Join-Path $BIN 'fly-registry.exe'
+$FLY = Join-Path $BIN 'fly.exe'
+if (-not (Get-Command git -ErrorAction SilentlyContinue)) { Write-Host 'error: git not found: a git dependency needs it.'; exit 1 }
 
-$FIX = 'tools/registry/test/fixtures/regpkg.tar.gz'
-if (-not (Test-Path $FIX)) { Write-Host "error: fixture '$FIX' not found."; exit 1 }
-$tarball = [System.IO.File]::ReadAllBytes((Resolve-Path $FIX).Path)
-
-$D = ".fly/bootstrap/stage$STAGE/registry_test"
+$D = Join-Path $BIN 'registry_test'
 Remove-Item $D -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $D | Out-Null
-$STORAGE = (Resolve-Path $D).Path
-$TOKEN = 'secret-token'
+$CORP = Join-Path $D 'corp'
+$HOMEDIR = Join-Path $D 'home'
+$utf8 = New-Object System.Text.UTF8Encoding($false)
 
 $failed = 0
 function Check([bool]$cond, [string]$what) {
-    if ($cond) { Write-Host "  ok    $what" }
-    else       { Write-Host "  FAIL  $what"; $script:failed = 1 }
+    if ($cond) { Write-Host "  ok    $what" } else { Write-Host "  FAIL  $what"; $script:failed = 1 }
+}
+function Write-Text([string]$Path, [string]$Text) {
+    New-Item -ItemType Directory -Force (Split-Path $Path) | Out-Null
+    # LF, and one at the end: the same bytes as ci/linux/test_registry.sh writes
+    $lf = $Text.Replace("`r`n", "`n")
+    if (-not $lf.EndsWith("`n")) { $lf += "`n" }
+    [System.IO.File]::WriteAllText($Path, $lf, $utf8)
+}
+function Get-Sha256([byte[]]$Bytes) {
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try { return -join ($sha.ComputeHash($Bytes) | ForEach-Object { $_.ToString('x2') }) } finally { $sha.Dispose() }
 }
 
-# Serve exactly one request and return the raw response bytes.
-function Invoke-Registry([byte[]]$RequestBytes) {
-    $psi = New-Object System.Diagnostics.ProcessStartInfo
-    $psi.FileName = $EXE
-    $psi.Arguments = "--storage `"$STORAGE`" --host 127.0.0.1 --port 0 --token $TOKEN --once"
-    $psi.RedirectStandardOutput = $true
-    $psi.UseShellExecute = $false
-    $p = [System.Diagnostics.Process]::Start($psi)
+# The checksum of a package, worked out here and not by the code under test: the
+# path of each file (with '/', sorted byte by byte) and its SHA-256, a line each.
+function Get-TreeHash([string]$Dir) {
+    $root = (Resolve-Path $Dir).Path
+    $files = @(Get-ChildItem $root -Recurse -File | ForEach-Object { $_.FullName.Substring($root.Length + 1).Replace('\', '/') })
+    [Array]::Sort($files, [System.StringComparer]::Ordinal)
+    $lines = ''
+    foreach ($f in $files) { $lines += "$f`nsha256:$(Get-Sha256 ([System.IO.File]::ReadAllBytes((Join-Path $root $f))))`n" }
+    return "sha256:$(Get-Sha256 $utf8.GetBytes($lines))"
+}
 
-    # Wait for the "ready : port N" line, which is emitted after listen().
-    $port = 0
+# A library package: its manifest and one source whose answer() returns $Answer.
+function Write-Package([string]$Dir, [string]$Name, [string]$Version, [int]$Answer) {
+    $ns = $Name.Replace('-', '')
+    Write-Text (Join-Path $Dir 'Manifest.fly') @"
+class Manifest : fly.meta.Manifest {
+    string name = "$Name"
+    string version = "$Version"
+    Target[] targets = { { name = "$ns", lib = "static", srcDirs = { "src/main" } } }
+}
+"@
+    Write-Text (Join-Path $Dir "src/main/$ns.fly") @"
+namespace $ns
+
+public int answer() {
+    return $Answer
+}
+"@
+}
+
+# A release made by hand in the registry of the directory of Fly $FlyHome.
+function New-Release([string]$FlyHome, [string]$Name, [string]$Version, [int]$Answer) {
+    $registry = Join-Path $FlyHome 'registry'
+    $dir = Join-Path $registry "packages/$Name/$Version"
+    Write-Package (Join-Path $dir 'files') $Name $Version $Answer
+    $hash = Get-TreeHash (Join-Path $dir 'files')
+    Write-Text (Join-Path $dir 'info') "{`"name`":`"$Name`",`"version`":`"$Version`",`"released`":true,`"hash`":`"$hash`"}"
+    Write-Text (Join-Path $registry 'format') "1`n"
+    return $hash
+}
+
+# fly-registry with these arguments, for the directory of Fly $FlyHome: the
+# process, and the address it prints once it listens ('' if it never does).
+function Start-Registry([string]$FlyHome, [string]$Arguments) {
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $REG
+    $psi.Arguments = $Arguments
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.UseShellExecute = $false
+    $psi.Environment['FLYLANG_HOME'] = $FlyHome
+    $p = [System.Diagnostics.Process]::Start($psi)
+    $url = ''
+    $said = ''
     while ($true) {
         $line = $p.StandardOutput.ReadLine()
         if ($null -eq $line) { break }
-        if ($line -match 'ready\s*:\s*port\s+(\d+)') { $port = [int]$Matches[1]; break }
+        $said += "$line`n"
+        if ($line -match 'address\s*:\s*(http://\S+)') { $url = $Matches[1]; break }
+        if ($line -match 'already runs') { break }
     }
-    if ($port -eq 0) { $p.Kill(); throw 'fly-registry never reported a port' }
+    return @{ Proc = $p; Url = $url; Said = $said }
+}
 
-    $client = New-Object System.Net.Sockets.TcpClient('127.0.0.1', $port)
-    $ns = $client.GetStream()
-    $ns.Write($RequestBytes, 0, $RequestBytes.Length)
-    $ns.Flush()
-    $ms = New-Object System.IO.MemoryStream
-    $buf = New-Object byte[] 8192
-    while ($true) {
-        $n = $ns.Read($buf, 0, $buf.Length)
-        if ($n -le 0) { break }
-        $ms.Write($buf, 0, $n)
+# `fly` with these arguments in $Dir, on the machine whose directory of Fly is
+# home/: its exit code and what it printed.
+function Invoke-Fly([string]$Dir, [string[]]$Arguments) {
+    $old = $env:FLYLANG_HOME
+    $env:FLYLANG_HOME = $HOMEDIR
+    Push-Location $Dir
+    try {
+        $out = (& $FLY @Arguments 2>&1 | Out-String)
+        return @{ Code = $LASTEXITCODE; Out = $out }
+    } finally {
+        Pop-Location
+        $env:FLYLANG_HOME = $old
     }
-    $client.Close()
-    if (-not $p.WaitForExit(30000)) { $p.Kill(); throw 'fly-registry did not exit after --once' }
-    return $ms.ToArray()
 }
 
-function Build-Request([string]$Method, [string]$Path, [hashtable]$Headers, [byte[]]$Body) {
-    $head = "$Method $Path HTTP/1.1`r`nHost: 127.0.0.1`r`nConnection: close`r`n"
-    if ($Headers) { foreach ($k in $Headers.Keys) { $head += "$k`: $($Headers[$k])`r`n" } }
-    if ($Body) { $head += "Content-Length: $($Body.Length)`r`n" }
-    $head += "`r`n"
-    $bytes = [System.Text.Encoding]::ASCII.GetBytes($head)
-    if ($Body) { $bytes += $Body }
-    return $bytes
+$http = New-Object System.Net.Http.HttpClient
+function Get-Url([string]$Url, [string]$Token = '', [string]$Method = 'GET') {
+    $q = New-Object System.Net.Http.HttpRequestMessage ([System.Net.Http.HttpMethod]::new($Method)), $Url
+    if ($Token) { $q.Headers.TryAddWithoutValidation('Authorization', "Bearer $Token") | Out-Null }
+    $r = $http.SendAsync($q).Result
+    return @{ Status = [int]$r.StatusCode; Bytes = $r.Content.ReadAsByteArrayAsync().Result; Text = $r.Content.ReadAsStringAsync().Result }
 }
 
-# Split a raw HTTP response into its status line and body bytes.
-function Split-Response([byte[]]$Raw) {
-    for ($i = 0; $i -lt $Raw.Length - 3; $i++) {
-        if ($Raw[$i] -eq 13 -and $Raw[$i+1] -eq 10 -and $Raw[$i+2] -eq 13 -and $Raw[$i+3] -eq 10) {
-            $head = [System.Text.Encoding]::ASCII.GetString($Raw, 0, $i)
-            $bodyLen = $Raw.Length - ($i + 4)
-            $body = New-Object byte[] $bodyLen
-            [Array]::Copy($Raw, $i + 4, $body, 0, $bodyLen)
-            return @{ Head = $head; Body = $body }
-        }
+function Run-Program([string]$Exe) { return (& $Exe 2>&1 | Out-String).Trim() }
+function Get-Text([string]$Path) { if (Test-Path $Path) { return [System.IO.File]::ReadAllText((Resolve-Path $Path).Path) }; return '' }
+function Count-Registries { return @(Get-Process fly-registry -ErrorAction SilentlyContinue).Count }
+
+$served = $null
+try {
+    # 1. a command line it cannot read stops it before it listens, and the message
+    # names what is wrong
+    foreach ($bad in @(@('--idle x', "option '--idle' needs a number"), @('--port 80', '--port'),
+            @('nowhere', "'nowhere' is not an address"), @('127.0.0.1:99999', 'is not an address'),
+            @('127.0.0.1:0 extra', "unexpected argument 'extra'"))) {
+        $r = Start-Registry $CORP $bad[0]
+        $err = $r.Proc.StandardError.ReadToEnd()
+        if (-not $r.Proc.WaitForExit(10000)) { $r.Proc.Kill(); Check $false "fly-registry $($bad[0]) stops"; continue }
+        Check ($r.Proc.ExitCode -eq 1 -and $err.Contains($bad[1])) "fly-registry $($bad[0]) stops: $($err.Trim())"
     }
-    return @{ Head = [System.Text.Encoding]::ASCII.GetString($Raw); Body = @() }
-}
+    Check (-not (Test-Path (Join-Path $CORP 'registry/lock'))) 'and leaves no registry behind'
 
-# 1. list versions on an empty registry
-$r = Split-Response (Invoke-Registry (Build-Request 'GET' '/v1/mypkg' $null $null))
-Check ($r.Head -match '404') 'GET an unknown package answers 404'
+    # 2. another machine reads the releases of corp
+    $h100 = New-Release $CORP 'mypkg' '1.0.0' 10
+    $null = New-Release $CORP 'mypkg' '1.1.0' 11
+    $null = New-Release $CORP 'mypkg' '2.0.0' 20
+    $null = New-Release $CORP 'mypkg' '1.0.0-RC1' 9
+    $served = Start-Registry $CORP '127.0.0.1:0'
+    $U = $served.Url
+    Check ($U -match '^http://127\.0\.0\.1:\d+$') "a fly-registry started on an address serves it ($U)"
+    $r = Get-Url "$U/packages/mypkg"
+    Check ($r.Status -eq 200 -and $r.Text -eq '["1.0.0","1.1.0","2.0.0","1.0.0-RC1"]') "the versions of a package, in their order ($($r.Text))"
+    $r = Get-Url "$U/packages/mypkg/1.0.0"
+    Check ($r.Status -eq 200 -and $r.Text.Contains("`"hash`":`"$h100`"") -and $r.Text.Contains('"files":["Manifest.fly","src/main/mypkg.fly"]')) 'a version tells its files and their checksum, the one worked out here'
+    $r = Get-Url "$U/packages/mypkg/1.0.0/files/src/main/mypkg.fly"
+    $want = [System.IO.File]::ReadAllBytes((Join-Path $CORP 'registry/packages/mypkg/1.0.0/files/src/main/mypkg.fly'))
+    Check ($r.Status -eq 200 -and [System.Linq.Enumerable]::SequenceEqual([byte[]]$r.Bytes, [byte[]]$want)) 'a file comes byte for byte'
+    Check ((Get-Url "$U/packages/nothing").Text -eq '[]') 'a package it does not have has no versions'
+    Check ((Get-Url "$U/packages/mypkg/9.9.9").Status -eq 404) 'a version it does not have is 404'
+    Check ((Get-Url "$U/packages/mypkg/1.0.0/files/..%2finfo").Status -eq 400) 'a path that leaves the package is 400'
+    Check ((Get-Url "$U/packages/mypkg/3.0.0" '' 'POST').Status -eq 405) 'nothing is written through /packages'
+    Check ((Get-Url "$U/api/status").Status -eq 401) 'what fly asks needs the token of the registry'
+    $server = Get-Text (Join-Path $CORP 'registry/server') | ConvertFrom-Json
+    Check ((Get-Url "$U/api/status" $server.token).Status -eq 200) 'which the registry writes next to its address'
 
-# 2. publish WITHOUT the token: refused from the headers alone, the body never comes
-$r = Split-Response (Invoke-Registry ([System.Text.Encoding]::ASCII.GetBytes("POST /v1/mypkg/1.0.0 HTTP/1.1`r`nHost: x`r`nContent-Length: 50000000`r`n`r`n")))
-Check ($r.Head -match '401') 'a POST without the token is refused before its body'
-$r = Split-Response (Invoke-Registry (Build-Request 'POST' '/v1/mypkg/1.0.0' $null $tarball))
-Check ($r.Head -match '401') 'POST without a Bearer token answers 401'
+    # 3. one fly-registry serves a registry
+    $second = Start-Registry $CORP '127.0.0.1:0'
+    $ended = $second.Proc.WaitForExit(15000)
+    if (-not $ended) { $second.Proc.Kill() }
+    Check ($ended -and $second.Proc.ExitCode -eq 0 -and $second.Said.Contains('already runs')) 'a second fly-registry on the same registry says it runs already, and ends'
+    Check ((Get-Url "$U/api/status" $server.token).Status -eq 200) 'and the first one still answers'
 
-# 3. publish WITH the token
-$r = Split-Response (Invoke-Registry (Build-Request 'POST' '/v1/mypkg/1.0.0' @{ Authorization = "Bearer $TOKEN" } $tarball))
-Check ($r.Head -match '201') 'POST with the Bearer token answers 201'
-Check (Test-Path (Join-Path $STORAGE 'mypkg/1.0.0.tar.gz')) 'the tarball is stored under <storage>/<name>/<version>.tar.gz'
-Check (Test-Path (Join-Path $STORAGE 'mypkg/1.0.0/Manifest.fly')) 'Manifest.fly was extracted in-process at publish'
-
-# 4. list versions
-$r = Split-Response (Invoke-Registry (Build-Request 'GET' '/v1/mypkg' $null $null))
-$listBody = [System.Text.Encoding]::UTF8.GetString($r.Body)
-Check ($r.Head -match '200' -and $listBody -eq '["1.0.0"]') "GET /v1/mypkg lists the version (got $listBody)"
-
-# 5. metadata
-$r = Split-Response (Invoke-Registry (Build-Request 'GET' '/v1/mypkg/1.0.0' $null $null))
-$meta = [System.Text.Encoding]::UTF8.GetString($r.Body)
-Check ($r.Head -match '200' -and $meta -match 'name\s*=\s*"mypkg"') 'GET metadata returns the Manifest.fly content'
-
-# 6. download - byte-exact round trip of a BINARY payload
-$r = Split-Response (Invoke-Registry (Build-Request 'GET' '/v1/mypkg/1.0.0/download' $null $null))
-$same = ($r.Body.Length -eq $tarball.Length)
-if ($same) { for ($i = 0; $i -lt $tarball.Length; $i++) { if ($r.Body[$i] -ne $tarball[$i]) { $same = $false; break } } }
-Check ($r.Head -match '200' -and $same) "download returns the tarball byte-for-byte ($($r.Body.Length)/$($tarball.Length) bytes)"
-
-# 7. search
-$r = Split-Response (Invoke-Registry (Build-Request 'GET' '/v1/search?q=my' $null $null))
-$searchBody = [System.Text.Encoding]::UTF8.GetString($r.Body)
-Check ($r.Head -match '200' -and $searchBody -eq '["mypkg"]') "search finds the package (got $searchBody)"
-
-# 8. path traversal must not escape the storage directory
-$r = Split-Response (Invoke-Registry (Build-Request 'GET' '/v1/..%2f..%2fetc' $null $null))
-Check ($r.Head -match '400') 'a path-traversal name is rejected with 400'
-
-# 9. a non-gzip body is refused rather than stored
-$junk = [System.Text.Encoding]::ASCII.GetBytes('this is not a gzip archive at all')
-$r = Split-Response (Invoke-Registry (Build-Request 'POST' '/v1/other/9.9.9' @{ Authorization = "Bearer $TOKEN" } $junk))
-Check ($r.Head -match '400') 'a non-gzip publish body is rejected with 400'
-Check (-not (Test-Path (Join-Path $STORAGE 'other/9.9.9.tar.gz'))) 'the rejected upload left nothing on disk'
-
-# 9b. a command line it cannot read stops it before it listens, and the message
-# names the option (fly-lang/fly#460)
-foreach ($bad in @(@('--prot 8080', "unknown option '--prot'"), @('--port', "option '--port' needs a value"),
-                   @('--port abc', "option '--port' needs a number"),
-                   @('--max-upload 0', "option '--max-upload' needs a number"), @('--once=1', "option '--once' takes no value"),
-                   @('8080', "unexpected argument '8080'"))) {
-    $psi = New-Object System.Diagnostics.ProcessStartInfo
-    $psi.FileName = $EXE
-    $psi.Arguments = $bad[0]
-    $psi.RedirectStandardError = $true
-    $psi.UseShellExecute = $false
-    $p = [System.Diagnostics.Process]::Start($psi)
-    if (-not $p.WaitForExit(10000)) { $p.Kill(); Check $false "fly-registry $($bad[0]) stops"; continue }
-    $said = $p.StandardError.ReadToEnd()
-    Check ($p.ExitCode -eq 1 -and $said.Contains($bad[1])) "fly-registry $($bad[0]) stops: $($said.Trim())"
-}
-
-# 10. a project fetches its dependency from the registry (fly-lang/fly#300).
-# The registry holds mypkg 1.0.0 and, published here, the free version
-# 1.0.0-RC1. A project names the registry in its manifest (`registries`, and
-# `registry` for the dependencies that name none) and `fly lock` resolves:
-# `^1.0` takes 1.0.0 - an operator never selects a free version - and
-# `1.0.0-RC1`, written in full, takes that one.
-$r = Split-Response (Invoke-Registry (Build-Request 'POST' '/v1/mypkg/1.0.0-RC1' @{ Authorization = "Bearer $TOKEN" } $tarball))
-Check ($r.Head -match '201') 'a free version (1.0.0-RC1) is published'
-
-$FLYBIN = Join-Path (Split-Path $EXE) 'fly.exe'
-$psi = New-Object System.Diagnostics.ProcessStartInfo
-$psi.FileName = $EXE
-$psi.Arguments = "--storage `"$STORAGE`" --host 127.0.0.1 --port 0 --token $TOKEN"
-$psi.RedirectStandardOutput = $true
-$psi.UseShellExecute = $false
-$srv = [System.Diagnostics.Process]::Start($psi)
-$port = 0
-while ($true) {
-    $line = $srv.StandardOutput.ReadLine()
-    if ($null -eq $line) { break }
-    if ($line -match 'ready\s*:\s*port\s+(\d+)') { $port = [int]$Matches[1]; break }
-}
-Check ($port -ne 0) "the registry serves on a port ($port)"
-
-# 10b. uploads of one version at once, each its own file (the time in the gzip
-# header differs): one is published, the others are told it is there already
-if ($port -ne 0) {
-    $http = New-Object System.Net.Http.HttpClient
-    $http.DefaultRequestHeaders.Add('Authorization', "Bearer $TOKEN")
-    $ups = foreach ($i in 1..6) {
-        $up = [byte[]]$tarball.Clone()
-        $up[4] = $i
-        @{ Bytes = $up; Task = $http.PostAsync("http://127.0.0.1:$port/v1/race/1.0.0", [System.Net.Http.ByteArrayContent]::new($up)) }
-    }
-    $won = @($ups | Where-Object { [int]$_.Task.Result.StatusCode -eq 201 })
-    $lost = @($ups | Where-Object { [int]$_.Task.Result.StatusCode -eq 409 })
-    $http.Dispose()
-    $kept = [System.IO.File]::ReadAllBytes((Join-Path $STORAGE 'race/1.0.0.tar.gz'))
-    Check ($won.Count -eq 1 -and $lost.Count -eq 5 -and $kept[4] -eq $won[0].Bytes[4]) "of 6 uploads of one version at once, one is published ($($won.Count)) and 5 answer 409 ($($lost.Count))"
-}
-
-# a project whose one dependency is mypkg; returns fly lock's exit code
-function Invoke-Lock([string]$Name, [string]$Requirement) {
-    $dir = Join-Path $STORAGE $Name
-    New-Item -ItemType Directory -Force $dir | Out-Null
+    # 4. a project with three dependencies, each from its own place
+    $repo = Join-Path $D 'gitlib'
+    Write-Package $repo 'gitlib' '0.0.0' 7
+    $git = @('-C', $repo, '-c', 'user.name=fly', '-c', 'user.email=fly@localhost', '-c', 'core.autocrlf=false')
+    & git -C $repo init --quiet --initial-branch=main; & git @git add -A; & git @git commit --quiet -m one; & git @git tag v1.2.0
+    $hLocal = New-Release $HOMEDIR 'locallib' '0.3.0' 3
+    $app = Join-Path $D 'app'
     $manifest = @"
-class Consumer : fly.meta.Manifest {
-    string name = "consumer"
+class Manifest : fly.meta.Manifest {
+    string name = "app"
     string version = "0.1.0"
-    Registry[] registries = { { name = "local", url = "http://127.0.0.1:$port" } }
-    string registry = "local"
-    Dependency[] dependencies = { new Dependency("mypkg", "$Requirement") }
-    Target[] targets = { { name = "consumer", srcDirs = { "src" } } }
+    Registry[] registries = { { name = "corp", url = "$U" } }
+    Dependency[] dependencies = {
+        new Dependency("mypkg", "~1.0", "corp"),
+        new Dependency("gitlib", "v1.2.0", "", "$($repo.Replace('\', '/'))"),
+        new Dependency("locallib", "^0.3")
+    }
+    Target[] targets = { { name = "app", srcDirs = { "src/main" } } }
 }
 "@
-    $manifest | Set-Content (Join-Path $dir 'Manifest.fly') -Encoding UTF8
-    New-Item -ItemType Directory -Force (Join-Path $dir 'src') | Out-Null
-    @'
+    Write-Text (Join-Path $app 'Manifest.fly') $manifest
+    Write-Text (Join-Path $app 'src/main/main.fly') @'
 import fly.os.io
 import mypkg
+import gitlib
+import locallib
 
 void main() {
-    io.printLn("mypkg answers {mypkg.answer()}")
+    io.printLn("mypkg {mypkg.answer()} gitlib {gitlib.answer()} locallib {locallib.answer()}")
 }
-'@ | Set-Content (Join-Path $dir 'src/main.fly') -Encoding UTF8
-    $env:FLYLANG_CACHE = Join-Path $STORAGE "cache_$Name"
-    Push-Location $dir
-    try {
-        & $FLYBIN lock *> lock.log
-        return $LASTEXITCODE
-    } finally {
-        Pop-Location
-        Remove-Item Env:FLYLANG_CACHE
-    }
-}
-# fly build of that project, with its own cache; returns the exit code
-function Invoke-Build([string]$Name) {
-    $env:FLYLANG_CACHE = Join-Path $STORAGE "cache_$Name"
-    Push-Location (Join-Path $STORAGE $Name)
-    try {
-        & $FLYBIN build *> build.log
-        return $LASTEXITCODE
-    } finally {
-        Pop-Location
-        Remove-Item Env:FLYLANG_CACHE
-    }
-}
-function Get-Text([string]$Path) { if (Test-Path $Path) { Get-Content $Path -Raw } else { '' } }
-try {
-    if ($port -ne 0) {
-        $lrc = Invoke-Lock 'consumer' '^1.0'
-        $lock = Get-Text (Join-Path $STORAGE 'consumer/Lock.fly')
-        Check ($lrc -eq 0 -and $lock) "fly lock resolves a dependency from the project's registry ($((Get-Text (Join-Path $STORAGE 'consumer/lock.log')).Trim()))"
-        Check ($lock.Contains('"mypkg"') -and $lock.Contains('"1.0.0"') -and -not $lock.Contains('RC1')) '^1.0 locks mypkg 1.0.0, never the free 1.0.0-RC1'
-        Check ([bool](Get-ChildItem (Join-Path $STORAGE 'cache_consumer') -Recurse -Filter Manifest.fly -ErrorAction SilentlyContinue)) 'the package is unpacked in the cache'
-        $lrc = Invoke-Lock 'consumer_rc' '1.0.0-RC1'
-        Check ($lrc -eq 0 -and (Get-Text (Join-Path $STORAGE 'consumer_rc/Lock.fly')).Contains('"1.0.0-RC1"')) "a free version is had by writing it in full ($((Get-Text (Join-Path $STORAGE 'consumer_rc/lock.log')).Trim()))"
-        $lrc = Invoke-Lock 'consumer_none' '^7.0'
-        Check ($lrc -ne 0 -and (Get-Text (Join-Path $STORAGE 'consumer_none/lock.log')).Contains('no version of mypkg satisfies')) 'a requirement no version satisfies is an error'
+'@
+    $exe = Join-Path $app '.fly/debug/app.exe'
+    $b = Invoke-Fly $app @('build')
+    Check ($b.Code -eq 0) "fly build of a project with a registry, a git and a local dependency ($(($b.Out.Trim() -split "`n")[-1]))"
+    Check ((Run-Program $exe) -eq 'mypkg 10 gitlib 7 locallib 3') "the program calls the three ($(Run-Program $exe))"
+    Check (Test-Path (Join-Path $HOMEDIR 'registry/server')) 'fly started the registry of the machine by itself'
+    $lock = Get-Text (Join-Path $app 'Lock.fly')
+    Check ($lock.Contains("new LockedPackage(`"mypkg`", `"1.0.0`", `"$h100`")")) 'Lock.fly holds mypkg 1.0.0 with the checksum of its files'
+    $hGit = Get-TreeHash (Join-Path $HOMEDIR 'registry/packages/gitlib/1.2.0/files')
+    Check ($lock.Contains("new LockedPackage(`"gitlib`", `"1.2.0`", `"$hGit`")")) 'the version of a git dependency is its tag, v1.2.0 -> 1.2.0'
+    Check ($lock.Contains("new LockedPackage(`"locallib`", `"0.3.0`", `"$hLocal`")")) 'a dependency with no registry is the release made on this machine'
+    Check (-not $lock.Contains('git+') -and -not $lock.Contains($U)) 'and Lock.fly does not say where a package comes from'
+    $info = Get-Text (Join-Path $HOMEDIR 'registry/packages/gitlib/1.2.0/info') | ConvertFrom-Json
+    Check ($info.type -eq 'git' -and $info.head.Length -eq 40 -and -not $info.released) 'the registry keeps where a package came from, and its commit'
+    $b = Invoke-Fly $app @('build')
+    Check ($b.Code -eq 0 -and $b.Out.Contains('up-to-date app') -and -not $b.Out.Contains('wrote Lock.fly')) 'a second build finds everything up to date, and leaves Lock.fly alone'
 
-        # 11. the build uses the dependency (fly-lang/fly#301): `fly build` builds
-        # mypkg as a library from its own manifest, under the project's output,
-        # and the program that imports it links it and runs.
-        $brc = Invoke-Build 'consumer'
-        $blog = (Get-Text (Join-Path $STORAGE 'consumer/build.log')).Trim()
-        Check ($brc -eq 0) "fly build of a project with a registry dependency ($(($blog -split "`n")[-1]))"
-        Check ([bool](Get-ChildItem (Join-Path $STORAGE 'consumer/.fly/debug/deps/mypkg') -Filter 'mypkg*' -ErrorAction SilentlyContinue)) "the dependency is built under the project's output (target/debug/deps/mypkg)"
-        $cexe = Join-Path $STORAGE 'consumer/.fly/debug/consumer.exe'
-        $cr = if (Test-Path $cexe) { (& $cexe 2>&1 | Out-String).Trim() } else { '' }
-        Check ($cr -eq 'mypkg answers 42') "the program calls a function of the dependency (printed: $cr)"
-        $brc = Invoke-Build 'consumer'
-        Check ($brc -eq 0 -and (Get-Text (Join-Path $STORAGE 'consumer/build.log')).Contains('up-to-date consumer')) 'a second build finds everything up to date'
-        # with no Lock.fly the build resolves by itself and writes it
-        $null = Invoke-Lock 'consumer_fresh' '^1.0'
-        Remove-Item (Join-Path $STORAGE 'consumer_fresh/Lock.fly') -Force -ErrorAction SilentlyContinue
-        Remove-Item (Join-Path $STORAGE 'cache_consumer_fresh') -Recurse -Force -ErrorAction SilentlyContinue
-        $brc = Invoke-Build 'consumer_fresh'
-        $fexe = Join-Path $STORAGE 'consumer_fresh/.fly/debug/consumer.exe'
-        $fr = if (Test-Path $fexe) { (& $fexe 2>&1 | Out-String).Trim() } else { '' }
-        Check ($brc -eq 0 -and (Test-Path (Join-Path $STORAGE 'consumer_fresh/Lock.fly')) -and $fr -eq 'mypkg answers 42') "with no Lock.fly the build resolves, fetches and writes it ($(((Get-Text (Join-Path $STORAGE 'consumer_fresh/build.log')).Trim() -split "`n")[-1]))"
+    # 5. Lock.fly is followed
+    Write-Text (Join-Path $app 'Manifest.fly') $manifest.Replace('"~1.0"', '"^1.0"')
+    $b = Invoke-Fly $app @('build')
+    Check ($b.Code -eq 0 -and (Get-Text (Join-Path $app 'Lock.fly')).Contains('"mypkg", "1.0.0"')) 'a wider requirement keeps the version Lock.fly holds (1.0.0, not 1.1.0)'
+    $b = Invoke-Fly $app @('build', '--update')
+    Check ($b.Code -eq 0 -and $b.Out.Contains('updated mypkg 1.0.0 -> 1.1.0') -and $b.Out.Contains('wrote Lock.fly')) '--update takes the newest version the requirement allows, and says so'
+    Check ((Run-Program $exe) -eq 'mypkg 11 gitlib 7 locallib 3') "the program is built with it ($(Run-Program $exe))"
+    Check (-not (Get-Text (Join-Path $app 'Lock.fly')).Contains('RC1')) 'an operator never takes a free version (1.0.0-RC1)'
+
+    # 6. a tag that was moved: the same version, another content
+    Write-Package $repo 'gitlib' '0.0.0' 8
+    & git @git commit --quiet -am two; & git @git tag -f v1.2.0 | Out-Null
+    $b = Invoke-Fly $app @('build')
+    Check ($b.Code -eq 0 -and (Run-Program $exe) -eq 'mypkg 11 gitlib 7 locallib 3') 'a build downloads nothing it has: the registry still holds the package that was locked'
+    $c = Invoke-Fly $app @('registry', 'clean', 'gitlib', '1.2.0')
+    Check ($c.Code -eq 0 -and $c.Out.Contains('removed 1 package')) "fly registry clean <name> <version> removes that one ($($c.Out.Trim()))"
+    $b = Invoke-Fly $app @('build')
+    Check ($b.Code -ne 0 -and $b.Out.Contains("error: 'gitlib' 1.2.0 is not the package Lock.fly holds") -and $b.Out.Contains('--refresh')) 'downloaded again, it is not the package Lock.fly holds: the build stops and names --refresh'
+    Check ((Get-Text (Join-Path $app 'Lock.fly')).Contains($hGit)) 'and Lock.fly is as it was'
+    $b = Invoke-Fly $app @('build', '--refresh')
+    Check ($b.Code -eq 0 -and $b.Out.Contains('refreshed gitlib 1.2.0') -and -not $b.Out.Contains('refreshed mypkg')) "--refresh takes it as it is now, with a line for the package that changed"
+    Check ((Run-Program $exe) -eq 'mypkg 11 gitlib 8 locallib 3') "and the program has the new content ($(Run-Program $exe))"
+    Check (-not (Get-Text (Join-Path $app 'Lock.fly')).Contains($hGit)) 'Lock.fly has its new checksum'
+
+    # 7. what cannot be
+    function Try-Manifest([string]$Text, [string]$Want, [string]$What) {
+        $dir = Join-Path $D 'refused'
+        Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+        Write-Text (Join-Path $dir 'Manifest.fly') $Text
+        Write-Text (Join-Path $dir 'src/main/main.fly') "void main() {`n}`n"
+        $r = Invoke-Fly $dir @('build')
+        Check ($r.Code -ne 0 -and $r.Out.Contains($Want)) "$What ($((($r.Out.Trim() -split "`n") | Where-Object { $_ -match 'error' } | Select-Object -First 1)))"
     }
+    $head = "class Manifest : fly.meta.Manifest {`n    string name = `"refused`"`n    string version = `"0.1.0`"`n"
+    $tail = "    Target[] targets = { { name = `"refused`", srcDirs = { `"src/main`" } } }`n}`n"
+    $gitUrl = $repo.Replace('\', '/')
+    Try-Manifest "$head    Dependency[] dependencies = { new Dependency(`"gitlib`", `"main`", `"`", `"$gitUrl`") }`n$tail" "'main' is not a tag of" 'a git dependency on a branch is an error'
+    Try-Manifest "$head    Dependency[] dependencies = { new Dependency(`"gitlib`", `"^1.2`", `"`", `"$gitUrl`") }`n$tail" 'is not a tag: a git dependency names one tag' 'a git dependency takes no operator'
+    Try-Manifest "$head    Dependency[] dependencies = { new Dependency(`"gitlib`", `"`", `"`", `"$gitUrl`", `"v1.2.0`") }`n$tail" 'names more than one of' 'the tag is the version, not an argument of its own'
+    Try-Manifest "$head    Registry[] registries = { { name = `"corp`", url = `"$U`" } }`n    Dependency[] dependencies = { new Dependency(`"locallib`", `"^0.3`", `"corp`") }`n$tail" "has no version of 'locallib'" 'a package its registry does not have is never taken from a release of this machine'
+    Try-Manifest "$head    Dependency[] dependencies = { new Dependency(`"mypkg`", `"^1.0`") }`n$tail" "the local registry has no version of 'mypkg'" 'nor one the local registry does not have from a server'
+    Try-Manifest "$head    Registry[] registries = { { name = `"local`", url = `"$U`" } }`n$tail" "registry 'local' is the local registry of the machine" 'no manifest defines a registry named local'
+    # a Lock.fly an earlier release wrote says where each package comes from, and no format
+    Write-Text (Join-Path $app 'Lock.fly') @'
+namespace pkg.lock
+import fly.meta.*
+
+class Lockfile : fly.meta.Lockfile {
+  string flyVersion = "0.22.0"
+  string checksum = "sha256:aa"
+  LockedPackage[] packages = { new LockedPackage("mypkg", "1.0.0", "registry+http://corp", "", "", "sha256:bb") }
+}
+'@
+    $b = Invoke-Fly $app @('build')
+    Check ($b.Code -ne 0 -and $b.Out.Contains('Lock.fly was written by an earlier release of Fly') -and $b.Out.Contains('fly build --update')) 'a Lock.fly of an earlier release stops the build, and names --update'
+    $b = Invoke-Fly $app @('build', '--update')
+    $relocked = Get-Text (Join-Path $app 'Lock.fly')
+    Check ($b.Code -eq 0 -and $relocked.Contains('string format = "2"') -and $relocked.Contains('"mypkg", "1.1.0"')) 'which writes it again'
+    $l = Invoke-Fly $app @('lock')
+    Check ($l.Code -eq 1 -and $l.Out.Contains("'fly lock' was removed") -and $l.Out.Contains('fly build --update')) 'fly lock is gone, and says what does its work'
+
+    # 8. cleaning
+    $c = Invoke-Fly $app @('registry', 'clean', 'locallib', '0.3.0')
+    Check ($c.Code -eq 1 -and $c.Out.Contains('is a release made on this machine: it is not removed')) 'a release made on this machine is not removed by name'
+    $c = Invoke-Fly $app @('registry', 'clean')
+    # mypkg 1.0.0 and 1.1.0, and gitlib
+    Check ($c.Code -eq 0 -and $c.Out.Contains('removed 3 packages')) "fly registry clean removes everything that was downloaded ($($c.Out.Trim()))"
+    $left = @(Get-ChildItem (Join-Path $HOMEDIR 'registry/packages') -Directory | ForEach-Object Name)
+    Check ($left.Count -eq 1 -and $left[0] -eq 'locallib') "and leaves the release where it is ($($left -join ', '))"
+    $b = Invoke-Fly $app @('build')
+    Check ($b.Code -eq 0 -and (Run-Program $exe) -eq 'mypkg 11 gitlib 8 locallib 3') 'the next build downloads again what Lock.fly holds'
+
+    # 9. a download that fails leaves nothing
+    $bare = Join-Path $D 'nomanifest'
+    Write-Text (Join-Path $bare 'readme.txt') "not a package`n"
+    $gitb = @('-C', $bare, '-c', 'user.name=fly', '-c', 'user.email=fly@localhost')
+    & git -C $bare init --quiet --initial-branch=main; & git @gitb add -A; & git @gitb commit --quiet -m one; & git @gitb tag v1.0.0
+    Try-Manifest "$head    Dependency[] dependencies = { new Dependency(`"nomanifest`", `"v1.0.0`", `"`", `"$($bare.Replace('\', '/'))`") }`n$tail" 'has no Manifest.fly' 'a repository that is no package is an error'
+    Check (-not (Test-Path (Join-Path $HOMEDIR 'registry/packages/nomanifest')) -and @(Get-ChildItem (Join-Path $HOMEDIR 'registry/tmp')).Count -eq 0) 'and nothing of it is left in the registry'
+
+    # 10. two builds at once, with no registry running
+    $s = Invoke-Fly $app @('registry', 'stop')
+    Check ($s.Code -eq 0 -and $s.Out.Contains('the local registry stopped') -and -not (Test-Path (Join-Path $HOMEDIR 'registry/server'))) 'fly registry stop stops it'
+    $s = Invoke-Fly $app @('registry', 'stop')
+    Check ($s.Code -eq 0 -and $s.Out.Contains('is not running')) 'and says so when none runs'
+    $app2 = Join-Path $D 'app2'
+    Copy-Item $app $app2 -Recurse
+    Remove-Item (Join-Path $app '.fly'), (Join-Path $app2 '.fly') -Recurse -Force
+    $c = Invoke-Fly $app @('registry', 'clean')
+    $null = Invoke-Fly $app @('registry', 'stop')
+    $before = Count-Registries
+    $env:FLYLANG_HOME = $HOMEDIR
+    $jobs = foreach ($dir in $app, $app2) {
+        Start-Process -FilePath $FLY -ArgumentList 'build' -WorkingDirectory $dir -NoNewWindow -PassThru -RedirectStandardOutput (Join-Path $dir 'build.out') -RedirectStandardError (Join-Path $dir 'build.err')
+    }
+    $jobs | ForEach-Object { $_.WaitForExit(300000) | Out-Null }
+    Remove-Item Env:FLYLANG_HOME
+    Check ($jobs[0].ExitCode -eq 0 -and $jobs[1].ExitCode -eq 0) "two builds at once that download the same packages both succeed ($((Get-Text (Join-Path $app 'build.err')).Trim()) $((Get-Text (Join-Path $app2 'build.err')).Trim()))"
+    Check ((Count-Registries) -eq $before + 1) "and one fly-registry serves them ($((Count-Registries) - $before))"
+    Check ((Run-Program (Join-Path $app2 '.fly/debug/app.exe')) -eq 'mypkg 11 gitlib 8 locallib 3') 'each has its program'
+    $null = Invoke-Fly $app @('registry', 'stop')
+
+    # 11. started with --idle it stops by itself
+    $idleHome = Join-Path $D 'idle'
+    $idle = Start-Registry $idleHome '--idle 2'
+    Check ($idle.Url -ne '') 'a fly-registry started with --idle 2 serves'
+    $gone = $idle.Proc.WaitForExit(15000)
+    if (-not $gone) { $idle.Proc.Kill() }
+    Check ($gone -and $idle.Proc.ExitCode -eq 0 -and -not (Test-Path (Join-Path $idleHome 'registry/server')) -and -not (Test-Path (Join-Path $idleHome 'registry/lock'))) 'and is gone after the time with no request, with nothing left to say it runs'
+    # 12. fly release (fly-lang/fly#495): a release of a project in the local registry,
+    # holding Manifest.fly, Lock.fly and src/, or what the manifest lists (fly-lang/fly#509)
+    $lib = Join-Path $D 'mylib'
+    function Write-Lib([string]$Version, [int]$Answer, [string]$Extra = '') {
+        Write-Text (Join-Path $lib 'Manifest.fly') @"
+class Manifest : fly.meta.Manifest {
+    string name = "mylib"
+    string version = "$Version"
+$Extra    Target[] targets = { { name = "mylib", lib = "static", srcDirs = { "src/main" } } }
+}
+"@
+        Write-Text (Join-Path $lib 'src/main/mylib.fly') "namespace mylib`n`npublic int answer() {`n    return $Answer`n}`n"
+    }
+    function Get-Released([string]$Version) {
+        $root = Join-Path $HOMEDIR "registry/packages/mylib/$Version/files"
+        if (-not (Test-Path $root)) { return '' }
+        $root = (Resolve-Path $root).Path
+        $files = @(Get-ChildItem $root -Recurse -File | ForEach-Object { $_.FullName.Substring($root.Length + 1).Replace('\', '/') })
+        [Array]::Sort($files, [System.StringComparer]::Ordinal)
+        return $files -join ' '
+    }
+    Write-Lib '0.5.0' 5
+    Write-Text (Join-Path $lib 'src/test/AnswerSuite.fly') @'
+import mylib
+import fly.assert
+
+suite AnswerSuite {
+
+    void answerTest() {
+        case "the answer": {
+            assert.assertEqI(mylib.answer(), 5, 1)
+        }
+    }
+}
+'@
+    Write-Text (Join-Path $lib 'notes.txt') "mine`n"
+    Write-Text (Join-Path $lib '.gitignore') ".fly/`n"
+    $r = Invoke-Fly $lib @('release')
+    Check ($r.Code -eq 0 -and $r.Out.Contains('released mylib 0.5.0 in the local registry')) "fly release makes a release of the project ($(($r.Out.Trim() -split "`n")[-1]))"
+    Check ((Get-Released '0.5.0') -eq 'Manifest.fly src/main/mylib.fly src/test/AnswerSuite.fly') "it holds Manifest.fly and src/, the tests among them, and no other file of the project ($(Get-Released '0.5.0'))"
+    $relInfo = Get-Text (Join-Path $HOMEDIR 'registry/packages/mylib/0.5.0/info') | ConvertFrom-Json
+    Check ($relInfo.released -and $relInfo.hash -eq (Get-TreeHash (Join-Path $HOMEDIR 'registry/packages/mylib/0.5.0/files'))) 'the registry knows it as a release made here, with the checksum of its files'
+    $user = Join-Path $D 'user'
+    Write-Text (Join-Path $user 'Manifest.fly') @'
+class Manifest : fly.meta.Manifest {
+    string name = "user"
+    string version = "0.1.0"
+    Dependency[] dependencies = { new Dependency("mylib", "^0.5") }
+    Target[] targets = { { name = "user", srcDirs = { "src/main" } } }
+}
+'@
+    Write-Text (Join-Path $user 'src/main/main.fly') "import fly.os.io`nimport mylib`n`nvoid main() {`n    io.printLn(`"mylib {mylib.answer()}`")`n}`n"
+    $b = Invoke-Fly $user @('build')
+    Check ($b.Code -eq 0 -and (Run-Program (Join-Path $user '.fly/debug/user.exe')) -eq 'mylib 5') 'another project of the machine uses it at once'
+    $r = Invoke-Fly $lib @('release')
+    Check ($r.Code -ne 0 -and $r.Out.Contains("'mylib' 0.5.0 is already released: 'fly release --override' replaces it")) 'a version already released is an error'
+    Check ((Get-Text (Join-Path $HOMEDIR 'registry/packages/mylib/0.5.0/info')).Contains($relInfo.hash)) 'and changes nothing'
+    Write-Text (Join-Path $lib 'src/main/extra.fly') "namespace mylib`n`npublic int more() {`n    return 1`n}`n"
+    $r = Invoke-Fly $lib @('release', '--override')
+    Check ($r.Code -eq 0 -and $r.Out.Contains('warning: mylib 0.5.0 was in the local registry: this release replaced it')) '--override replaces it, with a warning'
+    Check ((Get-Released '0.5.0').Contains('src/main/extra.fly')) 'and the release is the new one'
+    # what stops a release: nothing is written
+    Write-Lib '0.6.0' 5 "    Dependency[] dependencies = { new Dependency(`"gitlib`", `"`", `"`", `"`", `"../gitlib`") }`n"
+    $r = Invoke-Fly $lib @('release')
+    Check ($r.Code -ne 0 -and $r.Out.Contains("dependency 'gitlib' is a directory of this machine") -and (Get-Released '0.6.0') -eq '') 'a dependency on a directory stops the release'
+    Write-Lib '0.6.0' 6
+    $r = Invoke-Fly $lib @('release')
+    Check ($r.Code -ne 0 -and $r.Out.Contains('the tests of the project do not pass: no release was made') -and (Get-Released '0.6.0') -eq '') 'a test that fails stops the release'
+    Write-Lib '0.6.0' 5
+    Write-Text (Join-Path $lib 'src/main/extra.fly') "namespace mylib`n`npublic int more() {`n    return nothing`n}`n"
+    $r = Invoke-Fly $lib @('release')
+    Check ($r.Code -ne 0 -and $r.Out.Contains('the project does not build: no release was made') -and (Get-Released '0.6.0') -eq '') 'a project that does not build stops the release'
+    Remove-Item (Join-Path $lib 'src/main/extra.fly')
+    # changes that are not committed give a warning
+    $gitl = @('-C', $lib, '-c', 'user.name=fly', '-c', 'user.email=fly@localhost')
+    & git -C $lib init --quiet --initial-branch=main; & git @gitl add -A 2>$null; & git @gitl commit --quiet -m one
+    $r = Invoke-Fly $lib @('release')
+    Check ($r.Code -eq 0 -and -not $r.Out.Contains('not committed')) 'with everything committed in git the release says nothing more'
+    Write-Text (Join-Path $lib 'notes.txt') "changed`n"
+    $r = Invoke-Fly $lib @('release', '--override')
+    Check ($r.Code -eq 0 -and $r.Out.Contains('warning: the project has changes that are not committed in git')) 'changes that are not committed give a warning, and the release is made'
+    # the manifest says what a release holds
+    Write-Lib '0.7.0' 5 "    string[] release = { `"src/main`", `"notes.txt`" }`n"
+    $r = Invoke-Fly $lib @('release')
+    Check ($r.Code -eq 0 -and (Get-Released '0.7.0') -eq 'Manifest.fly notes.txt src/main/mylib.fly') "a manifest that lists what a release holds is followed ($(Get-Released '0.7.0'))"
+    Write-Lib '0.8.0' 5 "    string[] release = { `"src/main`", `"../gitlib`" }`n"
+    $r = Invoke-Fly $lib @('release')
+    Check ($r.Code -ne 0 -and $r.Out.Contains("names '../gitlib', which is not inside the project") -and (Get-Released '0.8.0') -eq '') 'a path outside the project stops the release'
+    Write-Lib '0.8.0' 5 "    string[] release = { `"src/main`", `"nothing`" }`n"
+    $r = Invoke-Fly $lib @('release')
+    Check ($r.Code -ne 0 -and $r.Out.Contains("names 'nothing', which the project does not have") -and (Get-Released '0.8.0') -eq '') 'and so does one the project does not have'
+    # 13. fly registry start and list, and the page (fly-lang/fly#496)
+    $null = Invoke-Fly $app @('registry', 'stop')
+    $s = Invoke-Fly $app @('registry', 'start')
+    $page = if ($s.Out -match 'the local registry runs at (http://127\.0\.0\.1:\d+)') { $Matches[1] } else { '' }
+    Check ($s.Code -eq 0 -and $page -ne '') "fly registry start starts it on 127.0.0.1 and says where its page is ($($s.Out.Trim()))"
+    $running = Get-Text (Join-Path $HOMEDIR 'registry/server') | ConvertFrom-Json
+    Check ($running.idle -eq 0) 'one started by hand runs until it is stopped'
+    $s = Invoke-Fly $app @('registry', 'start')
+    Check ($s.Code -eq 0 -and $s.Out.Contains("the local registry already runs at $page")) 'a second start says it runs already'
+    $s = Invoke-Fly $app @('registry', 'start', '127.0.0.1:1')
+    Check ($s.Code -eq 1 -and $s.Out.Contains("'fly registry stop' stops it")) 'asked for another address while it runs, it says how to stop it'
+    $l = Invoke-Fly $app @('registry', 'list')
+    Check ($l.Code -eq 0 -and $l.Out -match 'mylib\s+0\.5\.0\s+released here' -and $l.Out -match 'gitlib\s+1\.2\.0\s+downloaded' -and $l.Out -match 'locallib\s+0\.3\.0\s+released here') 'fly registry list tells the releases made here from what was downloaded'
+    $l = Invoke-Fly $app @('registry', 'list', 'gitlib')
+    Check ($l.Code -eq 0 -and $l.Out -match 'repository\s+\S+gitlib \(git\)' -and $l.Out -match 'head\s+[0-9a-f]{40}' -and $l.Out -match 'hash\s+sha256:[0-9a-f]{64}' -and -not $l.Out.Contains('mylib')) 'fly registry list <name> shows where a package came from, its commit and its checksum'
+    $l = Invoke-Fly $app @('registry', 'list', 'nothing')
+    Check ($l.Code -eq 1 -and $l.Out.Contains("no package 'nothing' in the local registry")) 'a package that is not there is an error'
+    $r = Get-Url "$page/"
+    Check ($r.Status -eq 200 -and $r.Text.Contains('released here') -and $r.Text.Contains('downloaded') -and $r.Text.Contains('gitlib') -and -not $r.Text.Contains('<script')) 'the page shows the same, with no token and no script'
+    Check ((Get-Url "$page/" '' 'POST').Status -eq 405) 'and takes nothing'
+    $null = Invoke-Fly $app @('registry', 'stop')
+    # an address that is taken: the one corp listens on
+    $s = Invoke-Fly $app @('registry', 'start', $U.Replace('http://', ''))
+    Check ($s.Code -eq 1 -and $s.Out.Contains('the local registry did not start: cannot listen on')) "an address that is taken is told at once ($($s.Out.Trim()))"
+    Check (-not (Test-Path (Join-Path $HOMEDIR 'registry/server')) -and -not (Test-Path (Join-Path $HOMEDIR 'registry/lock'))) 'and nothing is left running'
+    # 14. the checksums are verified (fly-lang/fly#224)
+    Check ($h100 -eq 'sha256:f8fded3f6a807e71db7f7d34aaacb182a43b4dd0e4dbf530b4ab29fd1e3665a2') "the same package has the same checksum on every system ($h100)"
+    $v = Invoke-Fly $app @('verify')
+    Check ($v.Code -eq 0 -and $v.Out -match 'ok\s+mypkg 1\.1\.0' -and $v.Out -match 'ok\s+gitlib 1\.2\.0' -and $v.Out -match 'ok\s+locallib 0\.3\.0') "fly verify checks every package of the project ($(($v.Out.Trim() -split "`n").Count) lines)"
+    $tampered = Join-Path $HOMEDIR 'registry/packages/gitlib/1.2.0/files/src/main/gitlib.fly'
+    $was = Get-Text $tampered
+    Write-Text $tampered $was.Replace('return 8', 'return 666')
+    $v = Invoke-Fly $app @('verify')
+    Check ($v.Code -eq 1 -and $v.Out -match 'CHANGED\s+gitlib 1\.2\.0' -and $v.Out -match 'ok\s+mypkg 1\.1\.0' -and $v.Out.Contains('1 package is not what Lock.fly holds')) 'a file of a package changed on the disk fails fly verify, which names the package'
+    $b = Invoke-Fly $app @('build')
+    Check ($b.Code -ne 0 -and $b.Out.Contains("error: 'gitlib' 1.2.0 is not the package Lock.fly holds")) 'and fails the build'
+    $b = Invoke-Fly $app @('build', '--refresh')
+    $v = Invoke-Fly $app @('verify')
+    Check ($b.Code -eq 0 -and -not $b.Out.Contains('refreshed') -and $v.Code -eq 0 -and (Get-Text $tampered) -eq $was) '--refresh downloads it again as it was: Lock.fly has nothing to change'
+    $null = Invoke-Fly $app @('registry', 'clean', 'gitlib', '1.2.0')
+    $v = Invoke-Fly $app @('verify')
+    Check ($v.Code -eq 1 -and $v.Out -match 'missing\s+gitlib 1\.2\.0') 'a package that is not in the registry is told, and nothing is downloaded for it'
+    Check (-not (Test-Path (Join-Path $HOMEDIR 'registry/packages/gitlib'))) 'fly verify writes nothing'
+    $null = Invoke-Fly $app @('registry', 'stop')
 } finally {
-    if (-not $srv.HasExited) { $srv.Kill() }
+    # nothing started here is left running: the stage's programs could not be replaced
+    $env:FLYLANG_HOME = $HOMEDIR
+    & $FLY registry stop *> $null
+    $env:FLYLANG_HOME = $CORP
+    & $FLY registry stop *> $null
+    Remove-Item Env:FLYLANG_HOME -ErrorAction SilentlyContinue
+    if ($served -and -not $served.Proc.HasExited) { $served.Proc.Kill() }
+    $http.Dispose()
 }
 
 if ($failed -ne 0) { Write-Host 'test_registry: FAILED'; exit 1 }

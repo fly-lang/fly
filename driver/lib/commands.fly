@@ -5,20 +5,22 @@ import fly.driver.*
 import fly.compiler.manifest.*
 import fly.data.List
 import fly.str
+import fly.json
+import fly.json.JsonValue
 import fly.os.env
 import fly.os.fs
 import fly.os.io
 import fly.os.path
+import fly.os.proc.Output
 import fly.compiler.basic.*
 import fly.compiler.basic.strlist
 import fly.compiler.parser.declscan
 import fly.driver.workspace
-import fly.driver.shell
 
 // ─────────────────────────────────────────────────────────────────────────────
 // commands — the implementations of the project subcommands: init, version,
-// build, run, test, clean, and the dependency ones lock and why (over
-// GitFetcher, RegistryFetcher, Lockfile and the resolver). The remaining
+// build, run, test, clean, and the dependency ones (resolveDeps, over the local
+// registry, Lockfile and the resolver; why, registry clean). The remaining
 // subcommands (update/deploy/…) are not implemented: cmdNotPorted prints a
 // notice for them.
 // ─────────────────────────────────────────────────────────────────────────────
@@ -663,31 +665,44 @@ public int cmdClean(const string profile) {
 
 // ── dependency resolution + locking ──────────────────────────────────────────
 
-// RealFetcher — the resolver's fetch callback, backed by the git + registry
-// fetchers. Records each fetched package's FetchResult (rev/checksum) so do_lock
-// can build the lockfile, and any fetch error. Subclass of ManifestFetcher.
+// DepOptions — what the command line said about the dependencies of this run
+// (fly-lang/fly#494). `refresh` (--refresh): every package of the project is
+// downloaded again, at the version it has, and its new checksum is written in
+// Lock.fly. `update` (--update): the versions Lock.fly holds are not kept, and
+// each package takes the newest one its requirements allow.
+public class DepOptions {
+    public static bool refresh = false
+    public static bool update = false
+}
+
+// RealFetcher — the resolver's fetch callback, backed by the local registry
+// (RegistryClient). Records each fetched package's FetchResult (where its files
+// are, their checksum) so resolveDeps can build the lockfile, and any fetch
+// error. Subclass of ManifestFetcher.
 public class RealFetcher : ManifestFetcher {
     Manifest root
-    Cache cache
-    GitFetcher git
-    RegistryFetcher reg
+    RegistryClient client            // the caller's
+    Lockfile pins                    // the versions Lock.fly holds; null for none
+    bool refresh
+    List<string> refreshed           // "<name> <version>" downloaded again in this run
+    string manifestIssue
     List<string> resNames
     List<FetchResult> resList
-    List<string> resSources          // "path+<dir>" | "registry+<url>" | "git+<url>", as Lock.fly holds it
     List<string> errors
     List<Manifest> fetched           // the manifests fetch handed out, deleted by the destructor
     List<GitDep> made                // the dependencies fetchAt made, deleted by the destructor
 
-    public RealFetcher(const Manifest r) {
+    public RealFetcher(const Manifest r, const RegistryClient client, const Lockfile pins, const bool refresh) {
         this.root = r
-        this.cache = new Cache()
-        this.git = new GitFetcher(this.cache)
-        this.reg = new RegistryFetcher(this.cache)
+        this.client = client
+        this.pins = pins
+        this.refresh = refresh
+        this.refreshed = new List<string>()
+        this.manifestIssue = ""
         this.fetched = new List<Manifest>()
         this.made = new List<GitDep>()
         this.resNames = new List<string>()
         this.resList = new List<FetchResult>()
-        this.resSources = new List<string>()
         this.errors = new List<string>()
     }
 
@@ -706,12 +721,9 @@ public class RealFetcher : ManifestFetcher {
             gi = gi + 1
         }
         delete this.made
-        delete this.cache
-        delete this.git
-        delete this.reg
+        delete this.refreshed
         delete this.resNames
         delete this.resList
-        delete this.resSources
         delete this.errors
         delete this.fetched
     }
@@ -723,6 +735,18 @@ public class RealFetcher : ManifestFetcher {
         return this.errors.get(i)
     }
 
+    // fault — record an error, once: the resolver may ask for a package again.
+    void fault(const string what) {
+        int i = 0
+        while i < this.errors.size() {
+            if str.equals(this.errors.get(i), what) {
+                return
+            }
+            i = i + 1
+        }
+        this.errors.add(what)
+    }
+
     public FetchResult resultFor(const string name) {
         int i = 0
         while i < this.resNames.size() {
@@ -732,18 +756,6 @@ public class RealFetcher : ManifestFetcher {
             i = i + 1
         }
         return null
-    }
-
-    // sourceFor — where a fetched package came from, as Lock.fly records it.
-    public string sourceFor(const string name) {
-        int i = 0
-        while i < this.resNames.size() {
-            if str.equals(this.resNames.get(i), name) {
-                return this.resSources.get(i)
-            }
-            i = i + 1
-        }
-        return ""
     }
 
     // fetchAt — fetch(), at `version`: a registry version or a git tag
@@ -763,64 +775,153 @@ public class RealFetcher : ManifestFetcher {
         return this.fetch(name, at)
     }
 
+    // registryOf — the registry a dependency is looked for in: the one it
+    // names, else the default of the project, else the local one.
+    string registryOf(const GitDep dep) {
+        string reg = dep.getRegistryName()
+        if str.isEmpty(reg) {
+            reg = this.root.getDefaultRegistry()
+        }
+        if str.isEmpty(reg) {
+            reg = "local"
+        }
+        return reg
+    }
+
     // versions — what the registry of a registry dependency has of it.
     public List<string> versions(const string name, const GitDep dep) {
         if dep.isRegistryDep() == false {
             return new List<string>()
         }
-        string reg = dep.getRegistryName()
-        if str.isEmpty(reg) {
-            reg = this.root.getDefaultRegistry()
+        string reg = this.registryOf(dep)
+        string pkg = dep.getPkgName()
+        if str.isEmpty(pkg) {
+            pkg = name
+        }
+        if str.equals(reg, "local") {
+            return this.client.versions(pkg, "local", "")
         }
         string url = this.root.getRepo(reg)
         if str.isEmpty(url) {
             return new List<string>()
         }
-        string pkg = dep.getPkgName()
-        if str.isEmpty(pkg) {
-            pkg = name
+        List<string> found = this.client.versions(pkg, "fly-registry", url)
+        if str.isEmpty(this.client.getProblem()) == false {
+            this.fault("dependency '{name}': {this.client.getProblem()}")
         }
-        return this.reg.listVersions(url, pkg)
+        return found
+    }
+
+    // versionOf — the version to read a registry dependency at before the
+    // resolver has chosen one: the one Lock.fly holds while the requirement
+    // takes it, a free or an exact requirement as it is written, else the
+    // highest the registry has within the requirement. "" for none.
+    string versionOf(const string name, const GitDep dep) {
+        string req = dep.getVersionReq()
+        if this.pins != null {
+            LockedPackage p = this.pins.find(name)
+            if p != null && rangeMatchesStr(req, p.getVersion()) {
+                return p.getVersion()
+            }
+        }
+        if requirementIsFree(req) {
+            return str.trim(req)
+        }
+        if isExactVersion(str.trim(req)) {
+            return semverParse(req).str()
+        }
+        List<string> vers = this.versions(name, dep)
+        SemVerRange range = rangeParse(req)
+        SemVer best = null
+        string bestStr = ""
+        int i = 0
+        while i < vers.size() {
+            SemVer sv = semverParse(vers.get(i))
+            if sv.isFree() == false && range.matches(sv) && (best == null || sv.gt(best)) {
+                best = sv
+                bestStr = vers.get(i)
+            }
+            i = i + 1
+        }
+        delete vers
+        return bestStr
+    }
+
+    // again — is this package to be downloaded again now? With --refresh, once
+    // in a run.
+    bool again(const string name, const string version) {
+        if this.refresh == false {
+            return false
+        }
+        string key = "{name} {version}"
+        int i = 0
+        while i < this.refreshed.size() {
+            if str.equals(this.refreshed.get(i), key) {
+                return false
+            }
+            i = i + 1
+        }
+        this.refreshed.add(key)
+        return true
     }
 
     public Manifest fetch(const string name, const GitDep dep) {
         FetchResult fr = null
-        string source = str.concat("git+", dep.getGitUrl())
         if dep.isPathDep() {
             // a path dependency is read where it is (fly-lang/fly#301: it used to
             // be cloned as a git repository with no address)
             string dir = dep.getPath()
             if manifestState(dir) != 0 {
                 string what = "dependency '{name}': no Manifest.fly in '"
-                this.errors.add("{what}{dir}'")
+                this.fault("{what}{dir}'")
                 return null
             }
             fr = new FetchResult()
             fr.setLocalPath(dir)
-            fr.setChecksum(shell.sha256File(path.join(dir, "Manifest.fly")))
             fr.setOk(true)
-            source = str.concat("path+", dir)
         } elsif dep.isRegistryDep() {
             // The registry the dependency names, else the default of the
-            // project being built; its address is among that project's
-            // `registries` (fly-lang/fly#300).
-            string reg = dep.getRegistryName()
-            if str.isEmpty(reg) {
-                reg = this.root.getDefaultRegistry()
+            // project being built, else the local one; the address of a named
+            // one is among that project's `registries` (fly-lang/fly#300).
+            string reg = this.registryOf(dep)
+            string pkg = dep.getPkgName()
+            if str.isEmpty(pkg) {
+                pkg = name
             }
-            string url = this.root.getRepo(reg)
-            if str.isEmpty(url) {
-                string what = "dependency '{name}': registry '"
-                this.errors.add("{what}{reg}' is not one of the project's 'registries'")
+            string type = "local"
+            string url = ""
+            if str.equals(reg, "local") == false {
+                type = "fly-registry"
+                url = this.root.getRepo(reg)
+                if str.isEmpty(url) {
+                    string what = "dependency '{name}': registry '"
+                    this.fault("{what}{reg}' is not one of the project's 'registries'")
+                    return null
+                }
+            }
+            int before = (int)this.errors.size()
+            string version = this.versionOf(name, dep)
+            if str.isEmpty(version) {
+                if this.errors.size() == before {
+                    string where = "registry '{reg}'"
+                    if str.equals(reg, "local") {
+                        where = "the local registry"
+                    }
+                    this.fault("{where} has no version of '{pkg}' that satisfies {dep.getVersionReq()}")
+                }
                 return null
             }
-            fr = this.reg.fetch(name, dep, url)
-            source = str.concat("registry+", url)
+            fr = this.client.ensure(pkg, version, type, url, "", this.again(pkg, version))
         } else {
-            fr = this.git.fetch(name, dep)
+            // a git repository gives the tag the dependency names: its version
+            // is the tag (fly-lang/fly#494)
+            string tag = dep.getRefValue()
+            string version = semverParse(tag).str()
+            string url = gitAddress(dep.getGitUrl())
+            fr = this.client.ensure(name, version, "git", url, tag, this.again(name, version))
         }
         if fr.getOk() == false {
-            this.errors.add(fr.getErrMsg())
+            this.fault("dependency '{name}': {fr.getErrMsg()}")
             return null
         }
         // the last fetch of a package is the version the resolver settles on
@@ -830,7 +931,6 @@ public class RealFetcher : ManifestFetcher {
         while known < this.resNames.size() {
             if str.equals(this.resNames.get(known), name) {
                 this.resList.set(known, fr)
-                this.resSources.set(known, source)
                 replaced = true
             }
             known = known + 1
@@ -838,19 +938,18 @@ public class RealFetcher : ManifestFetcher {
         if replaced == false {
             this.resNames.add(name)
             this.resList.add(fr)
-            this.resSources.add(source)
         }
         int e = 0
-        Manifest m = this.git.readManifest(name, fr.getLocalPath(), e)
+        Manifest m = this.readManifest(fr.getLocalPath(), e)
         if e != 0 {
             if e == 212 {
                 string bad = "the Manifest.fly of fetched package '{name}' is not valid: "
-                this.errors.add(str.concat(bad, this.git.getManifestIssue()))
+                this.fault(str.concat(bad, this.manifestIssue))
             } elsif e == 1 {
-                this.errors.add("no Manifest.fly in fetched package '{name}'")
+                this.fault("no Manifest.fly in fetched package '{name}'")
             } else {
                 string what = "' does not parse, or holds no class extending fly.meta.Manifest"
-                this.errors.add("the Manifest.fly of fetched package '{name}{what}")
+                this.fault("the Manifest.fly of fetched package '{name}{what}")
             }
             if m != null {
                 delete m
@@ -864,7 +963,7 @@ public class RealFetcher : ManifestFetcher {
         // a path dependency of this package is relative to this package; so is
         // a git dependency on a relative local path, when this package is a
         // directory of this machine (a path dependency) - in a fetched copy it
-        // would name a place inside the cache (fly-lang/fly#419)
+        // would name a place inside the registry (fly-lang/fly#419)
         int pi = 0
         while pi < m.depCount() {
             GitDep pd = m.depAt(pi).getDep()
@@ -875,7 +974,7 @@ public class RealFetcher : ManifestFetcher {
                     string what = "dependency '{m.depAt(pi).getName()}' of '"
                     what += "{name}': the git address '"
                     what += "{pd.getGitUrl()}' is a relative path in a fetched package"
-                    this.errors.add(what)
+                    this.fault(what)
                     return null
                 }
                 pd.setGitUrl(path.join(fr.getLocalPath(), pd.getGitUrl()))
@@ -884,19 +983,72 @@ public class RealFetcher : ManifestFetcher {
         }
         return m
     }
+
+    // readManifest — parse <dir>/Manifest.fly. `errOut`: 1 = no Manifest.fly, else
+    // the manifest parser code; the first issue of an invalid one (212) is kept
+    // as `<line>:<col>: <what>` for the message.
+    Manifest readManifest(const string dir, int errOut) {
+        if manifestState(dir) != 0 {
+            errOut = 1
+            return new Manifest()
+        }
+        string src = quiet.readStr(path.join(dir, "Manifest.fly"))
+        int e = 0
+        FlyManifestReader r = new FlyManifestReader()
+        Manifest m = r.read(src, e)
+        this.manifestIssue = ""
+        if r.issueCount() > 0 {
+            ManifestIssue mi = r.issueAt(0)
+            string at = "{mi.getLine()}:{mi.getCol()}"
+            this.manifestIssue = "{at}: {mi.getMessage()}"
+        }
+        errOut = e
+        delete r
+        return m
+    }
 }
 
-// doLock — resolve the manifest's deps, write Lock.fly. Returns 0 on success.
-public int doLock(const Manifest root, const string tomlPath) {
+// resolveDeps — one version of every package the project needs, each in the
+// local registry, and Lock.fly in step with them (fly-lang/fly#494). Returns 0
+// with, for each package, its name, its version and the directory of its files
+// added to the three lists; else 1, with the errors printed.
+//
+// Lock.fly is followed: a package it holds keeps its version while the
+// requirements on it allow, so a build takes no newer version by itself; what
+// Manifest.fly has gained is added, what it has lost goes. `fly build --update`
+// chooses every version anew. The file is written when what it holds changes,
+// with a line for each package that did.
+//
+// A package whose files do not have the checksum Lock.fly holds stops the
+// build: it is not the package that was locked. `fly build --refresh` downloads
+// each package again and takes its checksum as it is now.
+public int resolveDeps(const Manifest root, const List<string> names, const List<string> versions,
+        const List<string> dirs) {
     // the versions, constraints and resolved packages built on the way go with
     // this call (fly-lang/fly#238)
     Pool scope = new Pool()
     scope.activate()
-    RealFetcher fetcher = new RealFetcher(root)
+    bool there = fs.exists("Lock.fly")
+    int le = 0
+    Lockfile old = readLock("Lock.fly", le)
+    if there && old.isCurrent() == false && DepOptions.update == false {
+        io.printErrLn("error: Lock.fly was written by an earlier release of Fly")
+        io.printErrLn("  'fly build --update' writes it again, with the versions it chooses now")
+        delete scope
+        return 1
+    }
+    Lockfile pins = null
+    if there && old.isCurrent() && DepOptions.update == false {
+        pins = old
+    }
+    RegistryClient client = new RegistryClient()
+    RealFetcher fetcher = new RealFetcher(root, client, pins, DepOptions.refresh)
     // dev-dependencies are locked too: `fly test` builds with them
     MVSResolver resolver = new MVSResolver(true)
+    resolver.setPins(pins)
     List<ResolvedPackage> resolved = resolver.resolve(root, fetcher)
 
+    int rc = 0
     if resolver.errorsEmpty() == false || fetcher.errorCount() > 0 {
         int i = 0
         while i < resolver.errorCount() {
@@ -913,58 +1065,119 @@ public int doLock(const Manifest root, const string tomlPath) {
             io.printErrLn(str.concat("error: ", fetcher.errorAt(j)))
             j = j + 1
         }
-        delete resolved
-        delete resolver
-        delete fetcher
-        delete scope
-        return 1
+        rc = 1
     }
 
     Lockfile lf = new Lockfile()      // in the scope's pool
     lf.setFlyVersion(flyVersion())
-    lf.setTomlChecksum(shell.sha256File(tomlPath))
     int k = 0
-    while k < resolved.size() {
+    while rc == 0 && k < resolved.size() {
         ResolvedPackage rp = resolved.get(k)
-        LockedPackage p = new LockedPackage()
-        p.setName(rp.getName())
-        // The version of a package from a registry is the one the registry
-        // gave for its requirement (the resolver orders git tags, and knows
-        // none here): it used to be locked as 0.0.0 (fly-lang/fly#300).
-        string lockedVersion = rp.getVersion()
-        FetchResult got = fetcher.resultFor(rp.getName())
-        if str.isEmpty(rp.getGitUrl()) && got != null {
-            lockedVersion = got.getVersion()
-        }
-        p.setVersion(lockedVersion)
-        // where it came from: a path, a registry (its address) or a git repository
-        string source = fetcher.sourceFor(rp.getName())
-        if str.isEmpty(source) {
-            source = str.concat("git+", rp.getGitUrl())
-        }
-        p.setSource(source)
-        if rp.getRefKind() == 0 {
-            p.setTag(rp.getRefValue())
-        }
         FetchResult fr = fetcher.resultFor(rp.getName())
-        if fr != null {
-            p.setRev(fr.getRev())
+        if fr == null {
+            io.printErrLn("error: dependency '{rp.getName()}' was not fetched")
+            rc = 1
+        } else {
+            LockedPackage p = new LockedPackage()
+            p.setName(rp.getName())
+            p.setVersion(fr.getVersion())
             p.setChecksum(fr.getChecksum())
+            lf.addPackage(p)
+            names.add(rp.getName())
+            versions.add(fr.getVersion())
+            dirs.add(path.absolute(fr.getLocalPath()))
         }
-        lf.addPackage(p)
         k = k + 1
     }
-    lf.write("Lock.fly")
-    io.printLn("  wrote Lock.fly")
+    if rc == 0 {
+        rc = lockChanges(old, lf, pins != null)
+    }
+    if rc == 0 && (there == false || old.isCurrent() == false || lf.samePackages(old) == false) {
+        lf.write("Lock.fly")
+        io.printLn("  wrote Lock.fly")
+    }
     delete resolved
     delete resolver
     delete fetcher
+    delete client
     delete scope
+    return rc
+}
+
+// lockChanges — what `now` holds against `old`, the Lock.fly of the project
+// (`kept`: it was followed): a line for each package that was added, removed or
+// has another version, and for one whose files have another checksum the line
+// of --refresh, or without it the error that stops the build. 0, or 1.
+int lockChanges(const Lockfile old, const Lockfile now, const bool kept) {
+    if kept == false && old.packageCount() == 0 {
+        return 0
+    }
+    int rc = 0
+    int i = 0
+    while i < now.packageCount() {
+        LockedPackage p = now.packageAt(i)
+        string label = "{p.getName()} {p.getVersion()}"
+        LockedPackage was = old.find(p.getName())
+        if was == null {
+            io.printLn("  added {label}")
+        } elsif str.equals(was.getVersion(), p.getVersion()) == false {
+            io.printLn("  updated {p.getName()} {was.getVersion()} -> {p.getVersion()}")
+        } elsif str.equals(was.getChecksum(), p.getChecksum()) == false {
+            if DepOptions.refresh || kept == false {
+                io.printLn("  refreshed {label}")
+            } else {
+                io.printErrLn("error: '{p.getName()}' {p.getVersion()} is not the package Lock.fly holds:")
+                io.printErrLn("    Lock.fly  {was.getChecksum()}")
+                io.printErrLn("    registry  {p.getChecksum()}")
+                io.printErrLn("  'fly build --refresh' downloads it again and takes it as it is now")
+                rc = 1
+            }
+        }
+        i = i + 1
+    }
+    int j = 0
+    while j < old.packageCount() {
+        LockedPackage was = old.packageAt(j)
+        if now.find(was.getName()) == null {
+            io.printLn("  removed {was.getName()} {was.getVersion()}")
+        }
+        j = j + 1
+    }
+    return rc
+}
+
+// cmdRegistryClean — `fly registry clean [<name> <version>]`: remove from the
+// local registry what was downloaded, one version or all of it. A release made
+// on this machine is never removed.
+public int cmdRegistryClean(const string name, const string version) {
+    RegistryClient client = new RegistryClient()
+    int removed = client.clean(name, version)
+    if removed < 0 {
+        io.printErrLn("error: {client.getProblem()}")
+        delete client
+        return 1
+    }
+    delete client
+    if removed == 1 {
+        io.printLn("removed 1 package from the local registry")
+    } else {
+        io.printLn("removed {removed} packages from the local registry")
+    }
     return 0
 }
 
-// cmdLock — resolve + write Lock.fly.
-public int cmdLock() {
+// cmdRelease — `fly release [--override]`: make a release of the project, with
+// the name and the version of its Manifest.fly, in the local registry, where
+// the other projects of the machine can use it at once (fly-lang/fly#495).
+//
+// A release holds Manifest.fly, Lock.fly and what the manifest's `release`
+// lists, `src` when it lists nothing (fly-lang/fly#509): sources, no built
+// program. It is not made when the project does not build, when a test fails,
+// or when a dependency is a directory of this machine, which another machine
+// does not have; changes that are not committed in git give a warning. A
+// version already in the registry is an error: --override replaces it, with
+// a warning.
+public int cmdRelease(const bool override) {
     int e = 0
     ManifestHolder mh = new ManifestHolder(loadManifest(e))
     Manifest m = mh.get()
@@ -973,20 +1186,327 @@ public int cmdLock() {
         delete mh
         return e
     }
-    int result = doLock(m, manifestPath())
+    List<string> paths = new List<string>()
+    int rc = releaseChecks(m, paths)
+    if rc == 0 && cmdBuild("", "", false, "", false, 0) != 0 {
+        io.printErrLn("error: the project does not build: no release was made")
+        rc = 1
+    }
+    if rc == 0 && cmdTest("", false, "", "") != 0 {
+        io.printErrLn("error: the tests of the project do not pass: no release was made")
+        rc = 1
+    }
+    if rc == 0 {
+        if uncommitted() {
+            io.printErrLn("warning: the project has changes that are not committed in git")
+        }
+        RegistryClient client = new RegistryClient()
+        int made = client.release(m.getName(), m.getVersion(), env.cwdGet(), paths, override, m.getDescription())
+        string label = "{m.getName()} {m.getVersion()}"
+        if made < 0 {
+            io.printErrLn("error: {client.getProblem()}")
+            rc = 1
+        } else {
+            if made == 1 {
+                io.printErrLn("warning: {label} was in the local registry: this release replaced it")
+            }
+            io.printLn("released {label} in the local registry")
+        }
+        delete client
+    }
+    delete paths
     delete mh
-    return result
+    return rc
 }
 
-// cmdRemoved — `fly add` and `fly remove` (up to 0.21) wrote the project's
-// Manifest.fly: no command changes it any more, the dependencies are edited by
-// hand (fly-lang/fly#499). Says so and returns 1.
+// releaseChecks — what a release of the project of `m` needs before anything
+// is built: a name and a version, no dependency on a directory, and every
+// path of `release` inside the project and there. The paths are added to
+// `paths`, with '/' between their parts. 0, or 1 with the errors printed.
+int releaseChecks(const Manifest m, const List<string> paths) {
+    int rc = 0
+    if str.isEmpty(m.getName()) || str.isEmpty(m.getVersion()) {
+        io.printErrLn("error: a release needs the 'name' and the 'version' of the project in Manifest.fly")
+        rc = 1
+    }
+    int d = 0
+    while d < m.depCount() + m.devDepCount() {
+        DepEntry entry = null
+        if d < m.depCount() {
+            entry = m.depAt(d)
+        } else {
+            entry = m.devDepAt(d - m.depCount())
+        }
+        if entry.getDep().isPathDep() {
+            string what = "error: dependency '{entry.getName()}' is a directory of this machine ('"
+            io.printErrLn("{what}{entry.getDep().getPath()}'): a release cannot depend on it")
+            rc = 1
+        }
+        d = d + 1
+    }
+    int i = 0
+    while i < m.releaseCount() {
+        string p = str.replace(m.releaseAt(i), "\\", "/")
+        while str.endsWith(p, "/") {
+            p = str.substring(p, 0, str.len(p) - 1)
+        }
+        bool inside = str.isEmpty(p) == false && path.isAbsolute(p) == false && str.contains(p, ":") == false
+        string slashed = "/{p}/"
+        if str.contains(slashed, "/../") || str.contains(slashed, "/./") || str.contains(slashed, "//") {
+            inside = false
+        }
+        if inside == false {
+            string what = "error: 'release' of Manifest.fly names '{m.releaseAt(i)}'"
+            io.printErrLn("{what}, which is not inside the project")
+            rc = 1
+        } elsif fs.exists(p) == false {
+            if m.isReleaseWritten() {
+                string what = "error: 'release' of Manifest.fly names '{m.releaseAt(i)}'"
+                io.printErrLn("{what}, which the project does not have")
+            } else {
+                string what = "error: the project has no 'src', which is what a release holds"
+                string how = "write in Manifest.fly what it holds instead"
+                io.printErrLn("{what}: {how}, as 'string[] release = \{ \"lib\" \}'")
+            }
+            rc = 1
+        } else {
+            paths.add(p)
+        }
+        i = i + 1
+    }
+    return rc
+}
+
+// uncommitted — is the project in a git repository, with changes that are not
+// committed? False when git cannot tell.
+bool uncommitted() {
+    List<string> args = new List<string>()
+    args.add("status")
+    args.add("--porcelain")
+    int rc = 0
+    string said = ""
+    handle {
+        Output o = quiet.capture("git", args)
+        rc = o.code
+        said = o.out
+    }
+    bool failed = error
+    delete args
+    return failed == false && rc == 0 && str.isEmpty(str.trim(said)) == false
+}
+
+// cmdVerify — `fly verify`: check every package Lock.fly holds at once: the
+// files it has in the local registry now against the checksum that was locked
+// (fly-lang/fly#224). A line for each; 1 when one is not the package that was
+// locked, or is not in the registry. Nothing is downloaded and nothing is
+// written. A path dependency has no checksum: it is the directory it names.
+public int cmdVerify() {
+    Pool scope = new Pool()      // the lock read below goes with this call
+    scope.activate()
+    int e = 0
+    ManifestHolder mh = new ManifestHolder(loadManifest(e))
+    if e != 0 {
+        manifestError(e)
+        delete mh
+        delete scope
+        return e
+    }
+    int rc = 0
+    int le = 0
+    Lockfile lf = readLock("Lock.fly", le)
+    if fs.exists("Lock.fly") == false {
+        if mh.get().depCount() + mh.get().devDepCount() > 0 {
+            io.printErrLn("error: the project has no Lock.fly: 'fly build' writes it")
+            rc = 1
+        } else {
+            io.printLn("the project has no dependencies")
+        }
+    } elsif lf.isCurrent() == false {
+        io.printErrLn("error: Lock.fly was written by an earlier release of Fly")
+        io.printErrLn("  'fly build --update' writes it again, with the versions it chooses now")
+        rc = 1
+    }
+    RegistryClient client = new RegistryClient()
+    int bad = 0
+    int i = 0
+    while rc == 0 && i < lf.packageCount() {
+        LockedPackage p = lf.packageAt(i)
+        string label = "{p.getName()} {p.getVersion()}"
+        if str.isEmpty(p.getChecksum()) {
+            io.printLn("  directory  {label}")
+        } else {
+            string now = client.check(p.getName(), p.getVersion())
+            if str.isEmpty(client.getProblem()) == false {
+                io.printErrLn("error: {client.getProblem()}")
+                rc = 1
+            } elsif str.isEmpty(now) {
+                io.printLn("  missing    {label}: it is not in the local registry ('fly build' downloads it)")
+                bad = bad + 1
+            } elsif str.equals(now, p.getChecksum()) {
+                io.printLn("  ok         {label}")
+            } else {
+                io.printLn("  CHANGED    {label}")
+                io.printLn("      Lock.fly  {p.getChecksum()}")
+                io.printLn("      registry  {now}")
+                bad = bad + 1
+            }
+        }
+        i = i + 1
+    }
+    delete client
+    if rc == 0 && bad > 0 {
+        string what = "1 package is"
+        if bad > 1 {
+            what = "{bad} packages are"
+        }
+        io.printErrLn("error: {what} not what Lock.fly holds ('fly build --refresh' downloads them again)")
+        rc = 1
+    }
+    delete mh
+    delete scope
+    return rc
+}
+
+// cmdRegistryStart — `fly registry start [<address>:<port>]`: start the
+// fly-registry of this directory of Fly, to run until it is stopped, and say
+// where its page is (fly-lang/fly#496). With no address it listens on 127.0.0.1,
+// on a free port: an address is the only way to open it to a network.
+public int cmdRegistryStart(const string listen) {
+    RegistryClient client = new RegistryClient()
+    int started = client.startAt(listen)
+    if started < 0 {
+        io.printErrLn("error: {client.getProblem()}")
+        delete client
+        return 1
+    }
+    if started == 1 {
+        io.printLn("the local registry already runs at {client.getUrl()}")
+    } else {
+        io.printLn("the local registry runs at {client.getUrl()}")
+    }
+    if str.startsWith(client.getListen(), "127.") == false {
+        io.printLn("  it listens on {client.getListen()}: other machines can read its releases")
+    }
+    delete client
+    return 0
+}
+
+// cmdRegistryList — `fly registry list [<name>]`: the packages of the local
+// registry and their versions, the releases made on this machine told from what
+// was downloaded; with a name, the details of that package: where each version
+// came from, its commit and the checksum of its files (fly-lang/fly#496).
+public int cmdRegistryList(const string name) {
+    RegistryClient client = new RegistryClient()
+    string answer = client.list()
+    if str.isEmpty(answer) {
+        io.printErrLn("error: {client.getProblem()}")
+        delete client
+        return 1
+    }
+    delete client
+    JsonValue all = null
+    handle {
+        all = json.parse(answer)
+    }
+    if error || all.isArray() == false {
+        io.printErrLn("error: the local registry gave an answer that cannot be read")
+        return 1
+    }
+    int width = 0
+    int shown = 0
+    int i = 0
+    while i < all.size() {
+        JsonValue p = all.at(i)
+        if str.isEmpty(name) || str.equals(p.get("name").asString(), name) {
+            shown = shown + 1
+            if str.len(p.get("name").asString()) > width {
+                width = str.len(p.get("name").asString())
+            }
+        }
+        i = i + 1
+    }
+    int rc = 0
+    if shown == 0 {
+        if str.isEmpty(name) {
+            io.printLn("the local registry is empty")
+        } else {
+            io.printErrLn("error: no package '{name}' in the local registry")
+            rc = 1
+        }
+    }
+    i = 0
+    while i < all.size() {
+        JsonValue p = all.at(i)
+        if str.isEmpty(name) || str.equals(p.get("name").asString(), name) {
+            string kind = "downloaded"
+            if p.get("released").asBool() {
+                kind = "released here"
+            }
+            string label = str.padRight(p.get("name").asString(), width, " ")
+            io.printLn("{label}  {str.padRight(p.get("version").asString(), 12, " ")}  {kind}")
+            if str.isEmpty(name) == false {
+                if str.isEmpty(p.get("description").asString()) == false {
+                    io.printLn("    description  {p.get("description").asString()}")
+                }
+                if p.get("released").asBool() == false {
+                    io.printLn("    repository   {p.get("url").asString()} ({p.get("type").asString()})")
+                }
+                if str.isEmpty(p.get("head").asString()) == false {
+                    io.printLn("    head         {p.get("head").asString()}")
+                }
+                io.printLn("    hash         {p.get("hash").asString()}")
+            }
+        }
+        i = i + 1
+    }
+    delete all
+    return rc
+}
+
+// stopRegistryFirst — before Fly is upgraded or uninstalled: the fly-registry of
+// this directory of Fly is a program of the release that goes (fly-lang/fly#496).
+// Nothing is said, and nothing stops if it does not stop.
+public void stopRegistryFirst() {
+    RegistryClient client = new RegistryClient()
+    client.stop()
+    delete client
+}
+
+// cmdRegistryStop — `fly registry stop`: stop the fly-registry of this directory
+// of Fly at once. One that `fly` started would stop by itself after a time with
+// no request.
+public int cmdRegistryStop() {
+    RegistryClient client = new RegistryClient()
+    int stopped = client.stop()
+    if stopped < 0 {
+        io.printErrLn("error: {client.getProblem()}")
+        delete client
+        return 1
+    }
+    delete client
+    if stopped == 0 {
+        io.printLn("the local registry is not running")
+    } else {
+        io.printLn("the local registry stopped")
+    }
+    return 0
+}
+
+// cmdRemoved — a command Fly had and has no more. `fly add` and `fly remove`
+// (up to 0.21) wrote the project's Manifest.fly: no command changes it, the
+// dependencies are edited by hand (fly-lang/fly#499). `fly lock` (up to 0.22)
+// wrote Lock.fly: `fly build` does (fly-lang/fly#494). Says so and returns 1.
 public int cmdRemoved(const string cmd) {
+    if str.equals(cmd, "lock") {
+        string how = "'fly build' writes Lock.fly, and 'fly build --update' takes the new versions"
+        io.printErrLn("error: 'fly lock' was removed: {how}")
+        return 1
+    }
     string how = "write the dependency in Manifest.fly"
     if str.equals(cmd, "remove") {
         how = "delete the dependency from Manifest.fly"
     }
-    io.printErrLn("error: 'fly {cmd}' was removed: {how}, then run 'fly lock'")
+    io.printErrLn("error: 'fly {cmd}' was removed: {how}, then run 'fly build'")
     return 1
 }
 
@@ -1012,7 +1532,7 @@ public int cmdWhy(const string name) {
         delete scope
         return 1
     }
-    io.printLn("{name} {p.getVersion()} ({p.getSource()})")
+    io.printLn("{name} {p.getVersion()}")
     delete _mh
     delete scope
     return 0

@@ -13,7 +13,7 @@ import fly.driver.shell
 //
 //   versions/<version>/   a release, unpacked as it is, and the installer's mark
 //   current               a link to one of them, the one on PATH
-//   cache/                the packages fly downloads (Cache.fly)
+//   registry/             the local registry: releases made here, packages downloaded (RegistryClient.fly)
 //
 // `fly upgrade`, `fly versions`, `fly use` and `fly uninstall` run the script that
 // installs Fly, from the copy its release ships in lib/: how a version is checked,
