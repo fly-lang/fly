@@ -1,0 +1,114 @@
+// A wipe call releases what it leaves before everything it holds
+// (fly-lang/fly#508), as the end of main does: the elements of a list, a map and an
+// array, the members of a struct, what a lambda captured. The Team is created
+// first, the natural order. A second call reuses what the first one left.
+import fly.data.List
+import fly.data.Map
+import fly.os.io
+
+class Person {
+
+    int n
+    Team team
+
+    public Person(const Team team) {
+        this.n = 1
+        this.team = team
+    }
+
+    public int count() {
+        return this.n
+    }
+
+    delete() {
+        // the object a field refers to is still there, though its list holds this
+        if this.team != null {
+            if this.team.name() != "team" {
+                fail 2, "team"
+            }
+        }
+        this.n = 0
+    }
+}
+
+struct Pair {
+    Person left
+    Person[] more
+}
+
+class Team {
+
+    string title
+    List<Person> members
+
+    public Team() {
+        this.title = "team"
+        this.members = new List<Person>()
+    }
+
+    public string name() {
+        return this.title
+    }
+
+    delete() {
+        this.title = "gone"
+    }
+}
+
+class Board {
+
+    List<Person> listed
+    Map<string, Person> byName
+    Person[] row
+    Pair pair
+    (int)() call
+
+    public Board() {
+        this.listed = new List<Person>()
+        this.byName = new Map<string, Person>()
+    }
+
+    public void put(const Person p) {
+        this.listed.add(p)
+        this.byName.put("a", p)
+        this.row = {p}
+        this.pair.left = p
+        this.pair.more = {p, p}
+        this.call = () {
+            return p.count()
+        }
+    }
+
+    delete() {
+        int n = this.listed.get(0).count() + this.byName.get("a").count() + this.row[0].count()
+        n = n + this.pair.left.count() + this.pair.more[1].count() + this.call()
+        if n != 6 {
+            fail 1, "person"
+        }
+    }
+}
+
+void one() wipe {
+    Board b = new Board()
+    b.put(new Person(null))
+}
+
+void many() wipe {
+    for i in 1..5000 {
+        Board b = new Board()
+        b.put(new Person(null))
+        Team t = new Team()
+        for k in 1..3 {
+            t.members.add(new Person(t))
+        }
+    }
+}
+
+void main() {
+    one()
+    io.printLn("one")
+    many()
+    io.printLn("many")
+    many()
+    io.printLn("again")
+}

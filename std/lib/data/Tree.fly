@@ -257,6 +257,17 @@ public class Tree<K : Comparable<K>, V> : Iterable<Entry<K, V>> {
         this.clear()
     }
 
+    // markElements — the release at the end of `main` and of a `wipe` call asks
+    // which objects the keys and values hold, to release them after the tree (fly-lang/fly#508):
+    // each one is handed to the runtime's walk. The compiler calls it, and only when
+    // an element can hold an object.
+    final void markElements(const pointer walk) {
+        pointer node = this.root
+        if node != 0 {
+            this.markFrom(walk, node)
+        }
+    }
+
     // ── AVL internals (after the public methods: the v0.15.2 seed gives every
     // method a slot in the method table) ────────────────────────────────────────
 
@@ -266,6 +277,22 @@ public class Tree<K : Comparable<K>, V> : Iterable<Entry<K, V>> {
         K k
         fly.llvm.slotReadT(node, 0, k)
         return k.compare(key)
+    }
+
+    // markFrom — markElements for the subtree at `node`: one call per level.
+    private void markFrom(const pointer walk, const pointer node) {
+        pointer leftOff = this.kstride + this.vstride
+        pointer cur = node
+        while cur != 0 {
+            fly.runtime.obj_mark_slot(walk, cur, 0)
+            fly.runtime.obj_mark_slot(walk, cur + this.kstride, 1)
+            pointer left = 0
+            fly.llvm.ptrReadLong(cur, leftOff, left)
+            if left != 0 {
+                this.markFrom(walk, left)
+            }
+            fly.llvm.ptrReadLong(cur, leftOff + 8, cur)
+        }
     }
 
     // insertAt — put into the subtree at `node`; the subtree's new root.

@@ -6,6 +6,7 @@ import fly.compiler.codegen.CodeGenModule
 import fly.compiler.codegen.CodeGenOwn
 import fly.compiler.codegen.CodeGenEffects
 import fly.compiler.codegen.CodeGenClass
+import fly.compiler.codegen.CodeGenHold
 import llvm.api.*
 import fly.data.List
 import fly.str
@@ -520,6 +521,10 @@ public class CodeGenIntrinsics {
             return
         }
         if CodeGenIntrinsics.genAtomic64(cge, node) {
+            return
+        }
+        if rname == "obj_mark_slot" {
+            CodeGenHold.markSlot(cge, node)
             return
         }
         LLVM llvm = cge.getLLVM()

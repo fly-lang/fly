@@ -5,6 +5,7 @@ import fly.compiler.codegen.CodeGenExpr
 import fly.compiler.codegen.CodeGenModule
 import fly.compiler.codegen.CodeGenClass
 import fly.compiler.codegen.CodeGenOwn
+import fly.compiler.codegen.CodeGenHold
 import llvm.api.*
 import fly.data.List
 import fly.str
@@ -156,6 +157,7 @@ public class CodeGenClosure {
             pointer szV
             llvm.sizeOf(envT, szV)
             env = cgm.emitMalloc(szV)
+            CodeGenHold.registerEnv(cge, fn, code)
         }
         pointer i64t
         llvm.int64TypeInContext(cgm.getCtx(), i64t)

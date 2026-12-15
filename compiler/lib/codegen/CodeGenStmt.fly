@@ -10,6 +10,7 @@ import fly.compiler.codegen.CodeGenTrace
 import fly.compiler.codegen.CodeGenDebug
 import fly.compiler.codegen.CodeGenError
 import fly.compiler.codegen.CodeGenEscape
+import fly.compiler.codegen.CodeGenHold
 import llvm.api.*
 import fly.os.io
 import fly.data.List
@@ -462,8 +463,9 @@ public class CodeGenStmt {
     // emitMarkFields — the teardown's mark pass (release entry mode 2): tell the
     // object heap which objects `obj` refers to through its fields
     // (obj_mark_child), so they are released after it — its destructor may delete
-    // them — and what a static field reaches through them is not reported.
-    // Nothing is released here.
+    // them — and what a static field reaches through them is not reported; then
+    // those it holds through a value or as elements, for the order alone
+    // (CodeGenHold.markObject). Nothing is released here.
     public static void emitMarkFields(const CodeGenExpr cge, const SemaClassType cls, const pointer obj) {
         if cls.getClassKind() == SemaClassKind.INTERFACE {
             return
@@ -502,6 +504,7 @@ public class CodeGenStmt {
             i = i + 1
         }
         delete attrs
+        CodeGenHold.markObject(cge, cls, obj)
     }
 
     // ret — bare `return`: any attached value-assignment is gen'd, then ret void

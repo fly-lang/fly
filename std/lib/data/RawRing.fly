@@ -162,6 +162,18 @@ public final class RawRing<T> {
         this.release()
     }
 
+    // markElements — the release at the end of `main` and of a `wipe` call asks
+    // which objects the elements hold, to release them after the buffer (fly-lang/fly#508):
+    // each one is handed to the runtime's walk. The compiler calls it, and only when
+    // an element can hold an object.
+    void markElements(const pointer walk) {
+        pointer i = 0
+        while i < this.len {
+            fly.runtime.obj_mark_slot(walk, this.items + this.slot(i) * this.stride, 0)
+            i = i + 1
+        }
+    }
+
     // ── internals ────────────────────────────────────────────────────────────
 
     // slot — the slot of position `i` from the front.

@@ -34,9 +34,9 @@ import fly.llvm
 // the class's dead method table (a call on a deleted object stops with a message).
 //
 // A small span starts with its header and two bitmaps, one bit per slot: live and
-// child (teardown: referred to by another live object; outside it, the object's
-// destructors are running, obj_dying). Slots never used yet are
-// taken from a bump index, so a fresh span is not touched slot by slot.
+// child (the walk of the static fields met the object; else its destructors are
+// running, obj_dying). Slots never used yet are taken from a bump index, so a
+// fresh span is not touched slot by slot.
 //
 // A pointer outside the region is not ours: obj_free hands it to the system
 // free() (objects allocated by seed-compiled code during the bootstrap, and by
@@ -58,7 +58,8 @@ import fly.llvm
 //   8 slot size   12 slot count   16 live   20 bump index   24 search hint (word)
 //   32 next   40 prev   48 in partial list   52 first slot offset
 //   56 span count   64 committed (pooled)   76 child (large)
-//   84 bitmap bytes   96 object size (large)   104 the class's state (0: none)
+//   84 bitmap bytes   88 first number in the release walk   96 object size (large)
+//   104 the class's state (0: none)
 //   112 next span of the same wipe call   120 that wipe call's frame (0: none)
 //   128 bitmaps (small)
 // ─────────────────────────────────────────────────────────────────────────────
@@ -84,6 +85,9 @@ class ObjHeapState {
     static pointer wipeTop = 0      // the innermost wipe call while no thread was spawned
     static pointer wipeGate = 0     // 4 bytes, `wipes` for the generated code (obj_wipe_gate)
     static pointer walkSpare = 0    // a release walk that is over, for the next wipe call to take
+    static pointer fnTab = 0        // the lambdas whose environment holds objects (obj_fn_add)
+    static long fnCap = 0
+    static long fnCount = 0
     static pointer arrTab = 0       // the arrays created by running wipe calls (fly-lang/fly#437)
     static long arrCap = 0
     static long arrUsed = 0         // entries and tombstones
@@ -2449,8 +2453,8 @@ private void ohStaticRecord(const pointer s, const long a, const int kind) {
     ObjStaticState.bytes = ObjStaticState.bytes + bytes
 }
 
-// ohStaticClear — the count that used the walk is done: the child bits go back
-// to the teardown's mark pass, the log is empty.
+// ohStaticClear — the count that used the walk is done: the child bits are
+// clear again, the log is empty.
 private void ohStaticClear() {
     long i = 0
     while i < ObjStaticState.count {
@@ -2479,7 +2483,7 @@ private void ohStaticClear() {
 }
 
 // ohHeld — whether slot `i` of span `s` was recorded by the walk of the static
-// fields (its child bit, before the teardown's mark pass uses it).
+// fields (its child bit).
 private void ohHeld(const pointer s, const int i, bool out) {
     out = false
     int kind = 0
@@ -2551,13 +2555,13 @@ private void ohDec(const long v) {
 // returns non-zero, three passes over the live objects, each started with
 // obj_iter(phase) and walked with obj_next, calling the object's release entry:
 //   1 order    every object; its release entry (mode 2) calls obj_mark_child on
-//              each object its fields refer to. Nothing is released: the walk
-//              (below) follows those references to find the order of pass 2;
-//   2 release  every object, released whole (mode 1) before the objects its
-//              fields refer to, at any depth: a destructor finds them still
-//              there (a writer flushes into its file first). Objects that refer
-//              to each other go once each, what they refer to outside the cycle
-//              after them;
+//              each object its fields refer to, and obj_mark_held on each one it
+//              holds in another way (below). Nothing is released: the walk
+//              follows those references to find the order of pass 2;
+//   2 release  every object, released whole (mode 1) before the objects it
+//              holds, at any depth: a destructor finds them still there (a
+//              writer flushes into its file first). Objects that hold each
+//              other go once each, what they hold outside the cycle after them;
 //   3 rest     what a destructor created meanwhile: released one by one.
 // obj_next takes the slot out of the live set BEFORE returning it, and while
 // tearing down a release that meets a slot already out skips it (obj_check 1):
@@ -2569,13 +2573,42 @@ private void ohDec(const long v) {
 // pass 2 reads the record backwards. Time and memory grow with the number of
 // objects and references only, never with the depth of a chain (the stack of the
 // visit is its own). The spans are visited last first, so that objects that do
-// not refer to each other are released in the order the heap holds them. The
-// child bit of a slot says the visit met the object. Walk, 88 bytes, made by
-// pass 1 and dropped by pass 3:
+// not refer to each other are released in the order the heap holds them.
+//
+// An object holds another one directly, in a field, or through a value its
+// fields own (fly-lang/fly#508): a struct, an array, the variables a lambda
+// captured, the elements of a container of fly.data (obj_mark_slot). Both count,
+// but a cycle is common with the second kind (the elements of a list refer to
+// the object the list is of), and there the fields decide: the objects of a
+// cycle are released in the order their fields alone ask for. So the visit finds
+// the cycles (Tarjan's algorithm): it numbers the objects as it meets them, and
+// keeps in `low` the lowest number of an object still open that what it is
+// visiting leads back to. Once everything an object leads to was visited: when
+// that goes back to an object before it, it waits in `open`; else it starts its
+// cycle, which is itself and the ones waiting since. Alone, the common case, it is
+// recorded at once; else the objects of the cycle are visited a second time along
+// their fields only, and recorded.
+//
+// An array or an environment that several values share is an object of the visit
+// too, a block: its content is asked once, however many hold it. The one its only
+// holder has is asked with it.
+//
+// Walk, 200 bytes, made by pass 1 and dropped by pass 3:
 //   0 spans to visit   24 the visit's stack   48 the record   72 span being
-//   visited   80 its slots still to visit
-// The first three are lists of 8-byte words: 0 block, 8 capacity, 16 count. A
-// word of the stack is an object's address, + 1 once its references were asked.
+//   visited   80 its slots still to visit   88 open   112 blocks made   136 low (0:
+//   none)   144 numbers   152 how many fit   160 how many are given out   168 last
+//   number   176 1 while a cycle is visited again   184 table of the blocks
+//   192 its size
+// The five lists hold 8-byte words: 0 block, 8 capacity, 16 count. A number is 4
+// bytes, one per slot, a span's from the index at 88 of its header: 0 not met,
+// -1 its cycle is known, -2 in the cycle being visited again. A word of `open` is
+// an object's address, or a block's + 8. One of the stack is the same, + 1 once its
+// references were asked, on top of the address of its number; + 2 alone when they
+// were asked in the second visit; 4 ends that visit, and 16 times a number + 12 is
+// the `low` to go back to.
+// Block, 48 bytes; asked like an object, so it starts as one, with a pointer to a
+// method table whose release entry (slot -1, at 32) reads the content:
+//   0 its method table   8 the walk   16 data   24 length   32 the reader   40 number
 
 // ohTypeInfo — the type info of an object built by this compiler: its vtable
 // carries the magic at -3 and the type info at -2. 0 for a class built by an
@@ -2897,6 +2930,25 @@ private void ohPush(const pointer l, const long v) {
     llvm.ptrPokeLong(l, 16, count + 1)
 }
 
+// ohPush2 — add `u`, then `v`, to the list of words at `l`.
+private void ohPush2(const pointer l, const long u, const long v) {
+    long cap = 0
+    llvm.ptrReadLong(l, 8, cap)
+    long count = 0
+    llvm.ptrReadLong(l, 16, count)
+    if count + 2 > cap {
+        ohPush(l, u)
+        ohPush(l, v)
+        return
+    }
+    long block = 0
+    llvm.ptrReadLong(l, 0, block)
+    pointer e = block + count * 8
+    llvm.ptrPokeLong(e, 0, u)
+    llvm.ptrPokeLong(e, 8, v)
+    llvm.ptrPokeLong(l, 16, count + 2)
+}
+
 // ohPop — take the last word off the list at `l`, 0 when it is empty.
 private void ohPop(const pointer l, long out) {
     out = 0
@@ -2919,11 +2971,11 @@ private void ohWalkNew(const pointer at, pointer out) {
     if out != 0 {
         ObjHeapState.walkSpare = 0
     } else {
-        fly.runtime.malloc(88, out)
+        fly.runtime.malloc(200, out)
         if out == 0 {
             fly.runtime.mem_oom()
         }
-        pointer size = 88
+        pointer size = 200
         llvm.memset(out, 0, size)
     }
     llvm.ptrPokeLong(at, 0, (long)out)
@@ -2944,7 +2996,44 @@ private void ohWalkSpan(const pointer w, const long sl) {
     } elsif kind == 2 {
         llvm.ptrPokeInt(s, 76, 0)
     }
-    ohPush(w, sl)
+    int slots = 0
+    ohSlots(s, slots)
+    if slots > 0 {
+        long first = 0
+        llvm.ptrReadLong(w, 160, first)
+        long used = first + slots
+        long cap = 0
+        llvm.ptrReadLong(w, 152, cap)
+        long nl = 0
+        llvm.ptrReadLong(w, 144, nl)
+        pointer nums = nl
+        if used > cap {
+            cap = cap * 2
+            if cap < used {
+                cap = used
+            }
+            fly.runtime.realloc(nums, (ulong)(cap * 4), nums)
+            if nums == 0 {
+                fly.runtime.mem_oom()
+            }
+            llvm.ptrPokeLong(w, 144, (long)nums)
+            llvm.ptrPokeLong(w, 152, cap)
+        }
+        pointer bytes = slots * 4
+        llvm.memset(nums + first * 4, 0, bytes)
+        llvm.ptrPokeLong(w, 160, used)
+        llvm.ptrPokeLong(s, 88, first)
+        ohPush(w, sl)
+    }
+}
+
+// ohWalkList — the list number `i` of the walk `w`.
+private void ohWalkList(const pointer w, const int i, pointer out) {
+    if i < 3 {
+        out = w + i * 24
+    } else {
+        out = w + 16 + i * 24
+    }
 }
 
 // ohWalkDrop — the walk kept at `at`, when there is one, is over (lock held): its
@@ -2958,43 +3047,56 @@ private void ohWalkDrop(const pointer at) {
     }
     pointer w = wl
     llvm.ptrPokeLong(at, 0, 0)
-    long stackCap = 0
-    llvm.ptrReadLong(w, 32, stackCap)
-    long recordCap = 0
-    llvm.ptrReadLong(w, 56, recordCap)
-    if ObjHeapState.walkSpare == 0 && stackCap <= 1024 && recordCap <= 1024 {
+    // its blocks go
+    long r = 0
+    ohPop(w + 112, r)
+    while r != 0 {
+        pointer rec = r
+        fly.runtime.free(rec)
+        ohPop(w + 112, r)
+    }
+    long tl = 0
+    llvm.ptrReadLong(w, 184, tl)
+    if tl != 0 {
+        pointer tab = tl
+        fly.runtime.free(tab)
+        llvm.ptrPokeLong(w, 184, 0)
+        llvm.ptrPokeLong(w, 192, 0)
+    }
+    llvm.ptrPokeLong(w, 160, 0)
+    llvm.ptrPokeLong(w, 168, 0)
+    long most = 0
+    llvm.ptrReadLong(w, 152, most)
+    int i = 0
+    while i < 5 {
+        pointer l = 0
+        ohWalkList(w, i, l)
+        long cap = 0
+        llvm.ptrReadLong(l, 8, cap)
+        if cap > most {
+            most = cap
+        }
+        i = i + 1
+    }
+    if ObjHeapState.walkSpare == 0 && most <= 4096 {
         ObjHeapState.walkSpare = w
         return
     }
-    int i = 0
-    while i < 3 {
+    i = 0
+    while i < 5 {
+        pointer l = 0
+        ohWalkList(w, i, l)
         long block = 0
-        llvm.ptrReadLong(w, i * 24, block)
+        llvm.ptrReadLong(l, 0, block)
         pointer b = block
         fly.runtime.free(b)
         i = i + 1
     }
+    long nums = 0
+    llvm.ptrReadLong(w, 144, nums)
+    pointer nb = nums
+    fly.runtime.free(nb)
     fly.runtime.free(w)
-}
-
-// ohSeen — whether the visit met the object of slot `idx` of span `s`, which is
-// recorded as met from now on when `on`, as not met otherwise.
-private void ohSeen(const pointer s, const int idx, const bool on, bool out) {
-    ohHeld(s, idx, out)
-    if out == on {
-        return
-    }
-    int kind = 0
-    llvm.ptrReadInt(s, 0, kind)
-    if kind == 1 {
-        int bmBytes = 0
-        llvm.ptrReadInt(s, 84, bmBytes)
-        ohSetBit(s + 128 + bmBytes, idx, on)
-    } elsif on {
-        llvm.ptrPokeInt(s, 76, 1)
-    } else {
-        llvm.ptrPokeInt(s, 76, 0)
-    }
 }
 
 // ohIndex — the slot of span `s` the object at `a` starts at (a large span has
@@ -3010,63 +3112,196 @@ private void ohIndex(const pointer s, const long a, int out) {
     }
 }
 
-// ohWalkNext — the next object the visit `w` asks the references of, 0 when
-// every object has been visited.
-private void ohWalkNext(const pointer w, pointer out) {
-    out = 0
-    pointer stack = w + 24
-    while true {
-        long e = 0
-        ohPop(stack, e)
-        if e == 0 {
-            // nothing pending: the object before in the span, or the span before
-            long sl = 0
-            llvm.ptrReadLong(w, 72, sl)
-            long left = 0
-            llvm.ptrReadLong(w, 80, left)
-            if left == 0 {
-                ohPop(w, sl)
-                if sl == 0 {
-                    return
-                }
-                llvm.ptrPokeLong(w, 72, sl)
-                pointer sp = sl
-                int n = 0
-                ohSlots(sp, n)
-                llvm.ptrPokeLong(w, 80, n)
+// ohNumberAt — where the visit `w` keeps the number of slot `idx` of span `s`.
+private void ohNumberAt(const pointer w, const pointer s, const int idx, pointer out) {
+    long nums = 0
+    llvm.ptrReadLong(w, 144, nums)
+    long first = 0
+    llvm.ptrReadLong(s, 88, first)
+    out = nums + (first + idx) * 4
+}
+
+// ohNumberOf — where the visit `w` keeps the number of `e`, an object's address or
+// a block's + 8.
+private void ohNumberOf(const pointer w, const long e, pointer out) {
+    if (e & 8) != 0 {
+        out = e + 32
+        return
+    }
+    pointer s = e & (0 - 65536)
+    int idx = 0
+    ohIndex(s, e, idx)
+    ohNumberAt(w, s, idx, out)
+}
+
+// ohWalkMeet — the visit `w` meets `e`, whose number is kept at `at`: it gets the
+// next one, and its own `low`.
+private void ohWalkMeet(const pointer w, const long e, const pointer at) {
+    long n = 0
+    llvm.ptrReadLong(w, 168, n)
+    n = n + 1
+    llvm.ptrPokeLong(w, 168, n)
+    llvm.ptrPokeInt(at, 0, (int)n)
+    long low = 0
+    llvm.ptrReadLong(w, 136, low)
+    if low != 0 {
+        ohPush(w + 24, low * 16 + 12)
+        llvm.ptrPokeLong(w, 136, 0)
+    }
+    ohPush2(w + 24, (long)at, e + 1)
+}
+
+// ohWalkJoin — what the visit `w` is visiting leads back to the object numbered
+// `n`, still open.
+private void ohWalkJoin(const pointer w, const long n) {
+    long low = 0
+    llvm.ptrReadLong(w, 136, low)
+    if low == 0 || n < low {
+        llvm.ptrPokeLong(w, 136, n)
+    }
+}
+
+// ohWalkClose — everything `e`, whose number is kept at `at`, leads to was visited
+// (ObjHeapState.fly, the walk).
+private void ohWalkClose(const pointer w, const long e, const pointer at) {
+    int n = 0
+    llvm.ptrReadInt(at, 0, n)
+    long low = 0
+    llvm.ptrReadLong(w, 136, low)
+    if low != 0 {
+        if low < n {
+            ohPush(w + 88, e)
+            return
+        }
+        llvm.ptrPokeLong(w, 136, 0)
+    }
+    // the objects waiting since `e` are in its cycle
+    bool alone = true
+    long m = 0
+    ohPop(w + 88, m)
+    while m != 0 {
+        pointer mat = 0
+        ohNumberOf(w, m, mat)
+        int mn = 0
+        llvm.ptrReadInt(mat, 0, mn)
+        if mn < n {
+            ohPush(w + 88, m)
+            m = 0
+        } else {
+            if alone {
+                alone = false
+                ohPush(w + 24, 4)
+                llvm.ptrPokeLong(w, 176, 1)
+            }
+            // a block has no fields: the second visit has nothing to ask it
+            if (m & 8) != 0 {
+                llvm.ptrPokeInt(mat, 0, 0 - 1)
             } else {
-                llvm.ptrPokeLong(w, 80, left - 1)
-                pointer sv = sl
-                int at = (int)(left - 1)
+                llvm.ptrPokeInt(mat, 0, 0 - 2)
+                ohPush2(w + 24, (long)mat, m)
+            }
+            ohPop(w + 88, m)
+        }
+    }
+    llvm.ptrPokeInt(at, 0, 0 - 1)
+    if (e & 8) != 0 {
+        return
+    }
+    if alone {
+        ohPush(w + 48, e)
+    } else {
+        llvm.ptrPokeInt(at, 0, 0 - 2)
+        ohPush2(w + 24, (long)at, e)
+    }
+}
+
+// ohWalkRoot — the next object nothing pending leads to: the one before in the
+// span the visit `w` goes through, or in the span before; 0 when they are over.
+private void ohWalkRoot(const pointer w, pointer out) {
+    out = 0
+    long sl = 0
+    llvm.ptrReadLong(w, 72, sl)
+    long left = 0
+    llvm.ptrReadLong(w, 80, left)
+    while true {
+        pointer s = sl
+        while left > 0 {
+            left = left - 1
+            int idx = (int)left
+            pointer at = 0
+            ohNumberAt(w, s, idx, at)
+            int n = 0
+            llvm.ptrReadInt(at, 0, n)
+            if n == 0 {
                 pointer o = 0
-                ohSlotObject(sv, at, o)
+                ohSlotObject(s, idx, o)
                 // an object of an unknown layout has no release entry to ask
                 pointer ti = 0
                 if o != 0 {
                     ohTypeInfo(o, ti)
                 }
-                bool met = true
                 if ti != 0 {
-                    ohSeen(sv, at, true, met)
-                }
-                if met == false {
-                    ohPush(stack, (long)o + 1)
+                    llvm.ptrPokeLong(w, 80, left)
+                    ohWalkMeet(w, (long)o, at)
                     out = o
                     return
                 }
             }
+        }
+        ohPop(w, sl)
+        llvm.ptrPokeLong(w, 72, sl)
+        llvm.ptrPokeLong(w, 80, 0)
+        if sl == 0 {
+            return
+        }
+        pointer next = sl
+        int slots = 0
+        ohSlots(next, slots)
+        left = slots
+    }
+}
+
+// ohWalkNext — the next object (or block) the visit `w` asks the references of, 0
+// when every object has been visited.
+private void ohWalkNext(const pointer w, pointer out) {
+    out = 0
+    while true {
+        long e = 0
+        ohPop(w + 24, e)
+        if e == 0 {
+            ohWalkRoot(w, out)
+            return
+        }
+        if e == 4 {
+            llvm.ptrPokeLong(w, 176, 0)
+        } elsif (e & 15) == 12 {
+            ohWalkJoin(w, e / 16)
         } elsif (e & 1) != 0 {
-            ohPush(w + 48, e - 1)
+            long na = 0
+            ohPop(w + 24, na)
+            pointer nat = na
+            ohWalkClose(w, e - 1, nat)
+        } elsif (e & 2) != 0 {
+            ohPush(w + 48, e - 2)
         } else {
-            pointer s = e & (0 - 65536)
-            int idx = 0
-            ohIndex(s, e, idx)
-            bool seen = false
-            ohSeen(s, idx, true, seen)
-            if seen == false {
-                ohPush(stack, e + 1)
+            long al = 0
+            ohPop(w + 24, al)
+            pointer at = al
+            int n = 0
+            llvm.ptrReadInt(at, 0, n)
+            if n == 0 {
+                ohWalkMeet(w, e, at)
+                out = e & (0 - 16)
+                return
+            }
+            if n == 0 - 2 {
+                llvm.ptrPokeInt(at, 0, 0 - 1)
+                ohPush(w + 24, e + 2)
                 out = e
                 return
+            }
+            if n > 0 {
+                ohWalkJoin(w, n)
             }
         }
     }
@@ -3087,8 +3322,6 @@ private void ohWalkTake(const pointer w, pointer out) {
         int idx = 0
         ohIndex(s, a, idx)
         if idx >= 0 {
-            bool seen = false
-            ohSeen(s, idx, false, seen)
             ohSlotObject(s, idx, out)
             if out != 0 {
                 ohTake(s, idx)
@@ -3249,12 +3482,36 @@ public void obj_mark_child(const pointer p) {
     }
     pointer w = 0
     ohWalkFor(s, w)
-    if w == 0 {
-        return
+    if w != 0 {
+        ohWalkEdge(w, s, a)
     }
+}
+
+// ohWalkEdge — what the visit `w` is asking refers to `a`, an address in span `s`,
+// whose objects the visit is of.
+private void ohWalkEdge(const pointer w, const pointer s, const long a) {
     int idx = 0
     ohIndex(s, a, idx)
     if idx < 0 {
+        return
+    }
+    pointer at = 0
+    ohNumberAt(w, s, idx, at)
+    int n = 0
+    llvm.ptrReadInt(at, 0, n)
+    long again = 0
+    llvm.ptrReadLong(w, 176, again)
+    if again != 0 {
+        if n == 0 - 2 {
+            ohPush2(w + 24, (long)at, a)
+        }
+        return
+    }
+    if n > 0 {
+        ohWalkJoin(w, n)
+        return
+    }
+    if n < 0 {
         return
     }
     // a wipe call has already let go the objects whose release does nothing
@@ -3263,17 +3520,284 @@ public void obj_mark_child(const pointer p) {
     // method table, which has no type.
     pointer o = 0
     ohSlotObject(s, idx, o)
+    pointer cb = ObjHeapState.base
     long ending = 0
     llvm.ptrReadLong(cb, 136, ending)
     if o == 0 && (long)w == ending {
         return
     }
+    pointer p = a
     pointer ti = 0
     ohTypeInfo(p, ti)
-    bool seen = false
-    ohHeld(s, idx, seen)
-    if ti != 0 && seen == false {
-        ohPush(w + 24, a)
+    if ti != 0 {
+        ohPush2(w + 24, (long)at, a)
+    }
+}
+
+// ── what an object holds through a value (fly-lang/fly#508) ──────────────────
+
+// obj_mark_walk — pass 1 asks the object `p`: the walk, for the calls below; 0
+// when only its fields count: the count of what the static fields hold (the
+// elements of a container are not the container's) and the second visit of a
+// cycle.
+public void obj_mark_walk(const pointer p, pointer out) {
+    out = 0
+    if ObjHeapState.state != 1 || ObjStaticState.collecting != 0 {
+        return
+    }
+    pointer s = (long)p & (0 - 65536)
+    ohWalkFor(s, out)
+    if out != 0 {
+        long again = 0
+        llvm.ptrReadLong(out, 176, again)
+        if again != 0 {
+            out = 0
+        }
+    }
+}
+
+// obj_mark_held — what the visit `w` is asking holds the object `p` (or null) in a
+// struct, an array, an environment or a container.
+public void obj_mark_held(const pointer w, const pointer p) {
+    long a = (long)p
+    pointer cb = ObjHeapState.base
+    long bump = 0
+    llvm.ptrReadLong(cb, 8, bump)
+    if a < (long)cb + 65536 || a >= bump {
+        return
+    }
+    pointer s = a & (0 - 65536)
+    pointer of = 0
+    ohWalkFor(s, of)
+    if of == w {
+        ohWalkEdge(w, s, a)
+    }
+}
+
+// obj_mark_slot — the walk `w` asks a container of fly.data: `at` is the address
+// of an element of its type argument number `arg` (markElements). The compiler
+// answers this call itself, with code that marks what an element of that type
+// holds; this body only gives the call something to resolve to.
+public void obj_mark_slot(const pointer w, const pointer at, const int arg) {
+    if w == 0 {
+        return
+    }
+}
+
+// ohBlockAt — the place of the block of `data` in the table `tab` of `cap` blocks:
+// the address of its entry, or of the free one it would take.
+private void ohBlockAt(const pointer tab, const long cap, const long data, pointer out) {
+    long h = (data >> 4) & (cap - 1)
+    out = 0
+    while out == 0 {
+        pointer e = tab + h * 8
+        long r = 0
+        llvm.ptrReadLong(e, 0, r)
+        if r == 0 {
+            out = e
+        } else {
+            pointer rec = r
+            long d = 0
+            llvm.ptrReadLong(rec, 16, d)
+            if d == data {
+                out = e
+            }
+        }
+        h = (h + 1) & (cap - 1)
+    }
+}
+
+// ohBlock — the block of `data` in the visit `w`, made the first time.
+private void ohBlock(const pointer w, const long data, pointer out) {
+    long made = 0
+    llvm.ptrReadLong(w, 128, made)
+    long tl = 0
+    llvm.ptrReadLong(w, 184, tl)
+    long cap = 0
+    llvm.ptrReadLong(w, 192, cap)
+    if (made + 1) * 2 > cap {
+        if tl != 0 {
+            pointer old = tl
+            fly.runtime.free(old)
+        }
+        cap = cap * 2
+        if cap == 0 {
+            cap = 64
+        }
+        pointer nt = 0
+        fly.runtime.malloc((ulong)(cap * 8), nt)
+        if nt == 0 {
+            fly.runtime.mem_oom()
+        }
+        pointer bytes = cap * 8
+        llvm.memset(nt, 0, bytes)
+        tl = (long)nt
+        llvm.ptrPokeLong(w, 184, tl)
+        llvm.ptrPokeLong(w, 192, cap)
+        long bl = 0
+        llvm.ptrReadLong(w, 112, bl)
+        long i = 0
+        while i < made {
+            pointer b = bl + i * 8
+            long r = 0
+            llvm.ptrReadLong(b, 0, r)
+            pointer rec = r
+            long d = 0
+            llvm.ptrReadLong(rec, 16, d)
+            pointer e = 0
+            ohBlockAt(nt, cap, d, e)
+            llvm.ptrPokeLong(e, 0, r)
+            i = i + 1
+        }
+    }
+    pointer tab = tl
+    pointer at = 0
+    ohBlockAt(tab, cap, data, at)
+    long found = 0
+    llvm.ptrReadLong(at, 0, found)
+    if found != 0 {
+        out = found
+        return
+    }
+    fly.runtime.malloc(48, out)
+    if out == 0 {
+        fly.runtime.mem_oom()
+    }
+    pointer size = 48
+    llvm.memset(out, 0, size)
+    llvm.ptrPokeLong(out, 0, (long)out + 40)
+    llvm.ptrPokeLong(out, 8, (long)w)
+    llvm.ptrPokeLong(out, 16, data)
+    llvm.ptrPokeLong(at, 0, (long)out)
+    ohPush(w + 112, (long)out)
+}
+
+// obj_mark_block — what the visit `w` is asking holds the block of `len` elements
+// at `data`, whose count of references is at `count` and whose content `reader`
+// asks: the reader, when nobody else holds the block, for the caller to call
+// now; 0 when there is nothing to do, or the visit asks it later.
+public void obj_mark_block(const pointer w, const pointer count, const pointer data, const long len,
+        const pointer reader, pointer out) {
+    out = 0
+    if data == 0 || len == 0 {
+        return
+    }
+    long refs = 0
+    llvm.ptrReadLong(count, 0, refs)
+    if refs == 1 {
+        out = reader
+        return
+    }
+    pointer rec = 0
+    ohBlock(w, (long)data, rec)
+    int n = 0
+    llvm.ptrReadInt(rec, 40, n)
+    if n == 0 {
+        llvm.ptrPokeLong(rec, 24, len)
+        llvm.ptrPokeLong(rec, 32, (long)reader)
+        ohPush2(w + 24, (long)rec + 40, (long)rec + 8)
+    } elsif n > 0 {
+        ohWalkJoin(w, n)
+    }
+}
+
+// obj_mark_env — what the visit `w` is asking holds the lambda whose code is
+// `code`, with the environment `env`: as obj_mark_block. Nothing for a function
+// without one, or whose environment holds no object (it was never registered).
+public void obj_mark_env(const pointer w, const pointer code, const pointer env, pointer out) {
+    out = 0
+    if env == 0 {
+        return
+    }
+    bool locked = ObjHeapState.threaded != 0
+    if locked {
+        ohLock()
+    }
+    long reader = 0
+    if ObjHeapState.fnTab != 0 {
+        pointer e = 0
+        ohFnAt((long)code, e)
+        llvm.ptrReadLong(e, 8, reader)
+    }
+    if locked {
+        ohUnlock()
+    }
+    if reader != 0 {
+        pointer rd = reader
+        fly.runtime.obj_mark_block(w, env, env, 1, rd, out)
+    }
+}
+
+// ohFnAt — the entry of `code` in the table of the lambdas, or the free one it
+// would take (lock held). Open addressing, entries { code, reader }.
+private void ohFnAt(const long code, pointer out) {
+    long mask = ObjHeapState.fnCap - 1
+    long h = (code >> 4) & mask
+    out = 0
+    while out == 0 {
+        pointer e = ObjHeapState.fnTab + h * 16
+        long k = 0
+        llvm.ptrReadLong(e, 0, k)
+        if k == 0 || k == code {
+            out = e
+        }
+        h = (h + 1) & mask
+    }
+}
+
+// obj_fn_add — the lambda whose code is `code` is created for the first time, and
+// its environment can hold objects: `reader` asks them. Generated code calls it
+// once per lambda.
+public void obj_fn_add(const pointer code, const pointer reader) {
+    bool locked = ObjHeapState.threaded != 0 && ObjHeapState.state == 1
+    if locked {
+        ohLock()
+    }
+    if (ObjHeapState.fnCount + 1) * 2 > ObjHeapState.fnCap {
+        pointer old = ObjHeapState.fnTab
+        long oldCap = ObjHeapState.fnCap
+        long cap = oldCap * 2
+        if cap == 0 {
+            cap = 64
+        }
+        pointer nt = 0
+        fly.runtime.malloc((ulong)(cap * 16), nt)
+        if nt == 0 {
+            fly.runtime.mem_oom()
+        }
+        pointer bytes = cap * 16
+        llvm.memset(nt, 0, bytes)
+        ObjHeapState.fnTab = nt
+        ObjHeapState.fnCap = cap
+        long i = 0
+        while i < oldCap {
+            long k = 0
+            llvm.ptrReadLong(old, i * 16, k)
+            if k != 0 {
+                long v = 0
+                llvm.ptrReadLong(old, i * 16 + 8, v)
+                pointer e = 0
+                ohFnAt(k, e)
+                llvm.ptrPokeLong(e, 0, k)
+                llvm.ptrPokeLong(e, 8, v)
+            }
+            i = i + 1
+        }
+        if old != 0 {
+            fly.runtime.free(old)
+        }
+    }
+    pointer at = 0
+    ohFnAt((long)code, at)
+    long had = 0
+    llvm.ptrReadLong(at, 0, had)
+    if had == 0 {
+        llvm.ptrPokeLong(at, 0, (long)code)
+        llvm.ptrPokeLong(at, 8, (long)reader)
+        ObjHeapState.fnCount = ObjHeapState.fnCount + 1
+    }
+    if locked {
+        ohUnlock()
     }
 }
 

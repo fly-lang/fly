@@ -1,0 +1,346 @@
+// What is left undeleted is released before everything it holds (fly-lang/fly#508),
+// not only before what its fields refer to: the elements of the containers of
+// fly.data, of an array, the members of a struct, what a lambda captured. Each
+// Team uses its Persons in its destructor; they are created before it, the order
+// the heap would release them in. Objects that hold each other follow their
+// fields: a Player uses the Squad its field refers to, whose list holds it.
+import fly.data.Comparable
+import fly.data.Deque
+import fly.data.Hashable
+import fly.data.List
+import fly.data.Map
+import fly.data.Queue
+import fly.data.Set
+import fly.data.Stack
+import fly.data.Tree
+import fly.os.io
+
+class Person : Hashable<Person>, Comparable<Person> {
+
+    int n
+    int id
+
+    public Person() {
+        this.n = 1
+        this.id = 0
+    }
+
+    public Person(const int id) {
+        this.n = 1
+        this.id = id
+    }
+
+    public int count() {
+        return this.n
+    }
+
+    public int hash() {
+        return this.id.hash()
+    }
+
+    public bool equals(const Person other) {
+        return this.id == other.id
+    }
+
+    public int compare(const Person other) {
+        return this.id - other.id
+    }
+
+    delete() {
+        this.n = 0
+    }
+}
+
+void check(const Person p) {
+    if p.count() != 1 {
+        fail 1, "person"
+    }
+}
+
+class Listed {
+
+    List<Person> all
+    Stack<Person> pile
+    List<List<Person>> rows
+
+    public Listed(const Person p) {
+        this.all = new List<Person>()
+        this.all.add(p)
+        this.pile = new Stack<Person>()
+        this.pile.push(p)
+        this.rows = new List<List<Person>>()
+        this.rows.add(new List<Person>())
+        this.rows.get(0).add(p)
+    }
+
+    delete() {
+        check(this.all.get(0))
+        check(this.pile.peek())
+        check(this.rows.get(0).get(0))
+    }
+}
+
+class Queued {
+
+    Queue<Person> line
+    Deque<Person> ends
+
+    public Queued(const Person p) {
+        this.line = new Queue<Person>()
+        this.line.enqueue(p)
+        this.ends = new Deque<Person>()
+        this.ends.pushFront(p)
+    }
+
+    delete() {
+        for p in this.line {
+            check(p)
+        }
+        for p in this.ends {
+            check(p)
+        }
+    }
+}
+
+class Mapped {
+
+    Map<string, Person> byName
+    Map<Person, int> age
+    Set<Person> known
+    Tree<int, Person> byId
+    Tree<Person, int> rank
+
+    public Mapped(const Person p) {
+        this.byName = new Map<string, Person>()
+        this.byName.put("a", p)
+        this.age = new Map<Person, int>()
+        this.age.put(p, 3)
+        this.known = new Set<Person>()
+        this.known.add(p)
+        this.byId = new Tree<int, Person>()
+        for i in 1..20 {
+            this.byId.put(i, p)
+        }
+        this.rank = new Tree<Person, int>()
+        this.rank.put(p, 1)
+    }
+
+    delete() {
+        check(this.byName.get("a"))
+        for e in this.age {
+            check(e.key)
+        }
+        for p in this.known {
+            check(p)
+        }
+        for e in this.byId {
+            check(e.value)
+        }
+        for e in this.rank {
+            check(e.key)
+        }
+    }
+}
+
+struct Pair {
+    Person left
+    Person[] more
+}
+
+struct Leaf {
+    Person who
+    Leaf[] next
+}
+
+class Plain {
+
+    Person[] grown
+    Person[1] fixed
+    Person[][] rows
+    Pair pair
+    Pair[] pairs
+    List<Pair> held
+    Leaf leaf
+
+    public Plain(const Person p) {
+        this.grown = {p, p}
+        this.fixed[0] = p
+        this.rows = {{p}, {p, p}}
+        this.pair.left = p
+        this.pair.more = {p}
+        this.pairs = {this.pair}
+        this.held = new List<Pair>()
+        this.held.add(this.pair)
+        // an array that holds itself, through a struct
+        Leaf l
+        l.who = p
+        Leaf[1] next
+        l.next = next
+        next[0] = l
+        this.leaf = l
+    }
+
+    delete() {
+        check(this.grown[1])
+        check(this.fixed[0])
+        check(this.rows[1][1])
+        check(this.pair.left)
+        check(this.pair.more[0])
+        check(this.pairs[0].more[0])
+        check(this.held.get(0).left)
+        check(this.leaf.next[0].who)
+    }
+}
+
+class Caller {
+
+    (int)() one
+    (int)() two
+    List<(int)()> calls
+
+    public Caller(const Person p, const Person[] many) {
+        this.one = () {
+            return p.count()
+        }
+        (int)() inner = this.one
+        this.two = () {
+            return inner() + many[0].count()
+        }
+        this.calls = new List<(int)()>()
+        this.calls.add(this.two)
+    }
+
+    delete() {
+        if this.one() != 1 || this.two() != 2 {
+            fail 2, "lambda"
+        }
+        (int)() first = this.calls.get(0)
+        if first() != 2 {
+            fail 2, "lambda in a list"
+        }
+    }
+}
+
+class Squad {
+
+    List<Player> players
+    Person coach
+    int open
+
+    public Squad(const Person coach) {
+        this.players = new List<Player>()
+        this.coach = coach
+        this.open = 1
+    }
+
+    public int count() {
+        return this.open
+    }
+
+    delete() {
+        check(this.coach)
+        this.open = 0
+    }
+}
+
+class Player {
+
+    Squad squad
+
+    public Player(const Squad squad) {
+        this.squad = squad
+    }
+
+    delete() {
+        if this.squad.count() != 1 {
+            fail 3, "squad"
+        }
+    }
+}
+
+// Shared â€” many objects that share one array of many.
+class Shared {
+
+    Person[] all
+
+    public Shared(const Person[] all) {
+        this.all = all
+    }
+
+    delete() {
+        check(this.all[0])
+        check(this.all[4999])
+    }
+}
+
+class Named {
+
+    string name
+    List<Named> after
+
+    public Named(const string name) {
+        this.name = name
+        this.after = new List<Named>()
+    }
+
+    delete() {
+        io.printLn(this.name)
+    }
+}
+
+// Link — one of a chain of objects, each in the list of the one before.
+class Link {
+
+    List<Link> next
+    Person person
+
+    public Link() {
+        this.next = new List<Link>()
+        this.person = new Person(0)
+    }
+
+    delete() {
+        check(this.person)
+        for l in this.next {
+            check(l.person)
+        }
+    }
+}
+
+void main() {
+    for i in 1..3000 {
+        Person p = new Person(i)
+        Listed l = new Listed(p)
+        Queued q = new Queued(p)
+        Mapped m = new Mapped(p)
+        Plain a = new Plain(p)
+        Person[] many = {p}
+        Caller c = new Caller(p, many)
+    }
+    for i in 1..500 {
+        Person coach = new Person(i)
+        Squad s = new Squad(coach)
+        for k in 1..11 {
+            s.players.add(new Player(s))
+        }
+    }
+    Person[5000] all
+    for i in 1..5000 {
+        Shared s = new Shared(all)
+    }
+    // the order, against the one of creation
+    Named c = new Named("last")
+    Named b = new Named("middle")
+    Named a = new Named("first")
+    a.after.add(c)
+    a.after.add(b)
+    b.after.add(c)
+    // a chain of lists longer than any stack
+    Link tail = new Link()
+    for i in 1..200000 {
+        Link l = new Link()
+        tail.next.add(l)
+        tail = l
+    }
+    io.printLn("end of main")
+}
