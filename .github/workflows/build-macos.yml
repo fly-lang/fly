@@ -23,8 +23,26 @@ on:
 
 jobs:
 
+  # The machine is sometimes lost during the std suites, and with it whoever applies the
+  # time limit of the step (fly-lang/fly#506): this job applies it from outside.
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      actions: write          # cancels this run
+    steps:
+      - uses: actions/checkout@v4
+      - name: Watch the std steps of build-macos
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash ./ci/watch_macos.sh
+
   build-macos:
     runs-on: macos-latest
+    permissions:
+      contents: read
+      checks: write           # names the std suite that is running (ci/trace_std.sh)
     # A full run takes minutes; a hung step (a test waiting on a process that
     # never exits) must fail the job, not hold the runner for the 6-hour default.
     timeout-minutes: 60
@@ -77,9 +95,12 @@ jobs:
         run: ./ci/linux/test_runtime.sh
 
       - name: Test stage 1, std
+        # 2 to 4 minutes; ci/watch_macos.sh knows the two std steps by name
+        timeout-minutes: 10
         env:
           STAGE: "1"
-        run: ./ci/linux/test_std.sh
+          GH_TOKEN: ${{ github.token }}
+        run: bash ./ci/trace_std.sh "macOS std, stage 1" ./ci/linux/test_std.sh
 
       - name: Test stage 1, compiler
         env:
@@ -97,9 +118,11 @@ jobs:
         run: ./ci/linux/test_runtime.sh
 
       - name: Test std
+        timeout-minutes: 10
         env:
           STAGE: "2"
-        run: ./ci/linux/test_std.sh
+          GH_TOKEN: ${{ github.token }}
+        run: bash ./ci/trace_std.sh "macOS std, stage 2" ./ci/linux/test_std.sh
 
       - name: Test self-host compiler
         env:
