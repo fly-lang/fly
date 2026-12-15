@@ -420,10 +420,32 @@ usage: install.ps1 [-Version <version>] [-NoModifyPath]
         }
     }
 
+    # The local registry is a program of a version installed here, and keeps its files
+    # while it runs (fly-lang/fly#510): before that version goes, or another one becomes
+    # the current one, a fly is asked to stop it, the newest first. 0.22.0 does not know
+    # the command and only says so. Nothing is said, and nothing stops if it does not stop.
+    function Stop-Registry {
+        $ErrorActionPreference = 'Continue'      # 5.1 makes an error of each line of stderr
+        $server = Join-Path (Join-Path $Root 'registry') 'server'
+        $versions = @(Get-InstalledVersions)
+        [Array]::Reverse($versions)
+        $before = $env:FLYLANG_HOME
+        try {
+            $env:FLYLANG_HOME = $Root
+            foreach ($v in $versions) {
+                if (-not (Test-Path -LiteralPath $server -PathType Leaf)) { return }
+                if (-not (Test-AtLeast $v $CommandsVersion)) { return }
+                $fly = [IO.Path]::Combine($Root, 'versions', $v, 'fly.exe')
+                try { $null | & $fly registry stop 2>&1 | Out-Null } catch { }
+            }
+        } finally { $env:FLYLANG_HOME = $before }
+    }
+
     # Make $V the current version. A junction is moved while programs of the old
     # version run: they go on with the files they opened.
     function Switch-To([string]$V) {
         Assert-Current
+        Stop-Registry
         $current = Join-Path $Root 'current'
         $new = Join-Path $state.Work 'current'
         $old = Join-Path $state.Work 'previous'
@@ -587,6 +609,7 @@ usage: install.ps1 [-Version <version>] [-NoModifyPath]
             throw ("Fly $Version is the current version: choose another one first (``fly use``), " +
                 'or remove all of Fly (`fly uninstall --all`)')
         }
+        Stop-Registry
         if (Test-InUse (Join-Path (Join-Path $Root 'versions') $Version)) {
             throw "a program of Fly $Version is running: close it first. Nothing was removed"
         }
@@ -602,6 +625,7 @@ usage: install.ps1 [-Version <version>] [-NoModifyPath]
         if ($versions.Count -eq 0 -and -not (Get-CurrentVersion) -and (Remove-PathEntry $onPath $current) -ceq $onPath) {
             throw "there is no Fly made by the installer in ${Root}: nothing was removed"
         }
+        Stop-Registry
         Start-Work
         Remove-FromPath
         if (Get-CurrentVersion) { [IO.Directory]::Delete($current, $false) }

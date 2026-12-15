@@ -9,7 +9,7 @@
 #   1. install: fly runs in a new shell and builds a program; the same install
 #      again downloads nothing and leaves PATH alone;
 #   2. fly upgrade, with a program of the old version running; versions, use and
-#      uninstall, and what they refuse;
+#      uninstall, and what they refuse; the local registry stops first;
 #   3. an archive or a SHA256SUMS that was changed, a missing line, a failed
 #      attestation: the install fails and the version before still works;
 #   4. PATH keeps its %NAME% entries and values longer than 1024 characters;
@@ -262,6 +262,24 @@ class Manifest : fly.meta.Manifest {
     Assert-Has (Invoke-In $exe 'use', $V) "Fly $V is now the current version", 'rc=0' 'fly use'
     $exe = "$FH\current\fly.exe"
 
+    # the local registry is a program of the version that goes: `fly use` stops it
+    # (fly-lang/fly#510). `registry stop` says what it finds, and leaves none running
+    Assert-Has (Invoke-In $exe 'registry', 'start') 'the local registry runs at', 'rc=0' 'fly registry start'
+    Assert-Has (Invoke-In $exe 'use', $NEW) "Fly $NEW is now the current version", 'rc=0' 'fly use with the registry running'
+    $exe = "$FH\versions\$V\fly.exe"
+    Assert-Has (Invoke-In $exe 'registry', 'stop') 'the local registry is not running', 'rc=0' 'the registry after fly use'
+    try { ([IO.File]::Open("$FH\versions\$V\fly-registry.exe", 'Open', 'ReadWrite', 'None')).Close() }
+    catch { Fail 'fly-registry is in use after fly use' $_ }
+    # the script run by itself does the same
+    Assert-Has (Invoke-In $exe 'use', $V) "Fly $V is now the current version", 'rc=0' 'fly use, back'
+    Assert-Has (Invoke-In $exe 'registry', 'start') 'the local registry runs at', 'rc=0' 'fly registry start, again'
+    Assert-Has (Invoke-Script '-From', $REL_NEW) "Fly $NEW was already installed", 'rc=0' 'the script with the registry running'
+    Assert-Has (Invoke-In $exe 'registry', 'stop') 'the local registry is not running', 'rc=0' 'the registry after the script'
+    Assert-Has (Invoke-In $exe 'use', $V) "Fly $V is now the current version", 'rc=0' 'fly use, back again'
+    $exe = "$FH\current\fly.exe"
+    Remove-Item -LiteralPath "$FH\registry" -Recurse
+    Ok 'fly use, and the script, stop the local registry of the version that goes'
+
     # a build keeps the version it started with when `current` changes meanwhile: the
     # stand-in has no lib, so a file taken from it fails the build
     Assert-Has (Invoke-In $exe @('clean') $proj) 'rc=0' 'fly clean'
@@ -354,7 +372,20 @@ class Manifest : fly.meta.Manifest {
     Assert-Has (Invoke-Script '-From', $REL) "Fly $V was already installed", 'rc=0' 'the way back from it'
     Ok "a version before 0.22.0: the script says it has no commands, and is the way back"
 
-    # 5. uninstall
+    # 5. uninstall; first with the script run by itself while the registry runs, and
+    # $NEW, which has no such command, asked before $V
+    Assert-Has (Invoke-Script '-From', $REL_NEW) "Fly $NEW", 'rc=0' 'a version with no registry'
+    Assert-Has (Invoke-Script '-From', $REL) "Fly $V was already installed", 'rc=0' 'back to the version with the registry'
+    Assert-Has (Invoke-In "$FH\current\fly.exe" 'registry', 'start') 'the local registry runs at', 'rc=0' 'fly registry start before the uninstall'
+    $t = Invoke-Script '-Uninstall'
+    $served = Test-Path -LiteralPath "$FH\registry\server"
+    Assert-Has (Invoke-In $FLY @('registry', 'stop')) 'rc=0' 'fly registry stop of the stage'
+    if ($served) { Fail 'the registry still runs after the script removed Fly' $t }
+    Assert-Has $t "Removed Fly $V", 'The local registry stays', 'rc=0' 'removing Fly with the script'
+    Assert-NoLeftover 'removing Fly with the script'
+    Remove-Item -LiteralPath "$FH\registry" -Recurse
+    Assert-Has (Invoke-Script '-From', $REL) "Fly $V is installed in", 'rc=0' 'installing again'
+    Ok 'the script removes Fly while the local registry runs'
     [void](New-Item -ItemType Directory -Force "$FH\registry\packages")
     'x' | Set-Content -LiteralPath "$FH\registry\packages\x"
     [void](New-Item -ItemType Directory "$FH\versions\1.2.3")

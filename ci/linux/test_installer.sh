@@ -10,7 +10,7 @@
 #   1. install: fly runs in a new shell and builds a program; the same install
 #      again downloads nothing and leaves the profiles alone;
 #   2. fly upgrade, with a program of the old version running; versions, use and
-#      uninstall, and what they refuse;
+#      uninstall, and what they refuse; the local registry stops first;
 #   3. an archive or a SHA256SUMS that was changed, a missing line, a failed
 #      attestation: the install fails and the version before still works;
 #   4. sh, bash, zsh and fish find fly (zsh and fish where they are installed; a
@@ -232,6 +232,22 @@ MANIFEST
     wants "$(run_in "$fly" use "$V")" "fly use" "Fly $V is now the current version" rc=0
     fly="$F/current/bin/fly"
 
+    # the local registry is a program of the version that goes: `fly use` stops it
+    # (fly-lang/fly#510). `registry stop` says what it finds, and leaves none running
+    wants "$(run_in "$fly" registry start)" "fly registry start" "the local registry runs at" rc=0
+    wants "$(run_in "$fly" use "$NEW")" "fly use with the registry running" "Fly $NEW is now the current version" rc=0
+    fly="$F/versions/$V/bin/fly"
+    wants "$(run_in "$fly" registry stop)" "the registry after fly use" "the local registry is not running" rc=0
+    # the script run by itself does the same
+    wants "$(run_in "$fly" use "$V")" "fly use, back" "Fly $V is now the current version" rc=0
+    wants "$(run_in "$fly" registry start)" "fly registry start, again" "the local registry runs at" rc=0
+    wants "$(script --from "$T/rel-$NEW")" "the script with the registry running" "Fly $NEW was already installed" rc=0
+    wants "$(run_in "$fly" registry stop)" "the registry after the script" "the local registry is not running" rc=0
+    wants "$(run_in "$fly" use "$V")" "fly use, back again" "Fly $V is now the current version" rc=0
+    fly="$F/current/bin/fly"
+    rm -rf "${F:?}/registry"
+    ok "fly use, and the script, stop the local registry of the version that goes"
+
     # a build keeps the version it started with when `current` changes meanwhile: the
     # stand-in has no lib, so a file taken from it fails the build
     rm -rf "${H:?}/my project/.fly"
@@ -318,7 +334,21 @@ MANIFEST
     wants "$(script --from "$T/rel-$V")" "the way back from it" "Fly $V was already installed" rc=0
     ok "a version before 0.22.0: the script says it has no commands, and is the way back"
 
-    # 5. uninstall
+    # 5. uninstall; first with the script run by itself while the registry runs, and
+    # $NEW, which has no such command, asked before $V
+    wants "$(script --from "$T/rel-$NEW")" "a version with no registry" "Fly $NEW" rc=0
+    wants "$(script --from "$T/rel-$V")" "back to the version with the registry" "Fly $V was already installed" rc=0
+    wants "$(run_in "$F/current/bin/fly" registry start)" "fly registry start before the uninstall" "the local registry runs at" rc=0
+    t="$(script --uninstall)"
+    served=no
+    [ ! -f "$F/registry/server" ] || served=yes
+    wants "$(run_in "$R/bin/fly" registry stop)" "fly registry stop of the stage" rc=0
+    [ $served = no ] || fail "the registry still runs after the script removed Fly" "$t"
+    wants "$t" "removing Fly with the script" "Removed Fly $V" "The local registry stays" rc=0
+    no_leftover "removing Fly with the script"
+    rm -rf "${F:?}/registry"
+    wants "$(script --from "$T/rel-$V")" "installing again" "Fly $V is installed in" rc=0
+    ok "the script removes Fly while the local registry runs"
     mkdir -p "$F/registry/packages" "$F/versions/1.2.3"
     echo x > "$F/registry/packages/x"
     echo mine > "$F/versions/1.2.3/mine.txt"

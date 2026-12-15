@@ -1463,9 +1463,10 @@ public int cmdRegistryList(const string name) {
     return rc
 }
 
-// stopRegistryFirst — before Fly is upgraded or uninstalled: the fly-registry of
-// this directory of Fly is a program of the release that goes (fly-lang/fly#496).
-// Nothing is said, and nothing stops if it does not stop.
+// stopRegistryFirst — before Fly is upgraded or uninstalled, or another version is
+// made the current one: the fly-registry of this directory of Fly is a program of the
+// release that goes (fly-lang/fly#496), and the other version may not know how to stop
+// it (fly-lang/fly#510). Nothing is said, and nothing stops if it does not stop.
 public void stopRegistryFirst() {
     RegistryClient client = new RegistryClient()
     client.stop()

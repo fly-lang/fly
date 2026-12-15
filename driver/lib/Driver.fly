@@ -2119,6 +2119,7 @@ public class Driver {
             commands.stopRegistryFirst()
             return installation.cmdUninstall(version)
         }
+        commands.stopRegistryFirst()
         return installation.cmdUse(version)
     }
 

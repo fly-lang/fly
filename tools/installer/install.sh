@@ -477,10 +477,24 @@ check_current() {
     fi
 }
 
+# stop_registry - the local registry is a program of a version installed here
+# (fly-lang/fly#510): before that version goes, or another one becomes the current
+# one, a fly is asked to stop it, the newest first. 0.22.0 does not know the command
+# and only says so. Nothing is said, and nothing stops if it does not stop.
+stop_registry() {
+    for name in $(installed_versions | sort -t . -k 1,1nr -k 2,2nr -k 3,3nr); do
+        [ -f "$ROOT/registry/server" ] || return 0
+        at_least "$name" "$COMMANDS_VERSION" || return 0
+        FLYLANG_HOME="$ROOT" "$ROOT/versions/$name/bin/fly" registry stop > /dev/null 2>&1 < /dev/null
+    done
+    return 0
+}
+
 # switch_to V - make V the current version. The new link takes the place of the
 # old one in one step, where `mv` can do it (GNU: -T, macOS: -h).
 switch_to() {
     check_current
+    stop_registry
     ln -s "versions/$1" "$WORK/current" || die "cannot create a link in $ROOT"
     mv -fT "$WORK/current" "$ROOT/current" 2> /dev/null \
         || mv -fh "$WORK/current" "$ROOT/current" 2> /dev/null \
@@ -630,6 +644,7 @@ cmd_uninstall_one() {
     if [ "$(current_version)" = "$VERSION" ]; then
         die "Fly $VERSION is the current version: choose another one first (\`fly use\`), or remove all of Fly (\`fly uninstall --all\`)"
     fi
+    stop_registry
     start_work
     remove_version "$VERSION"
     say "Removed Fly $VERSION."
@@ -640,6 +655,7 @@ cmd_uninstall_all() {
     if [ -z "$list" ] && [ -z "$(current_version)" ] && [ ! -f "$ROOT/env" ]; then
         die "there is no Fly made by the installer in $ROOT: nothing was removed"
     fi
+    stop_registry
     start_work
     remove_path
     if [ -n "$(current_version)" ]; then
