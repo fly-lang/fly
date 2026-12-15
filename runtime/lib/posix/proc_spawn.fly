@@ -453,8 +453,14 @@ public void proc_wait_any(const pointer recs, const int n, const int ms, int out
 }
 
 // proc_kill — end the child at once, and every process it started that still has its
-// parent: each is stopped first, so that it starts no other while it is looked at. One
-// that cut itself off, as a daemon does, is not found.
+// parent. One that cut itself off, as a daemon does, is not found.
+//
+// On Linux each is stopped first, so that it starts no other while it is looked at, and
+// all are killed when all are known. On macOS none may ever be stopped (fly-lang/fly#506):
+// when a process ends while another of its group is stopped, and the group has no shell
+// above it, macOS sends SIGHUP to the whole group, which is this program's and that of
+// whoever started it. There the parent is killed first, and its children are looked for
+// before and right after: it can start no more.
 public void proc_kill(const pointer rec) {
     int done = 0
     llvm.ptrReadInt(rec, 104, done)
@@ -478,11 +484,23 @@ public void proc_kill(const pointer rec) {
     while i < n {
         int p = 0
         llvm.ptrReadInt(all, i * 4, p)
-        fly.runtime.kill(p, stop, r)
+        if stop != 0 {
+            fly.runtime.kill(p, stop, r)
+        }
         int more = 0
         fly.runtime.procChildren(p, all + n * 4, max - n, more)
         n = n + more
+        if stop == 0 {
+            fly.runtime.kill(p, 9, r)                      // SIGKILL
+            // one it started in between; a child seen twice is killed twice
+            fly.runtime.procChildren(p, all + n * 4, max - n, more)
+            n = n + more
+        }
         i = i + 1
+    }
+    if stop == 0 {
+        fly.runtime.free(all)
+        return
     }
     while i > 0 {
         i = i - 1
