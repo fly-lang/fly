@@ -1,0 +1,12 @@
+// Many trees of JSON values left undeleted at the end of main
+// (fly-lang/fly#507): each value refers to its parent and to the List of its
+// items, which its destructor uses, so a value is released before its List
+// wherever the heap holds the two. With the values on more than one span of the
+// heap, a List used to go first: error 134, use of a deleted List.
+import fly.json
+
+void main() {
+    for i in 1..5000 {
+        json.parse("[[1]]").write()
+    }
+}
