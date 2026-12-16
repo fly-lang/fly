@@ -49,9 +49,10 @@ private bool isAt(const string s, const int size, const int i, const string what
     return true
 }
 
-// checkSeparator — fail unless `sep` can separate two fields.
+// checkSeparator — fail unless `sep` can separate two fields. A byte that starts no
+// whole UTF-8 sequence is no character: it would cut the characters it begins.
 private void checkSeparator(const string sep) {
-    bool one = str.charCount(sep) == 1
+    bool one = str.charCount(sep) == 1 && (str.charCode(sep, 0) != 65533 || sep == "\xEF\xBF\xBD")
     if one == false || sep == "\"" || sep == "\n" || sep == "\r" {
         fail CsvError.BAD_SEPARATOR, "the separator must be one character, not a quote or a line break"
     }

@@ -1,0 +1,547 @@
+namespace fly.compiler.codegen
+
+import fly.compiler.sema.*
+import fly.compiler.codegen.CodeGenArray
+import fly.compiler.codegen.CodeGenClass
+import fly.compiler.codegen.CodeGenClosure
+import fly.compiler.codegen.CodeGenExpr
+import fly.compiler.codegen.CodeGenModule
+import fly.compiler.codegen.CodeGenOwn
+import llvm.api.*
+import fly.data.List
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// CodeGenHold — the objects a value leads to (fly-lang/fly#508).
+//
+// At the end of `main` and of a `wipe` call an object left undeleted is released
+// before the objects it holds. Its release entry (mode 2,
+// CodeGenStmt.emitMarkFields) tells the runtime which ones: those its fields
+// refer to directly, and, from here, those it holds through a value — a struct,
+// an array, the variables a lambda captured, the elements of a container of
+// fly.data. The code follows the type of the value:
+//   - an object reference is handed to the runtime (obj_mark_held);
+//   - a struct, member by member;
+//   - an array or an environment has a READER, a function that marks what its
+//     elements or captures hold. The runtime says when to call it
+//     (obj_mark_block): at once when the value has one holder, else once for all
+//     its holders, when its walk comes to it. So a value shared by many is read
+//     once, and one that holds itself does not loop;
+//   - a container keeps its elements in memory of its own, which only it can
+//     read: its method markElements hands over the address of each one
+//     (obj_mark_slot, answered here).
+//
+// A function value does not say what its environment holds: the first time a
+// lambda that captures objects is created, the program registers the reader of
+// its environment under the address of its code (obj_fn_add).
+// ─────────────────────────────────────────────────────────────────────────────
+
+public class CodeGenHold {
+
+    public CodeGenHold() { }
+
+    // holds — can a value of type `t` lead to an object. A function value can:
+    // its type does not say what it captured.
+    public static bool holds(const SemaType t) {
+        List<SemaClassType> seen = new List<SemaClassType>()
+        bool r = CodeGenHold.holdsFrom(t, seen)
+        delete seen
+        return r
+    }
+
+    // holdsFrom — holds; `seen` has the structs already looked into (a struct may
+    // reach itself through an array).
+    static bool holdsFrom(const SemaType t, const List<SemaClassType> seen) {
+        if t == null {
+            return false
+        }
+        if t.isFunction() {
+            return true
+        }
+        SemaArrayType at = t.asArray()
+        if at != null {
+            return CodeGenHold.holdsFrom(at.getElementType(), seen)
+        }
+        if CodeGenModule.isObjectRef(t) {
+            return true
+        }
+        SemaClassType sc = CodeGenOwn.structOf(t)
+        if sc == null {
+            return false
+        }
+        if ResolverClass.holds(seen, sc) {
+            return false
+        }
+        seen.add(sc)
+        List<SemaClassAttribute> attrs = CodeGenClass.allAttributes(sc)
+        bool r = false
+        for a in attrs {
+            if r == false && a.isStatic() == false {
+                r = CodeGenHold.holdsFrom(a.getType(), seen)
+            }
+        }
+        delete attrs
+        return r
+    }
+
+    // markObject — in the release entry of `cls`, mode 2, after its direct fields:
+    // what the object `obj` holds through the values of its fields, and through its
+    // elements when it is a container. Nothing for a class that can hold none.
+    public static void markObject(const CodeGenExpr cge, const SemaClassType cls, const pointer obj) {
+        SemaClassMethod hook = CodeGenHold.elementsMethod(cls)
+        List<SemaClassAttribute> attrs = CodeGenClass.allAttributes(cls)
+        bool any = hook != null
+        for a in attrs {
+            if CodeGenHold.isHeldField(a) {
+                any = true
+            }
+        }
+        if any == false {
+            delete attrs
+            return
+        }
+        CodeGenModule cgm = cge.getCgm()
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        pointer ptrTy = cge.ptrType()
+        List<pointer> tys = new List<pointer>()
+        tys.add(ptrTy)
+        List<pointer> args = new List<pointer>()
+        args.add(obj)
+        pointer walk = cgm.callRt("obj_mark_walk", ptrTy, tys, args)
+        pointer nullP
+        llvm.constPointerNull(ptrTy, nullP)
+        pointer on
+        llvm.buildICmp(b, 33, walk, nullP, "hold.on", on)           // NE
+        pointer readBB = cge.newBlock("hold.read")
+        pointer doneBB = cge.newBlock("hold.done")
+        pointer cbr
+        llvm.buildCondBr(b, on, readBB, doneBB, cbr)
+        cge.position(readBB)
+        if cls.getLlvmStructType() == 0 {
+            CodeGenClass.declareStruct(cgm, cls)
+        }
+        for a in attrs {
+            if CodeGenHold.isHeldField(a) {
+                pointer fp
+                llvm.buildStructGEP2(b, cls.getLlvmStructType(), obj, CodeGenClass.fieldIndex(cls, a.getName()),
+                        "hold.f", fp)
+                CodeGenHold.markAt(cge, walk, a.getType(), fp)
+            }
+        }
+        if hook != null {
+            // a `const pointer` parameter travels by address
+            pointer walkA
+            llvm.buildAlloca(b, ptrTy, "hold.walk", walkA)
+            llvm.buildStore(b, walk, walkA)
+            List<pointer> hargs = new List<pointer>()
+            hargs.add(cge.getErrPtr())
+            hargs.add(obj)
+            hargs.add(walkA)
+            pointer cv
+            cgm.getCg().buildCallN(b, hook.getLlvmFnType(), hook.getLlvmFn(), hargs, "", cv)
+            delete hargs
+        }
+        cge.br(doneBB)
+        cge.position(doneBB)
+        delete args
+        delete tys
+        delete attrs
+    }
+
+    // isHeldField — a field whose value leads to objects without being a
+    // reference to one (those CodeGenStmt.emitMarkFields marks).
+    static bool isHeldField(const SemaClassAttribute a) {
+        if a.isStatic() || CodeGenModule.isObjectRef(a.getType()) {
+            return false
+        }
+        return CodeGenHold.holds(a.getType())
+    }
+
+    // elementsMethod — the method markElements of a container of fly.data (or of
+    // a class that extends one) whose elements can hold objects; null for every
+    // other class.
+    static SemaClassMethod elementsMethod(const SemaClassType cls) {
+        List<SemaType> targs = cls.getTypeArgs()
+        if targs != null && SemaBuilder.classSymbolNs(cls) == "fly.data" {
+            bool any = false
+            for t in targs {
+                if CodeGenHold.holds(t) {
+                    any = true
+                }
+            }
+            if any {
+                for e in cls.getMethods() {
+                    SemaClassMethod m = e.value
+                    if m.getName() == "markElements" {
+                        return m
+                    }
+                }
+            }
+        }
+        for base in cls.getBaseClasses() {
+            if base.getClassKind() == SemaClassKind.CLASS {
+                SemaClassMethod bm = CodeGenHold.elementsMethod(base)
+                if bm != null {
+                    return bm
+                }
+            }
+        }
+        return null
+    }
+
+    // markAt — hand the runtime's walk `walk` the objects the value of type `t` at
+    // `addr` leads to.
+    public static void markAt(const CodeGenExpr cge, const pointer walk, const SemaType t, const pointer addr) {
+        if CodeGenHold.holds(t) == false {
+            return
+        }
+        CodeGenModule cgm = cge.getCgm()
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        pointer ptrTy = cge.ptrType()
+        SemaClassType sc = CodeGenOwn.structOf(t)
+        if sc != null {
+            pointer sty = CodeGenClass.fieldLlvmType(cgm, sc)
+            List<SemaClassAttribute> attrs = CodeGenClass.allAttributes(sc)
+            for a in attrs {
+                if a.isStatic() == false && CodeGenHold.holds(a.getType()) {
+                    pointer fp
+                    llvm.buildStructGEP2(b, sty, addr, CodeGenClass.fieldIndex(sc, a.getName()), "hold.m", fp)
+                    CodeGenHold.markAt(cge, walk, a.getType(), fp)
+                }
+            }
+            delete attrs
+            return
+        }
+        List<pointer> tys = new List<pointer>()
+        List<pointer> args = new List<pointer>()
+        tys.add(ptrTy)
+        args.add(walk)
+        SemaArrayType at = t.asArray()
+        if at != null {
+            pointer arrTy = cgm.getArrayTy()
+            pointer i64Ty
+            llvm.int64TypeInContext(cgm.getCtx(), i64Ty)
+            pointer f0
+            llvm.buildStructGEP2(b, arrTy, addr, 0, "hold.data.p", f0)
+            pointer data
+            llvm.buildLoad2(b, ptrTy, f0, "hold.data", data)
+            pointer f1
+            llvm.buildStructGEP2(b, arrTy, addr, 1, "hold.len.p", f1)
+            pointer len
+            llvm.buildLoad2(b, i64Ty, f1, "hold.len", len)
+            pointer reader = CodeGenHold.arrayReader(cgm, at.getElementType())
+            tys.add(ptrTy)
+            tys.add(ptrTy)
+            tys.add(i64Ty)
+            tys.add(ptrTy)
+            args.add(CodeGenArray.headerOf(cge, data, "hold.count"))
+            args.add(data)
+            args.add(len)
+            args.add(reader)
+            pointer now = cgm.callRt("obj_mark_block", ptrTy, tys, args)
+            CodeGenHold.readNow(cge, walk, now, data, len)
+        } elsif t.isFunction() {
+            pointer fv
+            llvm.buildLoad2(b, cgm.getFnValTy(), addr, "hold.fv", fv)
+            pointer code
+            llvm.buildExtractValue(b, fv, 0, "hold.code", code)
+            pointer env
+            llvm.buildExtractValue(b, fv, 1, "hold.env", env)
+            tys.add(ptrTy)
+            tys.add(ptrTy)
+            args.add(code)
+            args.add(env)
+            pointer now = cgm.callRt("obj_mark_env", ptrTy, tys, args)
+            pointer i64Ty
+            llvm.int64TypeInContext(cgm.getCtx(), i64Ty)
+            pointer one
+            llvm.constInt(i64Ty, 1, false, one)
+            CodeGenHold.readNow(cge, walk, now, env, one)
+        } else {
+            pointer o
+            llvm.buildLoad2(b, ptrTy, addr, "hold.obj", o)
+            tys.add(ptrTy)
+            args.add(o)
+            cgm.callVoidRt("obj_mark_held", tys, args)
+        }
+        delete args
+        delete tys
+    }
+
+    // markSlot — `fly.runtime.obj_mark_slot(walk, at, arg)`, in a method of a generic
+    // class: mark what the value at `at`, of the class's first type argument (`arg`
+    // the literal 0) or second (1), holds.
+    public static void markSlot(const CodeGenExpr cge, const SemaCall node) {
+        List<SemaExpr> args = node.getArgs()
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        int arg = 1
+        if llvm.isFalseConstant(cge.gen(args.get(2))) {
+            arg = 0
+        }
+        SemaClassMethod m = cge.getFunction().asClassMethod()
+        SemaType t = m.getThis().getClass().getTypeArgs().get(arg)
+        if CodeGenHold.holds(t) == false {
+            return
+        }
+        pointer walk
+        llvm.buildIntToPtr(b, cge.gen(args.get(0)), cge.ptrType(), "hold.w", walk)
+        pointer at
+        llvm.buildIntToPtr(b, cge.gen(args.get(1)), cge.ptrType(), "hold.at", at)
+        CodeGenHold.markAt(cge, walk, t, at)
+    }
+
+    // ── readers ──────────────────────────────────────────────────────────────
+    //
+    // `void (ptr err, ptr block, i32 mode)`, the type of a release entry: the
+    // runtime's walk hands a shared block out like an object, whose entry is the
+    // reader (ObjHeapState.fly, the walk). The block: 8 the walk, 16 the data, 24
+    // the length.
+
+    // blockTy — the head of a block a reader reads: 4 words.
+    static pointer blockTy(const CodeGenModule cgm) {
+        LLVM llvm = cgm.getCg().getLLVM()
+        pointer i64Ty
+        llvm.int64TypeInContext(cgm.getCtx(), i64Ty)
+        pointer ptrTy = cgm.getTypes().ptrType()
+        List<pointer> fs = new List<pointer>()
+        fs.add(ptrTy)
+        fs.add(ptrTy)
+        fs.add(ptrTy)
+        fs.add(i64Ty)
+        pointer t
+        cgm.getCg().structTypeN(cgm.getCtx(), fs, t)
+        delete fs
+        return t
+    }
+
+    // readNow — when `reader` is not null, the value at `data` has one holder: read
+    // it here, through a block on the stack.
+    static void readNow(const CodeGenExpr cge, const pointer walk, const pointer reader, const pointer data,
+            const pointer len) {
+        CodeGenModule cgm = cge.getCgm()
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        pointer ptrTy = cge.ptrType()
+        pointer nullP
+        llvm.constPointerNull(ptrTy, nullP)
+        pointer has
+        llvm.buildICmp(b, 33, reader, nullP, "hold.now", has)       // NE
+        pointer nowBB = cge.newBlock("hold.alone")
+        pointer nextBB = cge.newBlock("hold.next")
+        pointer cbr
+        llvm.buildCondBr(b, has, nowBB, nextBB, cbr)
+        cge.position(nowBB)
+        pointer bt = CodeGenHold.blockTy(cgm)
+        pointer block
+        llvm.buildAlloca(b, bt, "hold.block", block)
+        CodeGenHold.storeWord(cge, bt, block, 1, walk)
+        CodeGenHold.storeWord(cge, bt, block, 2, data)
+        CodeGenHold.storeWord(cge, bt, block, 3, len)
+        pointer i32Ty
+        llvm.int32TypeInContext(cgm.getCtx(), i32Ty)
+        pointer two
+        llvm.constInt(i32Ty, 2, false, two)
+        List<pointer> args = new List<pointer>()
+        args.add(nullP)
+        args.add(block)
+        args.add(two)
+        pointer cv
+        cgm.getCg().buildCallN(b, cgm.destroyFnTy(), reader, args, "", cv)
+        delete args
+        cge.br(nextBB)
+        cge.position(nextBB)
+    }
+
+    static void storeWord(const CodeGenExpr cge, const pointer bt, const pointer block, const int i,
+            const pointer v) {
+        LLVM llvm = cge.getLLVM()
+        pointer p
+        llvm.buildStructGEP2(cge.getBuilder(), bt, block, i, "hold.w.p", p)
+        llvm.buildStore(cge.getBuilder(), v, p)
+    }
+
+    static pointer loadWord(const CodeGenExpr cge, const pointer bt, const pointer block, const int i,
+            const pointer ty) {
+        LLVM llvm = cge.getLLVM()
+        pointer p
+        llvm.buildStructGEP2(cge.getBuilder(), bt, block, i, "hold.r.p", p)
+        pointer v
+        llvm.buildLoad2(cge.getBuilder(), ty, p, "hold.r", v)
+        return v
+    }
+
+    // addReader — the function `name`, internal to this module, without a body.
+    static pointer addReader(const CodeGenModule cgm, const string name) {
+        LLVM llvm = cgm.getCg().getLLVM()
+        pointer fn
+        llvm.addFunction(cgm.getModule(), name, cgm.destroyFnTy(), fn)
+        llvm.setLinkage(fn, 8)
+        return fn
+    }
+
+    // arrayReader — the reader of an array of `elemT`, one per type and module. Added
+    // to the module before its body is built: the elements may be structs that
+    // hold such an array themselves.
+    static pointer arrayReader(const CodeGenModule cgm, const SemaType elemT) {
+        LLVM llvm = cgm.getCg().getLLVM()
+        // every object reference is read alike
+        string key = "object"
+        if CodeGenModule.isObjectRef(elemT) == false {
+            key = SemaBuilder.typeSymbolName(elemT)
+        }
+        string name = str.concat("fly.hold.", key)
+        pointer fn
+        llvm.getNamedFunction(cgm.getModule(), name, fn)
+        if fn != 0 {
+            return fn
+        }
+        fn = CodeGenHold.addReader(cgm, name)
+        pointer nb
+        llvm.createBuilderInContext(cgm.getCtx(), nb)
+        pointer saved = cgm.swapBuilder(nb)
+        pointer entryBB
+        llvm.appendBasicBlockInContext(cgm.getCtx(), fn, "entry", entryBB)
+        llvm.positionBuilderAtEnd(nb, entryBB)
+        CodeGenExpr rcg = new CodeGenExpr(cgm)
+        pointer i64Ty
+        llvm.int64TypeInContext(cgm.getCtx(), i64Ty)
+        pointer bt = CodeGenHold.blockTy(cgm)
+        pointer block
+        llvm.getParam(fn, 1, block)
+        pointer walk = CodeGenHold.loadWord(rcg, bt, block, 1, rcg.ptrType())
+        pointer data = CodeGenHold.loadWord(rcg, bt, block, 2, rcg.ptrType())
+        pointer len = CodeGenHold.loadWord(rcg, bt, block, 3, i64Ty)
+        pointer idxA
+        llvm.buildAlloca(nb, i64Ty, "hold.i", idxA)
+        pointer zero
+        llvm.constInt(i64Ty, 0, false, zero)
+        llvm.buildStore(nb, zero, idxA)
+        pointer condBB = rcg.newBlock("hold.cond")
+        pointer bodyBB = rcg.newBlock("hold.body")
+        pointer endBB = rcg.newBlock("hold.end")
+        rcg.br(condBB)
+        rcg.position(condBB)
+        pointer i
+        llvm.buildLoad2(nb, i64Ty, idxA, "hold.iv", i)
+        pointer more
+        llvm.buildICmp(nb, 40, i, len, "hold.more", more)           // SLT
+        pointer cbr
+        llvm.buildCondBr(nb, more, bodyBB, endBB, cbr)
+        rcg.position(bodyBB)
+        List<pointer> gi = new List<pointer>()
+        gi.add(i)
+        pointer elem
+        cgm.getCg().buildGEP2N(nb, CodeGenArray.elementLlvmType(rcg, elemT), data, gi, "hold.elem", elem)
+        CodeGenHold.markAt(rcg, walk, elemT, elem)
+        pointer one
+        llvm.constInt(i64Ty, 1, false, one)
+        pointer next
+        llvm.buildAdd(nb, i, one, "hold.in", next)
+        llvm.buildStore(nb, next, idxA)
+        rcg.br(condBB)
+        rcg.position(endBB)
+        pointer rv
+        llvm.buildRetVoid(nb, rv)
+        delete gi
+        delete rcg
+        pointer _nb = cgm.swapBuilder(saved)
+        llvm.disposeBuilder(nb)
+        return fn
+    }
+
+    // envReader — the reader of the environment of the lambda `fn`.
+    static pointer envReader(const CodeGenModule cgm, const SemaFunction fn) {
+        LLVM llvm = cgm.getCg().getLLVM()
+        pointer f = CodeGenHold.addReader(cgm, str.concat(cgm.mangle(fn), ".hold"))
+        pointer nb
+        llvm.createBuilderInContext(cgm.getCtx(), nb)
+        pointer saved = cgm.swapBuilder(nb)
+        pointer entryBB
+        llvm.appendBasicBlockInContext(cgm.getCtx(), f, "entry", entryBB)
+        llvm.positionBuilderAtEnd(nb, entryBB)
+        CodeGenExpr rcg = new CodeGenExpr(cgm)
+        pointer bt = CodeGenHold.blockTy(cgm)
+        pointer block
+        llvm.getParam(f, 1, block)
+        pointer walk = CodeGenHold.loadWord(rcg, bt, block, 1, rcg.ptrType())
+        pointer env = CodeGenHold.loadWord(rcg, bt, block, 2, rcg.ptrType())
+        pointer envT = CodeGenClosure.envTy(rcg, fn)
+        int i = 2
+        for c in fn.getCaptures() {
+            if CodeGenHold.holds(c.getType()) {
+                pointer fp
+                llvm.buildStructGEP2(nb, envT, env, i, "hold.c", fp)
+                CodeGenHold.markAt(rcg, walk, c.getType(), fp)
+            }
+            i = i + 1
+        }
+        pointer rv
+        llvm.buildRetVoid(nb, rv)
+        delete rcg
+        pointer _nb = cgm.swapBuilder(saved)
+        llvm.disposeBuilder(nb)
+        return f
+    }
+
+    // registerEnv — the lambda `fn`, whose code is `code`, is being created with an
+    // environment on the heap: when a capture can hold objects, the runtime learns
+    // its reader, the first time (a byte of this module says it did; the runtime
+    // ignores a second registration, so two threads may both make it).
+    public static void registerEnv(const CodeGenExpr cge, const SemaFunction fn, const pointer code) {
+        bool any = false
+        for c in fn.getCaptures() {
+            if CodeGenHold.holds(c.getType()) {
+                any = true
+            }
+        }
+        if any == false {
+            return
+        }
+        CodeGenModule cgm = cge.getCgm()
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        pointer ptrTy = cge.ptrType()
+        pointer i8Ty
+        llvm.int8TypeInContext(cgm.getCtx(), i8Ty)
+        pointer zero
+        llvm.constInt(i8Ty, 0, false, zero)
+        string flagName = str.concat(cgm.mangle(fn), ".hold.on")
+        pointer flag
+        llvm.getNamedGlobal(cgm.getModule(), flagName, flag)
+        pointer reader
+        if flag == 0 {
+            llvm.addGlobal(cgm.getModule(), i8Ty, flagName, flag)
+            llvm.setInitializer(flag, zero)
+            llvm.setLinkage(flag, 8)
+            reader = CodeGenHold.envReader(cgm, fn)
+        } else {
+            llvm.getNamedFunction(cgm.getModule(), str.concat(cgm.mangle(fn), ".hold"), reader)
+        }
+        pointer on
+        llvm.buildLoad2(b, i8Ty, flag, "hold.reg.on", on)
+        pointer first
+        llvm.buildICmp(b, 32, on, zero, "hold.first", first)        // EQ
+        pointer addBB = cge.newBlock("hold.add")
+        pointer okBB = cge.newBlock("hold.ok")
+        pointer cbr
+        llvm.buildCondBr(b, first, addBB, okBB, cbr)
+        cge.position(addBB)
+        List<pointer> tys = new List<pointer>()
+        tys.add(ptrTy)
+        tys.add(ptrTy)
+        List<pointer> args = new List<pointer>()
+        args.add(code)
+        args.add(reader)
+        cgm.callVoidRt("obj_fn_add", tys, args)
+        pointer one
+        llvm.constInt(i8Ty, 1, false, one)
+        llvm.buildStore(b, one, flag)
+        cge.br(okBB)
+        cge.position(okBB)
+        delete args
+        delete tys
+    }
+}

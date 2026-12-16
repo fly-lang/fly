@@ -644,7 +644,8 @@ public class Driver {
                 if str.equals(a, "clean") {
                     firstIsPkg = true
                 }
-                if str.equals(a, "lock") {
+                bool gone = str.equals(a, "lock")
+                if str.equals(a, "registry") || str.equals(a, "release") || str.equals(a, "verify") || gone {
                     firstIsPkg = true
                 }
                 if str.equals(a, "add") {
@@ -1884,19 +1885,28 @@ public class Driver {
         }
         if str.equals(cmd, "build") {
             return str.concat("fly build [--release | --profile <name>] [--target <key>] [--force] [--out-dir <dir>]",
-                    " [--keep-objects] [-j <n> | --jobs <n>]")
+                    " [--keep-objects] [-j <n> | --jobs <n>] [--refresh] [--update]")
         }
         if str.equals(cmd, "run") {
-            return "fly run [--release | --profile <name>] [--bin <key>] [--force]"
+            return "fly run [--release | --profile <name>] [--bin <key>] [--force] [--refresh] [--update]"
         }
         if str.equals(cmd, "test") {
-            return "fly test [--release | --profile <name>] [--target <key>] [--force] [--out-dir <dir>]"
+            return str.concat("fly test [--release | --profile <name>] [--target <key>] [--force] [--out-dir <dir>]",
+                    " [--refresh] [--update]")
         }
         if str.equals(cmd, "clean") {
             return "fly clean [--release | --profile <name>]"
         }
-        if str.equals(cmd, "lock") {
-            return "fly lock"
+        if str.equals(cmd, "verify") {
+            return "fly verify"
+        }
+        if str.equals(cmd, "release") {
+            string what = "a release of the project in the local registry"
+            return "fly release [--override]\n  {what} ('fly build --release' is a build with the release profile)"
+        }
+        if str.equals(cmd, "registry") {
+            string a = "fly registry start [<address>:<port>] | fly registry stop | fly registry list [<name>]"
+            return "{a} | fly registry clean [<name> <version>]"
         }
         if str.equals(cmd, "why") {
             return "fly why <name>"
@@ -2091,6 +2101,7 @@ public class Driver {
             return pr
         }
         if str.equals(cmd, "upgrade") {
+            commands.stopRegistryFirst()
             return installation.cmdUpgrade()
         }
         if str.equals(cmd, "versions") {
@@ -2105,9 +2116,46 @@ public class Driver {
             return this.packageError(cmd, "a version is needed, such as {flyVersion()}")
         }
         if uninstall {
+            commands.stopRegistryFirst()
             return installation.cmdUninstall(version)
         }
+        commands.stopRegistryFirst()
         return installation.cmdUse(version)
+    }
+
+    // runRegistry — `fly registry <what>`, the commands about the local registry
+    // of the machine (fly-lang/fly#494, fly-lang/fly#496): `start` and `stop`
+    // start and stop fly-registry, `list` shows what it holds, `clean` removes
+    // what was downloaded, all of it or the one version named.
+    public int runRegistry() {
+        string what = this.pkgArg(0)
+        if str.equals(what, "stop") {
+            if str.isEmpty(this.pkgArg(1)) == false {
+                return this.packageError("registry", "'fly registry stop' takes no argument")
+            }
+            return commands.cmdRegistryStop()
+        }
+        if str.equals(what, "start") || str.equals(what, "list") {
+            if str.isEmpty(this.pkgArg(2)) == false {
+                return this.packageError("registry", "'fly registry {what}' takes one argument at most")
+            }
+            if str.equals(what, "start") {
+                return commands.cmdRegistryStart(this.pkgArg(1))
+            }
+            return commands.cmdRegistryList(this.pkgArg(1))
+        }
+        if str.equals(what, "clean") == false {
+            if str.isEmpty(what) {
+                return this.packageError("registry", "'fly registry' needs a command")
+            }
+            return this.packageError("registry", "'{what}' is not a command of 'fly registry'")
+        }
+        string name = this.pkgArg(1)
+        string version = this.pkgArg(2)
+        if str.isEmpty(name) != str.isEmpty(version) {
+            return this.packageError("registry", "a package is named by its name and its version")
+        }
+        return commands.cmdRegistryClean(name, version)
     }
 
     // runPackage — dispatch a project subcommand to fly.driver: its arguments
@@ -2116,7 +2164,8 @@ public class Driver {
     public int runPackage(const List<string> args) {
         int n = (int)args.size()
         if n < 2 {
-            string cmds = "version|init|build|run|test|clean|lock|why|fmt|upgrade|versions|use|uninstall"
+            string cmds = "version|init|build|run|test|clean|why|verify|release|registry|fmt"
+            cmds = str.concat(cmds, "|upgrade|versions|use|uninstall")
             io.printLn("usage: fly <{cmds}> [options]")
             return 1
         }
@@ -2124,7 +2173,7 @@ public class Driver {
         if this.isInstallCommand(cmd) {
             return this.runInstallCommand(args, n, cmd)
         }
-        if str.equals(cmd, "add") || str.equals(cmd, "remove") {
+        if str.equals(cmd, "add") || str.equals(cmd, "remove") || str.equals(cmd, "lock") {
             return commands.cmdRemoved(cmd)
         }
         string profOpts = ";--profile;"
@@ -2132,15 +2181,20 @@ public class Driver {
         if str.equals(cmd, "init") {
             pr = this.parsePackageArgs(args, n, cmd, ";--name;--version;", ";", 0)
         } elsif str.equals(cmd, "build") {
-            string buildFlags = ";--release;--force;--keep-objects;"
+            string buildFlags = ";--release;--force;--keep-objects;--refresh;--update;"
             pr = this.parsePackageArgs(args, n, cmd, ";--profile;--target;--out-dir;--jobs;-j;", buildFlags, 0)
         } elsif str.equals(cmd, "run") {
-            pr = this.parsePackageArgs(args, n, cmd, ";--profile;--bin;", ";--release;--force;", 0)
+            pr = this.parsePackageArgs(args, n, cmd, ";--profile;--bin;", ";--release;--force;--refresh;--update;", 0)
         } elsif str.equals(cmd, "test") {
-            pr = this.parsePackageArgs(args, n, cmd, ";--profile;--target;--out-dir;", ";--release;--force;", 0)
+            string testFlags = ";--release;--force;--refresh;--update;"
+            pr = this.parsePackageArgs(args, n, cmd, ";--profile;--target;--out-dir;", testFlags, 0)
         } elsif str.equals(cmd, "clean") {
             pr = this.parsePackageArgs(args, n, cmd, profOpts, ";--release;", 0)
-        } elsif str.equals(cmd, "lock") {
+        } elsif str.equals(cmd, "registry") {
+            pr = this.parsePackageArgs(args, n, cmd, ";", ";", 3)
+        } elsif str.equals(cmd, "release") {
+            pr = this.parsePackageArgs(args, n, cmd, ";", ";--override;", 0)
+        } elsif str.equals(cmd, "verify") {
             pr = this.parsePackageArgs(args, n, cmd, ";", ";", 0)
         } elsif str.equals(cmd, "why") {
             pr = this.parsePackageArgs(args, n, cmd, ";", ";", 1)
@@ -2155,6 +2209,10 @@ public class Driver {
         if pr != 0 {
             return pr
         }
+        // the registry is the machine's: its commands need no project
+        if str.equals(cmd, "registry") {
+            return this.runRegistry()
+        }
         // a `manifest.fly` with no `Manifest.fly` is a project with a misnamed
         // manifest: every project command stops on it (fly-lang/fly#404)
         if str.equals(cmd, "fmt") == false && commands.misnamedManifest("") {
@@ -2163,6 +2221,9 @@ public class Driver {
         if str.equals(cmd, "init") {
             return commands.cmdInit(this.pkgValue("--name"), this.pkgValue("--version"))
         }
+        // what the command line says about the dependencies (fly-lang/fly#494)
+        commands.DepOptions.refresh = this.pkgFlag("--refresh")
+        commands.DepOptions.update = this.pkgFlag("--update")
         if str.equals(cmd, "build") {
             int jobs = this.buildJobs()
             if jobs < 0 {
@@ -2181,8 +2242,11 @@ public class Driver {
         if str.equals(cmd, "clean") {
             return commands.cmdClean(this.pkgProfile())
         }
-        if str.equals(cmd, "lock") {
-            return commands.cmdLock()
+        if str.equals(cmd, "release") {
+            return commands.cmdRelease(this.pkgFlag("--override"))
+        }
+        if str.equals(cmd, "verify") {
+            return commands.cmdVerify()
         }
         if str.equals(cmd, "why") {
             return commands.cmdWhy(this.pkgArg(0))

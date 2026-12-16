@@ -1,0 +1,614 @@
+namespace fly.driver
+
+import fly.driver.installation
+import fly.str
+import fly.json
+import fly.json.JsonValue
+import fly.net.http
+import fly.net.http.Request
+import fly.net.http.Response
+import fly.os.env
+import fly.os.fs
+import fly.os.path
+import fly.os.proc.Command
+import fly.os.proc.Process
+import fly.os.time
+import fly.os.time.Duration
+import fly.data.List
+
+// ─────────────────────────────────────────────────────────────────────────────
+// RegistryClient — how `fly` reaches the local registry of the machine
+// (fly-lang/fly#494): `registry` in the directory of Fly, served by fly-registry.
+//
+// fly never downloads a package and never writes the registry: it asks
+// fly-registry, the one program that does, so two builds that need the same
+// package never overlap. Every command of a project with dependencies needs it
+// running, also when each package is already on the machine. connect() finds the
+// one that runs, through the file `server` it writes in the registry (its
+// address, and the token its requests carry), and starts one when none does: the
+// fly-registry next to this fly, on 127.0.0.1, which stops by itself after a time
+// with no request. One that belongs to another release of Fly is stopped first.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// isLocalGitUrl — does a git URL name a repository on this machine: a `file:`
+// URL or a path (`../repo`, `/srv/repo`, `C:/repo`, `C:\repo`)? Anything with
+// `://`, and the scp form `[user@]host:path`, is remote.
+public bool isLocalGitUrl(const string url) {
+    if str.startsWith(url, "file:") {
+        return true
+    }
+    if str.contains(url, "://") {
+        return false
+    }
+    int n = str.len(url)
+    if n >= 2 && str.byteAt(url, 1) == 58 {
+        byte d = str.byteAt(url, 0)
+        if (d >= 65 && d <= 90) || (d >= 97 && d <= 122) {
+            return true             // a drive: `C:` is not a host
+        }
+    }
+    bool hasColon = false
+    int colon = 0
+    hasColon, colon = str.find(url, ":")
+    if hasColon == false {
+        return true
+    }
+    bool hasSlash = false
+    int slash = 0
+    hasSlash, slash = str.find(url, "/")
+    bool hasBack = false
+    int back = 0
+    hasBack, back = str.find(url, "\\")
+    bool before = (hasSlash == false || colon < slash) && (hasBack == false || colon < back)
+    return before == false
+}
+
+// isRelativeGitPath — a local git URL written as a relative path (`../repo`).
+public bool isRelativeGitPath(const string url) {
+    if isLocalGitUrl(url) == false || str.startsWith(url, "file:") {
+        return false
+    }
+    return path.isAbsolute(url) == false
+}
+
+// localGitPath — the absolute, normalized path of a local git URL: `file://` is
+// dropped (and the `/` before a drive, `file:///C:/repo`), a relative path is
+// taken from the current directory, the one holding the project's Manifest.fly.
+public string localGitPath(const string url) {
+    string p = url
+    if str.startsWith(p, "file://") {
+        p = str.substring(p, 7, str.len(p))
+        int n = str.len(p)
+        if n >= 3 && str.byteAt(p, 0) == 47 && str.byteAt(p, 2) == 58 {
+            p = str.substring(p, 1, n)
+        }
+    } elsif str.startsWith(p, "file:") {
+        p = str.substring(p, 5, str.len(p))
+    }
+    return path.absolute(p)
+}
+
+// gitAddress — a git URL as fly-registry is given it: a repository on this
+// machine by its absolute path, since fly-registry runs in another directory
+// (fly-lang/fly#419: a relative one is relative to the project).
+public string gitAddress(const string url) {
+    if isLocalGitUrl(url) && str.startsWith(url, "file:") == false {
+        return localGitPath(url)
+    }
+    return url
+}
+
+// registryRoot — the local registry: `registry` in the directory of Fly
+// (installation.home: FLYLANG_HOME, else ~/.flylang); "" when the user has no
+// directory at all.
+public string registryRoot() {
+    string dir = installation.home()
+    if str.isEmpty(dir) {
+        return ""
+    }
+    return path.join(dir, "registry")
+}
+
+public class RegistryClient {
+
+    // how long a fly-registry this fly started waits for a request before it
+    // stops, in seconds
+    static const int IDLE = 600
+
+    string url          // "" until connect()
+    string token
+    string runningListen    // what the registry that runs listens on, <address>:<port>
+    int runningIdle         // the seconds with no request it stops after, 0 for never
+    string problem      // why the last call gave nothing
+
+    public RegistryClient() {
+        this.url = ""
+        this.token = ""
+        this.runningListen = ""
+        this.runningIdle = 0
+        this.problem = ""
+    }
+
+    // getProblem — why the last call that failed did.
+    public string getProblem() {
+        return this.problem
+    }
+
+    // ── finding and starting fly-registry ────────────────────────────────────
+
+    // connect — find the fly-registry of this directory of Fly, or start it: one
+    // that stops by itself after a time with no request. False, with
+    // getProblem(), when there is none to talk to.
+    public bool connect() {
+        if str.isEmpty(this.url) == false {
+            return true
+        }
+        return this.reach("", RegistryClient.IDLE)
+    }
+
+    // reach — connect(), where one that has to be started listens on `listen`
+    // ("" for 127.0.0.1 and a free port) and stops after `idle` seconds with no
+    // request (0: never).
+    bool reach(const string listen, const int idle) {
+        string root = registryRoot()
+        if str.isEmpty(root) {
+            this.problem = "no directory for the local registry: set FLYLANG_HOME"
+            return false
+        }
+        string file = path.join(root, "server")
+        string log = path.join(root, "log")
+        bool started = false
+        int tries = 0
+        while tries < 150 {
+            int state = this.readServer(file)
+            if state == 1 {
+                return true
+            }
+            if state == 2 {
+                // the registry of another release: it goes, and ours starts
+                this.post("/api/stop", "\{\}", 5000)
+                this.url = ""
+                int gone = 0
+                while gone < 50 && fs.isFile(file) {
+                    Duration wait = {nsec = 100000000}
+                    time.sleep(wait)
+                    gone = gone + 1
+                }
+            } elsif started == false {
+                if this.start(root, listen, idle) == false {
+                    return false
+                }
+                started = true
+            } else {
+                // it may have ended at once: an address it cannot listen on
+                string said = this.errorIn(log)
+                if str.isEmpty(said) == false {
+                    this.problem = "the local registry did not start: {said}"
+                    return false
+                }
+            }
+            Duration nap = {nsec = 100000000}
+            time.sleep(nap)
+            tries = tries + 1
+        }
+        this.problem = "the local registry did not start (see '{log}')"
+        return false
+    }
+
+    // errorIn — what follows `error: ` in the first such line of the file `log`,
+    // "" when it has none.
+    string errorIn(const string log) {
+        string said = ""
+        handle {
+            if fs.isFile(log) {
+                string text = fs.readStr(log)
+                bool found = false
+                int at = 0
+                found, at = str.find(text, "error: ")
+                if found {
+                    said = str.substring(text, at + 7, str.len(text))
+                    bool more = false
+                    int stop = 0
+                    more, stop = str.find(said, "\n")
+                    if more {
+                        said = str.substring(said, 0, stop)
+                    }
+                    said = str.trim(said)
+                }
+            }
+        }
+        return said
+    }
+
+    // startAt — `fly registry start`: a fly-registry that runs until it is
+    // stopped, on `listen` ("" for 127.0.0.1 and a free port). One that `fly`
+    // started by itself, which would stop after a time, gives way to it. 0 when
+    // it was started, 1 when one already ran, -1 with getProblem(): the one
+    // that runs listens somewhere else.
+    public int startAt(const string listen) {
+        string root = registryRoot()
+        if str.isEmpty(root) {
+            this.problem = "no directory for the local registry: set FLYLANG_HOME"
+            return 0 - 1
+        }
+        if this.readServer(path.join(root, "server")) == 1 {
+            if this.runningIdle == 0 {
+                bool anywhere = str.isEmpty(listen) || str.endsWith(listen, ":0")
+                if anywhere == false && str.equals(listen, this.runningListen) == false {
+                    string what = "the local registry already runs on {this.runningListen}"
+                    this.problem = "{what}: 'fly registry stop' stops it"
+                    return 0 - 1
+                }
+                return 1
+            }
+            if this.stop() < 0 {
+                return 0 - 1
+            }
+        }
+        this.url = ""
+        if this.reach(listen, 0) == false {
+            return 0 - 1
+        }
+        return 0
+    }
+
+    // getUrl — the address of the registry this client talks to, where its page
+    // is; getListen — what that registry listens on, as <address>:<port>.
+    public string getUrl() {
+        return this.url
+    }
+    public string getListen() {
+        return this.runningListen
+    }
+
+    // readServer — read the address a fly-registry left in `file` and ask it who
+    // it is: 1 when it is the one of this release (url and token are set), 2
+    // when it answers and belongs to another release, 0 when none answers.
+    int readServer(const string file) {
+        if fs.isFile(file) == false {
+            return 0
+        }
+        string version = ""
+        handle {
+            JsonValue o = json.parse(fs.readStr(file))
+            this.url = o.get("url").asString()
+            this.token = o.get("token").asString()
+            this.runningListen = o.get("listen").asString()
+            this.runningIdle = o.get("idle").asInt()
+            delete o
+            Request q = new Request()
+            q.url = "{this.url}/api/status"
+            q.timeoutMs = 2000
+            http.setHeader(q, "Authorization", "Bearer {this.token}")
+            Response r = http.send(q)
+            if r.status == 200 {
+                JsonValue s = json.parse(r.body)
+                version = s.get("version").asString()
+                delete s
+            }
+        }
+        if error || str.isEmpty(version) {
+            this.url = ""
+            return 0
+        }
+        if str.equals(version, flyVersion()) == false {
+            return 2
+        }
+        return 1
+    }
+
+    // start — run the fly-registry next to this fly, left to itself, on `listen`
+    // ("": 127.0.0.1 and a free port), to stop after `idle` seconds with no
+    // request (0: never): what it prints goes to `log` in the registry.
+    bool start(const string root, const string listen, const int idle) {
+        string name = "fly-registry"
+        if str.equals(env.osname(), "windows") {
+            name = "fly-registry.exe"
+        }
+        string exe = path.join(path.dirname(env.exePath()), name)
+        if fs.isFile(exe) == false {
+            this.problem = "the local registry cannot start: there is no '{exe}'"
+            return false
+        }
+        List<string> args = new List<string>()
+        if str.isEmpty(listen) == false {
+            args.add(listen)
+        }
+        if idle > 0 {
+            args.add("--idle")
+            args.add("{idle}")
+        }
+        handle {
+            fs.dirCreateAll(root, 493)
+            Command c = new Command()
+            c.program = exe
+            c.args = args
+            c.cwd = root
+            c.outFile = path.join(root, "log")
+            c.errFile = c.outFile
+            Process p = new Process(c)
+            p.detach()
+            delete p
+        }
+        delete args
+        if error {
+            this.problem = "the local registry cannot start: {error.message}"
+            return false
+        }
+        return true
+    }
+
+    // stop — stop the fly-registry of this directory of Fly, if one runs, and
+    // wait until it is gone: 1 when one was stopped, 0 when none was running,
+    // -1 with getProblem() when the one that runs does not stop. None is
+    // started to be stopped.
+    public int stop() {
+        string root = registryRoot()
+        if str.isEmpty(root) {
+            return 0
+        }
+        string file = path.join(root, "server")
+        if this.readServer(file) == 0 {
+            return 0
+        }
+        this.post("/api/stop", "\{\}", 5000)
+        this.url = ""
+        int waited = 0
+        while waited < 100 && fs.isFile(file) {
+            Duration nap = {nsec = 100000000}
+            time.sleep(nap)
+            waited = waited + 1
+        }
+        if fs.isFile(file) {
+            this.problem = "the local registry did not stop"
+            return 0 - 1
+        }
+        return 1
+    }
+
+    // ── requests ─────────────────────────────────────────────────────────────
+
+    // post — send a JSON object to the registry: the status of the response, 0
+    // when there is none, and its body. With no body at all it is a GET.
+    int, string post(const string route, const string body, const int timeoutMs) {
+        Response r = {status = 0}
+        handle {
+            Request q = {method = "POST", url = "{this.url}{route}", body = body}
+            if str.isEmpty(body) {
+                q.method = "GET"
+            }
+            q.timeoutMs = timeoutMs
+            http.setHeader(q, "Authorization", "Bearer {this.token}")
+            http.setHeader(q, "Content-Type", "application/json")
+            r = http.send(q)
+        }
+        if error {
+            return 0, error.message
+        }
+        return r.status, r.body
+    }
+
+    // ask — post(), to a registry that may have stopped since it was found, as
+    // one that `fly` started does after a time with no request: when there is
+    // no response the registry is looked for again, started if it is gone, and
+    // asked once more.
+    int, string ask(const string route, const string body, const int timeoutMs) {
+        int status = 0
+        string answer = ""
+        status, answer = this.post(route, body, timeoutMs)
+        if status == 0 {
+            this.url = ""
+            if this.connect() {
+                status, answer = this.post(route, body, timeoutMs)
+            }
+        }
+        return status, answer
+    }
+
+    // refusal — the reason a response gives, as { "error": ... }.
+    string refusal(const int status, const string body) {
+        if status == 0 {
+            return "the local registry does not answer: {body}"
+        }
+        string why = ""
+        handle {
+            JsonValue o = json.parse(body)
+            why = o.get("error").asString()
+            delete o
+        }
+        if error || str.isEmpty(why) {
+            return "the local registry answered {status}"
+        }
+        return why
+    }
+
+    // ensure — the package `name` `version` from the local registry, which
+    // downloads it first when it does not have it. `type` is where it is looked
+    // for: "local" (a release made on this machine), "git" (`url` at `tag`) or
+    // "fly-registry" (the registry at `url`). With `refresh` it is downloaded
+    // again even when it is there. A FetchResult with ok false tells why not.
+    public FetchResult ensure(const string name, const string version, const string type, const string url,
+            const string tag, const bool refresh) {
+        FetchResult fr = new FetchResult()
+        if this.connect() == false {
+            fr.setError(this.problem)
+            return fr
+        }
+        JsonValue o = json.newObject()
+        o.put("name", name)
+        o.put("version", version)
+        o.put("type", type)
+        o.put("url", url)
+        o.put("tag", tag)
+        o.put("refresh", refresh)
+        string body = o.write()
+        delete o
+        int status = 0
+        string answer = ""
+        // a download may be long: a large repository on a slow line
+        status, answer = this.ask("/api/ensure", body, 900000)
+        if status != 200 {
+            fr.setError(this.refusal(status, answer))
+            return fr
+        }
+        handle {
+            JsonValue got = json.parse(answer)
+            fr.setLocalPath(got.get("dir").asString())
+            fr.setChecksum(got.get("hash").asString())
+            fr.setRev(got.get("head").asString())
+            delete got
+        }
+        if error {
+            fr.setError("the local registry gave an answer that cannot be read")
+            return fr
+        }
+        fr.setVersion(version)
+        fr.setOk(true)
+        return fr
+    }
+
+    // versions — the versions of a package its registry has: "local", or the
+    // "fly-registry" at `url`. The caller deletes the list; it is empty, with
+    // getProblem() set, when the registry could not tell.
+    public List<string> versions(const string name, const string type, const string url) {
+        List<string> found = new List<string>()
+        this.problem = ""
+        if this.connect() == false {
+            return found
+        }
+        JsonValue o = json.newObject()
+        o.put("name", name)
+        o.put("type", type)
+        o.put("url", url)
+        string body = o.write()
+        delete o
+        int status = 0
+        string answer = ""
+        status, answer = this.ask("/api/versions", body, 60000)
+        if status != 200 {
+            this.problem = this.refusal(status, answer)
+            return found
+        }
+        handle {
+            JsonValue got = json.parse(answer)
+            int i = 0
+            while i < got.size() {
+                found.add(got.at(i).asString())
+                i = i + 1
+            }
+            delete got
+        }
+        return found
+    }
+
+    // release — make a release of the project in the directory `dir` (absolute)
+    // in the local registry: its Manifest.fly, its Lock.fly and `paths`. 0 when
+    // it was made, 1 when it replaced the version that was there (`override`),
+    // -1 with getProblem().
+    public int release(const string name, const string version, const string dir, const List<string> paths,
+            const bool override, const string description) {
+        if this.connect() == false {
+            return 0 - 1
+        }
+        JsonValue list = json.newArray()
+        int i = 0
+        while i < paths.size() {
+            list.add(paths.get(i))
+            i = i + 1
+        }
+        JsonValue o = json.newObject()
+        o.put("name", name)
+        o.put("version", version)
+        o.put("dir", dir)
+        o.put("paths", list)
+        o.put("override", override)
+        o.put("description", description)
+        string body = o.write()
+        delete o
+        int status = 0
+        string answer = ""
+        status, answer = this.ask("/api/release", body, 300000)
+        if status != 200 {
+            this.problem = this.refusal(status, answer)
+            return 0 - 1
+        }
+        if str.contains(answer, "\"replaced\":true") {
+            return 1
+        }
+        return 0
+    }
+
+    // check — the checksum the files of a package have in the registry now,
+    // worked out again from them: "" when the package is not there, and with
+    // getProblem() set when the registry could not tell. Nothing is downloaded.
+    public string check(const string name, const string version) {
+        this.problem = ""
+        if this.connect() == false {
+            return ""
+        }
+        JsonValue o = json.newObject()
+        o.put("name", name)
+        o.put("version", version)
+        string body = o.write()
+        delete o
+        int status = 0
+        string answer = ""
+        status, answer = this.ask("/api/check", body, 300000)
+        if status != 200 {
+            this.problem = this.refusal(status, answer)
+            return ""
+        }
+        string sum = ""
+        handle {
+            JsonValue got = json.parse(answer)
+            if got.get("present").asBool() {
+                sum = got.get("hash").asString()
+            }
+            delete got
+        }
+        return sum
+    }
+
+    // list — what the registry holds, as the JSON array it answers: one object
+    // a package, by name and then by version. "" with getProblem().
+    public string list() {
+        if this.connect() == false {
+            return ""
+        }
+        int status = 0
+        string answer = ""
+        status, answer = this.ask("/api/list", "", 60000)
+        if status != 200 {
+            this.problem = this.refusal(status, answer)
+            return ""
+        }
+        return answer
+    }
+
+    // clean — remove from the registry what was downloaded: one version, or
+    // with no name all of it. How many packages went, -1 with getProblem().
+    public int clean(const string name, const string version) {
+        if this.connect() == false {
+            return 0 - 1
+        }
+        JsonValue o = json.newObject()
+        o.put("name", name)
+        o.put("version", version)
+        string body = o.write()
+        delete o
+        int status = 0
+        string answer = ""
+        status, answer = this.ask("/api/clean", body, 300000)
+        if status != 200 {
+            this.problem = this.refusal(status, answer)
+            return 0 - 1
+        }
+        int removed = 0
+        handle {
+            JsonValue got = json.parse(answer)
+            removed = got.get("removed").asInt()
+            delete got
+        }
+        return removed
+    }
+}

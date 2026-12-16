@@ -1,0 +1,246 @@
+namespace fly.test.fuzz
+
+import fly.assert
+import fly.json
+import fly.json.JsonError
+import fly.json.JsonKind
+import fly.json.JsonValue
+import fly.str
+import fly.str.StrError
+
+// ─────────────────────────────────────────────────────────────────────────────
+// JsonFuzzSuite — fly.json (std/lib/json.fly) on damaged texts (fly-lang/fly#491).
+//
+// A text read gives a tree that every accessor can walk, that write() writes, and that
+// reads back to the same text; a text that is not read fails with a JsonError. Nothing
+// else: no other code, no crash.
+//
+// Assert codes: 1xx damaged documents, 2xx random bytes, 3xx nesting, 4xx escapes.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// JsonSeeds — the good documents the damage starts from.
+private class JsonSeeds {
+
+    static string[] docs = {
+        """{"name": "fly", "version": "0.23.0", "deps": {"a": "^1.2", "b": ""}, "n": [1, -2, 3.5, -0.25e-3, 1E+9]}""",
+        """[true, false, null, {"": []}, [[], {}], "\u00e9\ud83d\ude00\n\t\"\\\/\b\f\r", 0]""",
+        """{"a":{"b":{"c":{"d":[1,[2,[3,[4,{"e":null}]]]]}}}}""",
+        """  "just a string with \u0041 and \u00e9 and \\u0000"  """,
+        """-1234567890123456789012345678901234567890.123456789e-12""",
+        """{"files": [{"path": "src/main.fly", "size": 4096, "sha": "ab12"}, {"path": "", "size": 0}],
+            "ok": true}""",
+        """[0, -0, 0.0, 1e1, 1E-1, 123456789, 2147483648, 9223372036854775808, 1.7976931348623157e308]""",
+        """{"x":"\ud800\udc00","y":"\u20ac","z":"\u0000\u001f"}"""
+    }
+
+    static string[] words = {"\{", "\}", "[", "]", ":", ",", "\"", "\\", "\\u", "\\ud800", "\\udc00", "\\uZZZZ",
+        "true", "false", "null", "tru", "nul", "-", "+", ".", "e", "E", "e+", "1e", "0x10", "NaN", "Infinity",
+        "\x00", "\t", "\n", "  ", "\"\":", "[[[[", "]]]]", "\{\"k\":"}
+}
+
+// JsonTally — how many texts readBack read: a damage that leaves nothing readable, or
+// nothing to refuse, tests little.
+private class JsonTally {
+    static int read = 0
+}
+
+// jsonFails — is the failure one of fly.json, or StrError.OUT_OF_RANGE, which the
+// numbers' accessors may give?
+private bool jsonFails(const int code) {
+    return (code >= JsonError.BAD_LITERAL && code <= JsonError.CYCLE)
+}
+
+// walked — every value of the tree, through every accessor; how many values. A wrong
+// answer of an accessor fails with `code`.
+private int walked(const JsonValue v, const int code) {
+    int count = 1
+    JsonKind k = v.kind()
+    if k == JsonKind.NUMBER {
+        handle {
+            v.asNumber()
+        }
+        if error {
+            if error.code != StrError.OUT_OF_RANGE {
+                fail error
+            }
+        }
+        handle {
+            v.asLong()
+        }
+        if error {
+            if error.code != StrError.OUT_OF_RANGE {
+                fail error
+            }
+        }
+        if str.isEmpty(v.asString()) {
+            fail code, "a number with no literal"
+        }
+    } elsif k == JsonKind.STRING {
+        string s = v.asString()
+        if json.unescape(json.escape(s)) != s {
+            fail code, "escape() and unescape() do not give back {shown(s)}"
+        }
+    } elsif k == JsonKind.BOOL {
+        v.asBool()
+    } elsif k == JsonKind.ARRAY {
+        for i in 0..v.size() - 1 {
+            count = count + walked(v.at(i), code)
+        }
+    } elsif k == JsonKind.OBJECT {
+        for i in 0..v.keyCount() - 1 {
+            string key = v.keyAt(i)
+            if v.has(key) == false {
+                fail code, "has() does not see the member {shown(key)}"
+            }
+            count = count + walked(v.get(key), code)
+        }
+    } elsif v.isNull() == false {
+        fail code, "a value of no kind"
+    }
+    return count
+}
+
+// readBack — "" when `src` is read, walked, written and read back to the same text, or
+// is refused with a JsonError; what went wrong otherwise.
+private string readBack(const string src, const int code) {
+    JsonValue v = null
+    handle {
+        v = json.parse(src)
+    }
+    if error {
+        if jsonFails(error.code) {
+            return ""
+        }
+        return "parse() fails with code {error.code}: {error.message}"
+    }
+    JsonTally.read = JsonTally.read + 1
+    string wrong = ""
+    handle {
+        walked(v, code)
+        string once = v.write()
+        JsonValue again = json.parse(once)
+        string twice = again.write()
+        delete again
+        if twice != once {
+            wrong = "written {shown(once)}, read and written again {shown(twice)}"
+        }
+        JsonValue pretty = json.parse(v.writePretty(2))
+        if pretty.write() != once {
+            wrong = "written with indents, {shown(once)} reads back as {shown(pretty.write())}"
+        }
+        delete pretty
+    }
+    if error {
+        wrong = "a value read fails with code {error.code}: {error.message}"
+    }
+    delete v
+    return wrong
+}
+
+suite JsonFuzzSuite {
+
+    void damagedTest() {
+        case "damaged documents are read or refused": {
+            long seed = fuzzSeed(1)
+            bool trace = fuzzTrace()
+            int rounds = fuzzRounds(20000)
+            JsonTally.read = 0
+            for r in 1..rounds {
+                FuzzDice d = new FuzzDice(seed, r)
+                string src = damage(d, d.pick(JsonSeeds.docs), JsonSeeds.words, 4096)
+                fuzzSays(trace, d, src)
+                string wrong = readBack(src, 101)
+                if wrong != "" {
+                    fail 102, fuzzWrong(d, src, wrong)
+                }
+                delete d
+            }
+            // about a quarter of them is read
+            fuzzShare(JsonTally.read, rounds, 20, 105)
+            fuzzShare(rounds - JsonTally.read, rounds, 20, 106)
+        }
+        case "the good documents are read": {
+            for doc in JsonSeeds.docs {
+                JsonValue v = json.parse(doc)
+                delete v
+                assert.assertStr(readBack(doc, 103), "", 104)
+            }
+        }
+    }
+
+    void bytesTest() {
+        case "random bytes are read or refused": {
+            long seed = fuzzSeed(2)
+            bool trace = fuzzTrace()
+            for r in 1..fuzzRounds(10000) {
+                FuzzDice d = new FuzzDice(seed, r)
+                string src = ""
+                if d.chance(50) {
+                    src = fuzzText(d, "\{\}[]:,\"\\u0123456789-+.eEtrufalsn \n", d.roll(40))
+                } else {
+                    src = fuzzBytes(d, d.roll(40))
+                }
+                fuzzSays(trace, d, src)
+                string wrong = readBack(src, 201)
+                if wrong != "" {
+                    fail 202, fuzzWrong(d, src, wrong)
+                }
+                delete d
+            }
+        }
+    }
+
+    void nestingTest() {
+        case "deep nesting ends in TOO_DEEP, never in a crash": {
+            long seed = fuzzSeed(3)
+            for r in 1..fuzzRounds(200) {
+                FuzzDice d = new FuzzDice(seed, r)
+                int depth = d.roll(3000)
+                string open = str.repeat("[", depth)
+                if d.chance(50) {
+                    open = str.repeat("\{\"a\":", depth)
+                }
+                string src = damage(d, open + "1" + str.repeat("]", depth), JsonSeeds.words, 20000)
+                int limit = 1 + d.roll(600)
+                JsonValue v = null
+                handle {
+                    v = json.parseDepth(src, limit)
+                }
+                if error && jsonFails(error.code) == false {
+                    fail 301, fuzzWrong(d, src, "parseDepth({limit}) fails with code {error.code}")
+                }
+                delete v
+                delete d
+            }
+        }
+    }
+
+    void escapesTest() {
+        case "unescape reads or refuses, escape is undone": {
+            long seed = fuzzSeed(4)
+            bool trace = fuzzTrace()
+            string[] good = {"\\u00e9\\ud83d\\ude00", "a\\\"b\\\\c\\/\\b\\f\\n\\r\\t", "\\u0000x\\uFFFF"}
+            for r in 1..fuzzRounds(10000) {
+                FuzzDice d = new FuzzDice(seed, r)
+                string src = damage(d, d.pick(good), JsonSeeds.words, 256)
+                fuzzSays(trace, d, src)
+                string text = ""
+                handle {
+                    text = json.unescape(src)
+                }
+                if error {
+                    if jsonFails(error.code) == false {
+                        fail 401, fuzzWrong(d, src, "unescape() fails with code {error.code}")
+                    }
+                } elsif json.unescape(json.escape(text)) != text {
+                    fail 402, fuzzWrong(d, src, "escape() of {shown(text)} is not undone")
+                }
+                string any = fuzzBytes(d, d.roll(30))
+                if json.unescape(json.escape(any)) != any {
+                    fail 403, fuzzWrong(d, any, "escape() is not undone")
+                }
+                delete d
+            }
+        }
+    }
+}

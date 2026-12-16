@@ -1,0 +1,227 @@
+namespace fly.registry
+
+import fly.str
+import fly.json
+import fly.codec
+import fly.data.List
+
+// ─────────────────────────────────────────────────────────────────────────────
+// registry — the names and the versions a registry takes, and their order.
+//
+// A name and a version become directories of the registry: every request is
+// held to isPackageName and isVersion before anything is read or written.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// isPackageName — can a package have this name? ASCII letters, digits, '-', '_'
+// and '.', 64 at most, a letter or a digit at both ends, and not a name Windows
+// keeps for a device.
+public bool isPackageName(const string s) {
+    return isPlain(s, false) && isDevice(s) == false
+}
+
+// isVersion — can a version be written like this? As a name, with '+' too.
+public bool isVersion(const string s) {
+    return isPlain(s, true) && isDevice(s) == false
+}
+
+// isPlain — the characters isPackageName and isVersion take.
+private bool isPlain(const string s, const bool plus) {
+    int n = str.len(s)
+    if n == 0 || n > 64 || isAlnum(s, 0) == false || isAlnum(s, n - 1) == false {
+        return false
+    }
+    for i in 0..n - 1 {
+        int c = str.byteAt(s, i) & 255
+        bool mark = c == 45 || c == 46 || c == 95 || (plus && c == 43)
+        if mark == false && isAlnum(s, i) == false {
+            return false
+        }
+    }
+    return true
+}
+
+private bool isAlnum(const string s, const int i) {
+    int c = str.byteAt(s, i) & 255
+    return (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+}
+
+private bool isDigit(const string s, const int i) {
+    int c = str.byteAt(s, i) & 255
+    return c >= 48 && c <= 57
+}
+
+// isDevice — a name that opens a device on Windows, whatever follows its first dot.
+private bool isDevice(const string s) {
+    string base = str.toLower(s)
+    bool dotted = false
+    int dot = 0
+    dotted, dot = str.find(base, ".")
+    if dotted {
+        base = str.substring(base, 0, dot)
+    }
+    if base == "con" || base == "prn" || base == "aux" || base == "nul" {
+        return true
+    }
+    return str.len(base) == 4 && isDigit(base, 3) && (str.startsWith(base, "com") || str.startsWith(base, "lpt"))
+}
+
+// isFilePath — a path of a file inside a package, as the registry writes it: parts
+// joined by '/', none empty, none `.` or `..`, no '\', ':' or NUL.
+public bool isFilePath(const string s) {
+    int n = str.len(s)
+    if n == 0 || n > 1024 {
+        return false
+    }
+    int start = 0
+    for i in 0..n {
+        int c = 47
+        if i < n {
+            c = str.byteAt(s, i) & 255
+        }
+        if c == 92 || c == 58 || c == 0 {
+            return false
+        }
+        if c == 47 {
+            string part = str.substring(s, start, i)
+            if part == "" || part == "." || part == ".." {
+                return false
+            }
+            start = i + 1
+        }
+    }
+    return true
+}
+
+// compareVersions — the order of the versions of a package: those made of numbers and
+// dots first (a leading `v` apart), number by number, a missing one counting 0; then
+// the free ones (`1.0.0-RC1`, `nightly`), which have no order but that of their bytes.
+public int compareVersions(const string a, const string b) {
+    bool canonical = isCanonical(a)
+    if canonical != isCanonical(b) {
+        if canonical {
+            return -1
+        }
+        return 1
+    }
+    if canonical {
+        int c = compareNumbers(a, b)
+        if c != 0 {
+            return c
+        }
+    }
+    return str.compare(a, b)
+}
+
+// numbersAt — where the numbers of a version start: after a leading `v`.
+private int numbersAt(const string s) {
+    if str.startsWith(s, "v") || str.startsWith(s, "V") {
+        return 1
+    }
+    return 0
+}
+
+// isCanonical — a version of numbers and dots alone, as the package manager reads it.
+private bool isCanonical(const string s) {
+    int n = str.len(s)
+    int digits = 0
+    int i = numbersAt(s)
+    while i < n {
+        if isDigit(s, i) {
+            digits = digits + 1
+        } elsif digits > 0 && str.byteAt(s, i) == 46 {
+            digits = 0
+        } else {
+            return false
+        }
+        i = i + 1
+    }
+    return digits > 0
+}
+
+// compareNumbers — two canonical versions, by their numbers, however long these are.
+private int compareNumbers(const string a, const string b) {
+    int i = numbersAt(a)
+    int k = numbersAt(b)
+    while i < str.len(a) || k < str.len(b) {
+        int iEnd = numberEnd(a, i)
+        int kEnd = numberEnd(b, k)
+        i = skipZeros(a, i, iEnd)
+        k = skipZeros(b, k, kEnd)
+        if iEnd - i != kEnd - k {
+            return (iEnd - i) - (kEnd - k)
+        }
+        while i < iEnd {
+            int diff = (str.byteAt(a, i) & 255) - (str.byteAt(b, k) & 255)
+            if diff != 0 {
+                return diff
+            }
+            i = i + 1
+            k = k + 1
+        }
+        i = iEnd + 1
+        k = kEnd + 1
+    }
+    return 0
+}
+
+// numberEnd — where the number that starts at `from` ends; `from` past the text.
+private int numberEnd(const string s, const int from) {
+    int i = from
+    while i < str.len(s) && str.byteAt(s, i) != 46 {
+        i = i + 1
+    }
+    return i
+}
+
+private int skipZeros(const string s, const int from, const int to) {
+    int i = from
+    while i < to && str.byteAt(s, i) == 48 {
+        i = i + 1
+    }
+    return i
+}
+
+// escaped — a text as HTML shows it: none of it is read as markup.
+public string escaped(const string s) {
+    string t = str.replace(s, "&", "&amp;")
+    t = str.replace(t, "<", "&lt;")
+    t = str.replace(t, ">", "&gt;")
+    t = str.replace(t, "\"", "&quot;")
+    return str.replace(t, "'", "&#39;")
+}
+
+// decoded — percent-decoding of a part of a path. A text with a broken escape is
+// taken as it is written.
+public string decoded(const string s) {
+    string dec = s
+    handle {
+        dec = codec.percentDecode(s)
+    }
+    return dec
+}
+
+// jsonStringArray — ["a","b",…].
+public string jsonStringArray(const List<string> xs) {
+    string s = "["
+    string comma = ""
+    for x in xs {
+        s += comma
+        s += "\""
+        s += json.escape(x)
+        s += "\""
+        comma = ","
+    }
+    s += "]"
+    return s
+}
+
+// cut — what is before the first '/', and what is after it.
+public string, string cut(const string s) {
+    bool found = false
+    int at = 0
+    found, at = str.find(s, "/")
+    if found {
+        return str.substring(s, 0, at), str.substring(s, at + 1, str.len(s))
+    }
+    return s, ""
+}

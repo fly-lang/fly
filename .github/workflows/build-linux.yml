@@ -146,6 +146,16 @@ jobs:
           STAGE: "2"
         run: ./ci/linux/test_std.sh
 
+      # The fuzz suites of std/test/fuzz (fly-lang/fly#491), which Test std has just
+      # run, again under Valgrind memcheck with a part of their rounds: a parser that
+      # reads past its bytes does not always crash, memcheck sees it. BLOCKING.
+      - name: Fuzz suites under Valgrind
+        env:
+          STAGE: "2"
+        run: |
+          sudo apt-get install -q -y valgrind
+          ./ci/linux/fuzz_valgrind.sh
+
       # Compiler unit suites, and the driver + package-manager suites of
       # driver/test (CLI parsing, Manifest/lockfile, semver/MVS resolver,
       # registry, ToolChain, cache/checksum/json) in the same build: the driver

@@ -209,6 +209,20 @@ private void noMatch() {
     fail TimeError.BAD_FORMAT, "the text does not match the time pattern"
 }
 
+// daysIn — the days of a month, from 1 to 12, in the calendar of today for every year.
+private int daysIn(const int year, const int month) {
+    if month == 2 {
+        if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) {
+            return 29
+        }
+        return 28
+    }
+    if month == 4 || month == 6 || month == 9 || month == 11 {
+        return 30
+    }
+    return 31
+}
+
 // daysFrom — the days from 1970-01-01 to a date, in the calendar of today for every year.
 long daysFrom(const int year, const int month, const int day) {
     // years that start in March: the 29th of February is the last day of one
@@ -483,9 +497,10 @@ private string written(const long sec, const int off, const string pattern) {
 }
 
 // parse — the time that `s` writes as the pattern says (format has the fields), in UTC.
-// A text that does not match the pattern fails with TimeError.BAD_FORMAT. A field the
-// pattern does not have is that of 1970-01-01 00:00:00. A pattern with "-07:00" takes
-// the offset from the text.
+// A text that does not match the pattern fails with TimeError.BAD_FORMAT, and so does a
+// date that does not exist: month 13, 30 February, hour 24, minute or second 60, an
+// offset past 23:59. A field the pattern does not have is that of 1970-01-01 00:00:00.
+// A pattern with "-07:00" takes the offset from the text.
 public Time parse(const string s, const string pattern) {
     Time res = {sec = readTime(s, pattern, "")}
     return res
@@ -540,7 +555,12 @@ private long readTime(const string s, const string pattern, const string table) 
                 if (sign != 43 && sign != 45) || str.byteAt(s, at + 3) != 58 {
                     noMatch()
                 }
-                off = digits(s, at + 1, 2) * 3600 + digits(s, at + 4, 2) * 60
+                int offHours = digits(s, at + 1, 2)
+                int offMinutes = digits(s, at + 4, 2)
+                if offHours > 23 || offMinutes > 59 {
+                    noMatch()
+                }
+                off = offHours * 3600 + offMinutes * 60
                 if sign == 45 {
                     off = 0 - off
                 }
@@ -551,6 +571,13 @@ private long readTime(const string s, const string pattern, const string table) 
                 }
         }
         at = at + widthOf(field)
+    }
+    // a date that does not exist would be read as another one (found by TimeFuzzSuite)
+    if month < 1 || month > 12 || day < 1 || day > daysIn(year, month) {
+        noMatch()
+    }
+    if hour > 23 || minute > 59 || second > 59 {
+        noMatch()
     }
     long local = daysFrom(year, month, day) * 86400 + hour * 3600 + minute * 60 + second
     if given {

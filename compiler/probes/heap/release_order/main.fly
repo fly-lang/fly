@@ -1,0 +1,100 @@
+// What is left undeleted at the end of main is released before what its fields
+// refer to, at any depth (fly-lang/fly#507): an Owner is held by a Holder that
+// does not delete it, and its destructor uses its Part. Enough of them to fill
+// several spans of the heap. Then a chain longer than any stack, a cycle whose
+// objects use what they refer to outside it, and the order itself.
+import fly.os.io
+
+class Part {
+
+    int n
+
+    public Part() {
+        this.n = 1
+    }
+
+    public int count() {
+        return this.n
+    }
+}
+
+class Owner {
+
+    Part part
+    long a
+    long b
+
+    public Owner() {
+        this.part = new Part()
+    }
+
+    delete() {
+        if this.part.count() != 1 {
+            fail 1, "part"
+        }
+        delete this.part
+    }
+}
+
+class Holder {
+
+    Owner owner
+
+    public Holder() {
+        this.owner = new Owner()
+    }
+}
+
+class Node {
+
+    Node next
+    Part part
+
+    public Node() {
+        this.part = new Part()
+    }
+
+    delete() {
+        if this.part.count() != 1 {
+            fail 2, "part"
+        }
+    }
+}
+
+class Step {
+
+    string name
+    Step next
+
+    public Step(const string name) {
+        this.name = name
+    }
+
+    delete() {
+        io.printLn(this.name)
+    }
+}
+
+void main() {
+    for i in 1..10000 {
+        Holder h = new Holder()
+        if h.owner == null {
+            fail 3, "owner"
+        }
+    }
+    Node head = null
+    for i in 1..200000 {
+        Node n = new Node()
+        n.next = head
+        head = n
+    }
+    Node left = new Node()
+    Node right = new Node()
+    left.next = right
+    right.next = left
+    Step third = new Step("third")
+    Step second = new Step("second")
+    Step first = new Step("first")
+    first.next = second
+    second.next = third
+}

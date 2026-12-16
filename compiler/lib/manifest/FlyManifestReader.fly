@@ -385,10 +385,12 @@ public class FlyManifestReader {
 
     // checkRegistries — once every field is read (they come in any order): the
     // default `registry` and the registry of each dependency that comes from one
-    // are among `registries` (fly-lang/fly#300).
+    // are among `registries` (fly-lang/fly#300), or the local registry of the
+    // machine, `local`, which is also the one of a dependency when nothing
+    // chooses another (fly-lang/fly#494).
     void checkRegistries(const Manifest m) {
         string def = m.getDefaultRegistry()
-        if this.defaultRegistryLoc != null && str.isEmpty(def) == false {
+        if this.defaultRegistryLoc != null && str.isEmpty(def) == false && str.equals(def, "local") == false {
             if str.isEmpty(m.getRepo(def)) {
                 this.issue(this.defaultRegistryLoc, this.msg3("registry '", def, "' is not one of 'registries'"))
                 return
@@ -397,12 +399,7 @@ public class FlyManifestReader {
         int i = 0
         while i < this.depRegistries.size() {
             string reg = this.depRegistries.get(i)
-            if str.isEmpty(reg) {
-                if str.isEmpty(def) {
-                    string head = this.msg3("dependency '", this.depNames.get(i), "' names no registry, git or path,")
-                    this.issue(this.depLocs.get(i), str.concat(head, " and the manifest has no default 'registry'"))
-                }
-            } elsif str.isEmpty(m.getRepo(reg)) {
+            if str.isEmpty(reg) == false && str.equals(reg, "local") == false && str.isEmpty(m.getRepo(reg)) {
                 this.issue(this.depLocs.get(i), this.msg3("registry '", reg, "' is not one of 'registries'"))
             }
             i = i + 1
@@ -425,7 +422,7 @@ public class FlyManifestReader {
         if str.equals(name, "publisher") || str.equals(name, "copyright") {
             return 1
         }
-        if str.equals(name, "authors") || str.equals(name, "linkLibs") {
+        if str.equals(name, "authors") || str.equals(name, "linkLibs") || str.equals(name, "release") {
             return 2
         }
         if str.equals(name, "dependencies") || str.equals(name, "devDependencies") {
@@ -470,6 +467,9 @@ public class FlyManifestReader {
             }
             if str.equals(name, "authors") {
                 this.readStrArray(init, m, 0)
+            } elsif str.equals(name, "release") {
+                m.setReleaseWritten(true)
+                this.readStrArray(init, m, 2)
             } else {
                 this.readStrArray(init, m, 1)
             }
@@ -513,6 +513,9 @@ public class FlyManifestReader {
                     this.issue(vals.get(i).getLoc(), "a registry needs a name")
                 } elsif str.isEmpty(ru) {
                     this.issue(vals.get(i).getLoc(), this.msg3("registry '", rn, "' needs a url"))
+                } elsif str.equals(rn, "local") {
+                    string what = "registry 'local' is the local registry of the machine:"
+                    this.issue(vals.get(i).getLoc(), str.concat(what, " a manifest cannot define it"))
                 } elsif this.seen(seenNames, rn) {
                     this.issue(vals.get(i).getLoc(), this.msg3("registry '", rn, "' is declared twice"))
                 } else {
@@ -658,7 +661,8 @@ public class FlyManifestReader {
         }
     }
 
-    // readStrArray — a `{"a", "b"}` initializer; kind 0 = authors, 1 = linkLibs.
+    // readStrArray — a `{"a", "b"}` initializer; kind 0 = authors, 1 = linkLibs,
+    // 2 = release.
     void readStrArray(const ASTExpr e, const Manifest m, const int kind) {
         ASTArrayValue arr = e.asArrayValue()
         if arr == null {
@@ -670,6 +674,8 @@ public class FlyManifestReader {
             string s = this.strOf(vals.get(i))
             if kind == 0 {
                 m.addAuthor(s)
+            } elsif kind == 2 {
+                m.addRelease(s)
             } else {
                 m.addLinkLib(s)
             }
@@ -695,11 +701,13 @@ public class FlyManifestReader {
         return ok
     }
 
-    // readDeps — `{ new Dependency(name, version, registry, git, tag, branch, rev,
-    // path), ... }`. Positional args (fly.meta.Dependency field order); trailing args
-    // may be omitted and default to "". The dep kind is inferred: path > git > registry.
+    // readDeps — `{ new Dependency(name, version, registry, git, path), ... }`.
+    // Positional args (fly.meta.Dependency field order); trailing args may be
+    // omitted and default to "". A dependency comes from one place: a path, a
+    // git repository or a registry. For a git repository the version is the tag
+    // to take, and nothing else names what to take (fly-lang/fly#494).
     void readDeps(const ASTExpr e, const Manifest m, const bool dev) {
-        string shape = "a dependency is written 'new Dependency(name, version, ...)', from 1 to 8 strings"
+        string shape = "a dependency is written 'new Dependency(name, version, ...)', from 1 to 5 strings"
         ASTArrayValue arr = e.asArrayValue()
         if arr == null {
             this.issue(e.getLoc(), "dependencies are a list, '\{ new Dependency(name, version), ... \}'")
@@ -712,19 +720,16 @@ public class FlyManifestReader {
             ASTCall call = vals.get(i).asCall()
             bool ok = call != null
             if ok {
-                ok = this.callArgsOk(call, 8, shape)
+                ok = this.callArgsOk(call, 5, shape)
             } else {
                 this.issue(vals.get(i).getLoc(), shape)
             }
             if ok {
                 List<ASTArg> args = call.getArgs()
                 string dn = ""
-                string dv = "*"
+                string dv = ""
                 string dreg = ""
                 string dgit = ""
-                string dtag = ""
-                string dbr = ""
-                string drev = ""
                 string dpath = ""
                 if args.size() > 0 {
                     dn = this.argStr(args, 0)
@@ -739,30 +744,19 @@ public class FlyManifestReader {
                     dgit = this.argStr(args, 3)
                 }
                 if args.size() > 4 {
-                    dtag = this.argStr(args, 4)
+                    dpath = this.argStr(args, 4)
                 }
-                if args.size() > 5 {
-                    dbr = this.argStr(args, 5)
-                }
-                if args.size() > 6 {
-                    drev = this.argStr(args, 6)
-                }
-                if args.size() > 7 {
-                    dpath = this.argStr(args, 7)
-                }
+                string where = this.placeIssue(dn, dv, dreg, dgit, dpath)
                 GitDep g = new GitDep()
                 if str.isEmpty(dpath) == false {
                     g.setPath(dpath)
                 } elsif str.isEmpty(dgit) == false {
                     g.setGitUrl(dgit)
-                    if str.isEmpty(dtag) == false {
-                        g.setRef(0, dtag)
-                    } elsif str.isEmpty(dbr) == false {
-                        g.setRef(1, dbr)
-                    } elsif str.isEmpty(drev) == false {
-                        g.setRef(2, drev)
-                    }
+                    g.setRef(0, str.trim(dv))
                 } else {
+                    if str.isEmpty(dv) {
+                        dv = "*"
+                    }
                     g.setRegistry(dreg, dn, dv)
                 }
                 string reqIssue = ""
@@ -775,6 +769,9 @@ public class FlyManifestReader {
                     delete g
                 } elsif this.seen(names, dn) {
                     this.issue(call.getLoc(), this.msg3("dependency '", dn, "' is declared twice"))
+                    delete g
+                } elsif str.isEmpty(where) == false {
+                    this.issue(call.getLoc(), where)
                     delete g
                 } elsif str.isEmpty(reqIssue) == false {
                     string head = this.msg3("the version '", dv, "' of dependency '")
@@ -791,6 +788,56 @@ public class FlyManifestReader {
             i = i + 1
         }
         delete names
+    }
+
+    // placeIssue — what is wrong in where dependency `dn` comes from, "" when
+    // nothing is: it names one place, and a git repository comes with a tag.
+    string placeIssue(const string dn, const string dv, const string dreg, const string dgit,
+            const string dpath) {
+        int places = 0
+        if str.isEmpty(dreg) == false {
+            places = places + 1
+        }
+        if str.isEmpty(dgit) == false {
+            places = places + 1
+        }
+        if str.isEmpty(dpath) == false {
+            places = places + 1
+        }
+        if places > 1 {
+            return this.msg3("dependency '", dn, "' names more than one of a registry, a git repository and a path")
+        }
+        if str.isEmpty(dgit) {
+            return ""
+        }
+        string tag = str.trim(dv)
+        if str.isEmpty(tag) || str.equals(tag, "*") {
+            string head = this.msg3("dependency '", dn, "' comes from a git repository:")
+            return str.concat(head, " its version is the tag to take, as \"v1.2.0\"")
+        }
+        if this.isTagName(tag) == false {
+            string head = this.msg3("the version '", dv, "' of dependency '")
+            string tail = this.msg3(dn, "' is not a tag:", " a git dependency names one tag, with no operator")
+            return str.concat(head, tail)
+        }
+        return ""
+    }
+
+    // isTagName — a tag a git dependency may name: letters, digits, '.', '-',
+    // '_' and '+', a letter or a digit first. No range operator is one of them.
+    bool isTagName(const string s) {
+        int n = str.len(s)
+        int i = 0
+        while i < n {
+            int c = str.byteAt(s, i)
+            bool alnum = (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+            bool mark = c == 45 || c == 46 || c == 95 || c == 43
+            if alnum == false && (mark == false || i == 0) {
+                return false
+            }
+            i = i + 1
+        }
+        return n > 0
     }
 
     // noteRegistryDep — remember a dependency that comes from a registry, for

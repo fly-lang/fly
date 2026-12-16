@@ -1,0 +1,64 @@
+namespace fly.driver
+
+import fly.compiler.basic.Pooled
+
+// ─────────────────────────────────────────────────────────────────────────────
+// FetchResult — what the local registry gave for a package (RegistryClient), or
+// why it gave none.
+// ─────────────────────────────────────────────────────────────────────────────
+
+public class FetchResult : Pooled {
+    string rev          // the commit of a package from git, else ""
+    string version      // the version of the package
+    string localPath    // where its files are
+    string checksum     // "sha256:<hex>" of its files; "" for a path dependency
+    bool ok             // false on failure (Fly has no exceptions here)
+    string errMsg
+
+    public FetchResult() {
+        super()
+        this.rev = ""
+        this.version = "0.0.0"
+        this.localPath = ""
+        this.checksum = ""
+        this.ok = false
+        this.errMsg = ""
+    }
+    public string getRev() {
+        return this.rev
+    }
+    public string getVersion() {
+        return this.version
+    }
+    public string getLocalPath() {
+        return this.localPath
+    }
+    public string getChecksum() {
+        return this.checksum
+    }
+    public bool getOk() {
+        return this.ok
+    }
+    public string getErrMsg() {
+        return this.errMsg
+    }
+
+    public void setRev(const string v) {
+        this.rev = v
+    }
+    public void setVersion(const string v) {
+        this.version = v
+    }
+    public void setLocalPath(const string v) {
+        this.localPath = v
+    }
+    public void setChecksum(const string v) {
+        this.checksum = v
+    }
+    public void setOk(const bool v) {
+        this.ok = v
+    }
+    public void setError(const string v) {
+        this.errMsg = v
+    }
+}

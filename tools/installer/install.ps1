@@ -7,7 +7,8 @@
 #
 #   versions\<version>\   a release archive, unpacked as it is
 #   current               directory junction to one of them
-#   cache\                the packages `fly` downloads; never touched here
+#   registry\             the local registry: the releases made on this machine and the
+#                         packages `fly` downloads; never touched here
 #
 # The user's PATH gets <home>\current once: another version only moves the
 # junction. A version in use is never written over: Windows would refuse it. An
@@ -82,7 +83,7 @@ usage: install.ps1 [-Version <version>] [-NoModifyPath]
   -Version <version>  install this version, not the latest one; $OldestVersion or later
   -NoModifyPath       leave the user's PATH alone
   -Uninstall          remove Fly and its PATH entry, or only the version given;
-                      the package cache stays
+                      the local registry stays
   -Help               this text
 "@
     }
@@ -419,10 +420,32 @@ usage: install.ps1 [-Version <version>] [-NoModifyPath]
         }
     }
 
+    # The local registry is a program of a version installed here, and keeps its files
+    # while it runs (fly-lang/fly#510): before that version goes, or another one becomes
+    # the current one, a fly is asked to stop it, the newest first. 0.22.0 does not know
+    # the command and only says so. Nothing is said, and nothing stops if it does not stop.
+    function Stop-Registry {
+        $ErrorActionPreference = 'Continue'      # 5.1 makes an error of each line of stderr
+        $server = Join-Path (Join-Path $Root 'registry') 'server'
+        $versions = @(Get-InstalledVersions)
+        [Array]::Reverse($versions)
+        $before = $env:FLYLANG_HOME
+        try {
+            $env:FLYLANG_HOME = $Root
+            foreach ($v in $versions) {
+                if (-not (Test-Path -LiteralPath $server -PathType Leaf)) { return }
+                if (-not (Test-AtLeast $v $CommandsVersion)) { return }
+                $fly = [IO.Path]::Combine($Root, 'versions', $v, 'fly.exe')
+                try { $null | & $fly registry stop 2>&1 | Out-Null } catch { }
+            }
+        } finally { $env:FLYLANG_HOME = $before }
+    }
+
     # Make $V the current version. A junction is moved while programs of the old
     # version run: they go on with the files they opened.
     function Switch-To([string]$V) {
         Assert-Current
+        Stop-Registry
         $current = Join-Path $Root 'current'
         $new = Join-Path $state.Work 'current'
         $old = Join-Path $state.Work 'previous'
@@ -521,7 +544,7 @@ usage: install.ps1 [-Version <version>] [-NoModifyPath]
         }
         Show-Commands $v
         if ($env:FLYLANG_HOME) {
-            Say "Keep FLYLANG_HOME set to $Root, or fly keeps its package cache in %USERPROFILE%\.flylang."
+            Say "Keep FLYLANG_HOME set to $Root, or fly keeps its registry in %USERPROFILE%\.flylang."
         }
         if (-not $NoModifyPath) { Show-OtherFly }
     }
@@ -586,6 +609,7 @@ usage: install.ps1 [-Version <version>] [-NoModifyPath]
             throw ("Fly $Version is the current version: choose another one first (``fly use``), " +
                 'or remove all of Fly (`fly uninstall --all`)')
         }
+        Stop-Registry
         if (Test-InUse (Join-Path (Join-Path $Root 'versions') $Version)) {
             throw "a program of Fly $Version is running: close it first. Nothing was removed"
         }
@@ -601,6 +625,7 @@ usage: install.ps1 [-Version <version>] [-NoModifyPath]
         if ($versions.Count -eq 0 -and -not (Get-CurrentVersion) -and (Remove-PathEntry $onPath $current) -ceq $onPath) {
             throw "there is no Fly made by the installer in ${Root}: nothing was removed"
         }
+        Stop-Registry
         Start-Work
         Remove-FromPath
         if (Get-CurrentVersion) { [IO.Directory]::Delete($current, $false) }
@@ -614,6 +639,9 @@ usage: install.ps1 [-Version <version>] [-NoModifyPath]
         foreach ($item in $left) {
             if ((Test-Path -LiteralPath $item) -or (Get-Link $item)) { Warn "$item stays: the installer did not make it" }
         }
+        $registry = Join-Path $Root 'registry'
+        if (Test-Path -LiteralPath $registry) { Say "The local registry stays in ${registry}: delete it if you do not need it." }
+        # what a release up to 0.22 downloaded
         $cache = Join-Path $Root 'cache'
         if (Test-Path -LiteralPath $cache) { Say "The package cache stays in ${cache}: delete it if you do not need it." }
     }

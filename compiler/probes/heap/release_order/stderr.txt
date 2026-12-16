@@ -1,0 +1,6 @@
+warning: 430007 objects not deleted (8640176 B)
+  Part x210002, 3360032 B
+  Node x200002, 4800048 B
+  Holder x10000, 160000 B
+  Owner x10000, 320000 B
+  Step x3, 96 B

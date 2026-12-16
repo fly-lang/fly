@@ -1,0 +1,278 @@
+namespace fly.test.fuzz
+
+import fly.assert
+import fly.net
+import fly.net.Connection
+import fly.net.Listener
+import fly.net.NetError
+import fly.net.http
+import fly.net.http.HttpError
+import fly.net.http.Request
+import fly.net.http.Response
+import fly.net.http.Server
+import fly.str
+import fly.sync
+import fly.sync.Thread
+import fly.data.List
+
+// ─────────────────────────────────────────────────────────────────────────────
+// HttpFuzzSuite — fly.net.http (std/lib/net/http.fly, Server.fly) on damaged
+// messages (fly-lang/fly#491), over connections of this machine.
+//
+// The client is answered with damaged responses, the server is sent damaged
+// requests. The client gives a response or fails with an HttpError or a NetError; the
+// server answers each request with a status line, or closes the connection, and is
+// still there for the next one. The URLs a response may carry are read or refused
+// with HttpError.BAD_URL.
+//
+// Assert codes: 1xx URLs, 2xx the client, 3xx the server.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// HttpWords — pieces of HTTP messages. No "Location": a redirect would leave this
+// machine's server.
+private class HttpWords {
+    static string[] responses = {
+        "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 5\r\n\r\nhello",
+        "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nsome\r\n5;x=y\r\n data\r\n0\r\nX-End: 1\r\n\r\n",
+        "HTTP/1.0 404 Not Found\r\nConnection: close\r\n\r\nno such page",
+        "HTTP/1.1 204 No Content\r\nX-A: 1\r\nX-B:  two words \r\n\r\n",
+        "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nContent-Length: 0\r\n\r\n"
+    }
+    static string[] requests = {
+        "GET /a/b?c=1&d=%41 HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n",
+        "POST /p HTTP/1.1\r\nHost: x\r\nContent-Length: 9\r\nConnection: close\r\n\r\nsome data",
+        "PUT /q HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n4\r\nsome\r\n0\r\n\r\n",
+        "HEAD / HTTP/1.0\r\n\r\n",
+        "GET /1 HTTP/1.1\r\nHost: x\r\n\r\nGET /2 HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"
+    }
+    static string[] words = {"\r\n", "\r\n\r\n", "\n", "\r", ":", " ", "\t", "HTTP/1.1", "HTTP/9.9", "200", "999", "-1",
+        "Content-Length: ", "Content-Length: 99999999999999999999", "Transfer-Encoding: chunked\r\n", "chunked",
+        "ffffffffffffffff", "0\r\n\r\n", "Connection: keep-alive\r\n", "Expect: 100-continue\r\n", "%", "%zz", "?",
+        "#", "/..", "\x00", "\xFF"}
+    static string[] urls = {"http://example.org/a/b?c=1", "https://user:pw@[::1]:8443/x#frag", "http://127.0.0.1:65535",
+        "/relative/path?q", "../up", "//host/path", "http://h:0/", "HTTP://H.ORG", "http://h:65536/x", "mailto:x@y"}
+    static string[] urlWords = {":", "//", "/", "?", "#", "@", "[", "]", "..", ".", "%", "%2F", ":0", ":99999", " ",
+        "\x00", "http:", "https://"}
+}
+
+// Replies — a server of this machine that answers connection i with replies[i], byte
+// for byte, then closes it.
+private class Replies {
+
+    Listener listener
+    Thread thread
+    List<string> replies
+
+    Replies() {
+        this.listener = new Listener(net.loopback(), 0)
+        this.listener.setRecvTimeout(10000)
+        this.replies = new List<string>()
+    }
+
+    void start() {
+        this.thread = sync.spawn(() {
+            for reply in this.replies {
+                this.one(reply)
+            }
+        })
+    }
+
+    private void one(const string reply) {
+        Connection c = null
+        handle {
+            c = this.listener.accept()
+            c.setRecvTimeout(5000)
+            string got = ""
+            while str.contains(got, "\r\n\r\n") == false {
+                got += c.recvStr(8192)
+            }
+            c.sendStr(reply)
+            c.shutdownWrite()
+            c.recvAll()
+        }
+        delete c
+    }
+
+    string url() {
+        return "http://127.0.0.1:{this.listener.localPort()}/fuzz"
+    }
+
+    delete() {
+        this.thread.join()
+        delete this.thread
+        delete this.listener
+        delete this.replies
+    }
+}
+
+// Serving — a Server of this machine, in a thread.
+private class Serving {
+
+    Server server
+    Thread thread
+
+    Serving() {
+        this.server = new Server(answered)
+        this.server.timeoutMs = 3000
+        this.server.maxBody = 4096
+        this.server.listen(net.loopback(), 0)
+    }
+
+    void start() {
+        this.thread = sync.spawn(() {
+            this.server.run()
+        })
+    }
+
+    // raw — what comes back for these bytes.
+    string raw(const string text) {
+        Connection c = new Connection(net.loopback(), this.server.port(), 5000)
+        string got = ""
+        handle {
+            c.sendStr(text)
+            c.shutdownWrite()
+            got = c.recvAll()
+        }
+        delete c
+        return got
+    }
+
+    delete() {
+        this.server.stop()
+        this.thread.join()
+        delete this.thread
+        delete this.server
+    }
+}
+
+// answered — what the fuzzed server answers: what it was asked.
+private Response answered(const Request q) {
+    return http.reply(200, "text/plain", "{q.method} {q.path} [{q.query}] {str.len(q.body)}")
+}
+
+// statusLines — is `raw` nothing, or responses that each start with a status line?
+private bool statusLines(const string raw) {
+    if str.isEmpty(raw) {
+        return true
+    }
+    if str.len(raw) < 12 || str.startsWith(raw, "HTTP/1.1 ") == false {
+        return false
+    }
+    for i in 9..11 {
+        int c = str.byteAt(raw, i) & 255
+        if c < 48 || c > 57 {
+            return false
+        }
+    }
+    return true
+}
+
+suite HttpFuzzSuite {
+
+    void urlsTest() {
+        case "damaged URLs are read or refused with BAD_URL": {
+            long seed = fuzzSeed(61)
+            bool trace = fuzzTrace()
+            for r in 1..fuzzRounds(10000) {
+                FuzzDice d = new FuzzDice(seed, r)
+                string url = damage(d, d.pick(HttpWords.urls), HttpWords.urlWords, 256)
+                string base = damage(d, d.pick(HttpWords.urls), HttpWords.urlWords, 256)
+                fuzzSays(trace, d, base + " + " + url)
+                handle {
+                    http.urlScheme(url)
+                    http.urlHost(url)
+                    http.urlPath(url)
+                    int port = http.urlPort(url)
+                    if port < 0 || port > 65535 {
+                        fail 101, fuzzWrong(d, url, "port {port}")
+                    }
+                    http.resolveUrl(base, url)
+                }
+                if error {
+                    if error.code != HttpError.BAD_URL {
+                        fail 102, fuzzWrong(d, url, "base {shown(base)}: fails with code {error.code}: {error.message}")
+                    }
+                }
+                delete d
+            }
+        }
+    }
+
+    void clientTest() {
+        case "the client reads damaged responses or refuses them": {
+            long seed = fuzzSeed(62)
+            bool trace = fuzzTrace()
+            int rounds = fuzzRounds(60)
+            Replies s = new Replies()
+            List<string> sent = new List<string>()
+            for r in 1..rounds {
+                FuzzDice d = new FuzzDice(seed, r)
+                string reply = damage(d, d.pick(HttpWords.responses), HttpWords.words, 4096)
+                s.replies.add(reply)
+                sent.add(reply)
+                delete d
+            }
+            s.start()
+            int read = 0
+            for r in 1..rounds {
+                FuzzDice d = new FuzzDice(seed, r)
+                string reply = sent.get(r - 1)
+                fuzzSays(trace, d, reply)
+                Request q = {url = s.url(), timeoutMs = 5000, maxBody = 2048, maxRedirects = 0}
+                handle {
+                    Response got = http.send(q)
+                    if got.status < 100 || got.status > 999 {
+                        fail 201, fuzzWrong(d, reply, "status {got.status}")
+                    }
+                    if str.len(got.body) > 2048 {
+                        fail 202, fuzzWrong(d, reply, "a body of {str.len(got.body)} bytes, the limit is 2048")
+                    }
+                    read = read + 1
+                }
+                if error {
+                    bool known = error.code == HttpError.BAD_RESPONSE || error.code == HttpError.TOO_LARGE
+                        || error.code == HttpError.BAD_HEADER || error.code == HttpError.TOO_MANY_REDIRECTS
+                        || error.code == NetError.CLOSED || error.code == NetError.TIMED_OUT
+                        || error.code == NetError.OTHER
+                    if known == false {
+                        fail 203, fuzzWrong(d, reply, "send fails with code {error.code}: {error.message}")
+                    }
+                }
+                delete d
+            }
+            delete s
+            delete sent
+            fuzzShare(read, rounds, 20, 204)
+            fuzzShare(rounds - read, rounds, 20, 205)
+        }
+    }
+
+    void serverTest() {
+        case "the server answers damaged requests and stays up": {
+            long seed = fuzzSeed(63)
+            bool trace = fuzzTrace()
+            Serving s = new Serving()
+            s.start()
+            int answered = 0
+            int rounds = fuzzRounds(60)
+            for r in 1..rounds {
+                FuzzDice d = new FuzzDice(seed, r)
+                string request = damage(d, d.pick(HttpWords.requests), HttpWords.words, 8192)
+                fuzzSays(trace, d, request)
+                string got = s.raw(request)
+                if statusLines(got) == false {
+                    fail 301, fuzzWrong(d, request, "the server answers {shown(got)}")
+                }
+                if str.isEmpty(got) == false {
+                    answered = answered + 1
+                }
+                delete d
+            }
+            // still up, and right
+            string last = s.raw("GET /end HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+            delete s
+            assert.assertTrue(str.contains(last, "GET /end [] 0"), 302)
+            fuzzShare(answered, rounds, 20, 303)
+        }
+    }
+}

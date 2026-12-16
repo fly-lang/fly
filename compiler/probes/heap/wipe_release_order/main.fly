@@ -1,0 +1,72 @@
+// A wipe call releases what it leaves as the end of main does, an object before
+// what its fields refer to (fly-lang/fly#507), also when the reference goes
+// through an object whose own release does nothing (a Link).
+import fly.json
+import fly.os.io
+
+class Part {
+
+    int n
+
+    public Part() {
+        this.n = 1
+    }
+
+    public int count() {
+        return this.n
+    }
+
+    delete() {
+        this.n = 0
+    }
+}
+
+class Link {
+
+    Part part
+
+    public Link() {
+        this.part = new Part()
+    }
+}
+
+class Owner {
+
+    Link link
+    long a
+    long b
+
+    public Owner() {
+        this.link = new Link()
+    }
+
+    delete() {
+        if this.link.part.count() != 1 {
+            fail 1, "part"
+        }
+    }
+}
+
+void trees() wipe {
+    for i in 1..5000 {
+        json.parse("[[1]]").write()
+    }
+}
+
+void owners() wipe {
+    for i in 1..10000 {
+        Owner o = new Owner()
+        if o.link == null {
+            fail 2, "link"
+        }
+    }
+}
+
+void main() {
+    trees()
+    io.printLn("trees")
+    owners()
+    io.printLn("owners")
+    owners()
+    io.printLn("again")
+}

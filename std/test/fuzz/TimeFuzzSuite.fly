@@ -1,0 +1,321 @@
+namespace fly.test.fuzz
+
+import fly.assert
+import fly.mem
+import fly.os.env
+import fly.os.fs
+import fly.os.time
+import fly.os.time.Time
+import fly.os.time.Zone
+import fly.os.time.TimeError
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// TimeFuzzSuite — the dates of fly.os.time (std/lib/os/time.fly, Zone.fly) on
+// damaged texts (fly-lang/fly#491): parse() with its patterns, the rules of a zone
+// ("CET-1CEST,M3.5.0,M10.5.0/3", as in TZ) and the zone files of Linux and macOS
+// (TZif), which come from outside the program.
+//
+// A date read is a date that format() writes back the same; a text that is not one
+// fails with TimeError.BAD_FORMAT. A rule or a file read gives a table of changes in
+// the order of time; one that is not read gives none.
+//
+// Assert codes: 1xx dates, 2xx patterns, 3xx rules, 4xx zone files.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// TimeWords — pieces of dates, patterns and rules.
+private class TimeWords {
+    static string[] patterns = {"2006-01-02T15:04:05-07:00", "2006-01-02 15:04:05", "02/01/2006", "15:04",
+        "20060102150405", "2006", "-07:00"}
+    static string[] words = {"2006", "01", "02", "15", "04", "05", "-07:00", "-", "+", ":", "T", " ", "/", "0", "9",
+        "99", "00", "60", "24", "13", "32", "29", "31", "\x00", "\xFF"}
+    static string[] rules = {"CET-1CEST,M3.5.0,M10.5.0/3", "EST5EDT,M3.2.0,M11.1.0", "<+0330>-3:30",
+        "AEST-10AEDT,M10.1.0,M4.1.0/3", "NZST-12NZDT,M9.5.0,M4.1.0/3", "IST-5:30", "<-03>3<-02>,M3.5.0/-2,M10.5.0/-1",
+        "XXX3YYY,J60/2,300/25:59:59"}
+    static string[] ruleWords = {",", "M", "J", "/", ":", "-", "+", "<", ">", ".", "0", "5", "12", "13", "99",
+        "9999", "167", "-167", "25", "366", "CET", "x", ""}
+}
+
+// TimeTally — how many texts of the round case were read.
+private class TimeTally {
+    static int read = 0
+}
+
+// dateWrong — "" when `s` read with `pattern` writes back the same, or is refused
+// with BAD_FORMAT; what went wrong otherwise.
+private string dateWrong(const string s, const string pattern) {
+    Time t = new Time()
+    handle {
+        t = time.parse(s, pattern)
+    }
+    if error {
+        if error.code == TimeError.BAD_FORMAT {
+            return ""
+        }
+        return "parse fails with code {error.code}: {error.message}"
+    }
+    TimeTally.read = TimeTally.read + 1
+    if str.contains(pattern, "-07:00") {
+        // written in UTC, the text changes; the instant does not, when every field is there
+        if str.contains(pattern, "2006-01-02T15:04:05") == false {
+            return ""
+        }
+        Time again = time.parse(time.format(t, pattern), pattern)
+        if again.sec != t.sec {
+            return "read as {t.sec}, written and read again as {again.sec}"
+        }
+        return ""
+    }
+    string back = time.format(t, pattern)
+    if back != s {
+        return "read as {t.sec} seconds, written back as {shown(back)}"
+    }
+    return ""
+}
+
+// zoneWrong — "" when the table of `z` holds changes of 12 bytes each, in the order of
+// time; what is wrong with it otherwise. Any instant can be read on its clocks.
+private string zoneWrong(const FuzzDice d, const Zone z) {
+    string table = z.table
+    int n = str.len(table)
+    if n % 12 != 0 {
+        return "a table of {n} bytes"
+    }
+    long before = 0 - 9223372036854775807 - 1
+    for i in 0..n / 12 - 1 {
+        long at = 0
+        for k in 0..7 {
+            at = at | ((long)(str.byteAt(table, i * 12 + k) & 255) << (k * 8))
+        }
+        if at < before {
+            return "change {i} is before change {i - 1}"
+        }
+        before = at
+    }
+    for k in 1..20 {
+        long sec = (long)d.roll(2000000000) * 16 - 16000000000
+        Time t = time.fromUnix(sec)
+        time.offset(z, t)
+        time.parse(time.format(t, "2006-01-02 15:04:05", z), "2006-01-02 15:04:05", z)
+    }
+    return ""
+}
+
+// be — `v` in `n` bytes, the greatest first.
+private string be(const long v, const int n) {
+    pointer p = mem.alloc(n)
+    for i in 0..n - 1 {
+        mem.writeByte(p, i, (byte)((v >> ((n - 1 - i) * 8)) & 255))
+    }
+    string s = str.fromBytes(p, n)
+    mem.free(p, n)
+    return s
+}
+
+// tzifPart — a header and its data: two changes, two kinds of clock, one leap
+// second; `wide` bytes an instant.
+private string tzifPart(const int wide, const long first, const long second) {
+    string out = "TZif2" + str.repeat("\x00", 15)
+    // counts: isut, isstd, leap, time, type, char
+    out += be(2, 4) + be(2, 4) + be(1, 4) + be(2, 4) + be(2, 4) + be(9, 4)
+    out += be(first, wide) + be(second, wide)
+    out += "\x01\x00"
+    out += be(3600, 4) + "\x00\x00"
+    out += be(7200, 4) + "\x01\x04"
+    out += "CET\x00CEST\x00"
+    out += be(78796800, wide) + be(1, 4)
+    out += "\x00\x00\x01\x01"
+    return out
+}
+
+// tzif — a zone file of version 2, as Linux and macOS have, with changes at the instants
+// `first` and `second` (the part of version 1, with 4 bytes an instant, has them too).
+private string tzif(const long first, const long second) {
+    return tzifPart(4, first, second) + tzifPart(8, first, second) + "\nCET-1CEST,M3.5.0,M10.5.0/3\n"
+}
+
+// tzWrong — "" when TZ set to `tz` gives localZone() a zone that zoneWrong finds right,
+// or one refused with NO_ZONE; what went wrong otherwise. TZ is put back as it was. A
+// text that cannot be in the environment is skipped.
+private string tzWrong(const FuzzDice d, const string tz) {
+    bool had = false
+    string old = ""
+    had, old = env.find("TZ")
+    handle {
+        env.set("TZ", tz)
+    }
+    if error {
+        return ""
+    }
+    Zone z = new Zone()
+    bool read = false
+    string wrong = ""
+    handle {
+        z = time.localZone()
+        read = true
+    }
+    if error {
+        if error.code != TimeError.NO_ZONE {
+            wrong = "localZone fails with code {error.code}: {error.message}"
+        }
+    }
+    if had {
+        env.set("TZ", old)
+    } else {
+        env.del("TZ")
+    }
+    if read && wrong == "" {
+        TimeTally.read = TimeTally.read + 1
+        wrong = zoneWrong(d, z)
+    }
+    return wrong
+}
+
+// onWindows — Windows takes its zones from the system and never reads TZ.
+private bool onWindows() {
+    return str.equals(env.osname(), "windows")
+}
+
+suite TimeFuzzSuite {
+
+    void datesTest() {
+        case "damaged dates are read and written back, or refused": {
+            long seed = fuzzSeed(41)
+            bool trace = fuzzTrace()
+            int rounds = fuzzRounds(20000)
+            TimeTally.read = 0
+            for r in 1..rounds {
+                FuzzDice d = new FuzzDice(seed, r)
+                string pattern = d.pick(TimeWords.patterns)
+                long sec = (long)d.roll(2000000000) * 64 - 62000000000
+                string s = time.format(time.fromUnix(sec), pattern)
+                if d.chance(80) {
+                    s = damage(d, s, TimeWords.words, 64)
+                }
+                fuzzSays(trace, d, s)
+                string wrong = dateWrong(s, pattern)
+                if wrong != "" {
+                    fail 101, fuzzWrong(d, s, "pattern {pattern}: {wrong}")
+                }
+                delete d
+            }
+            fuzzShare(TimeTally.read, rounds, 20, 102)
+            fuzzShare(rounds - TimeTally.read, rounds, 20, 103)
+        }
+    }
+
+    void patternsTest() {
+        case "damaged patterns read or refuse a text": {
+            long seed = fuzzSeed(42)
+            bool trace = fuzzTrace()
+            for r in 1..fuzzRounds(10000) {
+                FuzzDice d = new FuzzDice(seed, r)
+                string pattern = damage(d, d.pick(TimeWords.patterns), TimeWords.words, 64)
+                string s = damage(d, d.pick(TimeWords.patterns), TimeWords.words, 64)
+                if d.chance(50) {
+                    s = time.format(time.fromUnix((long)d.roll(2000000000)), pattern)
+                }
+                fuzzSays(trace, d, pattern + " / " + s)
+                handle {
+                    time.parse(s, pattern)
+                }
+                if error {
+                    if error.code != TimeError.BAD_FORMAT {
+                        fail 201, fuzzWrong(d, s, "pattern {shown(pattern)}: parse fails with code {error.code}")
+                    }
+                }
+                delete d
+            }
+        }
+    }
+
+    void rulesTest() {
+        case "damaged rules give a table in order, or none": {
+            long seed = fuzzSeed(43)
+            bool trace = fuzzTrace()
+            int rounds = fuzzRounds(1000)
+            if onWindows() {
+                rounds = 0
+            }
+            TimeTally.read = 0
+            for r in 1..rounds {
+                FuzzDice d = new FuzzDice(seed, r)
+                string rule = damage(d, d.pick(TimeWords.rules), TimeWords.ruleWords, 128)
+                fuzzSays(trace, d, rule)
+                string wrong = tzWrong(d, rule)
+                if wrong != "" {
+                    fail 301, fuzzWrong(d, rule, wrong)
+                }
+                delete d
+            }
+            if rounds > 0 {
+                fuzzShare(TimeTally.read, rounds, 20, 302)
+            }
+        }
+    }
+
+    void filesTest() {
+        case "damaged zone files give a table in order, or none": {
+            long seed = fuzzSeed(44)
+            bool trace = fuzzTrace()
+            int rounds = fuzzRounds(300)
+            if onWindows() {
+                rounds = 0
+            }
+            string dir = fs.tempDir(env.cwdGet(), "fly_fuzz_tz_")
+            string file = dir + "/zone"
+            string good = tzif(1711846800, 1729990800)
+            fs.writeBytes(file, good, 420)
+            TimeTally.read = 0
+            for r in 0..rounds {
+                FuzzDice d = new FuzzDice(seed, r)
+                string bytes = good
+                if r > 0 {
+                    bytes = damage(d, good, TimeWords.ruleWords, 4096)
+                }
+                fuzzSays(trace, d, bytes)
+                fs.writeBytes(file, bytes, 420)
+                string wrong = tzWrong(d, file)
+                if wrong != "" {
+                    fail 402, fuzzWrong(d, bytes, wrong)
+                }
+                if r == 0 && rounds > 0 {
+                    // the good file is read
+                    assert.assertEqI(TimeTally.read, 1, 401)
+                }
+                delete d
+            }
+            fs.dirDeleteAll(dir)
+        }
+        case "a zone file whose changes go back in time is no zone": {
+            // found by this suite: its table was out of order, and the offsets looked up wrong
+            if onWindows() == false {
+                FuzzDice d = new FuzzDice(fuzzSeed(45), 1)
+                string dir = fs.tempDir(env.cwdGet(), "fly_fuzz_tz_")
+                string file = dir + "/zone"
+                fs.writeBytes(file, tzif(1729990800, 1711846800), 420)
+                TimeTally.read = 0
+                assert.assertStr(tzWrong(d, file), "", 403)
+                assert.assertEqI(TimeTally.read, 0, 404)
+                fs.dirDeleteAll(dir)
+                delete d
+            }
+        }
+        case "a zone file whose last change is far in the past is read at once": {
+            // found by this suite: the rule after it was applied to every year from there,
+            // billions of them, and localZone took minutes
+            if onWindows() == false {
+                FuzzDice d = new FuzzDice(fuzzSeed(46), 1)
+                string dir = fs.tempDir(env.cwdGet(), "fly_fuzz_tz_")
+                string file = dir + "/zone"
+                long far = 0 - 4611686018427387904
+                fs.writeBytes(file, tzif(far, far + 1000), 420)
+                TimeTally.read = 0
+                assert.assertStr(tzWrong(d, file), "", 405)
+                assert.assertEqI(TimeTally.read, 1, 406)
+                fs.dirDeleteAll(dir)
+                delete d
+            }
+        }
+    }
+}

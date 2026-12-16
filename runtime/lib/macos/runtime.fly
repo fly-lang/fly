@@ -1153,9 +1153,9 @@ public void procWrite(const int fd, const pointer buf, const int n, long out) {
     fly.runtime.write(fd, buf, (ulong)n, out)
 }
 
-// procStopSignal — SIGSTOP.
+// procStopSignal — 0: proc_kill must not stop a process here (proc_spawn.fly).
 public void procStopSignal(int out) {
-    out = 17
+    out = 0
 }
 
 // procDoze — wait until one of the n children whose records are at `recs` may have

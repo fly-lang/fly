@@ -199,6 +199,25 @@ public final class RawTable<K : Hashable<K>, V> {
         this.clear()
     }
 
+    // markElements — the release at the end of `main` and of a `wipe` call asks
+    // which objects the keys and values hold, to release them after the table (fly-lang/fly#508):
+    // each one is handed to the runtime's walk. The compiler calls it, and only when
+    // an element can hold an object.
+    void markElements(const pointer walk) {
+        pointer i = 0
+        while i < this.cap {
+            byte fl = 0
+            fly.llvm.ptrByteAt(this.flags, i, fl)
+            if fl == 1 {
+                fly.runtime.obj_mark_slot(walk, this.keys + i * this.kstride, 0)
+                if this.values {
+                    fly.runtime.obj_mark_slot(walk, this.vals + i * this.vstride, 1)
+                }
+            }
+            i = i + 1
+        }
+    }
+
     // ── internals ────────────────────────────────────────────────────────────
 
     // home — the bucket where the probe for `key` starts: its hash(), mixed with

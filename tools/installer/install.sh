@@ -9,7 +9,8 @@
 #   versions/<version>/   a release archive, unpacked as it is
 #   current               symbolic link to one of them
 #   env                   the PATH line the shell profiles read
-#   cache/                the packages `fly` downloads; never touched here
+#   registry/             the local registry: the releases made on this machine and the
+#                         packages `fly` downloads; never touched here
 #
 # The PATH gets <home>/current/bin once: another version only moves the link. A
 # version in use is never written over. An archive is unpacked only when its
@@ -66,7 +67,7 @@ usage: install.sh [--version <version>] [--no-modify-path]
   --version <version>  install this version, not the latest one; $OLDEST_VERSION or later
   --no-modify-path     leave the shell profiles alone
   --uninstall          remove Fly and its PATH entry, or only the version given;
-                       the package cache stays
+                       the local registry stays
   --help               this text
 USAGE
 }
@@ -476,10 +477,24 @@ check_current() {
     fi
 }
 
+# stop_registry - the local registry is a program of a version installed here
+# (fly-lang/fly#510): before that version goes, or another one becomes the current
+# one, a fly is asked to stop it, the newest first. 0.22.0 does not know the command
+# and only says so. Nothing is said, and nothing stops if it does not stop.
+stop_registry() {
+    for name in $(installed_versions | sort -t . -k 1,1nr -k 2,2nr -k 3,3nr); do
+        [ -f "$ROOT/registry/server" ] || return 0
+        at_least "$name" "$COMMANDS_VERSION" || return 0
+        FLYLANG_HOME="$ROOT" "$ROOT/versions/$name/bin/fly" registry stop > /dev/null 2>&1 < /dev/null
+    done
+    return 0
+}
+
 # switch_to V - make V the current version. The new link takes the place of the
 # old one in one step, where `mv` can do it (GNU: -T, macOS: -h).
 switch_to() {
     check_current
+    stop_registry
     ln -s "versions/$1" "$WORK/current" || die "cannot create a link in $ROOT"
     mv -fT "$WORK/current" "$ROOT/current" 2> /dev/null \
         || mv -fh "$WORK/current" "$ROOT/current" 2> /dev/null \
@@ -569,7 +584,7 @@ cmd_install() {
     fi
     say_commands "$version"
     if [ -n "${FLYLANG_HOME:-}" ]; then
-        say "Keep FLYLANG_HOME set to $ROOT, or fly keeps its package cache in ~/.flylang."
+        say "Keep FLYLANG_HOME set to $ROOT, or fly keeps its registry in ~/.flylang."
     fi
     warn_other_fly
     warn_linker
@@ -629,6 +644,7 @@ cmd_uninstall_one() {
     if [ "$(current_version)" = "$VERSION" ]; then
         die "Fly $VERSION is the current version: choose another one first (\`fly use\`), or remove all of Fly (\`fly uninstall --all\`)"
     fi
+    stop_registry
     start_work
     remove_version "$VERSION"
     say "Removed Fly $VERSION."
@@ -639,6 +655,7 @@ cmd_uninstall_all() {
     if [ -z "$list" ] && [ -z "$(current_version)" ] && [ ! -f "$ROOT/env" ]; then
         die "there is no Fly made by the installer in $ROOT: nothing was removed"
     fi
+    stop_registry
     start_work
     remove_path
     if [ -n "$(current_version)" ]; then
@@ -653,6 +670,10 @@ cmd_uninstall_all() {
             warn "$dir stays: the installer did not make it"
         fi
     done
+    if [ -d "$ROOT/registry" ]; then
+        say "The local registry stays in $ROOT/registry: delete it if you do not need it."
+    fi
+    # what a release up to 0.22 downloaded
     if [ -d "$ROOT/cache" ]; then
         say "The package cache stays in $ROOT/cache: delete it if you do not need it."
     fi

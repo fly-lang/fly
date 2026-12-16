@@ -1,0 +1,4 @@
+warning: 35000 objects not deleted (1480000 B)
+  fly.json.JsonValue x15000, 840000 B
+  fly.data.List<fly.json.JsonValue> x10000, 240000 B
+  fly.data.RawList<fly.json.JsonValue> x10000, 400000 B

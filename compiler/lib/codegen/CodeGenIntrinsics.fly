@@ -6,6 +6,7 @@ import fly.compiler.codegen.CodeGenModule
 import fly.compiler.codegen.CodeGenOwn
 import fly.compiler.codegen.CodeGenEffects
 import fly.compiler.codegen.CodeGenClass
+import fly.compiler.codegen.CodeGenHold
 import llvm.api.*
 import fly.data.List
 import fly.str
@@ -522,6 +523,10 @@ public class CodeGenIntrinsics {
         if CodeGenIntrinsics.genAtomic64(cge, node) {
             return
         }
+        if rname == "obj_mark_slot" {
+            CodeGenHold.markSlot(cge, node)
+            return
+        }
         LLVM llvm = cge.getLLVM()
         pointer b = cge.getBuilder()
         CodeGenModule cgm = cge.getCgm()
@@ -652,12 +657,15 @@ public class CodeGenIntrinsics {
     //   atomic_store_i64(addr, val)                    atomicrmw xchg
     //   atomic_cas_i64(addr, expected, desired, out)   cmpxchg; out = the value found
     //   atomic_fetch_add_i64(addr, delta, out)         atomicrmw add; out = the value before
+    // atomic_cas_i32 is answered too, on 4 bytes: its body needs a block for the
+    // expected value, and the runtime's lock takes it at every call (fly-lang/fly#506).
     public static bool genAtomic64(const CodeGenExpr cge, const SemaCall node) {
         SemaFunctionBase fn = node.getFunction()
         string fname = fn.getName()
         bool isLoad = str.equals(fname, "atomic_load_i64")
         bool isStore = str.equals(fname, "atomic_store_i64")
-        bool isCas = str.equals(fname, "atomic_cas_i64")
+        bool isCas4 = str.equals(fname, "atomic_cas_i32")
+        bool isCas = isCas4 || str.equals(fname, "atomic_cas_i64")
         bool isAdd = str.equals(fname, "atomic_fetch_add_i64")
         bool known = isLoad || isStore
         if isCas {

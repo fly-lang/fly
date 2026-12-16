@@ -229,14 +229,20 @@ class Table {
     pointer buf
     int cap
     int n
+    bool bad                            // a change came before the one added last
 
     Table(const int cap) {
         this.cap = cap
         this.buf = mem.alloc(cap * 12)
     }
 
-    // add — from `sec` on the offset is `off`.
+    // add — from `sec` on the offset is `off`. A change before the last one leaves the
+    // table out of order, where no instant can be looked up: it is bad.
     void add(const long sec, const int off) {
+        if this.n > 0 && sec < mem.readLong(this.buf, this.n * 12 - 12) {
+            this.bad = true
+            return
+        }
         if this.n > 0 && mem.readInt(this.buf, this.n * 12 - 4) == off {
             return
         }
@@ -346,6 +352,9 @@ private string fileTable(const string file) {
         }
     }
     string res = t.text()
+    if t.bad {
+        res = ""
+    }
     delete t
     return res
 }
@@ -369,7 +378,7 @@ private int blockSize(const string d, const int at, const int wide) {
 // ruleTable — the table of a rule alone, "" when the text is not one.
 private string ruleTable(const string rule) {
     Table t = new Table(1400)
-    bool good = addRule(t, rule, Table.BEGINNING)
+    bool good = addRule(t, rule, Table.BEGINNING) && t.bad == false
     string res = t.text()
     delete t
     if good == false {
@@ -419,8 +428,10 @@ class Rule {
         return v
     }
 
-    // clock — hours, minutes and seconds as seconds, with a sign: "-3:30".
-    int clock() {
+    // clock — hours, minutes and seconds as seconds, with a sign: "-3:30". At most `most`
+    // hours, 59 minutes and 59 seconds: an offset goes up to 24 hours, the time of a change
+    // up to 167 (RFC 8536).
+    int clock(const int most) {
         int sign = 1
         if this.peek() == 45 || this.peek() == 43 {
             if this.peek() == 45 {
@@ -428,11 +439,15 @@ class Rule {
             }
             this.at = this.at + 1
         }
-        int v = this.number() * 3600
+        int hours = this.number()
+        this.bad = this.bad || hours > most
+        int v = hours * 3600
         int unit = 60
         while this.peek() == 58 && unit > 0 {
             this.at = this.at + 1
-            v = v + this.number() * unit
+            int part = this.number()
+            this.bad = this.bad || part > 59
+            v = v + part * unit
             unit = unit / 60
         }
         return sign * v
@@ -475,7 +490,7 @@ private Change changeOf(const Rule r) {
         r.bad = r.bad || c.day > 365
     }
     if r.take(47) {
-        c.clock = r.clock()
+        c.clock = r.clock(167)
     }
     return c
 }
@@ -514,7 +529,7 @@ private bool addRule(const Table t, const string text, const long after) {
     Rule r = new Rule()
     r.text = text
     r.name()
-    int std = 0 - r.clock()
+    int std = 0 - r.clock(24)
     int dst = std
     bool changes = r.at < str.len(text)
     Change start = {month = 3, week = 2}
@@ -523,7 +538,7 @@ private bool addRule(const Table t, const string text, const long after) {
         r.name()
         dst = std + 3600
         if r.peek() != 44 && r.peek() != 0 {
-            dst = 0 - r.clock()
+            dst = 0 - r.clock(24)
         }
         if r.take(44) {
             start = changeOf(r)
@@ -543,8 +558,13 @@ private bool addRule(const Table t, const string text, const long after) {
     if after == Table.BEGINNING {
         t.add(after, std)
     }
+    // from 1900, or the year of `after`: a damaged file may put it anywhere in the range of
+    // a long, and a year far before 1900 would make billions of years of changes, none
+    // of which the table keeps (found by TimeFuzzSuite)
     int year = 1900
-    if after > Table.BEGINNING {
+    if after >= Table.LAST {
+        year = Table.LAST_YEAR
+    } elsif after > 0 - 2208988800 {
         year = yearOf(after)
     }
     while year < Table.LAST_YEAR {

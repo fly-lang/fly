@@ -374,6 +374,8 @@ public class Manifest {
     List<StrEntry> repos
     List<ProfileEntry> profiles
     List<string> linkLibs
+    List<string> release    // what a release of the package holds (fly-lang/fly#509)
+    bool releaseWritten     // the manifest writes `release`: without it a release holds src/
 
     public Manifest() {
         this.name = ""
@@ -396,6 +398,8 @@ public class Manifest {
         this.repos = new List<StrEntry>()
         this.profiles = new List<ProfileEntry>()
         this.linkLibs = new List<string>()
+        this.release = new List<string>()
+        this.releaseWritten = false
     }
 
     public string getName() {
@@ -509,6 +513,31 @@ public class Manifest {
     }
     public string linkLibAt(const int idx) {
         return this.linkLibs.get(idx)
+    }
+
+    // release — the directories and files of the project a release holds, next
+    // to Manifest.fly and Lock.fly, which it always holds (fly-lang/fly#509).
+    // A manifest that does not write the field releases `src`.
+    public void addRelease(const string p) {
+        this.release.add(p)
+    }
+    public void setReleaseWritten(const bool w) {
+        this.releaseWritten = w
+    }
+    public bool isReleaseWritten() {
+        return this.releaseWritten
+    }
+    public int releaseCount() {
+        if this.releaseWritten == false {
+            return 1
+        }
+        return (int)this.release.size()
+    }
+    public string releaseAt(const int idx) {
+        if this.releaseWritten == false {
+            return "src"
+        }
+        return this.release.get(idx)
     }
 
     // dependency access (ordered, linear lookup)
@@ -649,6 +678,7 @@ public class Manifest {
         delete this.repos
         delete this.profiles
         delete this.linkLibs
+        delete this.release
     }
 }
 

@@ -1,744 +1,853 @@
 import fly.registry.RegistryHandler
+import fly.registry.RegistryError
+import fly.registry.Store
+import fly.registry.Package
+import fly.registry.Fetcher
 import fly.net.http
 import fly.net.http.Request
 import fly.net.http.Response
-import fly.codec
-import fly.hash
 import fly.str
-import fly.targz
 import fly.os.fs
+import fly.os.fs.DirEntry
 import fly.os.path
-import fly.os.time
-import fly.os.time.Duration
+import fly.os.proc
+import fly.os.proc.Output
 import fly.data.List
 import fly.assert
 import fly.registry
 
 // ─────────────────────────────────────────────────────────────────────────────
-// RegistryHandlerSuite — coverage of tools/registry/lib/RegistryHandler.fly.
-// It pins the handler's design points: metadata is Manifest.fly, extraction is
-// in-process, and both path segments are validated.
+// RegistryHandlerSuite — the local registry without its sockets (fly-lang/fly#494):
+// the names it takes, the directory it keeps (Store), what it answers to `fly` and
+// to another machine (RegistryHandler), and what it takes from a git repository
+// (Fetcher). THE SOCKET LAYER IS NOT HERE: route() takes a request. The wire, and
+// fly-registry as a program, are covered end to end by ci/*/test_registry.*.
 //
-// The free functions are called by themselves; the handler through route(), on every
-// route and every refusal, and admit(). THE SOCKET LAYER IS NOT HERE: route() takes a
-// request, so this suite is pure logic. The wire is covered end to end by
-// ci/*/test_registry.*.
+// The packages come from a FakeFetcher, which writes the files it is told to and
+// counts how often it was asked; the case of gitTest uses the real one, on a
+// repository made here with git, which a git dependency needs anyway.
 //
-// Each case builds its own storage directory under the CWD and removes it
-// afterwards, so cases never see each other's packages and the suite can be
-// re-run without cleaning.
+// Each case has its own registry under the CWD, removed afterwards.
 //
-// Assert codes: 1xx names and versions, 2xx urlDecode, 3xx jsonStringArray and the
-// order of versions, 5xx storage layout + auth, 6xx what is kept in memory, 7xx
-// routing, 8xx publish/extract, 9xx download/metadata/search.
+// Assert codes: 1xx names and versions, 2xx the store, 3xx ensure, 4xx versions
+// and clean, 5xx requests, 6xx what another machine reads, 7xx git, 8xx releases,
+// 9xx the list and the page, 95x the checksums.
 // ─────────────────────────────────────────────────────────────────────────────
 
-// gzipFixture — the checked-in package tarball (mypkg/Manifest.fly + a source),
-// below the package: `fly test` runs the suite from tools/registry.
-// Read as BYTES: it is gzip, and a text-mode read on Windows corrupts it.
-string gzipFixture() {
-    return fs.readBytes("test/fixtures/regpkg.tar.gz")
+// FakeFetcher — a Fetcher that downloads nothing: it writes a package whose one
+// source holds `content`, with or without a Manifest.fly.
+class FakeFetcher : Fetcher {
+
+    public string content
+    public bool manifest
+    public string declared      // the checksum a registry gives; "" for the true one
+    public int asked
+
+    FakeFetcher(const string work) {
+        super(work)
+        this.content = "one"
+        this.manifest = true
+        this.declared = ""
+        this.asked = 0
+    }
+
+    void fill(const string dest) {
+        this.asked = this.asked + 1
+        fs.dirCreateAll(path.join(dest, "src"), 493)
+        fs.writeStr(path.join(path.join(dest, "src"), "a.fly"), this.content, 420)
+        if this.manifest {
+            fs.writeStr(path.join(dest, "Manifest.fly"), "class Manifest : fly.meta.Manifest \{\n\}\n", 420)
+        }
+    }
+
+    public string git(const string url, const string tag, const string dest) {
+        this.fill(dest)
+        return "0123456789012345678901234567890123456789"
+    }
+
+    public string remote(const string url, const string name, const string version, const string dest) {
+        this.fill(dest)
+        if this.declared != "" {
+            return this.declared
+        }
+        Store s = new Store(path.join(this.work, "sum"))
+        string sum = s.hashOf(dest)
+        string made = s.getRoot()
+        delete s
+        fs.dirDeleteAll(made)
+        return sum
+    }
+
+    public List<string> versions(const string url, const string name) {
+        List<string> found = new List<string>()
+        found.add("1.0.0")
+        found.add("1.1.0")
+        return found
+    }
 }
 
-// quoted / arr1 / arr2 / arr3 — expected JSON built from RAW BYTES, not from
-// jsonStringArray: an expectation computed by the code under test would agree
-// with it no matter how wrong both were.
-string quoted(const string x) {
-    return str.concat("\"", str.concat(x, "\""))
-}
-string arr1(const string a) {
-    return str.concat("[", str.concat(quoted(a), "]"))
-}
-string arr2(const string a, const string b) {
-    return str.concat("[", str.concat(quoted(a),
-          str.concat(",", str.concat(quoted(b), "]"))))
-}
-string arr3(const string a, const string b, const string c) {
-    return str.concat("[", str.concat(quoted(a),
-          str.concat(",", str.concat(quoted(b),
-          str.concat(",", str.concat(quoted(c), "]"))))))
+// Bench — a registry of its own for one case: the store, the fetcher and the
+// handler, with the token "t0ken".
+class Bench {
+
+    public string root
+    public Store store
+    public FakeFetcher fetcher
+    public RegistryHandler handler
+
+    Bench(const string name) {
+        this.root = path.absolute("registry_suite_{name}")
+        fs.dirDeleteAll(this.root)
+        this.store = new Store(this.root)
+        this.fetcher = new FakeFetcher(this.store.tmpDir())
+        this.handler = new RegistryHandler(this.store, this.fetcher, "t0ken", "9.9.9")
+    }
+
+    delete() {
+        delete this.handler
+        delete this.fetcher
+        delete this.store
+        fs.dirDeleteAll(this.root)
+    }
 }
 
-// ask — the response to one request.
-Response ask(const RegistryHandler h, const string method, const string p, const string query,
-             const string auth, const string body) {
-    Request q = {method = method, path = p, query = query, body = body}
-    if str.isEmpty(auth) == false {
-        http.setHeader(q, "Authorization", auth)
+// released — put in the store a release made on this machine, whose one source
+// holds `content`: its checksum.
+string released(const Store store, const string name, const string version, const string content) {
+    string staged = store.stage()
+    string files = path.join(staged, "files")
+    fs.writeStr(path.join(files, "Manifest.fly"), "class Manifest : fly.meta.Manifest \{\n\}\n", 420)
+    fs.dirCreateAll(path.join(files, "src"), 493)
+    fs.writeStr(path.join(path.join(files, "src"), "a.fly"), content, 420)
+    Package p = new Package()
+    p.name = name
+    p.version = version
+    p.released = true
+    p.hash = store.hashOf(files)
+    store.put(staged, p)
+    return p.hash
+}
+
+// ask — the response to one request, with the token unless `token` is "".
+Response ask(const RegistryHandler h, const string method, const string p, const string token,
+        const string body) {
+    Request q = {method = method, path = p, body = body}
+    if str.isEmpty(token) == false {
+        http.setHeader(q, "Authorization", "Bearer {token}")
     }
     return h.route(q)
 }
 
-// statusOf — the status of one request.
-int statusOf(const RegistryHandler h, const string method, const string p, const string query,
-             const string auth, const string body) {
-    Response r = ask(h, method, p, query, auth, body)
-    return r.status
+// entries — how many entries the directory holds.
+int entries(const string dir) {
+    List<DirEntry> all = fs.dirRead(dir)
+    int n = (int)all.size()
+    delete all
+    return n
 }
 
-// admitted — what the handler says of a request from its headers alone.
-int admitted(const RegistryHandler h, const string method, const string header, const string value) {
-    Request q = {method = method, path = "/v1/p/1.0.0"}
-    if str.isEmpty(header) == false {
-        http.setHeader(q, header, value)
+// git — run git in `dir` with these arguments; its exit code.
+int git(const string dir, const string[] args) {
+    List<string> all = new List<string>()
+    all.add("-C")
+    all.add(dir)
+    all.add("-c")
+    all.add("user.name=fly")
+    all.add("-c")
+    all.add("user.email=fly@localhost")
+    for a in args {
+        all.add(a)
     }
-    return h.admit(q)
-}
-
-// le32 — a number in 4 bytes, the low one first, as hexadecimal digits.
-string le32(const ulong n) {
-    string res = ""
-    for i in 0..3 {
-        res += "{(n >> (i * 8)) & 255:02x}"
-    }
-    return res
-}
-
-// gzipOf — `content` as a gzip stream, in one stored block: 65535 bytes at most.
-string gzipOf(const string content) {
-    ulong n = (ulong)str.len(content)
-    string head = str.concat("1f8b08000000000000ff01", str.substring(le32(n), 0, 4))
-    head += str.substring(le32(65535 - n), 0, 4)
-    string res = codec.hexDecode(head)
-    res += content
-    res += codec.hexDecode(str.concat(le32((ulong)hash.crc32(content)), le32(n)))
-    return res
-}
-
-// octal — `n` in base 8, in `digits` digits.
-string octal(const int n, const int digits) {
-    string res = ""
-    int rest = n
-    for i in 1..digits {
-        res = "{rest % 8}{res}"
-        rest = rest / 8
-    }
-    return res
-}
-
-// tarEntry — a file of a tar archive.
-string tarEntry(const string name, const string content) {
-    string zero = codec.hexDecode("00")
-    string head = str.concat(name, str.repeat(zero, 100 - str.len(name)))
-    head += "0000644{zero}0000000{zero}0000000{zero}{octal(str.len(content), 11)}{zero}00000000000{zero}"
-    string tail = "0{str.repeat(zero, 100)}ustar{zero}00{str.repeat(zero, 247)}"
-    int sum = 256
-    string both = str.concat(head, tail)
-    for i in 0..str.len(both) - 1 {
-        sum = sum + (str.byteAt(both, i) & 255)
-    }
-    string res = "{head}{octal(sum, 6)}{zero} {tail}{content}"
-    return str.concat(res, str.repeat(zero, (512 - str.len(content) % 512) % 512))
-}
-
-// archive — the gzip of a tar archive with these entries.
-string archive(const string entries) {
-    return gzipOf(str.concat(entries, str.repeat(codec.hexDecode("00"), 1024)))
-}
-
-// nap — wait for `ms` milliseconds.
-void nap(const int ms) {
-    Duration d = new Duration()
-    d.nsec = (long)ms * 1000000
-    time.sleep(d)
-}
-
-// freshStorage — an empty directory named after the caller, removed first so a
-// previous run cannot leak state into this one.
-string freshStorage(const string tag) {
-    string d = str.concat("reg_suite_", tag)
-    fs.dirDeleteAll(d)
-    fs.dirCreateAll(d, 493)
-    return d
+    Output o = proc.capture("git", all)
+    delete all
+    return o.code
 }
 
 suite RegistryHandlerSuite {
 
-    // ── safeSegment: the path-segment hardening ──────────────────────────────
-    void safeSegmentTest() {
-        case "ordinary package and version names are accepted": {
-            assert.assertTrue(registry.safeSegment("mypkg"), 101)
-            assert.assertTrue(registry.safeSegment("1.0.0"), 102)
-            assert.assertTrue(registry.safeSegment("a-b_c.d"), 103)
-            assert.assertTrue(registry.safeSegment("x"), 104)
+    void nameTest() {
+        case "the names a package may have": {
+            assert.assertTrue(registry.isPackageName("json-extra"), 100)
+            assert.assertTrue(registry.isPackageName("a"), 101)
+            assert.assertTrue(registry.isPackageName("my_pkg.v2"), 102)
+            assert.assertFalse(registry.isPackageName(""), 103)
+            assert.assertFalse(registry.isPackageName(".."), 104)
+            assert.assertFalse(registry.isPackageName("a/b"), 105)
+            assert.assertFalse(registry.isPackageName("a\\b"), 106)
+            assert.assertFalse(registry.isPackageName("-a"), 107)
+            assert.assertFalse(registry.isPackageName("a b"), 108)
+            assert.assertFalse(registry.isPackageName("nul"), 109)
+            assert.assertFalse(registry.isPackageName("COM1.x"), 110)
+            assert.assertFalse(registry.isPackageName(str.repeat("a", 65)), 111)
         }
-        case "anything that could escape the storage directory is rejected": {
-            // These are the whole reason the function exists: each one becomes a
-            // filesystem path component, so a separator or a dot-dot walks out
-            // of the storage root.
-            assert.assertFalse(registry.safeSegment(""), 105)
-            assert.assertFalse(registry.safeSegment(".."), 106)
-            assert.assertFalse(registry.safeSegment("."), 107)
-            assert.assertFalse(registry.safeSegment(".hidden"), 108)
-            assert.assertFalse(registry.safeSegment("a/b"), 109)
-            assert.assertFalse(registry.safeSegment("a\\b"), 110)
-            assert.assertFalse(registry.safeSegment("/abs"), 111)
+        case "the versions a package may have": {
+            assert.assertTrue(registry.isVersion("1.2.0"), 120)
+            assert.assertTrue(registry.isVersion("1.0.0-RC1"), 121)
+            assert.assertTrue(registry.isVersion("1.0.0+linux"), 122)
+            assert.assertTrue(registry.isVersion("nightly"), 123)
+            assert.assertFalse(registry.isVersion(""), 124)
+            assert.assertFalse(registry.isVersion("^1.2"), 125)
+            assert.assertFalse(registry.isVersion("-1"), 126)
+            assert.assertFalse(registry.isVersion("1/2"), 127)
+            assert.assertFalse(registry.isVersion("--upload-pack=x"), 128)
         }
-    }
-
-    void newNamesTest() {
-        case "a new package has a plain name": {
-            assert.assertTrue(registry.isPackageName("mypkg"), 112)
-            assert.assertTrue(registry.isPackageName("fly-json_2.x"), 113)
-            assert.assertTrue(registry.isPackageName(str.repeat("a", 64)), 114)
-            assert.assertTrue(registry.isPackageName("console"), 115)
-            assert.assertTrue(registry.isPackageName("com10"), 116)
+        case "the paths a file of a package may have": {
+            assert.assertTrue(registry.isFilePath("Manifest.fly"), 130)
+            assert.assertTrue(registry.isFilePath("src/main/a.fly"), 131)
+            assert.assertFalse(registry.isFilePath(""), 132)
+            assert.assertFalse(registry.isFilePath("/etc/passwd"), 133)
+            assert.assertFalse(registry.isFilePath("src/../../x"), 134)
+            assert.assertFalse(registry.isFilePath("src//a.fly"), 135)
+            assert.assertFalse(registry.isFilePath("src/./a.fly"), 136)
+            assert.assertFalse(registry.isFilePath("src\\a.fly"), 137)
+            assert.assertFalse(registry.isFilePath("C:/x"), 138)
+            assert.assertFalse(registry.isFilePath("src/"), 139)
         }
-        case "and not one that some system or route would take for something else": {
-            assert.assertFalse(registry.isPackageName(""), 117)
-            assert.assertFalse(registry.isPackageName(str.repeat("a", 65)), 118)
-            assert.assertFalse(registry.isPackageName("search"), 119)
-            assert.assertFalse(registry.isPackageName("Search"), 120)
-            assert.assertFalse(registry.isPackageName("NUL"), 121)
-            assert.assertFalse(registry.isPackageName("con.json"), 122)
-            assert.assertFalse(registry.isPackageName("Com1"), 123)
-            assert.assertFalse(registry.isPackageName("foo."), 124)
-            assert.assertFalse(registry.isPackageName("-foo"), 125)
-            assert.assertFalse(registry.isPackageName("a b"), 126)
-            assert.assertFalse(registry.isPackageName("a:b"), 127)
-            assert.assertFalse(registry.isPackageName("a\nb"), 128)
-            assert.assertFalse(registry.isPackageName("caff\u{e8}"), 129)
-            assert.assertFalse(registry.isPackageName("a+b"), 130)
-        }
-        case "a new version too, with '+'": {
-            assert.assertTrue(registry.isVersion("1.0.0"), 131)
-            assert.assertTrue(registry.isVersion("1.0.0-RC1+b7"), 132)
-            assert.assertTrue(registry.isVersion("nightly"), 133)
-            assert.assertFalse(registry.isVersion("1.0."), 134)
-            assert.assertFalse(registry.isVersion("1.0.0 "), 135)
-            assert.assertFalse(registry.isVersion("1.0.0.tar.gz"), 136)
-            assert.assertFalse(registry.isVersion("1.0.0.TAR.GZ"), 137)
+        case "the order of versions: numbers first, number by number, then the free ones": {
+            assert.assertTrue(registry.compareVersions("1.2.0", "1.10.0") < 0, 140)
+            assert.assertTrue(registry.compareVersions("2.0.0", "1.10.0") > 0, 141)
+            assert.assertTrue(registry.compareVersions("1.0.0", "nightly") < 0, 142)
+            assert.assertTrue(registry.compareVersions("1.0.0-RC1", "1.0.0") > 0, 143)
+            assert.assertEqI(registry.compareVersions("1.2.0", "1.2.0"), 0, 144)
         }
     }
 
-    // ── urlDecode ────────────────────────────────────────────────────────────
-    void urlDecodeTest() {
-        case "percent escapes and plus signs decode": {
-            assert.assertStr(registry.urlDecode("plain"), "plain", 201)
-            assert.assertStr(registry.urlDecode("a%2Fb"), "a/b", 202)
-            assert.assertStr(registry.urlDecode("a+b"), "a b", 203)
-            assert.assertStr(registry.urlDecode("%2e%2e"), "..", 204)
-            // Lowercase hex must decode too — clients emit both cases.
-            assert.assertStr(registry.urlDecode("%7bx%7d"), "\{x\}", 205)
+    void storeTest() {
+        case "a package is found once it is put, and not before": {
+            Bench b = new Bench("put")
+            Package none = b.store.find("json", "1.0.0")
+            assert.assertStr(none.name, "", 200)
+            string sum = released(b.store, "json", "1.0.0", "one")
+            Package p = b.store.find("json", "1.0.0")
+            assert.assertStr(p.name, "json", 201)
+            assert.assertStr(p.version, "1.0.0", 202)
+            assert.assertTrue(p.released, 203)
+            assert.assertStr(p.hash, sum, 204)
+            assert.assertTrue(str.startsWith(sum, "sha256:") && str.len(sum) == 71, 205)
+            assert.assertTrue(path.isFile(path.join(b.store.filesOf("json", "1.0.0"), "Manifest.fly")), 206)
+            // nothing is left of what it was made in
+            assert.assertEqI(entries(b.store.tmpDir()), 0, 207)
+            delete b
         }
-        case "an empty or escape-free string is returned unchanged": {
-            assert.assertEmpty(registry.urlDecode(""), 206)
-            assert.assertStr(registry.urlDecode("1.0.0"), "1.0.0", 207)
+        case "the checksum is of the files: their bytes and their names": {
+            Bench b = new Bench("hash")
+            string one = released(b.store, "a", "1.0.0", "one")
+            string same = released(b.store, "b", "1.0.0", "one")
+            string other = released(b.store, "c", "1.0.0", "two")
+            assert.assertStr(same, one, 210)
+            assert.assertStrNe(other, one, 211)
+            string src = path.join(b.store.filesOf("b", "1.0.0"), "src")
+            fs.rename(path.join(src, "a.fly"), path.join(src, "b.fly"))
+            assert.assertStrNe(b.store.hashOf(b.store.filesOf("b", "1.0.0")), one, 212)
+            List<string> all = b.store.files(b.store.filesOf("b", "1.0.0"))
+            assert.assertEqL((long)all.size(), 2, 213)
+            assert.assertStr(all.get(0), "Manifest.fly", 214)
+            assert.assertStr(all.get(1), "src/b.fly", 215)
+            delete all
+            delete b
         }
-    }
-
-    // ── jsonStringArray / strLess ────────────────────────────────────────────
-    void jsonAndSortTest() {
-        case "an empty list serializes to []": {
-            List<string> xs = new List<string>()
-            assert.assertStr(registry.jsonStringArray(xs), "[]", 301)
-            delete xs
+        case "the versions of a package come in their order": {
+            Bench b = new Bench("order")
+            released(b.store, "json", "1.10.0", "x")
+            released(b.store, "json", "nightly", "x")
+            released(b.store, "json", "1.2.0", "x")
+            List<string> v = b.store.versionsOf("json")
+            assert.assertEqL((long)v.size(), 3, 220)
+            assert.assertStr(v.get(0), "1.2.0", 221)
+            assert.assertStr(v.get(1), "1.10.0", 222)
+            assert.assertStr(v.get(2), "nightly", 223)
+            List<string> none = b.store.versionsOf("nope")
+            assert.assertEqL((long)none.size(), 0, 224)
+            delete none
+            delete v
+            delete b
         }
-        case "one and many elements are quoted and comma-separated": {
-            List<string> one = new List<string>()
-            one.add("1.0.0")
-            assert.assertStr(registry.jsonStringArray(one), arr1("1.0.0"), 302)
-            List<string> two = new List<string>()
-            two.add("a")
-            two.add("b")
-            assert.assertStr(registry.jsonStringArray(two), arr2("a", "b"), 303)
-            List<string> three = new List<string>()
-            three.add("x")
-            three.add("y")
-            three.add("z")
-            assert.assertStr(registry.jsonStringArray(three), arr3("x", "y", "z"), 304)
-            delete three
-            delete two
-            delete one
+        case "put replaces a version, remove takes it away": {
+            Bench b = new Bench("replace")
+            string one = released(b.store, "json", "1.0.0", "one")
+            string two = released(b.store, "json", "1.0.0", "two")
+            Package p = b.store.find("json", "1.0.0")
+            assert.assertStr(p.hash, two, 230)
+            assert.assertStrNe(two, one, 231)
+            assert.assertEqI(entries(b.store.tmpDir()), 0, 232)
+            b.store.remove("json", "1.0.0")
+            Package gone = b.store.find("json", "1.0.0")
+            assert.assertStr(gone.name, "", 233)
+            // the directory of the package went with its last version
+            assert.assertFalse(path.isDir(path.join(b.store.packagesDir(), "json")), 234)
+            b.store.remove("json", "1.0.0")
+            delete b
         }
-        case "versions are ordered by their numbers, the free ones last": {
-            assert.assertTrue(registry.compareVersions("1.0.2", "1.0.10") < 0, 305)
-            assert.assertTrue(registry.compareVersions("2", "1.9.9") > 0, 306)
-            assert.assertTrue(registry.compareVersions("1.0.0.1", "1.0.0") > 0, 307)
-            assert.assertTrue(registry.compareVersions("v1.2.0", "1.10") < 0, 308)
-            assert.assertTrue(registry.compareVersions("99999999999999999999", "100000000000000000000") < 0, 309)
-            assert.assertTrue(registry.compareVersions("9.0.0", "1.0.0-RC1") < 0, 310)
-            assert.assertTrue(registry.compareVersions("nightly", "1.0.0") > 0, 311)
-            assert.assertEqI(registry.compareVersions("1.0.0", "1.0.0"), 0, 312)
-            // equal numbers, two texts: still an order, the same both ways
-            assert.assertTrue(registry.compareVersions("1.0", "1.0.0") < 0, 313)
-            assert.assertTrue(registry.compareVersions("1.0.0", "1.0") > 0, 314)
-            assert.assertTrue(registry.compareVersions("1.02", "1.2") < 0, 315)
-            assert.assertTrue(registry.compareVersions("v", "1") > 0, 316)
-        }
-    }
-
-    // ── storage layout + auth ────────────────────────────────────────────────
-    void layoutTest() {
-        case "the storage directory is created by the constructor": {
-            string d = str.concat("reg_suite_ctor", "")
-            fs.dirDeleteAll(d)
-            RegistryHandler h = new RegistryHandler(d, "", true)
-            assert.assertTrue(path.isDir(d), 501)
-            assert.assertStr(h.getStorage(), d, 502)
-            fs.dirDeleteAll(d)
-            delete h
-        }
-        case "the layout helpers agree with the documented paths": {
-            string d = freshStorage("layout")
-            RegistryHandler h = new RegistryHandler(d, "", true)
-            assert.assertStr(h.pkgDir("p"), path.join(d, "p"), 503)
-            assert.assertStr(h.tarballPath("p", "1.0.0"),
-                path.join(path.join(d, "p"), "1.0.0.tar.gz"), 504)
-            assert.assertStr(h.manifestPath("p", "1.0.0"),
-                path.join(path.join(path.join(d, "p"), "1.0.0"), "Manifest.fly"), 505)
-            fs.dirDeleteAll(d)
-            delete h
-        }
-        case "requiresAuth follows the token, and auth gates POST only": {
-            string d = freshStorage("auth")
-            RegistryHandler open = new RegistryHandler(d, "", true)
-            assert.assertFalse(open.requiresAuth(), 506)
-            RegistryHandler locked = new RegistryHandler(d, "tok", true)
-            assert.assertTrue(locked.requiresAuth(), 507)
-
-            string tgz = gzipFixture()
-            // No token configured: a POST with no header still publishes.
-            Response a = ask(open, "POST", "/v1/p/1.0.0", "", "", tgz)
-            assert.assertEqI(a.status, 201, 508)
-            // Token configured: missing, malformed and wrong headers all 401.
-            Response b = ask(locked, "POST", "/v1/q/1.0.0", "", "", tgz)
-            assert.assertEqI(b.status, 401, 509)
-            Response c = ask(locked, "POST", "/v1/q/1.0.0", "", "tok", tgz)
-            assert.assertEqI(c.status, 401, 510)          // missing "Bearer "
-            Response e = ask(locked, "POST", "/v1/q/1.0.0", "", "Bearer nope", tgz)
-            assert.assertEqI(e.status, 401, 511)
-            Response f = ask(locked, "POST", "/v1/q/1.0.0", "", "Bearer tok", tgz)
-            assert.assertEqI(f.status, 201, 512)
-            // GET is public even when a token is configured.
-            Response g = ask(locked, "GET", "/v1/q", "", "", "")
-            assert.assertEqI(g.status, 200, 513)
-            fs.dirDeleteAll(d)
-            delete locked
-            delete open
-        }
-    }
-
-    void admitTest() {
-        case "an upload is refused from its headers, without the token": {
-            string d = freshStorage("admit")
-            RegistryHandler locked = new RegistryHandler(d, "tok", false)
-            assert.assertEqI(admitted(locked, "POST", "", ""), 401, 514)
-            assert.assertEqI(admitted(locked, "POST", "Authorization", "Bearer no"), 401, 515)
-            assert.assertEqI(admitted(locked, "POST", "Authorization", "Bearer to"), 401, 516)
-            assert.assertEqI(admitted(locked, "POST", "Authorization", "Bearer tok"), 0, 517)
-            fs.dirDeleteAll(d)
-            delete locked
-        }
-        case "only an upload has a body": {
-            string d = freshStorage("admit_body")
-            RegistryHandler h = new RegistryHandler(d, "tok", false)
-            assert.assertEqI(admitted(h, "GET", "", ""), 0, 518)
-            assert.assertEqI(admitted(h, "GET", "Content-Length", "0"), 0, 519)
-            assert.assertEqI(admitted(h, "GET", "Content-Length", "5"), 413, 520)
-            assert.assertEqI(admitted(h, "PUT", "Transfer-Encoding", "chunked"), 413, 521)
-            fs.dirDeleteAll(d)
-            delete h
-        }
-        case "with no token, uploads are taken only where the registry is open": {
-            string d = freshStorage("closed")
-            RegistryHandler closed = new RegistryHandler(d, "", false)
-            assert.assertEqI(admitted(closed, "POST", "", ""), 403, 522)
-            assert.assertEqI(statusOf(closed, "POST", "/v1/p/1.0.0", "", "", gzipFixture()), 403, 523)
-            assert.assertEqI(statusOf(closed, "GET", "/v1/search", "", "", ""), 200, 524)
-            RegistryHandler open = new RegistryHandler(d, "", true)
-            assert.assertEqI(admitted(open, "POST", "", ""), 0, 525)
-            fs.dirDeleteAll(d)
-            delete open
-            delete closed
-        }
-    }
-
-    // ── what is kept in memory ───────────────────────────────────────────────
-    void memoryTest() {
-        case "a package or a version that another program adds is seen": {
-            string d = freshStorage("memory")
-            RegistryHandler h = new RegistryHandler(d, "", true)
-            int status = statusOf(h, "POST", "/v1/p/1.0.0", "", "", gzipFixture())
-            assert.assertEqI(status, 201, 601)
-            Response before = ask(h, "GET", "/v1/search", "", "", "")
-            assert.assertStr(before.body, arr1("p"), 602)
-            before = ask(h, "GET", "/v1/p", "", "", "")
-            assert.assertStr(before.body, arr1("1.0.0"), 603)
-            // later than what a directory's time can tell apart
-            nap(2100)
-            fs.dirCreateAll(path.join(d, "q"), 493)
-            fs.writeBytes(h.tarballPath("p", "2.0.0"), gzipFixture(), 420)
-            Response after = ask(h, "GET", "/v1/search", "", "", "")
-            assert.assertStr(after.body, arr2("p", "q"), 604)
-            after = ask(h, "GET", "/v1/p", "", "", "")
-            assert.assertStr(after.body, arr2("1.0.0", "2.0.0"), 605)
-            fs.dirDeleteAll(d)
-            delete h
-        }
-        case "and one that it publishes itself, at once": {
-            string d = freshStorage("memory_own")
-            RegistryHandler h = new RegistryHandler(d, "", true)
-            int status = statusOf(h, "POST", "/v1/b/1.0.10", "", "", gzipFixture())
-            Response r = ask(h, "GET", "/v1/search", "", "", "")
-            r = ask(h, "GET", "/v1/b", "", "", "")
-            status = statusOf(h, "POST", "/v1/a/1.0.0", "", "", gzipFixture())
-            status = statusOf(h, "POST", "/v1/b/1.0.9", "", "", gzipFixture())
-            assert.assertEqI(status, 201, 606)
-            r = ask(h, "GET", "/v1/search", "", "", "")
-            assert.assertStr(r.body, arr2("a", "b"), 607)
-            r = ask(h, "GET", "/v1/b", "", "", "")
-            assert.assertStr(r.body, arr2("1.0.9", "1.0.10"), 608)
-            fs.dirDeleteAll(d)
-            delete h
-        }
-    }
-
-    // ── routing ──────────────────────────────────────────────────────────────
-    void routingTest() {
-        case "unknown paths and methods are refused, not mis-served": {
-            string d = freshStorage("routing")
-            RegistryHandler h = new RegistryHandler(d, "", true)
-            assert.assertEqI(statusOf(h, "GET", "/", "", "", ""), 404, 701)
-            assert.assertEqI(statusOf(h, "GET", "/v2/p", "", "", ""), 404, 702)
-            assert.assertEqI(statusOf(h, "GET", "/v1/p/1.0.0/bogus", "", "", ""), 404, 703)
-            assert.assertEqI(statusOf(h, "DELETE", "/v1/p/1.0.0", "", "", ""), 405, 704)
-            assert.assertEqI(statusOf(h, "POST", "/v1/p/1.0.0/download", "", "", "x"), 405, 705)
-            fs.dirDeleteAll(d)
-            delete h
-        }
-        case "a method no route takes is told so, with those it takes": {
-            string d = freshStorage("methods")
-            RegistryHandler h = new RegistryHandler(d, "", true)
-            Response r = ask(h, "PUT", "/v1/p/1.0.0", "", "", "")
-            assert.assertEqI(r.status, 405, 713)
-            assert.assertStr(http.header(r, "Allow"), "GET, HEAD, POST", 714)
-            r = ask(h, "POST", "/v1/search", "", "", "x")
-            assert.assertEqI(r.status, 405, 715)
-            assert.assertStr(http.header(r, "Allow"), "GET, HEAD", 716)
-            r = ask(h, "DELETE", "/v1/p", "", "", "")
-            assert.assertEqI(r.status, 405, 717)
-            assert.assertStr(http.header(r, "Allow"), "GET, HEAD", 718)
-            assert.assertEqI(statusOf(h, "PUT", "/", "", "", ""), 404, 719)
-            fs.dirDeleteAll(d)
-            delete h
-        }
-        case "HEAD is answered as GET": {
-            string d = freshStorage("head")
-            RegistryHandler h = new RegistryHandler(d, "", true)
-            assert.assertEqI(statusOf(h, "HEAD", "/v1/p/1.0.0", "", "", ""), 404, 720)
-            assert.assertEqI(statusOf(h, "POST", "/v1/p/1.0.0", "", "", gzipFixture()), 201, 721)
-            assert.assertEqI(statusOf(h, "HEAD", "/v1/p/1.0.0/download", "", "", ""), 200, 722)
-            assert.assertEqI(statusOf(h, "HEAD", "/v1/search", "", "", ""), 200, 723)
-            fs.dirDeleteAll(d)
-            delete h
-        }
-        case "a path-traversal name or version is rejected with 400": {
-            // The encoded form is what a real attacker sends; urlDecode runs
-            // BEFORE validation, which is the order that makes this safe.
-            string d = freshStorage("traversal")
-            RegistryHandler h = new RegistryHandler(d, "", true)
-            assert.assertEqI(statusOf(h, "GET", "/v1/..%2f..%2fetc", "", "", ""), 400, 706)
-            assert.assertEqI(statusOf(h, "GET", "/v1/..", "", "", ""), 400, 707)
-            assert.assertEqI(statusOf(h, "GET", "/v1/p/..%2f..%2fetc", "", "", ""), 400, 708)
-            assert.assertEqI(statusOf(h, "GET", "/v1/.hidden", "", "", ""), 400, 709)
-            fs.dirDeleteAll(d)
-            delete h
-        }
-        case "listing an unknown package is 404, not an empty array": {
-            string d = freshStorage("unknown")
-            RegistryHandler h = new RegistryHandler(d, "", true)
-            Response r = ask(h, "GET", "/v1/nope", "", "", "")
-            assert.assertEqI(r.status, 404, 710)
-            assert.assertEqI(statusOf(h, "GET", "/v1/nope/1.0.0", "", "", ""), 404, 711)
-            assert.assertEqI(statusOf(h, "GET", "/v1/nope/1.0.0/download", "", "", ""), 404, 712)
-            fs.dirDeleteAll(d)
-            delete h
-        }
-    }
-
-    // ── publish + in-process extraction ──────────────────────────────────────
-    void publishTest() {
-        case "publishing stores the tarball and extracts Manifest.fly": {
-            string d = freshStorage("publish")
-            RegistryHandler h = new RegistryHandler(d, "", true)
-            string tgz = gzipFixture()
-            assert.assertTrue(str.len(tgz) > 0, 801)
-
-            Response r = ask(h, "POST", "/v1/mypkg/1.0.0", "", "", tgz)
-            assert.assertEqI(r.status, 201, 802)
-            assert.assertStr(r.body, "published", 803)
-            // The tarball is stored VERBATIM — a byte-exact round trip through
-            // writeBytes, which is what makes the download endpoint honest.
-            string stored = fs.readBytes(h.tarballPath("mypkg", "1.0.0"))
-            assert.assertEqI(str.len(stored), str.len(tgz), 804)
-            assert.assertStr(stored, tgz, 805)
-            // The manifest came out of the archive IN PROCESS: the fixture nests
-            // it one directory deep (mypkg/Manifest.fly), the layout real
-            // packages use.
-            assert.assertTrue(fs.exists(h.manifestPath("mypkg", "1.0.0")), 806)
-            string man = fs.readStr(h.manifestPath("mypkg", "1.0.0"))
-            assert.assertTrue(str.contains(man, "mypkg"), 807)
-            fs.dirDeleteAll(d)
-            delete h
-        }
-        case "a bad publish is refused and leaves nothing behind": {
-            string d = freshStorage("badpublish")
-            RegistryHandler h = new RegistryHandler(d, "", true)
-            // Missing version: POST /v1/{name} has no version segment.
-            assert.assertEqI(statusOf(h, "POST", "/v1/p", "", "", "x"), 400, 808)
-            // Empty body.
-            assert.assertEqI(statusOf(h, "POST", "/v1/p/1.0.0", "", "", ""), 400, 809)
-            // Not gzip at all.
-            Response r = ask(h, "POST", "/v1/p/1.0.0", "", "", "not a gzip archive")
-            assert.assertEqI(r.status, 400, 810)
-            assert.assertFalse(fs.exists(h.tarballPath("p", "1.0.0")), 811)
-            fs.dirDeleteAll(d)
-            delete h
-        }
-        case "a TRUNCATED gzip is refused — the reference would have stored it": {
-            // This is the case the in-process extraction buys: without the
-            // gzip check at publish, a half-uploaded package would be stored
-            // and then served to every client as if it were good.
-            string d = freshStorage("truncated")
-            RegistryHandler h = new RegistryHandler(d, "", true)
-            string tgz = gzipFixture()
-            string half = str.substring(tgz, 0, str.len(tgz) / 2)
-            assert.assertTrue(targz.isGzip(half), 812)   // still LOOKS like gzip
-            Response r = ask(h, "POST", "/v1/p/1.0.0", "", "", half)
-            assert.assertEqI(r.status, 400, 813)
-            assert.assertFalse(fs.exists(h.tarballPath("p", "1.0.0")), 814)
-            fs.dirDeleteAll(d)
-            delete h
-        }
-        case "a published version does not change": {
-            string d = freshStorage("immutable")
-            RegistryHandler h = new RegistryHandler(d, "", true)
-            string first = archive(tarEntry("Manifest.fly", "first"))
-            string second = archive(tarEntry("Manifest.fly", "second"))
-            assert.assertEqI(statusOf(h, "POST", "/v1/p/1.0.0", "", "", first), 201, 819)
-            assert.assertEqI(statusOf(h, "POST", "/v1/p/1.0.0", "", "", second), 409, 820)
-            Response r = ask(h, "GET", "/v1/p/1.0.0", "", "", "")
-            assert.assertStr(r.body, "first", 821)
-            r = ask(h, "GET", "/v1/p/1.0.0/download", "", "", "")
-            assert.assertStr(r.body, first, 822)
-            fs.dirDeleteAll(d)
-            delete h
-        }
-        case "names that differ in case alone are one file somewhere": {
-            string d = freshStorage("twins")
-            RegistryHandler h = new RegistryHandler(d, "", true)
-            string tgz = gzipFixture()
-            assert.assertEqI(statusOf(h, "POST", "/v1/Foo/1.0.0-rc", "", "", tgz), 201, 823)
-            assert.assertEqI(statusOf(h, "POST", "/v1/foo/1.0.0", "", "", tgz), 400, 824)
-            assert.assertEqI(statusOf(h, "POST", "/v1/Foo/1.0.0-RC", "", "", tgz), 400, 825)
-            assert.assertEqI(statusOf(h, "POST", "/v1/Foo/1.0.0", "", "", tgz), 201, 826)
-            fs.dirDeleteAll(d)
-            delete h
-        }
-        case "a name or a version that is not one is refused": {
-            string d = freshStorage("badnames")
-            RegistryHandler h = new RegistryHandler(d, "", true)
-            string tgz = gzipFixture()
-            assert.assertEqI(statusOf(h, "POST", "/v1/search/1.0.0", "", "", tgz), 400, 827)
-            assert.assertEqI(statusOf(h, "POST", "/v1/a%20b/1.0.0", "", "", tgz), 400, 828)
-            assert.assertEqI(statusOf(h, "POST", "/v1/p/1.0.0.tar.gz", "", "", tgz), 400, 829)
-            assert.assertEqI(statusOf(h, "POST", "/v1/p/NUL", "", "", tgz), 400, 830)
-            Response r = ask(h, "GET", "/v1/search", "", "", "")
-            assert.assertStr(r.body, "[]", 831)
-            fs.dirDeleteAll(d)
-            delete h
-        }
-        case "an archive with no Manifest.fly, or damaged, is refused": {
-            string d = freshStorage("nomanifest")
-            RegistryHandler h = new RegistryHandler(d, "", true)
-            string other = archive(tarEntry("p/main.fly", "x"))
-            assert.assertEqI(statusOf(h, "POST", "/v1/p/1.0.0", "", "", other), 400, 832)
-            string deep = archive(tarEntry("a/b/Manifest.fly", "x"))
-            assert.assertEqI(statusOf(h, "POST", "/v1/p/1.0.0", "", "", deep), 400, 833)
-            string none = gzipOf("hello")
-            assert.assertEqI(statusOf(h, "POST", "/v1/p/1.0.0", "", "", none), 400, 834)
-            string damaged = archive(str.concat(tarEntry("Manifest.fly", "x"), str.repeat("z", 512)))
-            assert.assertEqI(statusOf(h, "POST", "/v1/p/1.0.0", "", "", damaged), 400, 835)
-            assert.assertFalse(path.isDir(h.pkgDir("p")), 836)
-            fs.dirDeleteAll(d)
-            delete h
-        }
-        case "the manifest at the root comes before one below": {
-            string d = freshStorage("root")
-            RegistryHandler h = new RegistryHandler(d, "", true)
-            string both = archive(str.concat(tarEntry("vendor/Manifest.fly", "below"),
-                    tarEntry("./Manifest.fly", "root")))
-            assert.assertEqI(statusOf(h, "POST", "/v1/p/1.0.0", "", "", both), 201, 837)
-            Response r = ask(h, "GET", "/v1/p/1.0.0", "", "", "")
-            assert.assertStr(r.body, "root", 838)
-            string below = archive(tarEntry("./pkg/Manifest.fly", "below"))
-            assert.assertEqI(statusOf(h, "POST", "/v1/p/1.0.1", "", "", below), 201, 839)
-            fs.dirDeleteAll(d)
-            delete h
-        }
-        case "an upload cut short leaves no version, and the next one takes its place": {
-            string d = freshStorage("partial")
-            RegistryHandler h = new RegistryHandler(d, "", true)
-            string tgz = gzipFixture()
-            // what a server stopped in the middle leaves: the manifest, half a tarball
-            fs.dirCreateAll(path.join(h.pkgDir("p"), "1.0.0"), 493)
-            fs.writeStr(h.manifestPath("p", "1.0.0"), "old", 420)
-            fs.writeStr(path.join(h.pkgDir("p"), ".1.0.0.tar.gz.part"), "half", 420)
-            Response r = ask(h, "GET", "/v1/p", "", "", "")
-            assert.assertStr(r.body, "[]", 840)
-            assert.assertEqI(statusOf(h, "GET", "/v1/p/1.0.0", "", "", ""), 404, 841)
-            assert.assertEqI(statusOf(h, "GET", "/v1/p/1.0.0/download", "", "", ""), 404, 842)
-            assert.assertEqI(statusOf(h, "POST", "/v1/p/1.0.0", "", "", tgz), 201, 843)
-            r = ask(h, "GET", "/v1/p/1.0.0", "", "", "")
-            assert.assertTrue(str.contains(r.body, "mypkg"), 844)
-            assert.assertFalse(fs.exists(path.join(h.pkgDir("p"), ".1.0.0.tar.gz.part")), 845)
-            fs.dirDeleteAll(d)
-            delete h
-        }
-        case "a version that cannot be stored fails and leaves nothing": {
-            string d = freshStorage("nostore")
-            RegistryHandler h = new RegistryHandler(d, "", true)
-            // a directory where the tarball goes
-            fs.dirCreateAll(h.tarballPath("p", "1.0.0"), 493)
+        case "two names that differ in case alone are one directory somewhere": {
+            Bench b = new Bench("twin")
+            released(b.store, "json", "1.0.0", "one")
             handle {
-                int status = statusOf(h, "POST", "/v1/p/1.0.0", "", "", gzipFixture())
-                assert.assertEqI(status, 0, 846)
+                released(b.store, "JSON", "1.0.0", "one")
             }
-            assert.assertTrue(error.code != 0 && error.code != 846, 847)
-            assert.assertFalse(fs.exists(path.join(h.pkgDir("p"), "1.0.0")), 848)
-            assert.assertFalse(fs.exists(path.join(h.pkgDir("p"), ".1.0.0.tar.gz.part")), 849)
-            fs.dirDeleteAll(d)
-            delete h
+            assert.assertTrue(error, 240)
+            assert.assertTrue(error.code == RegistryError.CONFLICT, 241)
+            delete b
         }
-        case "republishing the same file is no error": {
-            string d = freshStorage("republish")
-            RegistryHandler h = new RegistryHandler(d, "", true)
-            string tgz = gzipFixture()
-            assert.assertEqI(statusOf(h, "POST", "/v1/p/1.0.0", "", "", tgz), 201, 815)
-            assert.assertEqI(statusOf(h, "POST", "/v1/p/1.0.0", "", "", tgz), 201, 816)
-            Response list = ask(h, "GET", "/v1/p", "", "", "")
-            // Still ONE version, not a duplicate entry.
-            assert.assertTrue(str.contains(list.body, "1.0.0"), 817)
-            assert.assertEqI(str.count(list.body, "1.0.0"), 1, 818)
-            fs.dirDeleteAll(d)
-            delete h
+        case "a registry of another format is not opened, and what was being made is dropped": {
+            Bench b = new Bench("format")
+            string left = b.store.stage()
+            assert.assertTrue(path.isDir(left), 250)
+            Store again = new Store(b.root)
+            assert.assertFalse(path.isDir(left), 251)
+            delete again
+            fs.writeStr(path.join(b.root, "format"), "7\n", 420)
+            Store other = null
+            handle {
+                other = new Store(b.root)
+            }
+            assert.assertTrue(error, 252)
+            assert.assertTrue(error.code == RegistryError.FORMAT, 253)
+            delete b
         }
     }
 
-    // ── list / metadata / download / search ──────────────────────────────────
-    void readEndpointsTest() {
-        case "versions are listed sorted, and only .tar.gz counts": {
-            string d = freshStorage("list")
-            RegistryHandler h = new RegistryHandler(d, "", true)
-            string tgz = gzipFixture()
-            int _status1 = statusOf(h, "POST", "/v1/p/1.0.2", "", "", tgz)
-            int _status2 = statusOf(h, "POST", "/v1/p/1.0.1", "", "", tgz)
-            int _status3 = statusOf(h, "POST", "/v1/p/1.0.10", "", "", tgz)
-            // A stray file in the package dir must not become a "version".
-            fs.writeStr(path.join(h.pkgDir("p"), "notes.txt"), "x", 420)
-            Response r = ask(h, "GET", "/v1/p", "", "", "")
-            assert.assertEqI(r.status, 200, 901)
-            assert.assertStr(http.header(r, "Content-Type"), "application/json", 902)
-            // by their numbers: "1.0.10" is after "1.0.2"
-            assert.assertStr(r.body, arr3("1.0.1", "1.0.2", "1.0.10"), 903)
-            fs.dirDeleteAll(d)
-            delete h
+    void ensureTest() {
+        case "local is a release made on this machine, and nothing else": {
+            Bench b = new Bench("local")
+            string sum = released(b.store, "mylib", "0.3.0", "one")
+            Package p = b.handler.ensure("mylib", "0.3.0", "local", "", "", false)
+            assert.assertStr(p.hash, sum, 300)
+            assert.assertTrue(p.released, 301)
+            handle {
+                b.handler.ensure("mylib", "0.4.0", "local", "", "", false)
+            }
+            assert.assertTrue(error.code == RegistryError.NOT_FOUND, 302)
+            // one that was downloaded is not a release
+            b.handler.ensure("json", "1.0.0", "git", "https://g/json", "v1.0.0", false)
+            handle {
+                b.handler.ensure("json", "1.0.0", "local", "", "", false)
+            }
+            assert.assertTrue(error.code == RegistryError.NOT_FOUND, 303)
+            assert.assertEqI(b.fetcher.asked, 1, 304)
+            delete b
         }
-        case "metadata is served, and re-extracted if it was deleted": {
-            string d = freshStorage("meta")
-            RegistryHandler h = new RegistryHandler(d, "", true)
-            int _status4 = statusOf(h, "POST", "/v1/mypkg/1.0.0", "", "", gzipFixture())
-            Response r = ask(h, "GET", "/v1/mypkg/1.0.0", "", "", "")
-            assert.assertEqI(r.status, 200, 904)
-            assert.assertTrue(str.contains(r.body, "mypkg"), 905)
-            // Delete the extracted copy: the next GET must recover it from the
-            // stored tarball rather than 404.
-            fs.del(h.manifestPath("mypkg", "1.0.0"))
-            assert.assertFalse(fs.exists(h.manifestPath("mypkg", "1.0.0")), 906)
-            Response again = ask(h, "GET", "/v1/mypkg/1.0.0", "", "", "")
-            assert.assertEqI(again.status, 200, 907)
-            assert.assertTrue(str.contains(again.body, "mypkg"), 908)
-            fs.dirDeleteAll(d)
-            delete h
+        case "a package is downloaded once, and again with refresh": {
+            Bench b = new Bench("once")
+            Package p = b.handler.ensure("json", "1.2.0", "git", "https://g/json", "v1.2.0", false)
+            assert.assertStr(p.type, "git", 310)
+            assert.assertStr(p.url, "https://g/json", 311)
+            assert.assertStr(p.head, "0123456789012345678901234567890123456789", 312)
+            assert.assertFalse(p.released, 313)
+            Package again = b.handler.ensure("json", "1.2.0", "git", "https://g/json", "v1.2.0", false)
+            assert.assertEqI(b.fetcher.asked, 1, 314)
+            assert.assertStr(again.hash, p.hash, 315)
+            // the tag was moved: only refresh sees it
+            b.fetcher.content = "two"
+            Package fresh = b.handler.ensure("json", "1.2.0", "git", "https://g/json", "v1.2.0", true)
+            assert.assertEqI(b.fetcher.asked, 2, 316)
+            assert.assertStrNe(fresh.hash, p.hash, 317)
+            Package kept = b.store.find("json", "1.2.0")
+            assert.assertStr(kept.hash, fresh.hash, 318)
+            assert.assertEqI(entries(b.store.tmpDir()), 0, 319)
+            delete b
         }
-        case "a stored version with no manifest is unpacked once": {
-            // an older registry took such an archive
-            string d = freshStorage("bare")
-            RegistryHandler h = new RegistryHandler(d, "", true)
-            fs.dirCreateAll(h.pkgDir("p"), 493)
-            fs.writeBytes(h.tarballPath("p", "1.0.0"), archive(tarEntry("x", "x")), 420)
-            assert.assertEqI(statusOf(h, "GET", "/v1/p/1.0.0", "", "", ""), 404, 921)
-            // with a manifest now: it is not looked for again
-            fs.writeBytes(h.tarballPath("p", "1.0.0"), gzipFixture(), 420)
-            assert.assertEqI(statusOf(h, "GET", "/v1/p/1.0.0", "", "", ""), 404, 922)
-            assert.assertEqI(statusOf(h, "GET", "/v1/p/1.0.0/download", "", "", ""), 200, 923)
-            fs.dirDeleteAll(d)
-            delete h
+        case "one package per name and version, whatever its origin": {
+            Bench b = new Bench("origin")
+            Package p = b.handler.ensure("json", "1.2.0", "git", "https://g/json", "v1.2.0", false)
+            // from another place with the same content: it is the same package
+            Package same = b.handler.ensure("json", "1.2.0", "fly-registry", "http://corp", "", false)
+            assert.assertStr(same.hash, p.hash, 320)
+            assert.assertStr(same.type, "git", 321)
+            // with another content: a conflict, and what was there stays
+            b.fetcher.content = "two"
+            handle {
+                b.handler.ensure("json", "1.2.0", "fly-registry", "http://corp", "", false)
+            }
+            assert.assertTrue(error.code == RegistryError.CONFLICT, 322)
+            assert.assertTrue(str.contains(error.message, "is in the registry from 'https://g/json'"), 323)
+            Package kept = b.store.find("json", "1.2.0")
+            assert.assertStr(kept.hash, p.hash, 324)
+            assert.assertEqI(entries(b.store.tmpDir()), 0, 325)
+            delete b
         }
-        case "what an older registry stored stays readable": {
-            string d = freshStorage("older")
-            RegistryHandler h = new RegistryHandler(d, "", true)
-            string tgz = gzipFixture()
-            fs.dirCreateAll(h.pkgDir("a b"), 493)
-            fs.writeBytes(h.tarballPath("a b", "1.0.0 b7"), tgz, 420)
-            // a '+' sent as it is was stored as a space
-            assert.assertEqI(statusOf(h, "GET", "/v1/a+b/1.0.0+b7/download", "", "", ""), 200, 924)
-            assert.assertEqI(statusOf(h, "GET", "/v1/a%20b/1.0.0%20b7", "", "", ""), 200, 925)
-            assert.assertEqI(statusOf(h, "POST", "/v1/p/1.0.0+b7", "", "", tgz), 201, 926)
-            assert.assertTrue(fs.exists(h.tarballPath("p", "1.0.0+b7")), 927)
-            assert.assertEqI(statusOf(h, "GET", "/v1/p/1.0.0+b7", "", "", ""), 200, 928)
-            assert.assertEqI(statusOf(h, "GET", "/v1/p/1.0.0%2Bb7", "", "", ""), 200, 929)
-            fs.dirDeleteAll(d)
-            delete h
+        case "a release made on this machine is never replaced by a download": {
+            Bench b = new Bench("release")
+            string sum = released(b.store, "mylib", "0.3.0", "one")
+            // the same content: the release answers, and stays a release
+            Package same = b.handler.ensure("mylib", "0.3.0", "git", "https://g/mylib", "v0.3.0", true)
+            assert.assertTrue(same.released, 330)
+            assert.assertStr(same.hash, sum, 331)
+            b.fetcher.content = "two"
+            handle {
+                b.handler.ensure("mylib", "0.3.0", "git", "https://g/mylib", "v0.3.0", true)
+            }
+            assert.assertTrue(error.code == RegistryError.CONFLICT, 332)
+            assert.assertTrue(str.contains(error.message, "is a release made on this machine"), 333)
+            Package kept = b.store.find("mylib", "0.3.0")
+            assert.assertTrue(kept.released, 334)
+            assert.assertStr(kept.hash, sum, 335)
+            delete b
         }
-        case "download returns the stored bytes exactly": {
-            string d = freshStorage("download")
-            RegistryHandler h = new RegistryHandler(d, "", true)
-            string tgz = gzipFixture()
-            int _status5 = statusOf(h, "POST", "/v1/mypkg/1.0.0", "", "", tgz)
-            Response r = ask(h, "GET", "/v1/mypkg/1.0.0/download", "", "", "")
-            assert.assertEqI(r.status, 200, 909)
-            assert.assertStr(http.header(r, "Content-Type"), "application/octet-stream", 910)
-            assert.assertEqI(str.len(r.body), str.len(tgz), 911)
-            assert.assertStr(r.body, tgz, 912)
-            // And what came back is still a valid archive, not text-mangled.
-            assert.assertTrue(str.len(targz.gunzip(r.body)) > 0, 913)
-            fs.dirDeleteAll(d)
-            delete h
+        case "what is not a package leaves nothing in the registry": {
+            Bench b = new Bench("broken")
+            b.fetcher.manifest = false
+            handle {
+                b.handler.ensure("json", "1.0.0", "git", "https://g/json", "v1.0.0", false)
+            }
+            assert.assertTrue(error.code == RegistryError.UPSTREAM, 340)
+            assert.assertTrue(str.contains(error.message, "has no Manifest.fly"), 341)
+            Package none = b.store.find("json", "1.0.0")
+            assert.assertStr(none.name, "", 342)
+            assert.assertEqI(entries(b.store.tmpDir()), 0, 343)
+            // files that are not those the registry tells of
+            b.fetcher.manifest = true
+            b.fetcher.declared = "sha256:0000"
+            handle {
+                b.handler.ensure("json", "1.0.0", "fly-registry", "http://corp", "", false)
+            }
+            assert.assertTrue(error.code == RegistryError.UPSTREAM, 344)
+            assert.assertTrue(str.contains(error.message, "do not have the checksum the registry gives"), 345)
+            assert.assertEqI(entries(b.store.tmpDir()), 0, 346)
+            // the next one downloads again
+            b.fetcher.declared = ""
+            Package p = b.handler.ensure("json", "1.0.0", "fly-registry", "http://corp", "", false)
+            assert.assertStr(p.type, "fly-registry", 347)
+            delete b
         }
-        case "search matches substrings, and an empty query lists everything": {
-            string d = freshStorage("search")
-            RegistryHandler h = new RegistryHandler(d, "", true)
-            string tgz = gzipFixture()
-            int _status6 = statusOf(h, "POST", "/v1/alpha/1.0.0", "", "", tgz)
-            int _status7 = statusOf(h, "POST", "/v1/beta/1.0.0", "", "", tgz)
-            int _status8 = statusOf(h, "POST", "/v1/alphabet/1.0.0", "", "", tgz)
-            Response all = ask(h, "GET", "/v1/search", "", "", "")
-            assert.assertEqI(all.status, 200, 914)
-            assert.assertStr(all.body, arr3("alpha", "alphabet", "beta"), 915)
-            Response some = ask(h, "GET", "/v1/search", "q=alpha", "", "")
-            assert.assertStr(some.body, arr2("alpha", "alphabet"), 916)
-            Response none = ask(h, "GET", "/v1/search", "q=zzz", "", "")
-            assert.assertStr(none.body, "[]", 917)
-            // A percent-encoded query is decoded before matching, and extra
-            // parameters after '&' are not swallowed into the term.
-            Response enc = ask(h, "GET", "/v1/search", "q=alph%61&limit=5", "", "")
-            assert.assertStr(enc.body, arr2("alpha", "alphabet"), 918)
-            // `q` is a whole name, and not the end of another one
-            Response other = ask(h, "GET", "/v1/search", "faq=zzz&q=beta", "", "")
-            assert.assertStr(other.body, arr1("beta"), 930)
-            fs.dirDeleteAll(d)
-            delete h
+        case "a name, a version or a place that cannot be": {
+            Bench b = new Bench("bad")
+            handle {
+                b.handler.ensure("../x", "1.0.0", "git", "https://g/x", "v1", false)
+            }
+            assert.assertTrue(error.code == RegistryError.BAD_REQUEST, 350)
+            handle {
+                b.handler.ensure("x", "../1", "git", "https://g/x", "v1", false)
+            }
+            assert.assertTrue(error.code == RegistryError.BAD_REQUEST, 351)
+            handle {
+                b.handler.ensure("x", "1.0.0", "ftp", "ftp://g/x", "", false)
+            }
+            assert.assertTrue(error.code == RegistryError.BAD_REQUEST, 352)
+            assert.assertEqI(b.fetcher.asked, 0, 353)
+            delete b
         }
-        case "search on an empty registry is an empty array, not an error": {
-            string d = freshStorage("search_empty")
-            RegistryHandler h = new RegistryHandler(d, "", true)
-            Response r = ask(h, "GET", "/v1/search", "q=x", "", "")
-            assert.assertEqI(r.status, 200, 919)
-            assert.assertStr(r.body, "[]", 920)
-            fs.dirDeleteAll(d)
-            delete h
+    }
+
+    void releaseTest() {
+        case "a release holds Manifest.fly, Lock.fly and what it is told, and nothing else": {
+            Bench b = new Bench("release_make")
+            string proj = path.join(b.root, "proj")
+            fs.dirCreateAll(path.join(path.join(proj, "src"), "main"), 493)
+            fs.dirCreateAll(path.join(proj, "docs"), 493)
+            fs.dirCreateAll(path.join(proj, ".fly"), 493)
+            fs.writeStr(path.join(proj, "Manifest.fly"), "class Manifest : fly.meta.Manifest \{\n\}\n", 420)
+            fs.writeStr(path.join(proj, "Lock.fly"), "lock", 420)
+            fs.writeStr(path.join(path.join(path.join(proj, "src"), "main"), "a.fly"), "one", 420)
+            fs.writeStr(path.join(path.join(proj, "docs"), "guide.md"), "guide", 420)
+            fs.writeStr(path.join(path.join(proj, "docs"), "draft.md"), "draft", 420)
+            fs.writeStr(path.join(path.join(proj, ".fly"), "built"), "x", 420)
+            fs.writeStr(path.join(proj, "notes.txt"), "mine", 420)
+            List<string> paths = new List<string>()
+            paths.add("src")
+            paths.add("docs/guide.md")
+            assert.assertFalse(b.handler.release("mylib", "0.3.0", proj, paths, false, ""), 800)
+            Package p = b.store.find("mylib", "0.3.0")
+            assert.assertTrue(p.released, 801)
+            assert.assertStr(p.type, "", 802)
+            List<string> all = b.store.files(b.store.filesOf("mylib", "0.3.0"))
+            assert.assertEqL((long)all.size(), 4, 803)
+            assert.assertStr(all.get(0), "Lock.fly", 804)
+            assert.assertStr(all.get(1), "Manifest.fly", 805)
+            assert.assertStr(all.get(2), "docs/guide.md", 806)
+            assert.assertStr(all.get(3), "src/main/a.fly", 807)
+            delete all
+            assert.assertStr(p.hash, b.store.hashOf(b.store.filesOf("mylib", "0.3.0")), 808)
+            // the project of another machine finds it at once
+            Package got = b.handler.ensure("mylib", "0.3.0", "local", "", "", false)
+            assert.assertStr(got.hash, p.hash, 809)
+            delete paths
+            delete b
+        }
+        case "a version that is there is replaced only with override": {
+            Bench b = new Bench("release_again")
+            string proj = path.join(b.root, "proj")
+            fs.dirCreateAll(path.join(proj, "src"), 493)
+            fs.writeStr(path.join(proj, "Manifest.fly"), "class Manifest : fly.meta.Manifest \{\n\}\n", 420)
+            fs.writeStr(path.join(path.join(proj, "src"), "a.fly"), "one", 420)
+            List<string> paths = new List<string>()
+            paths.add("src")
+            b.handler.release("mylib", "0.3.0", proj, paths, false, "")
+            Package first = b.store.find("mylib", "0.3.0")
+            fs.writeStr(path.join(path.join(proj, "src"), "a.fly"), "two", 420)
+            handle {
+                b.handler.release("mylib", "0.3.0", proj, paths, false, "")
+            }
+            assert.assertTrue(error.code == RegistryError.CONFLICT, 810)
+            string told = "is already released: 'fly release --override' replaces it"
+            assert.assertTrue(str.contains(error.message, told), 811)
+            Package kept = b.store.find("mylib", "0.3.0")
+            assert.assertStr(kept.hash, first.hash, 812)
+            assert.assertTrue(b.handler.release("mylib", "0.3.0", proj, paths, true, ""), 813)
+            Package second = b.store.find("mylib", "0.3.0")
+            assert.assertStrNe(second.hash, first.hash, 814)
+            // one that was downloaded is in the way too, and says where it came from
+            b.handler.ensure("json", "1.0.0", "git", "https://g/json", "v1.0.0", false)
+            handle {
+                b.handler.release("json", "1.0.0", proj, paths, false, "")
+            }
+            assert.assertTrue(error.code == RegistryError.CONFLICT, 815)
+            assert.assertTrue(str.contains(error.message, "downloaded from 'https://g/json'"), 816)
+            assert.assertTrue(b.handler.release("json", "1.0.0", proj, paths, true, ""), 817)
+            Package mine = b.store.find("json", "1.0.0")
+            assert.assertTrue(mine.released, 818)
+            assert.assertEqI(entries(b.store.tmpDir()), 0, 819)
+            delete paths
+            delete b
+        }
+        case "what is not in the project is not released, and nothing is written": {
+            Bench b = new Bench("release_bad")
+            string proj = path.join(b.root, "proj")
+            fs.dirCreateAll(path.join(proj, "src"), 493)
+            fs.writeStr(path.join(proj, "Manifest.fly"), "class Manifest : fly.meta.Manifest \{\n\}\n", 420)
+            fs.writeStr(path.join(b.root, "secret"), "not yours", 420)
+            string[] bad = {"../secret", "src/../../secret", "/etc", "nope", "C:/x", ""}
+            for p in bad {
+                List<string> paths = new List<string>()
+                paths.add("src")
+                paths.add(p)
+                handle {
+                    b.handler.release("mylib", "0.3.0", proj, paths, false, "")
+                }
+                assert.assertTrue(error.code == RegistryError.BAD_REQUEST, 820)
+                delete paths
+            }
+            List<string> none = new List<string>()
+            handle {
+                b.handler.release("mylib", "0.3.0", path.join(b.root, "nowhere"), none, false, "")
+            }
+            assert.assertTrue(error.code == RegistryError.BAD_REQUEST, 821)
+            handle {
+                b.handler.release("mylib", "0.3.0", "proj", none, false, "")
+            }
+            assert.assertTrue(error.code == RegistryError.BAD_REQUEST, 822)
+            handle {
+                b.handler.release("../x", "0.3.0", proj, none, false, "")
+            }
+            assert.assertTrue(error.code == RegistryError.BAD_REQUEST, 823)
+            Package p = b.store.find("mylib", "0.3.0")
+            assert.assertStr(p.name, "", 824)
+            assert.assertEqI(entries(b.store.tmpDir()), 0, 825)
+            // with no path at all it is Manifest.fly alone
+            assert.assertFalse(b.handler.release("mylib", "0.3.0", proj, none, false, ""), 826)
+            List<string> all = b.store.files(b.store.filesOf("mylib", "0.3.0"))
+            assert.assertEqL((long)all.size(), 1, 827)
+            delete all
+            delete none
+            delete b
+        }
+        case "a release over a request": {
+            Bench b = new Bench("release_api")
+            string proj = path.join(b.root, "proj")
+            fs.dirCreateAll(path.join(proj, "src"), 493)
+            fs.writeStr(path.join(proj, "Manifest.fly"), "class Manifest : fly.meta.Manifest \{\n\}\n", 420)
+            fs.writeStr(path.join(path.join(proj, "src"), "a.fly"), "one", 420)
+            string dir = str.replace(proj, "\\", "/")
+            string head = "\{\"name\":\"mylib\",\"version\":\"0.3.0\",\"dir\":\"{dir}\",\"paths\":[\"src\"]"
+            assert.assertEqI(ask(b.handler, "POST", "/api/release", "", "{head}\}").status, 401, 830)
+            Response r = ask(b.handler, "POST", "/api/release", "t0ken", "{head}\}")
+            assert.assertEqI(r.status, 200, 831)
+            assert.assertTrue(str.contains(r.body, "\"replaced\":false"), 832)
+            assert.assertTrue(str.contains(r.body, "\"hash\":\"sha256:"), 833)
+            assert.assertEqI(ask(b.handler, "POST", "/api/release", "t0ken", "{head}\}").status, 409, 834)
+            Response again = ask(b.handler, "POST", "/api/release", "t0ken", "{head},\"override\":true\}")
+            assert.assertTrue(str.contains(again.body, "\"replaced\":true"), 835)
+            delete b
+        }
+    }
+
+    void lookTest() {
+        case "what the registry holds, as fly lists it and as a page that only reads": {
+            Bench b = new Bench("look")
+            assert.assertStr(b.handler.listing(), "[]", 900)
+            Response none = ask(b.handler, "GET", "/", "", "")
+            assert.assertTrue(str.contains(none.body, "The registry is empty."), 901)
+            string proj = path.join(b.root, "proj")
+            fs.dirCreateAll(path.join(proj, "src"), 493)
+            fs.writeStr(path.join(proj, "Manifest.fly"), "class Manifest : fly.meta.Manifest \{\n\}\n", 420)
+            List<string> paths = new List<string>()
+            paths.add("src")
+            b.handler.release("mylib", "0.3.0", proj, paths, false, "A <b>small</b> library & \"more\"")
+            delete paths
+            b.handler.ensure("json", "1.2.0", "git", "https://g/json?a=1&b=<2>", "v1.2.0", false)
+
+            Response list = ask(b.handler, "GET", "/api/list", "t0ken", "")
+            assert.assertEqI(list.status, 200, 902)
+            string first = "[\{\"name\":\"json\",\"version\":\"1.2.0\",\"released\":false"
+            assert.assertTrue(str.startsWith(list.body, first), 903)
+            string second = "\"name\":\"mylib\",\"version\":\"0.3.0\",\"released\":true"
+            assert.assertTrue(str.contains(list.body, second), 904)
+            assert.assertTrue(str.contains(list.body, "\"head\":\"0123456789012345678901234567890123456789\""), 905)
+            assert.assertEqI(ask(b.handler, "GET", "/api/list", "", "").status, 401, 906)
+
+            Response page = ask(b.handler, "GET", "/", "", "")
+            assert.assertEqI(page.status, 200, 907)
+            assert.assertStr(http.header(page, "Content-Type"), "text/html; charset=utf-8", 908)
+            assert.assertTrue(str.contains(http.header(page, "Content-Security-Policy"), "default-src 'none'"), 909)
+            assert.assertTrue(str.contains(page.body, "released here") && str.contains(page.body, "downloaded"), 910)
+            // what a package says of itself is text, never markup
+            assert.assertTrue(str.contains(page.body, "A &lt;b&gt;small&lt;/b&gt; library &amp; &quot;more&quot;"), 911)
+            assert.assertTrue(str.contains(page.body, "https://g/json?a=1&amp;b=&lt;2&gt;"), 912)
+            assert.assertFalse(str.contains(page.body, "<b>") || str.contains(page.body, "<2>"), 913)
+            assert.assertFalse(str.contains(page.body, "<script") || str.contains(page.body, "<form"), 914)
+            // and the page changes nothing
+            assert.assertEqI(ask(b.handler, "POST", "/", "t0ken", "x").status, 405, 915)
+            delete b
+        }
+        case "the status tells how long the registry waits before it stops": {
+            Bench b = new Bench("idle")
+            assert.assertTrue(str.contains(ask(b.handler, "GET", "/api/status", "t0ken", "").body, "\"idle\":0"), 920)
+            b.handler.setIdle(600)
+            assert.assertTrue(str.contains(ask(b.handler, "GET", "/api/status", "t0ken", "").body, "\"idle\":600"), 921)
+            delete b
+        }
+    }
+
+    void checksumTest() {
+        case "a file changed on the disk shows: the checksum is of the files as they are now": {
+            Bench b = new Bench("changed")
+            Package p = b.handler.ensure("json", "1.2.0", "git", "https://g/json", "v1.2.0", false)
+            Package same = b.handler.held("json", "1.2.0")
+            assert.assertStr(same.hash, p.hash, 950)
+            string src = path.join(b.store.filesOf("json", "1.2.0"), "src")
+            fs.writeStr(path.join(src, "a.fly"), "tampered", 420)
+            Package now = b.handler.held("json", "1.2.0")
+            assert.assertStrNe(now.hash, p.hash, 951)
+            // what the registry gives for it is what it is, not what it was
+            Package given = b.handler.ensure("json", "1.2.0", "git", "https://g/json", "v1.2.0", false)
+            assert.assertStr(given.hash, now.hash, 952)
+            assert.assertEqI(b.fetcher.asked, 1, 953)
+            // a file more, and a file less, show too
+            fs.writeStr(path.join(src, "a.fly"), "one", 420)
+            assert.assertStr(b.handler.held("json", "1.2.0").hash, p.hash, 954)
+            fs.writeStr(path.join(src, "extra.fly"), "", 420)
+            assert.assertStrNe(b.handler.held("json", "1.2.0").hash, p.hash, 955)
+            fs.del(path.join(src, "extra.fly"))
+            fs.del(path.join(src, "a.fly"))
+            assert.assertStrNe(b.handler.held("json", "1.2.0").hash, p.hash, 956)
+            // refresh downloads it again, as it was
+            Package fresh = b.handler.ensure("json", "1.2.0", "git", "https://g/json", "v1.2.0", true)
+            assert.assertStr(fresh.hash, p.hash, 957)
+            delete b
+        }
+        case "check tells the checksum of a package now, and downloads nothing": {
+            Bench b = new Bench("check")
+            string which = "\{\"name\":\"json\",\"version\":\"1.2.0\"\}"
+            string none = ask(b.handler, "POST", "/api/check", "t0ken", which).body
+            assert.assertStr(none, "\{\"present\":false,\"hash\":\"\"\}", 960)
+            assert.assertEqI(b.fetcher.asked, 0, 961)
+            Package p = b.handler.ensure("json", "1.2.0", "git", "https://g/json", "v1.2.0", false)
+            string there = ask(b.handler, "POST", "/api/check", "t0ken", which).body
+            assert.assertStr(there, "\{\"present\":true,\"hash\":\"{p.hash}\"\}", 962)
+            assert.assertEqI(ask(b.handler, "POST", "/api/check", "t0ken", "\{\"name\":\"..\"\}").status, 400, 963)
+            assert.assertEqI(ask(b.handler, "POST", "/api/check", "", "\{\}").status, 401, 964)
+            delete b
+        }
+    }
+
+    void cleanTest() {
+        case "the versions of the local registry are the releases": {
+            Bench b = new Bench("versions")
+            released(b.store, "mylib", "0.3.0", "one")
+            released(b.store, "mylib", "0.2.0", "one")
+            b.handler.ensure("mylib", "0.9.0", "git", "https://g/mylib", "v0.9.0", false)
+            List<string> local = b.handler.versions("mylib", "local", "")
+            assert.assertEqL((long)local.size(), 2, 400)
+            assert.assertStr(local.get(0), "0.2.0", 401)
+            assert.assertStr(local.get(1), "0.3.0", 402)
+            delete local
+            List<string> far = b.handler.versions("mylib", "fly-registry", "http://corp")
+            assert.assertEqL((long)far.size(), 2, 403)
+            delete far
+            handle {
+                b.handler.versions("mylib", "git", "https://g/mylib")
+            }
+            assert.assertTrue(error.code == RegistryError.BAD_REQUEST, 404)
+            delete b
+        }
+        case "clean removes what was downloaded, never a release": {
+            Bench b = new Bench("clean")
+            released(b.store, "mylib", "0.3.0", "one")
+            b.handler.ensure("json", "1.0.0", "git", "https://g/json", "v1.0.0", false)
+            b.handler.ensure("json", "1.1.0", "git", "https://g/json", "v1.1.0", false)
+            b.handler.ensure("yaml", "2.0.0", "git", "https://g/yaml", "v2.0.0", false)
+            assert.assertEqI(b.handler.clean("json", "1.0.0"), 1, 410)
+            Package gone = b.store.find("json", "1.0.0")
+            assert.assertStr(gone.name, "", 411)
+            handle {
+                b.handler.clean("json", "1.0.0")
+            }
+            assert.assertTrue(error.code == RegistryError.NOT_FOUND, 412)
+            handle {
+                b.handler.clean("mylib", "0.3.0")
+            }
+            assert.assertTrue(error.code == RegistryError.CONFLICT, 413)
+            handle {
+                b.handler.clean("json", "")
+            }
+            assert.assertTrue(error.code == RegistryError.BAD_REQUEST, 414)
+            assert.assertEqI(b.handler.clean("", ""), 2, 415)
+            List<string> names = b.store.names()
+            assert.assertEqL((long)names.size(), 1, 416)
+            assert.assertStr(names.get(0), "mylib", 417)
+            delete names
+            assert.assertEqI(b.handler.clean("", ""), 0, 418)
+            delete b
+        }
+    }
+
+    void requestTest() {
+        case "a request of fly carries the token": {
+            Bench b = new Bench("token")
+            assert.assertEqI(ask(b.handler, "GET", "/api/status", "", "").status, 401, 500)
+            assert.assertEqI(ask(b.handler, "GET", "/api/status", "wrong", "").status, 401, 501)
+            assert.assertEqI(ask(b.handler, "POST", "/api/stop", "", "\{\}").status, 401, 502)
+            assert.assertFalse(b.handler.isStopAsked(), 503)
+            Response r = ask(b.handler, "GET", "/api/status", "t0ken", "")
+            assert.assertEqI(r.status, 200, 504)
+            assert.assertTrue(str.contains(r.body, "\"version\":\"9.9.9\""), 505)
+            delete b
+        }
+        case "ensure, versions, clean and stop over a request": {
+            Bench b = new Bench("api")
+            string want = "\{\"name\":\"json\",\"version\":\"1.2.0\",\"type\":\"git\",\"url\":\"https://g/json\","
+            Response r = ask(b.handler, "POST", "/api/ensure", "t0ken", "{want}\"tag\":\"v1.2.0\"\}")
+            assert.assertEqI(r.status, 200, 510)
+            assert.assertTrue(str.contains(r.body, "\"hash\":\"sha256:"), 511)
+            assert.assertTrue(str.contains(r.body, "\"released\":false"), 521)
+            assert.assertTrue(str.contains(r.body, "\"head\":\"0123456789012345678901234567890123456789\""), 513)
+            Response again = ask(b.handler, "POST", "/api/ensure", "t0ken", "{want}\"refresh\":true\}")
+            assert.assertEqI(again.status, 200, 514)
+            assert.assertEqI(b.fetcher.asked, 2, 515)
+            string far = "\{\"name\":\"json\",\"type\":\"fly-registry\",\"url\":\"http://corp\"\}"
+            Response v = ask(b.handler, "POST", "/api/versions", "t0ken", far)
+            assert.assertStr(v.body, "[\"1.0.0\",\"1.1.0\"]", 516)
+            Response c = ask(b.handler, "POST", "/api/clean", "t0ken", "\{\}")
+            assert.assertStr(c.body, "\{\"removed\":1\}", 517)
+            assert.assertFalse(b.handler.isStopAsked(), 518)
+            assert.assertEqI(ask(b.handler, "POST", "/api/stop", "t0ken", "\{\}").status, 200, 519)
+            assert.assertTrue(b.handler.isStopAsked(), 520)
+            delete b
+        }
+        case "what goes wrong has its status and says why": {
+            Bench b = new Bench("status")
+            string local = "\{\"name\":\"json\",\"version\":\"1.0.0\",\"type\":\"local\"\}"
+            Response missing = ask(b.handler, "POST", "/api/ensure", "t0ken", local)
+            assert.assertEqI(missing.status, 404, 530)
+            assert.assertStr(missing.body, "\{\"error\":\"no release of 'json' 1.0.0 in the local registry\"\}", 531)
+            assert.assertEqI(ask(b.handler, "POST", "/api/ensure", "t0ken", "not json").status, 400, 532)
+            assert.assertEqI(ask(b.handler, "POST", "/api/ensure", "t0ken", "[1]").status, 400, 533)
+            assert.assertEqI(ask(b.handler, "POST", "/api/ensure", "t0ken", "\{\"name\":\"..\"\}").status, 400, 534)
+            b.fetcher.manifest = false
+            string git = "\{\"name\":\"j\",\"version\":\"1\",\"type\":\"git\",\"url\":\"https://g/j\",\"tag\":\"v1\"\}"
+            assert.assertEqI(ask(b.handler, "POST", "/api/ensure", "t0ken", git).status, 502, 535)
+            released(b.store, "mylib", "0.3.0", "one")
+            string named = "\{\"name\":\"mylib\",\"version\":\"0.3.0\"\}"
+            assert.assertEqI(ask(b.handler, "POST", "/api/clean", "t0ken", named).status, 409, 536)
+            assert.assertEqI(ask(b.handler, "GET", "/api/ensure", "t0ken", "").status, 405, 537)
+            assert.assertEqI(ask(b.handler, "POST", "/api/nothing", "t0ken", "\{\}").status, 404, 538)
+            assert.assertEqI(ask(b.handler, "GET", "/elsewhere", "t0ken", "").status, 404, 539)
+            delete b
+        }
+    }
+
+    void servedTest() {
+        case "another machine reads the releases, with no token": {
+            Bench b = new Bench("served")
+            string sum = released(b.store, "mylib", "0.3.0", "one")
+            released(b.store, "mylib", "0.2.0", "one")
+            b.handler.ensure("json", "1.0.0", "git", "https://g/json", "v1.0.0", false)
+            assert.assertStr(ask(b.handler, "GET", "/packages/mylib", "", "").body, "[\"0.2.0\",\"0.3.0\"]", 600)
+            // what was downloaded is not served
+            assert.assertStr(ask(b.handler, "GET", "/packages/json", "", "").body, "[]", 601)
+            assert.assertEqI(ask(b.handler, "GET", "/packages/json/1.0.0", "", "").status, 404, 602)
+            Response meta = ask(b.handler, "GET", "/packages/mylib/0.3.0", "", "")
+            assert.assertEqI(meta.status, 200, 603)
+            string want = "\{\"name\":\"mylib\",\"version\":\"0.3.0\",\"hash\":\"{sum}\","
+            assert.assertStr(meta.body, "{want}\"files\":[\"Manifest.fly\",\"src/a.fly\"]\}", 604)
+            Response file = ask(b.handler, "GET", "/packages/mylib/0.3.0/files/src/a.fly", "", "")
+            assert.assertEqI(file.status, 200, 605)
+            assert.assertStr(file.body, "one", 606)
+            assert.assertEqI(ask(b.handler, "GET", "/packages/mylib/0.3.0/files/src/b.fly", "", "").status, 404, 607)
+            assert.assertEqI(ask(b.handler, "GET", "/packages/mylib/0.9.0", "", "").status, 404, 608)
+            delete b
+        }
+        case "a request never reads outside a package, and never writes": {
+            Bench b = new Bench("outside")
+            released(b.store, "mylib", "0.3.0", "one")
+            string files = "/packages/mylib/0.3.0/files/"
+            assert.assertEqI(ask(b.handler, "GET", "{files}../info", "", "").status, 400, 610)
+            assert.assertEqI(ask(b.handler, "GET", "{files}..%2finfo", "", "").status, 400, 611)
+            assert.assertEqI(ask(b.handler, "GET", "{files}src%5ca.fly", "", "").status, 400, 612)
+            assert.assertEqI(ask(b.handler, "GET", "/packages/..%2f..%2fformat", "", "").status, 400, 613)
+            assert.assertEqI(ask(b.handler, "GET", "/packages/mylib/..", "", "").status, 400, 614)
+            assert.assertEqI(ask(b.handler, "POST", "/packages/mylib/0.4.0", "t0ken", "x").status, 405, 615)
+            assert.assertEqI(ask(b.handler, "DELETE", "/packages/mylib/0.3.0", "t0ken", "").status, 405, 616)
+            delete b
+        }
+    }
+
+    void gitTest() {
+        case "a repository gives a tag, and nothing else": {
+            string root = path.absolute("registry_suite_git")
+            fs.dirDeleteAll(root)
+            string repo = path.join(root, "repo")
+            fs.dirCreateAll(path.join(repo, "src"), 493)
+            fs.writeBytes(path.join(repo, "Manifest.fly"), "class Manifest : fly.meta.Manifest \{\r\n\}\r\n", 420)
+            fs.writeBytes(path.join(path.join(repo, "src"), "a.fly"), "one\n", 420)
+            string[] init = {"init", "--quiet", "--initial-branch=main"}
+            string[] add = {"-c", "core.autocrlf=false", "add", "-A"}
+            string[] commit = {"commit", "--quiet", "-m", "one"}
+            string[] tag = {"tag", "v1.2.0"}
+            int made = git(repo, init) + git(repo, add) + git(repo, commit) + git(repo, tag)
+            assert.assertEqI(made, 0, 700)
+
+            Store store = new Store(path.join(root, "registry"))
+            Fetcher fetcher = new Fetcher(store.tmpDir())
+            RegistryHandler handler = new RegistryHandler(store, fetcher, "t0ken", "9.9.9")
+            Package p = handler.ensure("json", "1.2.0", "git", repo, "v1.2.0", false)
+            assert.assertEqI(str.len(p.head), 40, 701)
+            string files = store.filesOf("json", "1.2.0")
+            // the bytes the repository holds, whatever this machine does to line ends
+            assert.assertStr(fs.readBytes(path.join(files, "Manifest.fly")),
+                    "class Manifest : fly.meta.Manifest \{\r\n\}\r\n", 702)
+            assert.assertStr(fs.readBytes(path.join(path.join(files, "src"), "a.fly")), "one\n", 703)
+            assert.assertFalse(path.isDir(path.join(files, ".git")), 704)
+            // the clone it was read from is gone
+            assert.assertEqI(entries(store.tmpDir()), 0, 705)
+
+            handle {
+                handler.ensure("json", "9.9.9", "git", repo, "main", false)
+            }
+            assert.assertTrue(error.code == RegistryError.UPSTREAM, 706)
+            assert.assertTrue(str.contains(error.message, "is not a tag of"), 707)
+            handle {
+                handler.ensure("json", "3.0.0", "git", repo, "v3.0.0", false)
+            }
+            assert.assertTrue(error.code == RegistryError.UPSTREAM, 708)
+            // an address that would run a command, or be read as an option
+            string runs = "ext::sh -c touch% {path.join(root, "pwned")}"
+            handle {
+                handler.ensure("evil", "1.0.0", "git", runs, "v1", false)
+            }
+            assert.assertTrue(error.code == RegistryError.UPSTREAM, 709)
+            assert.assertFalse(path.isFile(path.join(root, "pwned")), 710)
+            handle {
+                handler.ensure("evil", "1.0.0", "git", "--upload-pack=x", "v1", false)
+            }
+            assert.assertTrue(error.code == RegistryError.BAD_REQUEST, 711)
+            assert.assertEqI(entries(store.tmpDir()), 0, 712)
+            List<string> names = store.names()
+            assert.assertEqL((long)names.size(), 1, 713)
+            delete names
+            delete handler
+            delete fetcher
+            delete store
+            fs.dirDeleteAll(root)
         }
     }
 }

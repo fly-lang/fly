@@ -1,0 +1,343 @@
+namespace fly.registry
+
+import fly.str
+import fly.hash
+import fly.json
+import fly.json.JsonValue
+import fly.uuid
+import fly.os.fs
+import fly.os.fs.DirEntry
+import fly.os.path
+import fly.os.time
+import fly.data.List
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Store — the directory of the local registry, the one place for Fly code on a
+// machine (fly-lang/fly#494): the releases made here and every package that was
+// downloaded.
+//
+//   <root>/format                             the number of this layout
+//   <root>/packages/<name>/<version>/info     what the package is (Package)
+//   <root>/packages/<name>/<version>/files/   its files, as they were released
+//   <root>/tmp/                               what is being made
+//
+// A package is made in tmp/ and moved to its place in one step: one that is in
+// packages/ is whole, whatever stopped the program before. One program writes a
+// Store at a time (main.fly sees to that).
+// ─────────────────────────────────────────────────────────────────────────────
+
+// Package — one version of a package, as its `info` file tells it. `name` is
+// empty for a package that is not there.
+public struct Package {
+    string name
+    string version
+    // made on this machine by `fly release`, not downloaded
+    bool released
+    // where it was downloaded from: "git" or "fly-registry", and the address
+    string type
+    string url
+    // the commit of a package from git
+    string head
+    // the checksum of its files, "sha256:<hex>"
+    string hash
+    // when it was stored, in seconds
+    long time
+    // what the Manifest.fly of a release says the package is
+    string description
+}
+
+public class Store {
+
+    string root
+
+    // It fails when the directory cannot be made, and with RegistryError.FORMAT
+    // when it holds a registry of another format.
+    public Store(const string root) {
+        this.root = root
+        fs.dirCreateAll(this.packagesDir(), 493)
+        string mark = path.join(root, "format")
+        if path.isFile(mark) {
+            string has = str.trim(fs.readStr(mark))
+            if has != "1" {
+                fail RegistryError.FORMAT, "'{root}' is a registry of format {has}: this fly-registry knows format 1"
+            }
+        } else {
+            fs.writeStr(mark, "1\n", 420)
+        }
+        // what an earlier run was making when it stopped
+        this.dropTree(this.tmpDir())
+        fs.dirCreateAll(this.tmpDir(), 493)
+    }
+
+    public string getRoot() {
+        return this.root
+    }
+
+    public string packagesDir() {
+        return path.join(this.root, "packages")
+    }
+
+    public string tmpDir() {
+        return path.join(this.root, "tmp")
+    }
+
+    // dirOf — the directory of a version, there or not.
+    public string dirOf(const string name, const string version) {
+        return path.join(path.join(this.packagesDir(), name), version)
+    }
+
+    // filesOf — where the files of a version are.
+    public string filesOf(const string name, const string version) {
+        return path.join(this.dirOf(name, version), "files")
+    }
+
+    // ── reading ──────────────────────────────────────────────────────────────
+
+    // find — the package of this name and version; one with no name when it is
+    // not in the registry.
+    public Package find(const string name, const string version) {
+        Package p = new Package()
+        string info = path.join(this.dirOf(name, version), "info")
+        if path.isFile(info) == false {
+            return p
+        }
+        JsonValue o = json.parse(fs.readStr(info))
+        p.name = name
+        p.version = version
+        p.released = this.flagIn(o, "released")
+        p.type = this.textIn(o, "type")
+        p.url = this.textIn(o, "url")
+        p.head = this.textIn(o, "head")
+        p.hash = this.textIn(o, "hash")
+        p.time = this.numberIn(o, "time")
+        p.description = this.textIn(o, "description")
+        delete o
+        return p
+    }
+
+    private string textIn(const JsonValue o, const string key) {
+        if o.isObject() && o.has(key) {
+            JsonValue v = o.get(key)
+            if v.isString() {
+                return v.asString()
+            }
+        }
+        return ""
+    }
+
+    private bool flagIn(const JsonValue o, const string key) {
+        if o.isObject() && o.has(key) {
+            JsonValue v = o.get(key)
+            if v.isBool() {
+                return v.asBool()
+            }
+        }
+        return false
+    }
+
+    private long numberIn(const JsonValue o, const string key) {
+        if o.isObject() && o.has(key) {
+            JsonValue v = o.get(key)
+            if v.isNumber() {
+                return v.asLong()
+            }
+        }
+        return 0
+    }
+
+    // names — the packages of the registry, sorted byte by byte. The caller
+    // deletes the list.
+    public List<string> names() {
+        List<string> found = this.dirsIn(this.packagesDir())
+        found.sort((const string a, const string b) {
+            return str.compare(a, b)
+        })
+        return found
+    }
+
+    // versionsOf — the versions of a package, in their order (compareVersions);
+    // none for a package that is not there. The caller deletes the list.
+    public List<string> versionsOf(const string name) {
+        string dir = path.join(this.packagesDir(), name)
+        List<string> all = this.dirsIn(dir)
+        List<string> found = new List<string>()
+        for v in all {
+            if path.isFile(path.join(path.join(dir, v), "info")) {
+                found.add(v)
+            }
+        }
+        delete all
+        found.sort(compareVersions)
+        return found
+    }
+
+    private List<string> dirsIn(const string dir) {
+        List<string> found = new List<string>()
+        if path.isDir(dir) == false {
+            return found
+        }
+        List<DirEntry> entries = fs.dirRead(dir)
+        for e in entries {
+            if e.stat.is_dir != 0 {
+                found.add(e.name)
+            }
+        }
+        delete entries
+        return found
+    }
+
+    // files — the files below `dir`, each as its path from there with '/' between
+    // the parts, sorted byte by byte. A link is not a file of a package. The
+    // caller deletes the list.
+    public List<string> files(const string dir) {
+        List<string> found = new List<string>()
+        handle {
+            this.walk(dir, "", found)
+        }
+        if error {
+            delete found
+            fail error
+        }
+        found.sort((const string a, const string b) {
+            return str.compare(a, b)
+        })
+        return found
+    }
+
+    private void walk(const string dir, const string prefix, const List<string> found) {
+        List<DirEntry> entries = fs.dirRead(dir)
+        handle {
+            for e in entries {
+                string rel = e.name
+                if prefix != "" {
+                    rel = "{prefix}/{e.name}"
+                }
+                if e.stat.is_dir != 0 {
+                    this.walk(path.join(dir, e.name), rel, found)
+                } elsif e.stat.is_file != 0 {
+                    found.add(rel)
+                }
+            }
+        }
+        delete entries
+        if error {
+            fail error
+        }
+    }
+
+    // hashOf — the checksum of the files below `dir`: of the path and the SHA-256
+    // of each, in the order of files(). It is the same wherever the package was
+    // unpacked, and changes with any byte and any name of it.
+    public string hashOf(const string dir) {
+        List<string> all = this.files(dir)
+        string lines = ""
+        handle {
+            for f in all {
+                lines += "{f}\n{hash.sha256File(path.join(dir, f))}\n"
+            }
+        }
+        delete all
+        if error {
+            fail error
+        }
+        return hash.sha256String(lines)
+    }
+
+    // ── writing ──────────────────────────────────────────────────────────────
+
+    // stage — a new directory of tmp/, with an empty files/ in it: where a
+    // package is made before put() takes it.
+    public string stage() {
+        string dir = path.join(this.tmpDir(), uuid.v4())
+        fs.dirCreateAll(path.join(dir, "files"), 493)
+        return dir
+    }
+
+    // drop — remove a directory of stage() that put() did not take.
+    public void drop(const string staged) {
+        this.dropTree(staged)
+    }
+
+    // put — the package made in `staged` takes its place in the registry, in one
+    // step; the version that was there, if any, goes. It fails with
+    // RegistryError.CONFLICT when a package is there whose name differs in case
+    // alone: the two would be one directory on Windows and macOS.
+    public void put(const string staged, const Package p) {
+        List<string> known = this.dirsIn(this.packagesDir())
+        string twin = ""
+        for other in known {
+            if str.equalsIgnoreCase(other, p.name) && other != p.name {
+                twin = other
+            }
+        }
+        delete known
+        if twin != "" {
+            fail RegistryError.CONFLICT, "package '{p.name}' differs from '{twin}' in case alone"
+        }
+        JsonValue o = json.newObject()
+        o.put("name", p.name)
+        o.put("version", p.version)
+        o.put("released", p.released)
+        o.put("type", p.type)
+        o.put("url", p.url)
+        o.put("head", p.head)
+        o.put("hash", p.hash)
+        o.put("time", time.nowSec())
+        o.put("description", p.description)
+        string text = o.writePretty(2)
+        delete o
+        fs.writeStr(path.join(staged, "info"), text, 420)
+
+        string dir = this.dirOf(p.name, p.version)
+        fs.dirCreateAll(path.dirname(dir), 493)
+        string old = ""
+        if path.isDir(dir) {
+            old = path.join(this.tmpDir(), "old-{uuid.v4()}")
+            fs.rename(dir, old)
+        }
+        handle {
+            fs.rename(staged, dir)
+        }
+        if error {
+            if old != "" {
+                this.moveBack(old, dir)
+            }
+            fail error
+        }
+        if old != "" {
+            this.dropTree(old)
+        }
+    }
+
+    // remove — take a version out of the registry, in one step; nothing happens
+    // when it is not there.
+    public void remove(const string name, const string version) {
+        string dir = this.dirOf(name, version)
+        if path.isDir(dir) == false {
+            return
+        }
+        string old = path.join(this.tmpDir(), "old-{uuid.v4()}")
+        fs.rename(dir, old)
+        this.dropTree(old)
+        // the directory of the package goes with its last version
+        handle {
+            fs.dirDelete(path.dirname(dir))
+        }
+    }
+
+    private void moveBack(const string from, const string to) {
+        handle {
+            fs.rename(from, to)
+        }
+    }
+
+    // dropTree — delete a directory and what it holds, if it is there. What
+    // cannot be deleted stays in tmp/, which the next start empties.
+    private void dropTree(const string dir) {
+        handle {
+            if path.isDir(dir) {
+                fs.dirDeleteAll(dir)
+            }
+        }
+    }
+}

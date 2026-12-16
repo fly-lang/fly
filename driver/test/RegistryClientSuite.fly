@@ -1,0 +1,95 @@
+namespace fly.driver.test
+
+import fly.driver.*
+
+import fly.assert
+import fly.os.env
+import fly.os.path
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// RegistryClientSuite — what `fly` works out by itself before it asks the local
+// registry (RegistryClient.fly, fly-lang/fly#494): where the registry is, and
+// which git addresses name a repository of this machine (fly-lang/fly#419),
+// given to fly-registry as an absolute path. What the registry answers is
+// checked with a real one, in ci/*/test_registry.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// setOrDel — the variable as it was: `value`, or not set for "".
+private void setOrDel(const string name, const string value) {
+    if str.isEmpty(value) {
+        env.del(name)
+    } else {
+        env.set(name, value)
+    }
+}
+
+// rootWith — registryRoot() with these variables ("" = not set); the environment
+// is as before when it returns.
+private string rootWith(const string flyHome, const string home, const string profile) {
+    string[] names = {"FLYLANG_HOME", "HOME", "USERPROFILE"}
+    string[] given = {flyHome, home, profile}
+    string[] old = {"", "", ""}
+    for int i = 0; i < 3; i++ {
+        string v = ""
+        _, v = env.find(names[i])
+        old[i] = v
+        setOrDel(names[i], given[i])
+    }
+    string root = registryRoot()
+    for int i = 0; i < 3; i++ {
+        setOrDel(names[i], old[i])
+    }
+    return root
+}
+
+suite RegistryClientSuite {
+
+    void rootTest() {
+        case "the registry is in FLYLANG_HOME": {
+            assert.assertStr(rootWith("/f", "/h", "/p"), path.join("/f", "registry"), 20)
+        }
+        case "else in .flylang of HOME": {
+            string want = path.join(path.join("/h", ".flylang"), "registry")
+            assert.assertStr(rootWith("", "/h", "/p"), want, 21)
+        }
+        case "without HOME, as from PowerShell, in USERPROFILE": {
+            string want = path.join(path.join("/p", ".flylang"), "registry")
+            assert.assertStr(rootWith("", "", "/p"), want, 22)
+        }
+        case "with no home at all there is none": {
+            assert.assertStr(rootWith("", "", ""), "", 23)
+        }
+    }
+
+    void localUrlTest() {
+        case "which git addresses are on this machine": {
+            assert.assertTrue(isLocalGitUrl("../jsonrepo"), 1)
+            assert.assertTrue(isLocalGitUrl("/srv/git/jsonrepo"), 2)
+            assert.assertTrue(isLocalGitUrl("C:/work/jsonrepo"), 3)
+            assert.assertTrue(isLocalGitUrl("C:\\work\\jsonrepo"), 4)
+            assert.assertTrue(isLocalGitUrl("file:///C:/work/jsonrepo"), 5)
+            assert.assertTrue(isLocalGitUrl("file:///srv/git/jsonrepo"), 6)
+            assert.assertFalse(isLocalGitUrl("https://github.com/o/jsonrepo.git"), 7)
+            assert.assertFalse(isLocalGitUrl("git@github.com:o/jsonrepo.git"), 8)
+            assert.assertFalse(isLocalGitUrl("github.com:o/jsonrepo"), 9)
+            assert.assertFalse(isLocalGitUrl("ssh://git@host:22/o/r"), 10)
+        }
+        case "a relative path is the only relative address": {
+            assert.assertTrue(isRelativeGitPath("../jsonrepo"), 11)
+            assert.assertFalse(isRelativeGitPath("file:///srv/git/jsonrepo"), 12)
+            assert.assertFalse(isRelativeGitPath("https://github.com/o/jsonrepo.git"), 13)
+        }
+        case "fly-registry is given a repository of this machine by its absolute path": {
+            string here = env.cwdGet()
+            assert.assertStr(gitAddress("jsonrepo"), path.absolute("jsonrepo"), 14)
+            assert.assertTrue(path.isAbsolute(gitAddress("../jsonrepo")), 15)
+            assert.assertStr(env.cwdGet(), here, 16)
+        }
+        case "an address that is not a path goes as it is written": {
+            assert.assertStr(gitAddress("https://github.com/o/jsonrepo.git"), "https://github.com/o/jsonrepo.git", 17)
+            assert.assertStr(gitAddress("git@github.com:o/jsonrepo.git"), "git@github.com:o/jsonrepo.git", 18)
+            assert.assertStr(gitAddress("file:///srv/git/jsonrepo"), "file:///srv/git/jsonrepo", 19)
+        }
+    }
+}

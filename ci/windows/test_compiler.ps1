@@ -65,8 +65,6 @@ New-Item -ItemType Directory -Force "$($PWD.Drive.Root)tmp\cg" | Out-Null
 # Default 2 = the artifact that ships; use STAGE=1 for meaningful compiler-suite
 # results while the stage2 binary is still miscompiled. $env:FLY overrides all.
 $STAGE = if ($env:STAGE) { $env:STAGE } else { '2' }
-# the suites of the package cache write in one of their own, not in ~/.flylang
-if (-not $env:FLYLANG_CACHE) { $env:FLYLANG_CACHE = "$PWD/.fly/bootstrap/test/package-cache".Replace('\', '/') }
 $STAGE_PREV = "stage$STAGE"
 $STAGE_FLY  = ".fly/bootstrap/$STAGE_PREV/fly.exe"
 $FLY = if ($env:FLY) { $env:FLY } else { $STAGE_FLY }

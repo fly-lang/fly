@@ -2,776 +2,655 @@ namespace fly.registry
 
 import fly.str
 import fly.json
-import fly.codec
+import fly.json.JsonValue
 import fly.crypto
-import fly.targz
-import fly.targz.TarGzError
-import fly.targz.TarReader
 import fly.net.http
 import fly.net.http.Request
 import fly.net.http.Response
 import fly.os.fs
-import fly.os.fs.DirEntry
-import fly.os.fs.File
-import fly.os.fs.Stat
 import fly.os.path
-import fly.os.time
 import fly.data.List
-import fly.data.Map
-import fly.data.Set
 
 // ─────────────────────────────────────────────────────────────────────────────
-// RegistryHandler — the registry's core logic, no sockets: route() takes a
-// request and returns the response.
+// RegistryHandler — what the local registry answers, no sockets: route() takes a
+// request and returns the response (fly-lang/fly#494).
 //
-// API (what the driver's RegistryFetcher, driver/lib/RegistryFetcher.fly, speaks):
-//   GET  /v1/{name}                    → JSON array of available versions
-//   GET  /v1/{name}/{version}          → package metadata
-//   GET  /v1/{name}/{version}/download → source tarball (.tar.gz)
-//   POST /v1/{name}/{version}          → upload a source tarball
-//   GET  /v1/search?q={query}          → JSON array of matching package names
-// HEAD is answered as GET, any other method with 405.
+// For `fly`, on this machine. Each request carries the token fly-registry wrote
+// next to its address (`Authorization: Bearer <token>`): a page open in a browser
+// can reach 127.0.0.1 too, and must not be able to make the registry download.
+//   GET  /api/status     the version of this fly-registry
+//   GET  /api/list       what the registry holds
+//   POST /api/ensure     { name, version, type, url, tag, refresh } → the package,
+//                        downloaded first when it is not in the registry
+//   POST /api/versions   { name, type, url } → the versions its registry has of it
+//   POST /api/check      { name, version } → the checksum its files have now
+//   POST /api/release    { name, version, dir, paths, override } → make a release of
+//                        the project in `dir` (fly-lang/fly#495)
+//   POST /api/clean      { name, version } → remove what was downloaded
+//   POST /api/stop       stop the registry
 //
-// Storage layout:
-//   <storage>/<name>/<version>.tar.gz          the published tarball
-//   <storage>/<name>/<version>/Manifest.fly    extracted metadata
+// For the browser, to read only and with no token:
+//   GET /                what the registry holds, as a page (fly-lang/fly#496)
 //
-// A version is published when its tarball has its name. Each file is written
-// beside its place and renamed into it, the manifest first: whatever stops the
-// server leaves a version whole or absent. A published version never changes.
+// For another machine, to read only and with no token: the releases made here.
+//   GET /packages/<name>                         the versions, a JSON array
+//   GET /packages/<name>/<version>               its checksum and its files
+//   GET /packages/<name>/<version>/files/<path>  one file
 //
-// {name} and {version} become FILESYSTEM path segments. Every request is held to
-// safeSegment; a new package to isPackageName and isVersion, which ask for more:
-// what an older registry has stored stays readable.
+// `type` says where a package is looked for, and it is looked for there alone:
+// "local" is a release made on this machine, "git" a repository at a tag,
+// "fly-registry" another registry. One package has a name and a version, whatever
+// its origin: the same name and version with another content is a conflict.
 //
-// A storage has one registry writing to it, and a RegistryHandler one thread.
+// A RegistryHandler answers one request at a time, and is the only writer of its
+// Store; /api/status alone, which reads nothing that changes, may be asked
+// while another request is answered.
 // ─────────────────────────────────────────────────────────────────────────────
-
-// safeSegment — a name/version usable as a single path component: non-empty,
-// no '/', '\', NUL, no leading '.', and not '..'.
-public bool safeSegment(const string s) {
-    if str.isEmpty(s) || str.startsWith(s, ".") {
-        return false
-    }
-    for i in 0..str.len(s) - 1 {
-        int c = str.byteAt(s, i) & 255
-        if c == 47 || c == 92 || c == 0 {
-            return false
-        }
-    }
-    return true
-}
-
-// isPackageName — can a new package have this name? ASCII letters, digits, '-', '_'
-// and '.', 64 at most, a letter or a digit at both ends. Not `search`, which is a
-// route, and not a name Windows keeps for a device.
-public bool isPackageName(const string s) {
-    return isPlain(s, false) && str.equalsIgnoreCase(s, "search") == false && isDevice(s) == false
-}
-
-// isVersion — can a new version be written like this? As a name, with '+' too. One that
-// ends in .tar.gz would have its directory where the tarball of another version goes.
-public bool isVersion(const string s) {
-    return isPlain(s, true) && str.endsWith(str.toLower(s), ".tar.gz") == false && isDevice(s) == false
-}
-
-// isPlain — the characters isPackageName and isVersion take.
-private bool isPlain(const string s, const bool plus) {
-    int n = str.len(s)
-    if n == 0 || n > 64 || isAlnum(s, 0) == false || isAlnum(s, n - 1) == false {
-        return false
-    }
-    for i in 0..n - 1 {
-        int c = str.byteAt(s, i) & 255
-        bool mark = c == 45 || c == 46 || c == 95 || (plus && c == 43)
-        if mark == false && isAlnum(s, i) == false {
-            return false
-        }
-    }
-    return true
-}
-
-private bool isAlnum(const string s, const int i) {
-    int c = str.byteAt(s, i) & 255
-    return (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
-}
-
-private bool isDigit(const string s, const int i) {
-    int c = str.byteAt(s, i) & 255
-    return c >= 48 && c <= 57
-}
-
-// isDevice — a name that opens a device on Windows, whatever follows its first dot.
-private bool isDevice(const string s) {
-    string base = str.toLower(s)
-    bool dotted = false
-    int dot = 0
-    dotted, dot = str.find(base, ".")
-    if dotted {
-        base = str.substring(base, 0, dot)
-    }
-    if base == "con" || base == "prn" || base == "aux" || base == "nul" {
-        return true
-    }
-    return str.len(base) == 4 && isDigit(base, 3) && (str.startsWith(base, "com") || str.startsWith(base, "lpt"))
-}
-
-// compareVersions — the order of the versions of a package: those made of numbers and
-// dots first (a leading `v` apart), number by number, a missing one counting 0; then
-// the free ones (`1.0.0-RC1`, `nightly`), which have no order but that of their bytes.
-public int compareVersions(const string a, const string b) {
-    bool canonical = isCanonical(a)
-    if canonical != isCanonical(b) {
-        if canonical {
-            return -1
-        }
-        return 1
-    }
-    if canonical {
-        int c = compareNumbers(a, b)
-        if c != 0 {
-            return c
-        }
-    }
-    return str.compare(a, b)
-}
-
-// numbersAt — where the numbers of a version start: after a leading `v`.
-private int numbersAt(const string s) {
-    if str.startsWith(s, "v") || str.startsWith(s, "V") {
-        return 1
-    }
-    return 0
-}
-
-// isCanonical — a version of numbers and dots alone, as the package manager reads it.
-private bool isCanonical(const string s) {
-    int n = str.len(s)
-    int digits = 0
-    int i = numbersAt(s)
-    while i < n {
-        if isDigit(s, i) {
-            digits = digits + 1
-        } elsif digits > 0 && str.byteAt(s, i) == 46 {
-            digits = 0
-        } else {
-            return false
-        }
-        i = i + 1
-    }
-    return digits > 0
-}
-
-// compareNumbers — two canonical versions, by their numbers, however long these are.
-private int compareNumbers(const string a, const string b) {
-    int i = numbersAt(a)
-    int k = numbersAt(b)
-    while i < str.len(a) || k < str.len(b) {
-        int iEnd = numberEnd(a, i)
-        int kEnd = numberEnd(b, k)
-        i = skipZeros(a, i, iEnd)
-        k = skipZeros(b, k, kEnd)
-        if iEnd - i != kEnd - k {
-            return (iEnd - i) - (kEnd - k)
-        }
-        while i < iEnd {
-            int diff = (str.byteAt(a, i) & 255) - (str.byteAt(b, k) & 255)
-            if diff != 0 {
-                return diff
-            }
-            i = i + 1
-            k = k + 1
-        }
-        i = iEnd + 1
-        k = kEnd + 1
-    }
-    return 0
-}
-
-// numberEnd — where the number that starts at `from` ends; `from` past the text.
-private int numberEnd(const string s, const int from) {
-    int i = from
-    while i < str.len(s) && str.byteAt(s, i) != 46 {
-        i = i + 1
-    }
-    return i
-}
-
-private int skipZeros(const string s, const int from, const int to) {
-    int i = from
-    while i < to && str.byteAt(s, i) == 48 {
-        i = i + 1
-    }
-    return i
-}
-
-// decoded — percent-decoding of a path segment, where a '+' is a '+'. A text with a
-// broken escape is taken as it is written.
-private string decoded(const string s) {
-    string dec = s
-    handle {
-        dec = codec.percentDecode(s)
-    }
-    return dec
-}
-
-// urlDecode — percent-decoding plus '+' → space (the query-string convention).
-public string urlDecode(const string s) {
-    return str.replace(decoded(s), "+", " ")
-}
-
-// jsonStringArray — ["a","b",…]. json.escape returns the BODY of the string
-// (no surrounding quotes), so the quotes are added here.
-public string jsonStringArray(const List<string> xs) {
-    string s = "["
-    string comma = ""
-    for x in xs {
-        s += comma
-        s += "\""
-        s += json.escape(x)
-        s += "\""
-        comma = ","
-    }
-    s += "]"
-    return s
-}
-
-// holds — is `name` in `names`, which are sorted byte by byte?
-private bool holds(const List<string> names, const string name) {
-    int from = 0
-    int to = (int)names.size()
-    while from < to {
-        int mid = from + (to - from) / 2
-        int c = str.compare(names.get(mid), name)
-        if c == 0 {
-            return true
-        }
-        if c < 0 {
-            from = mid + 1
-        } else {
-            to = mid
-        }
-    }
-    return false
-}
-
-// twinOf — the one of `names` that differs from `name` in case alone, "" when none
-// does: the two would be one file on Windows and macOS.
-private string twinOf(const List<string> names, const string name) {
-    for other in names {
-        if str.equalsIgnoreCase(other, name) && other != name {
-            return other
-        }
-    }
-    return ""
-}
-
-// text — a response of plain text.
-private Response text(const int status, const string body) {
-    return http.reply(status, "text/plain", body)
-}
-
-// notAllowed — the route exists, and does not take the method.
-private Response notAllowed(const string methods) {
-    Response r = text(405, "method not allowed")
-    http.setHeader(r, "Allow", methods)
-    return r
-}
-
-// Listing — what a directory of the storage holds, kept in memory: a directory of
-// thousands takes long to read. It is read again when the directory has changed,
-// whoever changed it.
-private class Listing {
-
-    List<string> names                      // null before the first use
-    long stamp                              // when the directory changed, as `names` saw it
-    long again                              // when to read it again even so, 0 for never
-
-    // isFresh — do the names still stand for a directory that changed at `stamp`?
-    bool isFresh(const long stamp) {
-        return this.names != null && stamp == this.stamp && (this.again == 0 || now() < this.again)
-    }
-
-    // fill — the names read from a directory that had changed at `stamp`.
-    void fill(const long stamp, const List<string> names) {
-        delete this.names
-        this.names = names
-        this.stamp = stamp
-        this.again = 0
-        long read = now()
-        if read - stamp < 2000000000 {
-            // a directory tells its changes apart only so finely: another one may have
-            // the same time, so it is read once more when none can
-            this.again = read + 2000000000
-        }
-    }
-
-    // put — the registry itself has added `name` to `dir`, whose other names are known.
-    void put(const string dir, const string name, const (int)(const string, const string) order) {
-        if this.names != null && this.names.has(name) == false {
-            this.names.add(name)
-            this.names.sort(order)
-            this.stamp = changedAt(dir)
-            this.again = now() + 2000000000
-        }
-    }
-
-    delete() {
-        delete this.names
-    }
-}
-
-private long now() {
-    return time.unixNano(time.now())
-}
-
-// changedAt — when a directory last changed, in nanoseconds.
-private long changedAt(const string dir) {
-    Stat st = fs.stat(dir)
-    return (long)st.mtime_sec * 1000000000 + (long)st.mtime_nsec
-}
 
 public class RegistryHandler {
 
-    string storage
+    Store store
+    Fetcher fetcher
     string token
-    bool open                               // are uploads taken when there is no token?
-    Listing packages                        // the names of the packages, in byte order
-    Map<string, Listing> versions           // the versions of each package asked for, in their order
-    Set<string> bare                        // the stored versions known to have no manifest
+    string version
+    int idle            // the seconds with no request it stops after, 0 for never
+    bool stopAsked
 
-    // `open`: with no token, is every upload taken, or none?
-    public RegistryHandler(const string storage, const string token, const bool open) {
-        this.storage = storage
+    // `store` and `fetcher` stay the caller's. `version` is the release of Fly
+    // this registry belongs to.
+    public RegistryHandler(const Store store, const Fetcher fetcher, const string token, const string version) {
+        this.store = store
+        this.fetcher = fetcher
         this.token = token
-        this.open = open
-        fs.dirCreateAll(storage, 493)
-        this.packages = new Listing()
-        this.versions = new Map<string, Listing>()
-        this.bare = new Set<string>()
+        this.version = version
+        this.idle = 0
+        this.stopAsked = false
     }
 
-    public string getStorage() {
-        return this.storage
-    }
-    public bool requiresAuth() {
-        return str.isEmpty(this.token) == false
-    }
-
-    // ── storage layout ───────────────────────────────────────────────────────
-
-    public string pkgDir(const string name) {
-        return path.join(this.storage, name)
+    // setIdle — the time with no request this registry stops after, which its
+    // status tells: 0 for one that runs until it is stopped.
+    public void setIdle(const int seconds) {
+        this.idle = seconds
     }
 
-    public string tarballPath(const string name, const string version) {
-        return path.join(this.pkgDir(name), "{version}.tar.gz")
+    // isStopAsked — has a request asked the registry to stop?
+    public bool isStopAsked() {
+        return this.stopAsked
     }
 
-    public string manifestPath(const string name, const string version) {
-        return path.join(path.join(this.pkgDir(name), version), "Manifest.fly")
-    }
+    // ── packages ─────────────────────────────────────────────────────────────
 
-    // packageNames — the names of the packages, in byte order.
-    private List<string> packageNames() {
-        long stamp = changedAt(this.storage)
-        if this.packages.isFresh(stamp) == false {
-            List<DirEntry> entries = fs.dirRead(this.storage)
-            List<string> names = new List<string>()
-            for e in entries {
-                if e.stat.is_dir != 0 || (e.stat.is_symlink != 0 && path.isDir(this.pkgDir(e.name))) {
-                    names.add(e.name)
-                }
+    // ensure — the package `name` `version`, looked for where `type` says. One
+    // that is in the registry from there is given as it is; with `refresh` it is
+    // downloaded again and takes the place of what was there. A release made on
+    // this machine is never replaced by a download.
+    public Package ensure(const string name, const string version, const string type, const string url,
+            const string tag, const bool refresh) {
+        if isPackageName(name) == false {
+            fail RegistryError.BAD_REQUEST, "'{name}' cannot be the name of a package"
+        }
+        if isVersion(version) == false {
+            fail RegistryError.BAD_REQUEST, "'{version}' cannot be a version of '{name}'"
+        }
+        Package has = this.held(name, version)
+        bool there = has.name != ""
+        if type == "local" {
+            if there && has.released {
+                return has
             }
-            delete entries
-            this.packages.fill(stamp, names)
+            fail RegistryError.NOT_FOUND, "no release of '{name}' {version} in the local registry"
         }
-        return this.packages.names
-    }
+        if type != "git" && type != "fly-registry" {
+            fail RegistryError.BAD_REQUEST, "'{type}' is not a place a package comes from"
+        }
+        bool same = there && has.released == false && has.type == type && has.url == url
+        if same && refresh == false {
+            return has
+        }
 
-    // versionsOf — the versions of a package that is there, in their order.
-    private List<string> versionsOf(const string name) {
-        // where case does not count a package answers to many names: one is kept
-        string key = ""
-        if holds(this.packageNames(), name) {
-            key = name
-        }
-        Listing kept = null
-        bool found = false
-        found, kept = this.versions.find(key)
-        if found == false {
-            kept = new Listing()
-            this.versions.put(key, kept)
-        }
-        string dir = this.pkgDir(name)
-        long stamp = changedAt(dir)
-        if str.isEmpty(key) || kept.isFresh(stamp) == false {
-            List<DirEntry> entries = fs.dirRead(dir)
-            List<string> names = new List<string>()
-            for e in entries {
-                if str.endsWith(e.name, ".tar.gz") {
-                    names.add(str.substring(e.name, 0, str.len(e.name) - 7))
-                }
-            }
-            delete entries
-            names.sort(compareVersions)
-            kept.fill(stamp, names)
-        }
-        return kept.names
-    }
-
-    // ── who may publish ──────────────────────────────────────────────────────
-
-    // uploadStatus — 0 when a request with this Authorization header may publish, or
-    // the status that refuses it.
-    private int uploadStatus(const Request q) {
-        if str.isEmpty(this.token) {
-            if this.open {
-                return 0
-            }
-            return 403
-        }
-        string given = ""
-        _, given = http.findHeader(q, "Authorization")
-        if str.startsWith(given, "Bearer ") &&
-                crypto.equalsConstantTime(str.substring(given, 7, str.len(given)), this.token) {
-            return 0
-        }
-        return 401
-    }
-
-    // admit — what Server.admit asks: 0 to receive the body of the request, or the
-    // status that refuses it. Only an upload has a body.
-    public int admit(const Request q) {
-        if q.method == "POST" {
-            return this.uploadStatus(q)
-        }
-        bool coded = false
-        bool sized = false
-        string length = ""
-        coded, _ = http.findHeader(q, "Transfer-Encoding")
-        sized, length = http.findHeader(q, "Content-Length")
-        if coded || (sized && length != "0") {
-            return 413
-        }
-        return 0
-    }
-
-    // ── archives ─────────────────────────────────────────────────────────────
-
-    // manifestIn — the text of the Manifest.fly of an archive, at its root or else one
-    // directory deep ("pkg/Manifest.fly"), the two layouts real archives use; "" when
-    // it has none. The archive is read to its end: a damaged one fails.
-    private string manifestIn(const string tarBytes) {
-        TarReader t = new TarReader(tarBytes)
-        string found = ""
-        bool atRoot = false
+        string staged = this.store.stage()
+        Package got = new Package()
         handle {
-            while t.next() {
-                string entry = t.name()
-                if str.startsWith(entry, "./") {
-                    entry = str.substring(entry, 2, str.len(entry))
-                }
-                if t.isFile() && atRoot == false {
-                    if entry == "Manifest.fly" {
-                        found = t.data()
-                        atRoot = true
-                    } elsif str.isEmpty(found) && str.endsWith(entry, "/Manifest.fly") && str.count(entry, "/") == 1 {
-                        found = t.data()
-                    }
-                }
+            got = this.fetched(staged, name, version, type, url, tag)
+        }
+        if error {
+            this.store.drop(staged)
+            fail error
+        }
+        if there && same == false {
+            // it is here from somewhere else: the same content, or a conflict
+            this.store.drop(staged)
+            if got.hash == has.hash {
+                return has
+            }
+            if has.released {
+                string what = "'{name}' {version} is a release made on this machine"
+                fail RegistryError.CONFLICT, "{what}, and '{url}' has another content"
+            }
+            string what = "'{name}' {version} is in the registry from '{has.url}'"
+            fail RegistryError.CONFLICT, "{what}, and '{url}' has another content"
+        }
+        handle {
+            this.store.put(staged, got)
+        }
+        if error {
+            this.store.drop(staged)
+            fail error
+        }
+        return got
+    }
+
+    // held — the package of this name and version as it is in the registry NOW:
+    // its checksum is worked out again from its files, so a file that was
+    // changed, added or removed on the disk since shows (fly-lang/fly#224). One
+    // with no name when it is not in the registry.
+    public Package held(const string name, const string version) {
+        Package p = this.store.find(name, version)
+        if p.name != "" {
+            p.hash = this.store.hashOf(this.store.filesOf(name, version))
+        }
+        return p
+    }
+
+    // fetched — the package downloaded into `staged`, with its checksum.
+    private Package fetched(const string staged, const string name, const string version, const string type,
+            const string url, const string tag) {
+        string files = path.join(staged, "files")
+        Package p = new Package()
+        p.name = name
+        p.version = version
+        p.type = type
+        p.url = url
+        string declared = ""
+        if type == "git" {
+            p.head = this.fetcher.git(url, tag, files)
+        } else {
+            declared = this.fetcher.remote(url, name, version, files)
+        }
+        if path.isFile(path.join(files, "Manifest.fly")) == false {
+            fail RegistryError.UPSTREAM, "'{name}' {version} from '{url}' has no Manifest.fly"
+        }
+        p.hash = this.store.hashOf(files)
+        if type != "git" && declared != p.hash {
+            string what = "the files of '{name}' {version} from '{url}'"
+            fail RegistryError.UPSTREAM, "{what} do not have the checksum the registry gives"
+        }
+        return p
+    }
+
+    // release — make a release of the project in the directory `dir`, which
+    // `description` says what it is: its
+    // Manifest.fly, its Lock.fly when it has one, and each of `paths`, a file or
+    // a directory of the project with all it holds (fly-lang/fly#495). The other
+    // projects of the machine can use it at once. A version that is in the
+    // registry, released or downloaded, fails with RegistryError.CONFLICT; with
+    // `override` it is replaced. True when a version was replaced.
+    public bool release(const string name, const string version, const string dir, const List<string> paths,
+            const bool override, const string description) {
+        if isPackageName(name) == false {
+            fail RegistryError.BAD_REQUEST, "'{name}' cannot be the name of a package"
+        }
+        if isVersion(version) == false {
+            fail RegistryError.BAD_REQUEST, "'{version}' cannot be a version of '{name}'"
+        }
+        if path.isAbsolute(dir) == false || path.isFile(path.join(dir, "Manifest.fly")) == false {
+            fail RegistryError.BAD_REQUEST, "'{dir}' is not the directory of a project"
+        }
+        Package has = this.store.find(name, version)
+        bool there = has.name != ""
+        if there && override == false {
+            string what = "'{name}' {version} is already released"
+            if has.released == false {
+                what = "'{name}' {version} is in the registry, downloaded from '{has.url}'"
+            }
+            fail RegistryError.CONFLICT, "{what}: 'fly release --override' replaces it"
+        }
+        string staged = this.store.stage()
+        Package p = new Package()
+        p.name = name
+        p.version = version
+        p.released = true
+        p.description = description
+        handle {
+            string files = path.join(staged, "files")
+            fs.copy(path.join(dir, "Manifest.fly"), path.join(files, "Manifest.fly"))
+            if path.isFile(path.join(dir, "Lock.fly")) {
+                fs.copy(path.join(dir, "Lock.fly"), path.join(files, "Lock.fly"))
+            }
+            for part in paths {
+                this.copied(dir, part, files)
+            }
+            p.hash = this.store.hashOf(files)
+            this.store.put(staged, p)
+        }
+        if error {
+            this.store.drop(staged)
+            fail error
+        }
+        return there
+    }
+
+    // copied — copy `part` of the project in `dir`, a file or a directory with
+    // all it holds, to the same place below `files`.
+    private void copied(const string dir, const string part, const string files) {
+        if isFilePath(part) == false {
+            fail RegistryError.BAD_REQUEST, "'{part}' is not a path inside the project"
+        }
+        string from = path.join(dir, part)
+        string to = path.join(files, part)
+        if path.isFile(from) {
+            fs.dirCreateAll(path.dirname(to), 493)
+            fs.copy(from, to)
+            return
+        }
+        if path.isDir(from) == false {
+            fail RegistryError.BAD_REQUEST, "the project has no '{part}'"
+        }
+        List<string> all = this.store.files(from)
+        handle {
+            for f in all {
+                string target = path.join(to, f)
+                fs.dirCreateAll(path.dirname(target), 493)
+                fs.copy(path.join(from, f), target)
             }
         }
-        delete t
+        delete all
         if error {
             fail error
         }
+    }
+
+    // versions — the versions of a package where `type` says: the releases made
+    // on this machine, or what another registry has. The caller deletes the list.
+    public List<string> versions(const string name, const string type, const string url) {
+        if isPackageName(name) == false {
+            fail RegistryError.BAD_REQUEST, "'{name}' cannot be the name of a package"
+        }
+        if type == "local" {
+            return this.releasesOf(name)
+        }
+        if type != "fly-registry" {
+            fail RegistryError.BAD_REQUEST, "'{type}' has no list of versions"
+        }
+        return this.fetcher.versions(url, name)
+    }
+
+    // releasesOf — the versions of a package that were released on this machine.
+    private List<string> releasesOf(const string name) {
+        List<string> all = this.store.versionsOf(name)
+        List<string> found = new List<string>()
+        for v in all {
+            Package p = this.store.find(name, v)
+            if p.released {
+                found.add(v)
+            }
+        }
+        delete all
         return found
     }
 
-    // writeWhole — give `file` this content in one step: it is written to the disk
-    // under another name, which no listing takes for a package or a version.
-    private void writeWhole(const string file, const string content) {
-        string part = path.join(path.dirname(file), ".{path.basename(file)}.part")
-        File f = null
-        handle {
-            fs.writeBytes(part, content, 420)
-            f = fs.openOpts(part, 2, 420)
-            f.sync()
-        }
-        delete f
-        if error {
-            this.drop(part, false)
-            fail error
-        }
-        handle {
-            fs.rename(part, file)
-        }
-        if error {
-            this.drop(part, false)
-            fail error
-        }
-    }
-
-    // drop — delete a file, or an empty directory, if it is there: what is told is the
-    // failure that left it.
-    private void drop(const string what, const bool dir) {
-        handle {
-            if dir {
-                fs.dirDelete(what)
-            } else {
-                fs.del(what)
+    // clean — remove what was downloaded: one version, or with no name all of
+    // them. How many went. A release made on this machine is never removed:
+    // asked for by name it fails with RegistryError.CONFLICT.
+    public int clean(const string name, const string version) {
+        if str.isEmpty(name) && str.isEmpty(version) {
+            int removed = 0
+            List<string> names = this.store.names()
+            for n in names {
+                List<string> all = this.store.versionsOf(n)
+                for v in all {
+                    Package p = this.store.find(n, v)
+                    if p.released == false {
+                        this.store.remove(n, v)
+                        removed = removed + 1
+                    }
+                }
+                delete all
             }
+            delete names
+            return removed
         }
+        if isPackageName(name) == false || isVersion(version) == false {
+            fail RegistryError.BAD_REQUEST, "a package is named by its name and its version"
+        }
+        Package p = this.store.find(name, version)
+        if p.name == "" {
+            fail RegistryError.NOT_FOUND, "'{name}' {version} is not in the registry"
+        }
+        if p.released {
+            string what = "'{name}' {version} is a release made on this machine: it is not removed"
+            fail RegistryError.CONFLICT, "{what} ('fly release --override' makes it again)"
+        }
+        this.store.remove(name, version)
+        return 1
     }
 
-    // store — put a new version in the storage; what could not be finished is removed.
-    private void store(const string name, const string version, const string manifest, const string body) {
-        string dir = this.pkgDir(name)
-        string manifestDir = path.join(dir, version)
-        handle {
-            fs.dirCreateAll(manifestDir, 493)
-            this.writeWhole(this.manifestPath(name, version), manifest)
-            this.writeWhole(this.tarballPath(name, version), body)
-        }
-        if error {
-            this.drop(this.manifestPath(name, version), false)
-            this.drop(manifestDir, true)
-            this.drop(dir, true)
-            fail error
-        }
-        this.packages.put(this.storage, name, str.compare)
-        Listing kept = null
-        bool found = false
-        found, kept = this.versions.find(name)
-        if found {
-            kept.put(dir, version, compareVersions)
-        }
-    }
+    // ── looking into it ──────────────────────────────────────────────────────
 
-    // restoreManifest — write again the manifest of a stored version that has lost it.
-    // A version with none is unpacked once, and remembered.
-    private void restoreManifest(const string name, const string version) {
-        string key = "{name}/{version}"
-        if this.bare.has(key) {
-            return
-        }
-        // only under its own name: where case does not count, it has many
-        if holds(this.packageNames(), name) == false || this.versionsOf(name).has(version) == false {
-            return
-        }
-        string found = ""
-        handle {
-            found = this.manifestIn(targz.gunzip(fs.readBytes(this.tarballPath(name, version))))
-        }
-        if str.isEmpty(found) {
-            this.bare.add(key)
-            return
-        }
-        fs.dirCreateAll(path.join(this.pkgDir(name), version), 493)
-        this.writeWhole(this.manifestPath(name, version), found)
-    }
-
-    // ── endpoints ────────────────────────────────────────────────────────────
-
-    Response listVersions(const string name) {
-        if path.isDir(this.pkgDir(name)) == false {
-            return text(404, "package not found")
-        }
-        return http.reply(200, "application/json", jsonStringArray(this.versionsOf(name)))
-    }
-
-    Response getMetadata(const string name, const string version) {
-        if path.isFile(this.tarballPath(name, version)) == false {
-            return text(404, "version not found")
-        }
-        string mp = this.manifestPath(name, version)
-        if path.isFile(mp) == false {
-            this.restoreManifest(name, version)
-        }
-        if path.isFile(mp) == false {
-            return text(404, "version not found")
-        }
-        return text(200, fs.readStr(mp))
-    }
-
-    Response download(const string name, const string version) {
-        string tb = this.tarballPath(name, version)
-        if path.isFile(tb) == false {
-            return text(404, "tarball not found")
-        }
-        // readBytes, NOT readStr: the payload is gzip and a text-mode read on
-        // Windows corrupts it.
-        return http.reply(200, "application/octet-stream", fs.readBytes(tb))
-    }
-
-    Response publish(const string name, const string version, const string body) {
-        if str.isEmpty(version) {
-            return text(400, "version required: POST /v1/\{name\}/\{version\}")
-        }
-        if isPackageName(name) == false {
-            return text(400, "not a package name: letters, digits, '-', '_' and '.', at most 64")
-        }
-        if isVersion(version) == false {
-            return text(400, "not a version: letters, digits, '-', '_', '.' and '+', at most 64")
-        }
-        if str.isEmpty(body) {
-            return text(400, "empty body")
-        }
-        string twin = twinOf(this.packageNames(), name)
-        if str.isEmpty(twin) == false {
-            return text(400, "there is a package '{twin}': two names cannot differ in case alone")
-        }
-        if path.isDir(this.pkgDir(name)) {
-            twin = twinOf(this.versionsOf(name), version)
-            if str.isEmpty(twin) == false {
-                return text(400, "there is a version '{twin}': two versions cannot differ in case alone")
+    // packages — every package of the registry, by name and then by version.
+    // The caller deletes the list.
+    public List<Package> packages() {
+        List<Package> all = new List<Package>()
+        List<string> names = this.store.names()
+        for n in names {
+            List<string> versions = this.store.versionsOf(n)
+            for v in versions {
+                Package p = this.store.find(n, v)
+                all.add(p)
             }
+            delete versions
         }
-        string tb = this.tarballPath(name, version)
-        if path.isFile(tb) {
-            if fs.size(tb) == (ulong)str.len(body) && fs.readBytes(tb) == body {
-                return text(201, "published")
-            }
-            return text(409, "version {version} is published already: a published version does not change")
-        }
-
-        // unpacked to check that it is whole and to find the manifest; the gzip is what
-        // is stored
-        if targz.isGzip(body) == false {
-            return text(400, "body is not a gzip archive")
-        }
-        string tarBytes = ""
-        handle {
-            tarBytes = targz.gunzip(body)
-        }
-        if error {
-            if error.code == TarGzError.TOO_LARGE {
-                // or cut short: the size it declares is in its last bytes
-                return text(400, "the archive is damaged, or unpacks to more than 256 MB")
-            }
-            return text(400, "corrupt gzip payload")
-        }
-        string manifest = ""
-        handle {
-            manifest = this.manifestIn(tarBytes)
-        }
-        if error {
-            return text(400, "corrupt tar archive")
-        }
-        if str.isEmpty(manifest) {
-            return text(400, "no Manifest.fly at the root of the archive, or one directory below")
-        }
-        this.store(name, version, manifest, body)
-        return text(201, "published")
+        delete names
+        return all
     }
 
-    Response search(const string query) {
-        List<string> all = this.packageNames()
-        if str.isEmpty(query) {
-            return http.reply(200, "application/json", jsonStringArray(all))
+    // listing — what the registry holds, as a JSON array: `fly registry list`
+    // prints it.
+    public string listing() {
+        List<Package> all = this.packages()
+        JsonValue list = json.newArray()
+        for p in all {
+            JsonValue o = json.newObject()
+            o.put("name", p.name)
+            o.put("version", p.version)
+            o.put("released", p.released)
+            o.put("type", p.type)
+            o.put("url", p.url)
+            o.put("head", p.head)
+            o.put("hash", p.hash)
+            o.put("description", p.description)
+            list.add(o)
         }
-        List<string> matches = new List<string>()
-        for name in all {
-            if str.contains(name, query) {
-                matches.add(name)
-            }
-        }
-        string list = jsonStringArray(matches)
-        delete matches
-        return http.reply(200, "application/json", list)
+        delete all
+        string text = list.write()
+        delete list
+        return text
     }
 
-    // ── dispatch ─────────────────────────────────────────────────────────────
+    // page — the same in a page for the browser, to read only: nothing on it
+    // changes the registry, and it runs no script. What a package says of itself
+    // is shown as text, whatever it holds.
+    private Response page() {
+        List<Package> all = this.packages()
+        string rows = ""
+        for p in all {
+            string kind = "downloaded"
+            string from = "{escaped(p.url)} <span class=\"dim\">({escaped(p.type)})</span>"
+            if p.released {
+                kind = "released here"
+                from = ""
+            }
+            string name = escaped(p.name)
+            if p.description != "" {
+                name = "{name}<div class=\"dim\">{escaped(p.description)}</div>"
+            }
+            rows += "<tr><td>{name}</td><td>{escaped(p.version)}</td><td>{kind}</td><td>{from}</td>"
+            rows += "<td><code>{escaped(p.head)}</code></td><td><code>{escaped(p.hash)}</code></td></tr>\n"
+        }
+        if all.size() == 0 {
+            rows = "<tr><td colspan=\"6\" class=\"dim\">The registry is empty.</td></tr>\n"
+        }
+        delete all
+        string css = "body\{font:15px system-ui,sans-serif;margin:2rem;color:#222\}"
+        css += "table\{border-collapse:collapse\}th,td\{text-align:left;padding:.35rem .9rem;vertical-align:top\}"
+        css += "th\{border-bottom:2px solid #ccc\}td\{border-bottom:1px solid #eee\}"
+        css += ".dim\{color:#777;font-size:13px\}code\{font-size:12px;word-break:break-all\}"
+        string html = "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">"
+        html += "<title>The local registry of Fly</title><style>{css}</style></head><body>\n"
+        html += "<h1>The local registry of Fly</h1>\n"
+        html += "<p class=\"dim\">{escaped(this.store.getRoot())} &middot; fly-registry {escaped(this.version)}</p>\n"
+        html += "<table><thead><tr><th>Package</th><th>Version</th><th></th><th>Repository</th>"
+        html += "<th>Head</th><th>Hash</th></tr></thead>\n<tbody>\n{rows}</tbody></table>\n</body></html>\n"
+        Response r = http.reply(200, "text/html; charset=utf-8", html)
+        http.setHeader(r, "Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'")
+        http.setHeader(r, "X-Content-Type-Options", "nosniff")
+        return r
+    }
+
+    // ── requests ─────────────────────────────────────────────────────────────
 
     // route — the response to one request.
     public Response route(const Request q) {
+        Response r = new Response()
+        handle {
+            r = this.answer(q)
+        }
+        if error {
+            int status = 500
+            if error.code == RegistryError.BAD_REQUEST {
+                status = 400
+            } elsif error.code == RegistryError.NOT_FOUND {
+                status = 404
+            } elsif error.code == RegistryError.CONFLICT {
+                status = 409
+            } elsif error.code == RegistryError.UPSTREAM {
+                status = 502
+            }
+            return this.problem(status, error.message)
+        }
+        return r
+    }
+
+    private Response answer(const Request q) {
         bool reads = q.method == "GET" || q.method == "HEAD"
-        if q.path == "/v1/search" {
+        if q.path == "/" {
             if reads == false {
-                return notAllowed("GET, HEAD")
+                return this.notAllowed("GET, HEAD")
             }
-            string query = ""
-            _, query = http.findQueryParam(q, "q")
-            return this.search(urlDecode(query))
+            return this.page()
         }
-
-        // /v1/{name}[/{version}[/download]]
-        if str.startsWith(q.path, "/v1/") == false {
-            return text(404, "not found")
-        }
-        string name = ""
-        string version = ""
-        string action = ""
-        name, version = cut(str.substring(q.path, 4, str.len(q.path)))
-        version, action = cut(version)
-        name = urlDecode(name)
-        version = decoded(version)
-
-        // The hardening: both segments become filesystem path components.
-        if safeSegment(name) == false || (str.isEmpty(version) == false && safeSegment(version) == false) {
-            return text(400, "bad request")
-        }
-        if str.isEmpty(action) == false && action != "download" {
-            return text(404, "not found")
-        }
-
-        if reads {
-            if str.isEmpty(version) {
-                return this.listVersions(name)
+        if str.startsWith(q.path, "/packages/") {
+            if reads == false {
+                return this.notAllowed("GET, HEAD")
             }
-            version = this.storedAs(name, version)
-            if str.isEmpty(action) {
-                return this.getMetadata(name, version)
+            return this.served(str.substring(q.path, 10, str.len(q.path)))
+        }
+        if str.startsWith(q.path, "/api/") == false {
+            return this.problem(404, "not found")
+        }
+        if this.mayAsk(q) == false {
+            return this.problem(401, "this request needs the token of the registry")
+        }
+        string what = str.substring(q.path, 5, str.len(q.path))
+        if what == "status" {
+            if reads == false {
+                return this.notAllowed("GET, HEAD")
             }
-            return this.download(name, version)
+            JsonValue o = json.newObject()
+            o.put("version", this.version)
+            o.put("root", this.store.getRoot())
+            o.put("idle", this.idle)
+            return this.sent(o)
+        }
+        if what == "list" {
+            if reads == false {
+                return this.notAllowed("GET, HEAD")
+            }
+            return http.reply(200, "application/json", this.listing())
         }
         if q.method != "POST" {
-            if str.isEmpty(version) || str.isEmpty(action) == false {
-                return notAllowed("GET, HEAD")
+            return this.notAllowed("POST")
+        }
+        JsonValue body = null
+        handle {
+            body = json.parse(q.body)
+        }
+        if error {
+            fail RegistryError.BAD_REQUEST, "the request is not JSON"
+        }
+        Response r = new Response()
+        handle {
+            r = this.asked(what, body)
+        }
+        delete body
+        if error {
+            fail error
+        }
+        return r
+    }
+
+    // asked — the response to a request of /api/ that carries a JSON object.
+    private Response asked(const string what, const JsonValue body) {
+        if body.isObject() == false {
+            fail RegistryError.BAD_REQUEST, "the request is not a JSON object"
+        }
+        string name = this.textIn(body, "name")
+        string version = this.textIn(body, "version")
+        string type = this.textIn(body, "type")
+        string url = this.textIn(body, "url")
+        if what == "ensure" {
+            bool refresh = this.flagIn(body, "refresh")
+            Package p = this.ensure(name, version, type, url, this.textIn(body, "tag"), refresh)
+            JsonValue o = json.newObject()
+            o.put("dir", this.store.filesOf(p.name, p.version))
+            o.put("hash", p.hash)
+            o.put("head", p.head)
+            o.put("released", p.released)
+            return this.sent(o)
+        }
+        if what == "check" {
+            if isPackageName(name) == false || isVersion(version) == false {
+                fail RegistryError.BAD_REQUEST, "a package is named by its name and its version"
             }
-            return notAllowed("GET, HEAD, POST")
+            Package p = this.held(name, version)
+            JsonValue o = json.newObject()
+            o.put("present", p.name != "")
+            o.put("hash", p.hash)
+            return this.sent(o)
         }
-        if str.isEmpty(action) == false {
-            return notAllowed("GET, HEAD")
+        if what == "versions" {
+            List<string> found = this.versions(name, type, url)
+            string list = jsonStringArray(found)
+            delete found
+            return http.reply(200, "application/json", list)
         }
-        int refused = this.uploadStatus(q)
-        if refused == 401 {
-            return text(401, "Unauthorized - provide 'Authorization: Bearer <token>'")
+        if what == "release" {
+            List<string> paths = new List<string>()
+            bool replaced = false
+            handle {
+                if body.has("paths") && body.get("paths").isArray() {
+                    JsonValue list = body.get("paths")
+                    int i = 0
+                    while i < list.size() {
+                        paths.add(list.at(i).asString())
+                        i = i + 1
+                    }
+                }
+                bool override = this.flagIn(body, "override")
+                string says = this.textIn(body, "description")
+                replaced = this.release(name, version, this.textIn(body, "dir"), paths, override, says)
+            }
+            delete paths
+            if error {
+                fail error
+            }
+            Package made = this.store.find(name, version)
+            JsonValue o = json.newObject()
+            o.put("hash", made.hash)
+            o.put("replaced", replaced)
+            return this.sent(o)
         }
-        if refused != 0 {
-            return text(refused, "this registry has no token, and takes no uploads")
+        if what == "clean" {
+            int removed = this.clean(name, version)
+            JsonValue o = json.newObject()
+            o.put("removed", removed)
+            return this.sent(o)
         }
-        return this.publish(name, version, q.body)
+        if what == "stop" {
+            this.stopAsked = true
+            return http.reply(200, "application/json", "\{\}")
+        }
+        return this.problem(404, "not found")
     }
 
-    // storedAs — the name a version asked for is stored under: up to 0.21.0 the '+' of
-    // a version sent as it is was stored as a space.
-    private string storedAs(const string name, const string version) {
-        if str.contains(version, "+") && path.isFile(this.tarballPath(name, version)) == false {
-            return str.replace(version, "+", " ")
+    // served — what another machine reads: `rest` is what follows /packages/.
+    private Response served(const string rest) {
+        string name = ""
+        string version = ""
+        string tail = ""
+        name, version = cut(rest)
+        version, tail = cut(version)
+        name = decoded(name)
+        version = decoded(version)
+        if isPackageName(name) == false || (version != "" && isVersion(version) == false) {
+            return this.problem(400, "bad request")
         }
-        return version
+        if version == "" {
+            List<string> found = this.releasesOf(name)
+            string list = jsonStringArray(found)
+            delete found
+            return http.reply(200, "application/json", list)
+        }
+        Package p = this.store.find(name, version)
+        if p.name == "" || p.released == false {
+            return this.problem(404, "no release of '{name}' {version}")
+        }
+        string files = this.store.filesOf(name, version)
+        if tail == "" {
+            List<string> all = this.store.files(files)
+            string list = jsonStringArray(all)
+            delete all
+            string head = "\{\"name\":\"{json.escape(name)}\",\"version\":\"{json.escape(version)}\""
+            return http.reply(200, "application/json", "{head},\"hash\":\"{json.escape(p.hash)}\",\"files\":{list}\}")
+        }
+        if str.startsWith(tail, "files/") == false {
+            return this.problem(404, "not found")
+        }
+        string file = decoded(str.substring(tail, 6, str.len(tail)))
+        if isFilePath(file) == false {
+            return this.problem(400, "bad request")
+        }
+        string at = path.join(files, file)
+        if path.isFile(at) == false {
+            return this.problem(404, "'{name}' {version} has no file '{file}'")
+        }
+        return http.reply(200, "application/octet-stream", fs.readBytes(at))
     }
 
-    delete() {
-        for e in this.versions {
-            Listing kept = e.value
-            delete kept
-        }
-        delete this.versions
-        delete this.packages
-        delete this.bare
+    // mayAsk — does the request carry the token of this registry?
+    private bool mayAsk(const Request q) {
+        bool sent = false
+        string value = ""
+        sent, value = http.findHeader(q, "Authorization")
+        return sent && crypto.equalsConstantTime(value, "Bearer {this.token}")
     }
-}
 
-// cut — what is before the first '/', and what is after it.
-private string, string cut(const string s) {
-    bool found = false
-    int at = 0
-    found, at = str.find(s, "/")
-    if found {
-        return str.substring(s, 0, at), str.substring(s, at + 1, str.len(s))
+    private string textIn(const JsonValue o, const string key) {
+        if o.has(key) {
+            JsonValue v = o.get(key)
+            if v.isString() {
+                return v.asString()
+            }
+        }
+        return ""
     }
-    return s, ""
+
+    private bool flagIn(const JsonValue o, const string key) {
+        if o.has(key) {
+            JsonValue v = o.get(key)
+            if v.isBool() {
+                return v.asBool()
+            }
+        }
+        return false
+    }
+
+    // sent — a response that carries `o`, which is deleted.
+    private Response sent(JsonValue o) {
+        string text = o.write()
+        delete o
+        return http.reply(200, "application/json", text)
+    }
+
+    // problem — a response that tells what went wrong, as { "error": ... }.
+    private Response problem(const int status, const string message) {
+        return http.reply(status, "application/json", "\{\"error\":\"{json.escape(message)}\"\}")
+    }
+
+    // notAllowed — the route exists, and does not take the method.
+    private Response notAllowed(const string methods) {
+        Response r = this.problem(405, "method not allowed")
+        http.setHeader(r, "Allow", methods)
+        return r
+    }
 }
