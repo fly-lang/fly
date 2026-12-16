@@ -1,3 +1,81 @@
+// Regular expressions whose time grows with the text, never without a limit.
+//
+// ```fly
+// import fly.os.io
+// import fly.regex.Match
+// import fly.regex.Regex
+//
+// Regex r = new Regex("([a-z]+)=([0-9]+)")
+// bool found = false
+// Match m
+// found, m = r.find("port=80")
+// if found {
+//     io.printLn(m.groups[2])                   // 80
+// }
+// string t = r.replace("port=80", "$1: $2")     // port: 80
+// delete r
+// ```
+//
+// - **No text makes it wait for hours.** The time of every method grows with the length of the
+//   text times the size of the expression, so an expression may read a text that comes from
+//   outside. `(a+)+$`, which blocks other engines on thirty characters, reads 800 KB in a
+//   fraction of a second. A loop of your own around `find(text, from)` has no such promise: use
+//   `findAll`.
+// - A character is a code point. A byte of the text that is part of no character counts as
+//   U+FFFD.
+// - The match is the one of Perl, Go, Java and Python: the first place of the text, then the
+//   first way of `|`, and `*` as long as it can.
+// - A `Regex` is read once and used on any number of texts. It does not change once made:
+//   threads may share it.
+// - Only a program that uses the module carries its code.
+//
+// The module fails with the constants of `RegexError`.
+//
+// **What is accepted:**
+//
+// | Written | Is |
+// |---|---|
+// | `a` | the character itself |
+// | `.` | any character but the line feed |
+// | `[a-z_]` | a character of the class |
+// | `[^a-z_]` | any character that is not of the class, the line feed too |
+// | `\d` | a digit, `0` to `9` |
+// | `\w` | a letter `A` to `Z` or `a` to `z`, a digit or `_` |
+// | `\s` | a space, a tab, a line feed, a carriage return, a vertical tab or a form feed |
+// | `\D` `\W` `\S` | any character that is not one of those |
+// | `\n` `\t` `\r` | a line feed, a tab, a carriage return |
+// | `\xHH` `\u{…}` | a code point in hex: two digits, or one to six |
+// | `\.` `\*` `\\` … | the sign itself; `\` goes before any ASCII sign |
+// | `^` `$` | the start and the end of the text, and nothing else |
+// | `\b` `\B` | the edge of a word of `\w`, and any other place |
+// | `(…)` | a group, numbered from 1 by its `(` |
+// | `(?:…)` | a group without a number |
+// | `x\|y` | `x` or, if it does not lead to a match, `y` |
+// | `x*` `x+` `x?` | any number of times, at least once, at most once |
+// | `x{n}` `x{n,}` `x{n,m}` | `n` times, at least `n`, from `n` to `m` |
+// | `x*?` `x+?` `x??` `x{n,m}?` | the same, as few times as they can |
+//
+// `^[0-9]+$` refuses `"12\n"`: `$` does not stand before a last line feed. The sets `\d`,
+// `\w`, `\s` and their opposites also go in a class, `[\d_]`; `\b` and `\B` do not. Write an
+// expression with `\` or `{` in a raw literal:
+//
+// ```fly
+// import fly.regex.Regex
+//
+// Regex year = new Regex("""\b\d{4}\b""")
+// string s = year.replace("in 1984", "a year")  // in a year
+// delete year
+// ```
+//
+// **Not accepted**, with a `BAD_PATTERN` that says so: references to a group (`\1`) and
+// conditions around the match (`(?=…)`, `(?!…)`, `(?<=…)`, `(?<!…)`), which are what makes the
+// time grow without a limit; names for groups, options such as `(?i)`, `[:alpha:]`; a `\`
+// before a letter that means nothing; a repetition of a repetition (`a**`); a byte that is not
+// UTF-8.
+//
+// **Limits**, with `TOO_LARGE`: a count up to 1000, 200 groups one inside the other, and
+// 10,000 steps in all. A character, a class or a condition is a step, and a counted part takes
+// its steps as many times as it is counted: `[a-z]{100}` is 100.
 namespace fly.regex
 
 import fly.data.List
@@ -5,23 +83,8 @@ import fly.llvm
 import fly.math
 import fly.str
 
-// ─────────────────────────────────────────────────────────────────────────────
-// fly.regex — regular expressions in linear time (fly-lang/fly#463).
-//
-//     Regex r = new Regex("([a-z]+)=([0-9]+)")
-//     bool found = false
-//     Match m
-//     found, m = r.find("port=80")               // m.groups[2] is "80"
-//     string t = r.replace("port=80", "$1: $2")  // port: 80
-//     delete r
-//
-// The time of every method grows with the length of the text times the size of the
-// expression, whatever the text: no text makes it wait for hours, so an expression
-// may read a text that comes from outside. This is why references to a group (\1)
-// and conditions around the match ((?=…), (?<=…)) do not exist here.
-//
-// How it works. The expression becomes a small program (RegexProgram) whose steps
-// take one character each or choose between two ways. RegexScan runs it:
+// How it works (fly-lang/fly#463). The expression becomes a small program (RegexProgram)
+// whose steps take one character each or choose between two ways. RegexScan runs it:
 //   - trace() follows one way at a time and goes back when it fails, but never enters
 //     the same step twice at the same place of the text: it keeps a bit for each
 //     pair, so it is for the short texts;
@@ -32,32 +95,26 @@ import fly.str
 //     steps the end can be reached; walk() then follows the one right way, without
 //     ever going back. It finds the groups, and all the matches of a text in one
 //     pass when scan() would read the same characters again and again.
-//
-// The choice among the matches is the one of Perl, Go, Java and Python: the first
-// place of the text, then the first way of `|`, and `*` as long as it can.
-//
-// A character is a code point. A byte that is part of no valid UTF-8 character is
-// one character, U+FFFD, as everywhere in fly.str. A Regex does not change once
-// made: threads may share it.
-// ─────────────────────────────────────────────────────────────────────────────
 
-// RegexError — the failures of this module.
+// The failures of this module.
 public enum RegexError {
-    // an expression that cannot be read; the message says at which character
+    // an expression that cannot be read; the message starts with the character,
+    // `character 3: a group that is never closed`
     BAD_PATTERN = 1,
-    // an expression that would take too much memory and time
+    // a count above 1000, more than 200 groups one inside the other, or 10,000 steps and more
     TOO_LARGE = 2,
-    // the second argument of replace names a group that does not exist, or has a
-    // `$` that means nothing
+    // in `replace`: `there is no group 5: the expression has 2`, or a `$` that means nothing
     BAD_REPLACEMENT = 3
 }
 
-// Match — where the expression was found: the bytes from `start` up to `end`, not
-// included. `groups` holds the text of each group, by its number; the whole match is
-// group 0. A group that took no part in the match is empty.
+// Where the expression was found, and the text of its groups.
 public struct Match {
+    // the byte of the text where the match starts
     int start
+    // the byte after its last one
     int end
+    // the text of each group by its number, the whole match at 0; a group that took no part is
+    // empty, one that is repeated holds its last turn
     string[] groups
 }
 
@@ -1754,13 +1811,13 @@ class RegexScan {
 
 // ── The expression ─────────────────────────────────────────────────────────
 
-// Regex — a regular expression, read once and used on any number of texts.
+// A regular expression, read once and used on any number of texts.
 public class Regex {
 
     private RegexProgram prog
 
-    // Regex — reads `pattern`. Fails with BAD_PATTERN, and the character where the
-    // expression is wrong, or with TOO_LARGE.
+    // Read `pattern`. Fails with `RegexError.BAD_PATTERN`, and the character where the expression
+    // is wrong, or with `RegexError.TOO_LARGE`.
     public Regex(const string pattern) {
         RegexParser p = new RegexParser()
         RegexProgram prog = null
@@ -1779,7 +1836,7 @@ public class Regex {
         delete this.prog
     }
 
-    // matches — is the whole `text` as the expression says.
+    // Does the expression match the whole `text`. The other methods look for it inside the text.
     public bool matches(const string text) {
         RegexScan s = new RegexScan(this.prog, text, 0)
         bool found = false
@@ -1792,7 +1849,7 @@ public class Regex {
         return found
     }
 
-    // find — is there a match in `text`, and the first one.
+    // Is there a match in `text`, and the first one. When there is none the `Match` is empty.
     public bool, Match find(const string text) {
         bool found = false
         Match m
@@ -1800,9 +1857,8 @@ public class Regex {
         return found, m
     }
 
-    // find — as find(text), for the first match that starts at byte `from` or after
-    // (a negative `from` counts as 0). `^` is still the start of the text, and `\b`
-    // sees the character before `from`.
+    // The same, for the first match that starts at byte `from` or after; a negative `from` counts
+    // as 0. `^` is still the start of the text, and `\b` sees the character before `from`.
     public bool, Match find(const string text, const int from) {
         Match m
         RegexScan s = new RegexScan(this.prog, text, larger(from, 0))
@@ -1814,7 +1870,24 @@ public class Regex {
         return found, m
     }
 
-    // findAll — every match of `text`, in order; none overlaps another.
+    // Every match of `text`, in order; none overlaps another. The caller deletes the list. An
+    // empty match right after another match is not one: `a*` in `"baac"` is found at 0, from 1 to
+    // 3 and at 4.
+    //
+    // ```fly
+    // import fly.data.List
+    // import fly.os.io
+    // import fly.regex.Match
+    // import fly.regex.Regex
+    //
+    // Regex r = new Regex("[0-9]+")
+    // List<Match> all = r.findAll("a1 b22")
+    // for m in all {
+    //     io.printLn("{m.start}: {m.groups[0]}")    // 1: 1, then 4: 22
+    // }
+    // delete all
+    // delete r
+    // ```
     public List<Match> findAll(const string text) {
         List<Match> res = new List<Match>()
         RegexScan s = new RegexScan(this.prog, text, 0)
@@ -1825,9 +1898,9 @@ public class Regex {
         return res
     }
 
-    // replace — `text` with `to` in place of every match. In `to`, $1 or ${1} is the
-    // text of a group, $0 the whole match, $$ a plain `$`. Fails with BAD_REPLACEMENT
-    // for a group that the expression does not have, or another `$`.
+    // `text` with `to` in place of every match. In `to`, `$1` or `${1}` is the text of a group,
+    // `$0` the whole match, `$$` a plain `$`. A group that the expression does not have, or any
+    // other `$`, fails with `RegexError.BAD_REPLACEMENT`, also when `text` holds no match.
     public string replace(const string text, const string to) {
         bool groups = str.contains(to, "$")
         if groups {
@@ -1915,9 +1988,9 @@ public class Regex {
         return group, i
     }
 
-    // split — the parts of `text` between the matches, in order. Empty parts are kept,
-    // as in str.split; a match that is empty cuts between two characters, never at
-    // the start or at the end.
+    // The parts of `text` between the matches, in order. The caller deletes the list. Empty parts
+    // are kept, as in `str.split`; an empty match cuts between two characters, never at the start
+    // or at the end.
     public List<string> split(const string text) {
         List<string> res = new List<string>()
         RegexScan s = new RegexScan(this.prog, text, 0)

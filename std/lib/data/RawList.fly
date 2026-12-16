@@ -2,24 +2,26 @@ namespace fly.data
 
 import fly.error.RuntimeError
 
-// RawList<T> — the contiguous buffer under List and Stack (fly-lang/fly#387): the
-// elements in a sizeof(T)-strided heap block, indexed from 0, and the one sort
-// engine of fly.data (Deque lends it its block, see RawRing.sort). A building
-// block for containers: it has no iterator and no change count, which the
-// container around it keeps.
-// Ownership: the buffer owns what it stores. Owned values (string) are cloned on
-// insert and freed on removal, clear and delete; trivial values are copied;
-// class and array handles are stored as they are (the object stays the caller's).
+// The contiguous buffer under List and Stack (fly-lang/fly#387): the elements in a
+// sizeof(T)-strided heap block, indexed from 0, and the one sort engine of fly.data (Deque lends it
+// its block, see RawRing.sort).
 //
-// Sizes and indices are `pointer` (the Fly usize); out of range is the single
-// unsigned `idx < len` check. The class is final: a container calls its methods
-// directly (fly-lang/fly#424).
+// Sizes and indices are `pointer` (the Fly usize); out of range is the single unsigned `idx < len`
+// check. The class is final: a container calls its methods directly (fly-lang/fly#424).
+
+// The internals of `List` and `Stack`, not a container for a program: use those. It is public as a
+// building block for a container: a growable array that has no iterator and does not notice a
+// change during a walk, which the container around it does.
+//
+// It holds its elements as every container of the module does: strings and arrays by one more
+// reference, structs by copy, objects by a reference it never deletes.
 public final class RawList<T> {
     pointer items
     pointer len
     pointer cap
     pointer stride
 
+    // A new empty buffer, with no storage yet.
     public RawList() {
         this.items = 0
         this.len = 0
@@ -27,12 +29,12 @@ public final class RawList<T> {
         this.stride = 0
     }
 
+    // The number of elements.
     public pointer size() {
         return this.len
     }
 
-    // get — the element at `idx`; past the end it fails with RuntimeError.INDEX,
-    // like an array index.
+    // The element at `idx`. An index not below `size()` fails with `RuntimeError.INDEX`.
     public T get(const pointer idx) {
         if idx >= this.len {
             fail RuntimeError.INDEX, "index out of range"
@@ -42,8 +44,8 @@ public final class RawList<T> {
         return res
     }
 
-    // set — the element at `idx` becomes `val`; past the end it fails with
-    // RuntimeError.INDEX.
+    // The element at `idx` becomes `val`. An index not below `size()` fails with
+    // `RuntimeError.INDEX`.
     public void set(const pointer idx, const T val) {
         if idx >= this.len {
             fail RuntimeError.INDEX, "index out of range"
@@ -53,16 +55,15 @@ public final class RawList<T> {
         fly.llvm.slotPokeT(this.items, idx * this.stride, val)
     }
 
-    // add — `val` after the last element.
+    // Puts `val` after the last element.
     public void add(const T val) {
         this.room(val)
         fly.llvm.slotPokeT(this.items, this.len * this.stride, val)
         this.len = this.len + 1
     }
 
-    // insert — `val` becomes the element at `idx`, the ones from `idx` on move up
-    // by one. insert(size(), val) appends; an index past size() fails with
-    // RuntimeError.INDEX, like an array index.
+    // `val` becomes the element at `idx`, and the ones from `idx` on move up by one.
+    // `insert(size(), val)` appends. An index above `size()` fails with `RuntimeError.INDEX`.
     public void insert(const pointer idx, const T val) {
         if idx > this.len {
             fail RuntimeError.INDEX, "index out of range"
@@ -79,8 +80,8 @@ public final class RawList<T> {
         this.len = this.len + 1
     }
 
-    // removeAt — the element at `idx` goes, the ones after it move down by one;
-    // past the end it fails with RuntimeError.INDEX.
+    // Takes out the element at `idx`; the ones after it move down by one. An index not below
+    // `size()` fails with `RuntimeError.INDEX`.
     public void removeAt(const pointer idx) {
         if idx >= this.len {
             fail RuntimeError.INDEX, "index out of range"
@@ -97,8 +98,7 @@ public final class RawList<T> {
         this.len = this.len - 1
     }
 
-    // removeLast — the last element, taken out: the caller owns it. An empty
-    // buffer fails with DataError.EMPTY.
+    // Takes the last element out and returns it. An empty buffer fails with `DataError.EMPTY`.
     public T removeLast() {
         if this.len == 0 {
             fail DataError.EMPTY, "empty container"
@@ -112,7 +112,8 @@ public final class RawList<T> {
         return res
     }
 
-    // has — an element equal to `val` is in the buffer: a walk from the first.
+    // True when an element equal to `val` is in the buffer. It walks the buffer from the first
+    // element.
     public bool has<T : Equatable<T>>(const T val) {
         pointer i = 0
         while i < this.len {
@@ -126,27 +127,24 @@ public final class RawList<T> {
         return false
     }
 
-    // sort — the elements in their natural order, by compare(): numbers by
-    // value (unsigned ones as unsigned), float and double with NaN last, bool
-    // false first, strings byte by byte, enums by position, structs member by
-    // member, objects by their own compare. In place and not stable (equal
-    // elements may change places): introsort — quicksort on a median of three,
-    // heapsort when the quicksort goes past 2·log2(n) levels, insertion sort
-    // under 17 elements. A compare that fails fails the sort: every element is
+    // Puts the elements in their natural order (see the module), in place and not stable, in O(n
+    // log n). When a `compare` fails, the sort fails with the same failure, and every element is
     // still in the buffer, in some order.
     public void sort<T : Comparable<T>>() {
+        // Introsort: quicksort on a median of three, heapsort when the quicksort goes past
+        // 2·log2(n) levels, insertion sort under 17 elements.
         this.sortWithin(RawList.depthFor(this.len))
     }
 
-    // sort(cmp) — the elements in the order of `cmp`: < 0 when its first argument
-    // comes first, 0 when the two are equal, > 0 when it comes after. In place
-    // and not stable, like sort(); a `cmp` that fails fails the sort, every
-    // element still in the buffer.
+    // Puts the elements in the order of `cmp`: `cmp(a, b)` is negative when `a` comes first, 0 when
+    // the two are equal, positive when `a` comes after. In place and not stable. When `cmp` fails,
+    // the sort fails with the same failure, and every element is still in the buffer, in some
+    // order.
     public void sort(const (int)(const T, const T) cmp) {
         this.sortBy(RawList.depthFor(this.len), cmp)
     }
 
-    // clear — every element goes; the storage stays for the next add().
+    // Takes every element out. The storage stays for the next `add`.
     public void clear() {
         T probe
         pointer i = 0
@@ -157,8 +155,7 @@ public final class RawList<T> {
         this.len = 0
     }
 
-    // release — every element and the storage go: the buffer is empty, as a new
-    // one, and the next add() allocates again.
+    // Takes every element out and gives the storage back: the buffer is empty, as a new one.
     public void release() {
         this.clear()
         if this.items != 0 {

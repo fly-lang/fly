@@ -1,3 +1,33 @@
+// Gzip decompression (DEFLATE) and the ustar archive format.
+//
+// ```fly
+// import fly.os.io
+// import fly.targz
+// import fly.targz.TarGzError
+//
+// void main() {
+//     handle {
+//         targz.extractTarGz("pkg.tar.gz", "deps/pkg")
+//     }
+//     if error {
+//         if error.code == TarGzError.UNSAFE_PATH {
+//             io.printErrLn("the archive writes outside deps/pkg: refused")
+//         }
+//         fail error
+//     }
+// }
+// ```
+//
+// It is written in Fly alone, with no external tool and no difference between the systems. It
+// does not compress: it only reads archives.
+//
+// A stream or an archive that cannot be read fails with a constant of `TarGzError`. A stream
+// whose content is empty gives `""`, which is not a failure.
+//
+// **Size limit.** DEFLATE expands up to about 1032:1, so a 1 MB "zip bomb" asks for 1 GB.
+// `inflate`, `gunzip` and `extractTarGz` stop at **256 MiB** of output with
+// `TarGzError.TOO_LARGE`; `inflateMax`, `gunzipMax` and `extractTarGzMax` take another limit, up
+// to `2147483647` bytes. No expansion ratio is checked: the size limit is what bounds memory.
 namespace fly.targz
 
 import fly.llvm
@@ -8,26 +38,11 @@ import fly.hash
 import fly.os.fs
 import fly.os.path
 
-// ─────────────────────────────────────────────────────────────────────────────
-// fly.targz — gzip decompression (DEFLATE) and the ustar archive format.
+// Compression is deliberately NOT implemented: nothing in the toolchain produces
+// archives, only consumes them.
 //
-// Pure Fly, no FFI, no platform branches. This is what removes `tar` from the
-// package-manager path: a registry or git dependency arrives as a .tar.gz, and
-// until now unpacking it meant spawning an external tool that Windows does not
-// ship. Compression is deliberately NOT implemented — nothing in the toolchain
-// produces archives, only consumes them.
-//
-// A stream or an archive that cannot be read fails with a TarGzError. Inflating an
-// empty stream legitimately yields "".
-//
-// SIZE LIMIT (fly-lang/fly#326). A DEFLATE stream expands up to ~1032:1, so a
-// 1 MB "zip bomb" asks for 1 GB and a few MB more overflow the output size: the
-// process ran out of memory or stopped on an integer overflow. inflate, gunzip
-// and extractTarGz therefore stop at 256 MiB of output with TarGzError.TOO_LARGE; the *Max
-// variants take another limit (at most 2147483647 bytes, the int range of the
-// output). gunzip also fails at once when the size its trailer declares is
-// already past the limit. No ratio is checked: DEFLATE bounds the ratio itself,
-// and the size limit is what bounds memory.
+// The size limit is fly-lang/fly#326: past it the process ran out of memory or stopped
+// on an integer overflow. DEFLATE bounds the ratio itself, so no ratio is checked.
 //
 // The `& 255` on every byte read is load-bearing, not defensive: byte→int
 // widening SIGN-EXTENDS on Linux and ZERO-EXTENDS on Windows. In a bit reader
@@ -38,9 +53,8 @@ import fly.os.path
 // There is no global storage in Fly, so the decompressor's state (bit buffer,
 // input cursor, growing output) lives in an opaque heap block passed to every
 // helper, in the same style as fly.os.proc's ArgList.
-// ─────────────────────────────────────────────────────────────────────────────
 
-// TarGzError — why a stream or an archive could not be read.
+// Why a stream or an archive could not be read, or unpacked.
 public enum TarGzError {
     // the input ends before its content does
     TRUNCATED = 1,
@@ -54,7 +68,7 @@ public enum TarGzError {
     BAD_CODE = 5,
     // a back-reference before the start of the output
     BAD_DISTANCE = 6,
-    // the content does not match its CRC-32
+    // the content does not match its CRC-32: it is corrupt
     BAD_CHECKSUM = 7,
     // the content does not have the size the trailer declares
     BAD_SIZE = 8,
@@ -62,11 +76,11 @@ public enum TarGzError {
     BAD_HEADER = 9,
     // an entry that could not be written to disk
     NOT_WRITTEN = 10,
-    // an entry whose path leaves the destination directory (see safeName)
+    // an entry whose path leaves the destination directory (see `safeName`)
     UNSAFE_PATH = 11,
     // a stored block whose two lengths disagree
     BAD_LENGTH = 12,
-    // more output than the limit (see above)
+    // more output than the limit: 256 MiB, or the `maxBytes` of the `Max` functions
     TOO_LARGE = 13
 }
 
@@ -729,20 +743,22 @@ private string inflateRange(const string data, const int start, const int end, c
     return res
 }
 
-// inflate — decompress a raw DEFLATE stream (no gzip or zlib wrapper), at most
-// 256 MiB of output (TarGzError.TOO_LARGE past it). A damaged stream fails with
-// the TarGzError that names the damage.
+// Decompresses a raw DEFLATE stream, with no gzip or zlib wrapper, to at most 256 MiB of output.
+//
+// It fails with the `TarGzError` that names the damage: `TRUNCATED` (for `""` too), `BAD_BLOCK`,
+// `BAD_CODE`, `BAD_DISTANCE`, `BAD_LENGTH`; and with `TOO_LARGE` past the limit. Bytes after the
+// end of the stream are ignored.
 public string inflate(const string data) {
     return inflateMax(data, 268435456)
 }
 
-// inflateMax — inflate with another output limit: maxBytes bytes at most.
+// `inflate` with another limit: `maxBytes` bytes of output at most.
 public string inflateMax(const string data, const int maxBytes) {
     return inflateRange(data, 0, str.len(data), maxBytes)
 }
 
-// isGzip — true when data starts with the gzip magic 0x1F 0x8B and names DEFLATE
-// as its method. Cheap enough to use as a dispatch test.
+// `true` when the data starts with the gzip magic (`0x1F 0x8B`) and names DEFLATE as its method.
+// It reads three bytes: cheap enough to choose how to read a file.
 public bool isGzip(const string data) {
     if str.len(data) < 3 {
         return false
@@ -763,16 +779,21 @@ public bool isGzip(const string data) {
     return magic && i2 == 8
 }
 
-// gunzip — decompress a complete gzip member and VERIFY it. Both trailer checks
-// are performed: the CRC-32 catches corruption in transit and the ISIZE catches
-// truncation, which a CRC alone would miss on a stream that happens to end at a
-// block boundary. It fails with a TarGzError; "" is an empty file, which is a
-// legitimate answer. At most 256 MiB of output (TOO_LARGE past it).
+// Decompresses a complete gzip member, to at most 256 MiB of output, and **verifies** it: the
+// CRC-32 catches corruption in transit, and the size in the trailer catches truncation. `""` is
+// an empty file. Data made of several members one after the other is not supported.
+//
+// It fails with `TarGzError.TRUNCATED` for less than 18 bytes, whatever they are, `NOT_GZIP` when
+// the data is not a gzip stream, `UNSUPPORTED` for a method or a flag that is not supported,
+// `BAD_CHECKSUM` or `BAD_SIZE` when the content does not match its trailer, `TOO_LARGE` past the
+// limit (at once when the trailer declares more), and as `inflate` for a damaged stream.
 public string gunzip(const string data) {
+    // the CRC alone would miss a truncation on a stream that happens to end at a block
+    // boundary: the ISIZE of the trailer catches it
     return gunzipMax(data, 268435456)
 }
 
-// gunzipMax — gunzip with another output limit: maxBytes bytes at most.
+// `gunzip` with another limit: `maxBytes` bytes of output at most.
 public string gunzipMax(const string data, const int maxBytes) {
     int n = str.len(data)
     if n < 18 {
@@ -986,8 +1007,23 @@ private string entryName(const pointer buf, const int off) {
     return "{prefix}/{name}"
 }
 
-// TarReader — the entries of an archive, one at a time: next() moves to an entry,
-// the other methods tell about the one it is at.
+// The entries of an archive held in memory, one at a time: `next` moves to an entry, the other
+// methods tell about the one it is at, and do not fail.
+//
+// ```fly
+// import fly.os.fs
+// import fly.os.io
+// import fly.targz
+// import fly.targz.TarReader
+//
+// void main() {
+//     TarReader t = new TarReader(targz.gunzip(fs.readBytes("pkg.tar.gz")))
+//     while t.next() {
+//         io.printLn(t.name())
+//     }
+//     delete t
+// }
+// ```
 public class TarReader {
 
     string archive
@@ -1000,7 +1036,8 @@ public class TarReader {
     int dataOff                 // where its contents are
     string longName             // a GNU long name waiting for the header it belongs to
 
-    // An archive too short to hold even one header fails with TarGzError.TRUNCATED.
+    // Reads an uncompressed archive, before its first entry. One too short to hold even one header
+    // (512 bytes) fails with `TarGzError.TRUNCATED`.
     public TarReader(const string archive) {
         if str.len(archive) < 512 {
             raise(TarGzError.TRUNCATED.value)
@@ -1012,10 +1049,12 @@ public class TarReader {
         this.len = str.len(archive)
     }
 
-    // next — move to the next entry; false at the end of the archive. A damaged
-    // archive fails with TarGzError.BAD_HEADER, and is then at its end. GNU long
-    // names and pax extension records are read here and not reported: a caller only
-    // sees real entries.
+    // Moves to the next entry; `false` at the end of the archive. GNU long names and pax extension
+    // records are read here and not reported: a caller only sees real entries. A GNU long name
+    // becomes the `name` of its entry; what a pax record says is not applied.
+    //
+    // A damaged archive fails with `TarGzError.BAD_HEADER`, and is then at its end: a header that
+    // fails its checksum, or one that claims more data than the archive holds.
     public bool next() {
         while this.pos + 512 <= this.len && blockIsZero(this.bytes, this.pos) == false {
             int at = this.pos
@@ -1058,35 +1097,36 @@ public class TarReader {
         return false
     }
 
-    // name — the current entry's path, "" before the first next().
+    // The path of the current entry, `""` before the first `next`.
     public string name() {
         return this.entry
     }
 
-    // size — the current entry's size in bytes.
+    // The size of the current entry in bytes.
     public long size() {
         return this.entrySize
     }
 
-    // type — the raw typeflag: 48 ('0') or 0 for a regular file, 53 ('5') for a
-    // directory, 50 ('2') for a symbolic link. isFile and isDir spare the caller
-    // the ASCII codes.
+    // The raw typeflag of the current entry: 48 (`'0'`) or 0 for a regular file, 53 (`'5'`) for a
+    // directory, 50 (`'2'`) for a symbolic link. `isFile` and `isDir` spare the caller the ASCII
+    // codes.
     public int type() {
         return this.flag
     }
 
-    // isFile — true for a regular file. BOTH '0' and NUL mean regular: the NUL form
-    // is what pre-ustar archivers wrote, and it is still in the wild.
+    // `true` when the current entry is a regular file.
     public bool isFile() {
+        // BOTH '0' and NUL mean regular: the NUL form is what pre-ustar archivers wrote, and it
+        // is still in the wild.
         return this.flag == 48 || this.flag == 0
     }
 
-    // isDir — true for a directory.
+    // `true` when the current entry is a directory.
     public bool isDir() {
         return this.flag == 53
     }
 
-    // data — the current entry's contents.
+    // The contents of the current entry.
     public string data() {
         return str.fromBytes(this.bytes + this.dataOff, (int)this.entrySize)
     }
@@ -1094,11 +1134,12 @@ public class TarReader {
 
 // ── extraction ────────────────────────────────────────────────────────────────
 
-// safeName — reject any entry path that would write outside the destination:
-// an absolute path, a Windows drive-qualified path, or one containing a ".."
-// segment. This is not defensive tidiness. The archives being unpacked come off
-// the network from a package registry, and without this check a hostile — or
-// merely careless — tarball can drop a file anywhere the compiler can write.
+// `false` for an entry path that would write outside the destination: an absolute path, a Windows
+// path with a drive, or one with a `..` segment; and for an empty one. `/` and `\` both separate.
+//
+// Archives come off the network: without this check a hostile, or merely careless, one can drop a
+// file anywhere the program can write. `extractTar` and the others make it; a program that writes
+// the entries of a `TarReader` itself calls it.
 public bool safeName(const string name) {
     if str.isEmpty(name) {
         return false
@@ -1165,10 +1206,19 @@ public bool safeName(const string name) {
     return ok
 }
 
-// extractTar — unpack an in-memory ustar archive under destDir, creating parent
-// directories as needed. It fails at the first problem, with a TarGzError for
-// the archive and an FsError for an entry that cannot be written; the entries
-// before it stay on disk.
+// Unpacks an uncompressed archive held in memory under `destDir`, which is created, with the
+// parent directories of each entry. A file that is already there is replaced.
+//
+// Only regular files and directories are written: links and other entries are passed over. The
+// permissions in the archive are not applied: files are `0644`, directories `0755`.
+//
+// It returns nothing and fails at the first problem; the entries before it stay on disk.
+//
+// - `TarGzError.UNSAFE_PATH`: an entry whose path leaves `destDir` (see `safeName`).
+// - An entry or a directory that cannot be written fails with the `FsError` of the write
+//   (`ACCESS_DENIED`, `DISK_FULL`…), or with `TarGzError.NOT_WRITTEN` when the write reported
+//   nothing and the file is not there.
+// - `TarGzError.TRUNCATED`, `BAD_HEADER`: the archive is too short or damaged.
 public void extractTar(const string data, const string destDir) {
     TarReader t = new TarReader(data)
     handle {
@@ -1206,14 +1256,16 @@ private void extractEntries(const TarReader t, const string destDir) {
     }
 }
 
-// extractTarGz — read a .tar.gz from disk, verify it and unpack it under
-// destDir. This is the whole of what `tar -xzf` was being spawned for. The
-// uncompressed archive may be 256 MiB at most (TarGzError.TOO_LARGE past it).
+// Reads a `.tar.gz` from disk, verifies it and unpacks it under `destDir` as `extractTar` does.
+// The uncompressed archive may be 256 MiB at most.
+//
+// It also fails as `gunzip` does (`NOT_GZIP`, `BAD_CHECKSUM`, `TOO_LARGE`…), with nothing
+// extracted, and with `FsError.NOT_FOUND` when `archivePath` does not exist.
 public void extractTarGz(const string archivePath, const string destDir) {
     extractTarGzMax(archivePath, destDir, 268435456)
 }
 
-// extractTarGzMax — extractTarGz with another limit on the uncompressed archive.
+// `extractTarGz` with another limit: an uncompressed archive of `maxBytes` bytes at most.
 public void extractTarGzMax(const string archivePath, const string destDir, const int maxBytes) {
     string raw = fs.readBytes(archivePath)
     extractTar(gunzipMax(raw, maxBytes), destDir)

@@ -1,22 +1,26 @@
+// Unique identifiers: the UUIDs of RFC 9562.
+//
+// ```fly
+// import fly.uuid
+//
+// string a = uuid.v4()         // all random
+// string b = uuid.v7()         // starts with the time
+// bool ok = uuid.isValid(a)
+// ```
+//
+// An identifier is 128 bits written as 36 characters in lower case, in groups of 8, 4,
+// 4, 4 and 12 hex digits: `919108f7-52d1-4320-9bac-f847db4148a8`. The first digit of the
+// third group is the version, the first of the fourth (8, 9, a or b) the variant.
+// The random bits come from the operating system, as in `fly.crypto`. Nothing in this
+// module fails.
+//
+// **An identifier is not a secret.** It ends up in logs and addresses, and a `v7` shows
+// when it was made. For a key or a token use `crypto.randomBytes`.
 namespace fly.uuid
 
 import fly.crypto
 import fly.llvm
 import fly.runtime
-
-// ─────────────────────────────────────────────────────────────────────────────
-// fly.uuid — unique identifiers, the UUIDs of RFC 9562 (fly-lang/fly#461).
-//
-// An identifier is 128 bits written as 36 characters in lower case, in groups of
-// 8, 4, 4, 4 and 12 hex digits. The first digit of the third group is the
-// version, the first of the fourth (8, 9, a or b) the variant.
-//
-// The random bits come from the operating system (fly.crypto). An identifier is
-// still not a secret: it ends up in logs and addresses, and v7 also shows when it
-// was made. For a key or a token use crypto.randomBytes.
-//
-// Nothing here fails.
-// ─────────────────────────────────────────────────────────────────────────────
 
 // hexDigit — the character of a value 0..15, lower case.
 private byte hexDigit(const int v) {
@@ -61,24 +65,23 @@ private string format(const string raw, const int version, const long millis) {
     return res
 }
 
-// v4 — an identifier of 122 random bits.
+// An identifier of 122 random bits.
 public string v4() {
     return format(crypto.randomBytes(16), 4, 0)
 }
 
-// v7 — an identifier that starts with the time, in milliseconds since 1970 of the
-// system's clock, followed by 74 random bits: in a sorted index the new ones stay
-// last. Two made in the same millisecond have no order, and a clock moved back
-// gives smaller ones.
+// An identifier that starts with the time, in milliseconds since 1970 of the system's
+// clock, followed by 74 random bits: in a sorted index the new ones stay last.
+// Two made in the same millisecond have no order, and a clock moved back gives smaller ones.
 public string v7() {
     long ns = 0
     runtime.time_now_ns(ns)
     return format(crypto.randomBytes(16), 7, ns / 1000000)
 }
 
-// isValid — is `s` written as an identifier: 36 characters, hex digits in either
-// case and hyphens in their places. Any version and variant is accepted, the nil
-// identifier (all zeros) too.
+// `true` when `s` is written as an identifier: 36 characters, hex digits in either case
+// and hyphens in their places. Any version and variant is accepted, the nil identifier
+// (all zeros) too.
 public bool isValid(const string s) {
     int n = 0
     llvm.strSize(s, n)

@@ -7,35 +7,35 @@ import fly.str
 import fly.os.env
 import fly.os.fs
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Zone — the time zones (fly-lang/fly#485): how far from UTC the clocks of a place
-// are, at any instant.
-//
-// The rules change every year by decision of the governments, so they are the system's,
-// and change with it: /usr/share/zoneinfo on Linux and macOS, icu.dll on Windows 10
-// version 1903 and later (runtime/lib/windows/zone_table.fly). Both become the same
-// table, so that everything below is one code for the three systems.
+// The time zones (fly-lang/fly#485). The rules are the system's: /usr/share/zoneinfo on
+// Linux and macOS, icu.dll on Windows 10 version 1903 and later
+// (runtime/lib/windows/zone_table.fly). Both become the same table, so that everything
+// below is one code for the three systems.
 //
 // The table is bytes in a string: 12 for each change of the clocks, the instant (8, in
 // seconds since 1970) and the offset from then on (4, in seconds), in order; the first
 // instant is the beginning of time. It goes up to the year 2500. The calendar repeats
 // itself every 400 years, and so does a zone after that.
-// ─────────────────────────────────────────────────────────────────────────────
 
+// A time zone: how far from UTC the clocks of a place are, at any instant. It is only data,
+// with nothing to delete. `zone`, `localZone` and `utc` give one. The first two read the
+// rules of the system: keep a zone, rather than asking for it at each use.
 public struct Zone {
-    // "Europe/Rome"; "" when the system does not say which its own is
+    // its name, `Europe/Rome`; `""` when the system does not say which its own is
     string name
-    string table                        // "" for UTC
+    // its rules, in a form that only this module reads; `""` for UTC
+    string table
 }
 
-// utc — the zone of UTC, which needs no data.
+// The zone of UTC. It needs no data and never fails.
 public Zone utc() {
     Zone z = {name = "UTC"}
     return z
 }
 
-// zone — the time zone with this name in the IANA database, "Europe/Rome". A name that
-// does not exist, and a system without data, fail with TimeError.NO_ZONE.
+// The time zone with this name in the IANA database, `Europe/Rome`. It fails with
+// `TimeError.NO_ZONE` when the name does not exist, when the system has no data, and, from
+// 0.23.0, when the data of the zone is damaged.
 public Zone zone(const string name) {
     if name == "UTC" {
         return utc()
@@ -54,9 +54,13 @@ public Zone zone(const string name) {
     return z
 }
 
-// localZone — the time zone this system is set to. On Linux and macOS the variable TZ
-// comes first, a name or a rule ("CET-1CEST,M3.5.0,M10.5.0/3"), and a system that is set
-// to none is on UTC. One whose data is missing fails with TimeError.NO_ZONE.
+// The time zone this system is set to. On Linux and macOS the variable `TZ` comes first: a
+// name, the path of a zone file, or a rule (`CET-1CEST,M3.5.0,M10.5.0/3`), whose text is then
+// the name of the zone. A system that is set to none is on UTC.
+//
+// It fails with `TimeError.NO_ZONE` when the data of the zone is missing or damaged, and when
+// `TZ` is not a zone. So does, from 0.23.0, a rule with an offset past 24 hours or the time
+// of a change past 167 hours.
 public Zone localZone() {
     if str.equals(env.osname(), "windows") {
         pointer buf = mem.alloc(512)
@@ -118,8 +122,8 @@ private Zone fileZone(const string file) {
     return z
 }
 
-// offset — how many seconds the clocks of the zone are ahead of UTC at the instant `t`:
-// 7200 in Rome in summer.
+// How many seconds the clocks of the zone are ahead of UTC at the instant `t`: 7200 in Rome
+// in summer, -18000 in New York in winter.
 public int offset(const Zone zone, const Time t) {
     return offsetAt(zone.table, t.sec)
 }

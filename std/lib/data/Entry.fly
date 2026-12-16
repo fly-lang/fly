@@ -1,8 +1,22 @@
 namespace fly.data
 
-// Entry — a key with its value: what a Map and a Tree give to `for e in m`
-// (fly-lang/fly#395). A copy: writing its fields does not change the container.
+// A key with its value: what `for e in m` gives on a `Map` and on a `Tree`. It is a copy: writing
+// its fields does not change the container.
+//
+// ```fly
+// import fly.data.Map
+// import fly.os.io
+//
+// Map<string, int> ages = new Map<string, int>()
+// ages.put("ada", 36)
+// for e in ages {
+//     io.printLn("{e.key} {e.value}")
+// }
+// delete ages
+// ```
 public struct Entry<K, V> {
+    // the key
     K key
+    // the value the container has for it
     V value
 }

@@ -1,3 +1,43 @@
+// Threads, and what they share.
+//
+// ```fly
+// import fly.os.io
+// import fly.sync
+//
+// void main() {
+//     sync.Thread t = sync.spawn(() {
+//         io.printLn("in a thread")
+//     })
+//     t.join()
+//     delete t
+// }
+// ```
+//
+// `spawn` starts one thread, a `Group` starts several and waits for them all. `Mutex` and
+// `RWMutex` protect data, a `Channel` passes values, `Once`, `Semaphore` and `Condition` make
+// threads wait for each other, `AtomicInt` and `AtomicLong` are numbers that need no lock.
+//
+// **What a thread may touch.** Anything can be passed to a thread, by capturing it in the
+// body. Strings, arrays and closures are safe to share: their reference counts become atomic
+// when the program starts its first thread, and stay plain before, so a program with one
+// thread pays nothing. Everything else is the program's to protect: two threads that write
+// the same object, array element or container without a lock are a data race, and the
+// language does not check it.
+//
+// **No type of the library locks itself** (`List`, `Map`, `Deque`, readers and writers, a
+// `string` variable that two threads assign): share them under a `Mutex` or an `RWMutex`, or
+// pass values through a `Channel`. The types of this module are the exception: every method
+// of `Mutex`, `RWMutex`, `Channel`, `Once`, `Semaphore`, `Condition`, `AtomicInt` and
+// `AtomicLong` may be called by any thread at any time. A `Thread` and a `Group` belong to
+// the thread that uses them.
+//
+// **The end of `main`** waits for every thread still running, then releases the objects. A
+// function marked `wait` does the same for the threads started during one call. A thread
+// started inside a `wipe` call does not belong to it (see the Language Reference).
+//
+// **The failure of a thread's body is not lost.** `join` and the `wait` of a `Group` fail
+// with the body's own failure, not with a `SyncError`. A thread nobody waits for stops the
+// program when its body fails, as a failure nobody handles stops `main`.
 namespace fly.sync
 
 import fly.runtime
@@ -8,11 +48,11 @@ import fly.data.Queue
 import fly.data.Iterable
 import fly.data.Iterator
 
-// SyncError — the failures of fly.sync (fly-lang/fly#452).
+// The failures of `fly.sync`. The failure of a thread's body is not one of them.
 public enum SyncError {
     // the system could not start a thread
     NOT_STARTED = 1,
-    // send on a closed channel
+    // `send` on a closed channel
     CLOSED = 2,
     // a value that cannot be: a negative capacity, a negative count
     BAD_ARGUMENT = 3,
@@ -98,23 +138,29 @@ private void endHeld(const pointer slot) {
 }
 
 // ── Thread ────────────────────────────────────────────────────────────────────
+
 // A thread's state is a 64-byte block the thread and its Thread share (the
 // layout is in the runtime, ObjHeapState.fly): the body, the failure slot the
 // body runs with, and a state word. Whoever comes last frees the block: the
 // thread, its Thread, or the `wait` call that started it.
 
+// A thread started by `spawn`. Deleting it without `join` leaves the thread running; if its
+// body then fails, the program stops with that failure.
 public class Thread {
     pointer state
     bool joined
 
+    // Only for `spawn`, which makes every `Thread`: `state` is a block of the runtime, and no
+    // other value is valid.
     public Thread(const pointer state) {
         this.state = state
         this.joined = false
     }
 
-    // join — wait until the thread's body has returned. A failure of the body
-    // becomes the failure of join: its code, its message and what was attached
-    // to it. A second join returns at once.
+    // Wait until the thread's body has returned. A failure of the body becomes the failure of
+    // `join`: its code, its message and what was attached to it. Only when that failure
+    // cannot be carried over does `join` fail with `SyncError.THREAD_FAILED`. A second `join`
+    // returns at once, and does not fail again.
     public void join() {
         if this.joined {
             return
@@ -166,15 +212,15 @@ public class Thread {
     }
 }
 
-// spawn starts `body` in a new thread and returns at once. The thread's stack
-// reserves 8 MiB, the main thread's stack on every platform; the memory is
-// taken as the thread uses it.
+// Start `body` in a new thread and return at once. The caller deletes the `Thread`. The
+// thread's stack reserves 8 MiB on every platform; the memory is taken as the thread uses it.
+// It fails with `SyncError.NOT_STARTED` when the system cannot start a thread.
 public Thread spawn(const (void)() body) {
     return fly.sync.spawn(body, 0)
 }
 
-// spawn with a stack of `stack` bytes, rounded up to a multiple of 64 KiB;
-// 0 reserves 8 MiB.
+// The same with a stack of `stack` bytes, rounded up to a multiple of 64 KiB; 0 reserves 8
+// MiB.
 public Thread spawn(const (void)() body, const ulong stack) {
     pointer entry = 0
     runtime.thread_entry(entry)
@@ -202,14 +248,35 @@ public Thread spawn(const (void)() body, const ulong stack) {
 }
 
 // ── Mutex ─────────────────────────────────────────────────────────────────────
-// A lock: one thread holds it at a time. It protects nothing by itself: the
-// program takes it around the data several threads use.
+
 // State word: 0 = unlocked, 1 = locked.
 
+// A lock: one thread holds it at a time. It protects nothing by itself: the program takes it
+// around the data several threads use. A thread that takes a mutex it already holds waits for
+// ever.
+//
+// ```fly
+// import fly.sync
+//
+// class Total {
+//     public int n
+// }
+//
+// void main() {
+//     Total total = new Total()           // an object that other threads change too
+//     sync.Mutex m = new sync.Mutex()
+//     m.with(() {
+//         total.n = total.n + 1
+//     })
+//     delete m
+//     delete total
+// }
+// ```
 public class Mutex {
     pointer word
     pointer slot        // 40 bytes for `with`: the body's failure, then at 24 the body
 
+    // A mutex that nobody holds.
     public Mutex() {
         this.word = fly.sync.newI32()
         ulong size = 40
@@ -219,7 +286,7 @@ public class Mutex {
         this.slot = p
     }
 
-    // lock — take the mutex, waiting while another thread holds it.
+    // Take the mutex, waiting while another thread holds it.
     public void lock() {
         bool done = false
         while done == false {
@@ -233,23 +300,23 @@ public class Mutex {
         }
     }
 
-    // unlock — give the mutex back and wake one thread waiting for it.
+    // Give the mutex back and wake one thread waiting for it. Only the thread that holds the
+    // mutex may call it; this is not checked.
     public void unlock() {
         runtime.atomic_store_i32(this.word, 0)
         int woken = 0
         runtime.futex_wake(this.word, 1, woken)
     }
 
-    // tryLock — take the mutex if it is free; false when another thread holds it.
+    // Take the mutex if it is free, without waiting; `false` when it is held.
     public bool tryLock() {
         int old = 0
         runtime.atomic_cas_i32(this.word, 0, 1, old)
         return old == 0
     }
 
-    // with — run `body` holding the mutex. The mutex is given back when the
-    // body returns and when it fails; a failure of the body then goes on as
-    // the failure of with.
+    // Run `body` holding the mutex. The mutex is given back when the body returns and when it
+    // fails; a failure of the body then goes on as the failure of `with`.
     public void with(const (void)() body) {
         this.lock()
         llvm.slotPokeT(this.slot, 24, body)
@@ -285,11 +352,35 @@ public class Mutex {
 }
 
 // ── Channel ───────────────────────────────────────────────────────────────────
-// A queue between threads. `capacity` values wait in it: send waits while it
-// is full, receive waits while it is empty. Capacity 0 is a rendezvous: send
-// returns when a receiver has taken the value. There is no channel without a
-// limit: the capacity is always given.
 
+// A queue between threads, of any type. At most `capacity` values wait in it: `send` waits
+// while it is full, `receive` waits while it is empty. With capacity 0 a `send` returns when
+// a receiver has taken the value. There is no channel without a limit.
+//
+// `for v in ch` receives until the channel is closed and empty.
+//
+// ```fly
+// import fly.os.io
+// import fly.sync
+//
+// void main() {
+//     sync.Channel<int> ch = new sync.Channel<int>(8)
+//     sync.Thread producer = sync.spawn(() {
+//         for i in 1..100 {
+//             ch.send(i)
+//         }
+//         ch.close()
+//     })
+//     for v in ch {
+//         io.printLn("{v}")
+//     }
+//     producer.join()
+//     delete producer
+//     delete ch
+// }
+// ```
+//
+// `delete` needs that no thread uses the channel any more.
 public class Channel<T> : Iterable<T> {
     Queue<T> queue
     Mutex m
@@ -300,6 +391,7 @@ public class Channel<T> : Iterable<T> {
     pointer readers     // futex word, bumped when a value arrives or the channel closes
     pointer writers     // futex word, bumped when a value leaves or the channel closes
 
+    // An open and empty channel. A negative capacity fails with `SyncError.BAD_ARGUMENT`.
     public Channel(const long capacity) {
         if capacity < 0 {
             fail SyncError.BAD_ARGUMENT, "the capacity of a channel cannot be negative"
@@ -321,8 +413,10 @@ public class Channel<T> : Iterable<T> {
         this.writers = w
     }
 
-    // send — put `v` in the channel, waiting while it is full. It fails on a
-    // closed channel.
+    // Put `v` in the channel, waiting while it is full. It fails with `SyncError.CLOSED` on a
+    // closed channel, also when the channel is closed while it waits for room. With capacity
+    // 0, a `send` whose value is in the channel when this is closed returns without waiting
+    // for a receiver.
     public void send(const T v) {
         this.m.lock()
         long room = this.cap
@@ -349,9 +443,9 @@ public class Channel<T> : Iterable<T> {
         this.m.unlock()
     }
 
-    // receive — take the oldest value, waiting while the channel is empty:
-    // true and the value, or false and the zero value of T once the channel
-    // is closed and empty.
+    // Take the oldest value, waiting while the channel is empty: `true` and the value, or
+    // `false` and the zero value of `T` once the channel is closed and empty. The end of a
+    // channel is not a failure.
     public bool, T receive() {
         this.m.lock()
         while this.queue.isEmpty() && this.closed == false {
@@ -369,8 +463,9 @@ public class Channel<T> : Iterable<T> {
         return true, v
     }
 
-    // close — no value can be sent any more; the values still in the channel
-    // are received, then receive gives false. Every waiting thread wakes.
+    // Close the channel: no value can be sent any more. The values still inside are received,
+    // then `receive` gives `false`. Every waiting thread wakes. Closing it again does
+    // nothing.
     public void close() {
         this.m.lock()
         this.closed = true
@@ -379,8 +474,7 @@ public class Channel<T> : Iterable<T> {
         this.m.unlock()
     }
 
-    // iterator — `for v in ch` receives until the channel is closed and empty.
-    // The caller deletes it.
+    // The iterator that `for v in ch` uses. Whoever calls this method deletes it.
     public Iterator<T> iterator() {
         return new ChannelIterator<T>(this)
     }
@@ -411,17 +505,20 @@ public class Channel<T> : Iterable<T> {
     }
 }
 
-// ChannelIterator — the iterator of a Channel: hasNext waits for a value.
+// The iterator of a `Channel`. It takes the values out of the channel, so each value goes to
+// one iterator only.
 public class ChannelIterator<T> : Iterator<T> {
     Channel<T> ch
     bool have
     T value
 
+    // An iterator of `ch`, as `Channel.iterator` makes it.
     public ChannelIterator(const Channel<T> ch) {
         this.ch = ch
         this.have = false
     }
 
+    // Wait for a value: `false` when the channel is closed and empty.
     public bool hasNext() {
         if this.have == false {
             bool ok = false
@@ -435,6 +532,8 @@ public class ChannelIterator<T> : Iterator<T> {
         return this.have
     }
 
+    // The next value, waiting for it if needed. It fails with `DataError.EMPTY` when the
+    // channel is closed and empty.
     public T next() {
         if this.hasNext() == false {
             fail DataError.EMPTY, "no more elements"
@@ -445,20 +544,24 @@ public class ChannelIterator<T> : Iterator<T> {
 }
 
 // ── RWMutex ───────────────────────────────────────────────────────────────────
-// A lock with two ways in: any number of readers together, or one writer
-// alone. For data read often and written seldom; a Mutex is enough otherwise.
+
 // state: 0 = idle, > 0 = that many readers, -1 = a writer.
 
+// A lock with two ways in: any number of readers together, or one writer alone. For data read
+// often and written seldom; a `Mutex` is enough otherwise. A waiting writer does not keep new
+// readers out. A thread must not ask to write while it holds the lock in either way: it would
+// wait for ever.
 public class RWMutex {
     pointer state
     pointer waiters     // writers waiting
 
+    // A lock that nobody holds.
     public RWMutex() {
         this.state = fly.sync.newI32()
         this.waiters = fly.sync.newI32()
     }
 
-    // readLock — enter as a reader, waiting while a writer holds the lock.
+    // Enter as a reader, waiting while a writer holds the lock.
     public void readLock() {
         bool done = false
         while done == false {
@@ -474,7 +577,7 @@ public class RWMutex {
         }
     }
 
-    // readUnlock — leave as a reader; the last one wakes the waiting writers.
+    // Leave as a reader; the last one wakes the waiting writers.
     public void readUnlock() {
         int old = fly.sync.atomicAdd(this.state, 0 - 1)
         if old == 1 {
@@ -486,7 +589,7 @@ public class RWMutex {
         }
     }
 
-    // writeLock — enter as the writer, waiting while anyone holds the lock.
+    // Enter as the writer, waiting while anyone holds the lock.
     public void writeLock() {
         int was = fly.sync.atomicAdd(this.waiters, 1)
         bool done = false
@@ -501,15 +604,15 @@ public class RWMutex {
         }
     }
 
-    // writeUnlock — leave as the writer and wake everyone waiting.
+    // Leave as the writer and wake everyone waiting.
     public void writeUnlock() {
         fly.sync.atomicStore(this.state, 0)
         int woken = 0
         runtime.futex_wake(this.state, 2147483647, woken)
     }
 
-    // withRead — run `body` as a reader. The lock is given back when the body
-    // returns and when it fails; its failure then goes on as withRead's.
+    // Run `body` as a reader. The lock is given back when the body returns and when it fails;
+    // its failure then goes on as the failure of `withRead`.
     public void withRead(const (void)() body) {
         this.readLock()
         pointer slot = fly.sync.runHeld(body)
@@ -517,7 +620,7 @@ public class RWMutex {
         fly.sync.endHeld(slot)
     }
 
-    // withWrite — run `body` as the writer; as withRead.
+    // Run `body` as the writer, in the same way.
     public void withWrite(const (void)() body) {
         this.writeLock()
         pointer slot = fly.sync.runHeld(body)
@@ -533,31 +636,51 @@ public class RWMutex {
 }
 
 // ── Group ─────────────────────────────────────────────────────────────────────
-// Threads started together and waited for together.
 
+// Threads started together and waited for together.
+//
+// ```fly
+// import fly.log
+// import fly.sync
+//
+// sync.Group g = new sync.Group()
+// for i in 0..3 {
+//     g.spawn(() {
+//         log.info("part {i}")
+//     })
+// }
+// g.wait()
+// delete g
+// ```
+//
+// A group deleted with threads nobody waited for leaves them running; one whose body fails
+// then stops the program, as for a `Thread` deleted without `join`.
 public class Group {
     List<Thread> threads
 
+    // A group with no thread.
     public Group() {
         this.threads = new List<Thread>()
     }
 
-    // spawn — start `body` in a new thread of the group.
+    // Start `body` in a new thread of the group. It fails with `SyncError.NOT_STARTED` when
+    // the system cannot start a thread.
     public void spawn(const (void)() body) {
         Thread t = fly.sync.spawn(body, 0)
         this.threads.add(t)
     }
 
-    // spawn with a stack of `stack` bytes (see fly.sync.spawn).
+    // The same with a stack of `stack` bytes, rounded up to a multiple of 64 KiB; 0 reserves
+    // 8 MiB.
     public void spawn(const (void)() body, const ulong stack) {
         Thread t = fly.sync.spawn(body, stack)
         this.threads.add(t)
     }
 
-    // wait — wait until every thread of the group has ended. When bodies
-    // failed, wait fails with the first failure, in the order the threads were
-    // started; the others are attached to it. The group is then empty and can
-    // start threads again.
+    // Wait until every thread of the group has ended. When bodies failed, it fails with the
+    // first failure, in the order the threads were started; the others are attached to it,
+    // and `main` reports them as `also: error …`. The group is then empty and can start
+    // threads again.
     public void wait() {
         pointer n = this.threads.size()
         if n == 0 {
@@ -612,19 +735,22 @@ public class Group {
 }
 
 // ── Once ──────────────────────────────────────────────────────────────────────
-// A body that runs one time, whoever asks first. state: 0 = not run,
-// 1 = running, 2 = done.
 
+// state: 0 = not run, 1 = running, 2 = done.
+
+// A body that runs one time, whoever asks first.
 public class Once {
     pointer state
 
+    // A body not run yet.
     public Once() {
         this.state = fly.sync.newI32()
     }
 
-    // run — run `body` if no call has run it to its end yet; a thread that
-    // arrives while it runs waits for it. A body that fails is the failure of
-    // this call, and is not done: the next call runs it again.
+    // Run `body` if no call has run it to its end yet; a thread that arrives while it runs
+    // waits for it. A body that fails is the failure of this call and does not count as done:
+    // the next call runs it again. The body must not call `run` of the same `Once`: it would
+    // wait for itself.
     public void run(const (void)() body) {
         bool mine = false
         while mine == false {
@@ -659,12 +785,14 @@ public class Once {
 }
 
 // ── Semaphore ─────────────────────────────────────────────────────────────────
-// A count of permits: acquire takes one, waiting while there is none; release
-// gives one back.
 
+// A count of permits: `acquire` takes one, waiting while there is none, and `release` gives
+// one back.
 public class Semaphore {
     pointer permits
 
+    // A semaphore with this many permits. A negative count fails with
+    // `SyncError.BAD_ARGUMENT`.
     public Semaphore(const int permits) {
         if permits < 0 {
             fail SyncError.BAD_ARGUMENT, "a semaphore cannot start with a negative count"
@@ -673,7 +801,7 @@ public class Semaphore {
         fly.sync.atomicStore(this.permits, permits)
     }
 
-    // acquire — take a permit, waiting while there is none.
+    // Take a permit, waiting while there is none.
     public void acquire() {
         bool done = false
         while done == false {
@@ -689,14 +817,16 @@ public class Semaphore {
         }
     }
 
-    // release — give a permit back and wake one thread waiting for it.
+    // Give a permit back and wake one thread waiting for it. The count can grow past the one
+    // the semaphore started with.
     public void release() {
         fly.sync.atomicAdd(this.permits, 1)
         int woken = 0
         runtime.futex_wake(this.permits, 1, woken)
     }
 
-    // tryAcquire — take a permit if there is one; false when there is none.
+    // Take a permit if there is one, without waiting. `false` means that there was none, or
+    // that another thread changed the count at the same moment.
     public bool tryAcquire() {
         int v = fly.sync.atomicLoad(this.permits)
         if v > 0 {
@@ -706,8 +836,8 @@ public class Semaphore {
         return false
     }
 
-    // with — run `body` holding a permit, given back when the body returns
-    // and when it fails; its failure then goes on as with's.
+    // Run `body` holding a permit, given back when the body returns and when it fails; its
+    // failure then goes on as the failure of `with`.
     public void with(const (void)() body) {
         this.acquire()
         pointer slot = fly.sync.runHeld(body)
@@ -722,22 +852,51 @@ public class Semaphore {
 }
 
 // ── Condition ─────────────────────────────────────────────────────────────────
-// A place to sleep until another thread says the data changed. It belongs to
-// a Mutex, the one that protects that data: wait is called holding it, and
-// always in a loop that tests the data again, since a thread may wake with
-// nothing changed.
 
+// A place to sleep until another thread says that the data changed. It belongs to the `Mutex`
+// that protects that data. Call `wait` in a loop that tests the data again, since a thread
+// may wake with nothing changed:
+//
+// ```fly
+// import fly.data.Queue
+// import fly.sync
+//
+// // `ready` is made with `m`; whoever adds to `jobs` holds `m` and then signals `ready`
+// int nextJob(const sync.Mutex m, const sync.Condition ready, const Queue<int> jobs) {
+//     m.lock()
+//     while jobs.isEmpty() {
+//         ready.wait()
+//     }
+//     int job = jobs.dequeue()
+//     m.unlock()
+//     return job
+// }
+//
+// void main() {
+//     sync.Mutex m = new sync.Mutex()
+//     sync.Condition ready = new sync.Condition(m)
+//     Queue<int> jobs = new Queue<int>()
+//     jobs.enqueue(7)
+//     int job = nextJob(m, ready, jobs)
+//     delete jobs
+//     delete ready
+//     delete m
+// }
+// ```
+//
+// Deleting a `Condition` leaves its mutex.
 public class Condition {
     Mutex m
     pointer seq         // futex word, one more at every signal and broadcast
 
+    // A condition on the data that `m` protects. The mutex stays the caller's.
     public Condition(const Mutex m) {
         this.m = m
         this.seq = fly.sync.newI32()
     }
 
-    // wait — give the mutex back, sleep until a signal or a broadcast, take
-    // the mutex again.
+    // Called holding the mutex: give it back, sleep until a `signal` or a `broadcast`, and
+    // take it again.
     public void wait() {
         int seen = fly.sync.atomicLoad(this.seq)
         this.m.unlock()
@@ -745,14 +904,14 @@ public class Condition {
         this.m.lock()
     }
 
-    // signal — wake one waiting thread.
+    // Wake one waiting thread.
     public void signal() {
         fly.sync.atomicAdd(this.seq, 1)
         int woken = 0
         runtime.futex_wake(this.seq, 1, woken)
     }
 
-    // broadcast — wake every waiting thread.
+    // Wake every waiting thread.
     public void broadcast() {
         fly.sync.atomicAdd(this.seq, 1)
         int woken = 0
@@ -767,31 +926,33 @@ public class Condition {
 }
 
 // ── Atomics ───────────────────────────────────────────────────────────────────
-// A number several threads read and change with no lock: every operation
-// happens whole.
 
+// An `int` that several threads read and change with no lock: every operation happens whole.
 public class AtomicInt {
     pointer cell
 
+    // A number that starts with `value`.
     public AtomicInt(const int value) {
         this.cell = fly.sync.newI32()
         fly.sync.atomicStore(this.cell, value)
     }
 
+    // The value now.
     public int get() {
         return fly.sync.atomicLoad(this.cell)
     }
 
+    // Put `value` in its place.
     public void set(const int value) {
         fly.sync.atomicStore(this.cell, value)
     }
 
-    // add — add `delta` and return the new value.
+    // Add `delta`, which may be negative, and return the new value.
     public int add(const int delta) {
         return fly.sync.atomicAdd(this.cell, delta) + delta
     }
 
-    // compareAndSet — put `desired` if the value is `expected`; true when it was.
+    // Put `desired` only if the value is `expected`; `true` when it was.
     public bool compareAndSet(const int expected, const int desired) {
         return fly.sync.atomicCas(this.cell, expected, desired) == expected
     }
@@ -802,9 +963,11 @@ public class AtomicInt {
     }
 }
 
+// A `long` that several threads read and change with no lock: every operation happens whole.
 public class AtomicLong {
     pointer cell
 
+    // A number that starts with `value`.
     public AtomicLong(const long value) {
         ulong eight = 8
         pointer p = 0
@@ -813,24 +976,26 @@ public class AtomicLong {
         this.cell = p
     }
 
+    // The value now.
     public long get() {
         long v = 0
         runtime.atomic_load_i64(this.cell, v)
         return v
     }
 
+    // Put `value` in its place.
     public void set(const long value) {
         runtime.atomic_store_i64(this.cell, value)
     }
 
-    // add — add `delta` and return the new value.
+    // Add `delta`, which may be negative, and return the new value.
     public long add(const long delta) {
         long before = 0
         runtime.atomic_fetch_add_i64(this.cell, delta, before)
         return before + delta
     }
 
-    // compareAndSet — put `desired` if the value is `expected`; true when it was.
+    // Put `desired` only if the value is `expected`; `true` when it was.
     public bool compareAndSet(const long expected, const long desired) {
         long found = 0
         runtime.atomic_cas_i64(this.cell, expected, desired, found)

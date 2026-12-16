@@ -1,19 +1,62 @@
 namespace fly.data
 
-// The protocol of `for x in c` (fly-lang/fly#394): `c` is or implements
-// `Iterable<T>`, and the loop runs
+// What `for x in c` walks: a class that implements `Iterable<T>`. The loop runs
 //
-//     Iterator<T> it = c.iterator()
-//     while it.hasNext() {
-//         T x = it.next()
-//         …
+// ```text
+// Iterator<T> it = c.iterator()
+// while it.hasNext() {
+//     T x = it.next()
+//     ...
+// }
+// ```
+//
+// and deletes `it` when it ends, by a `break`, a `return` or a failure too. An iterator taken by
+// hand is deleted by whoever took it.
+//
+// ```fly
+// import fly.data.Iterable
+// import fly.data.Iterator
+// import fly.os.io
+//
+// class Countdown : Iterable<int> {
+//     int from
+//
+//     Countdown(const int from) {
+//         this.from = from
 //     }
 //
-// deleting `it` when it ends, by a `break`, a `return` or a failure too. An
-// iterator taken by hand is deleted by whoever took it, as any object.
-
-// Iterable — what `for … in` walks: gives a new iterator over its elements.
+//     public Iterator<int> iterator() {
+//         return new CountIter(this.from)
+//     }
+// }
+//
+// class CountIter : Iterator<int> {
+//     int left
+//
+//     CountIter(const int from) {
+//         this.left = from
+//     }
+//
+//     public bool hasNext() {
+//         return this.left > 0
+//     }
+//
+//     public int next() {
+//         int x = this.left
+//         this.left = this.left - 1
+//         return x
+//     }
+// }
+//
+// void main() {
+//     Countdown c = new Countdown(3)
+//     for x in c {
+//         io.printLn("{x}")               // 3, 2, 1
+//     }
+//     delete c
+// }
+// ```
 public interface Iterable<T> {
-    // iterator is a new Iterator<T> at the first element, deleted by its user.
+    // A new iterator at the first element. Its user deletes it; `for … in` does so on its own.
     Iterator<T> iterator()
 }

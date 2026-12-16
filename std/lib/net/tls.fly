@@ -1,3 +1,31 @@
+// TLS over a connection of `fly.net`.
+//
+// ```fly
+// import fly.net.Connection
+// import fly.net.tls.TlsConnection
+// import fly.os.io
+//
+// void main() {
+//     Connection c = new TlsConnection("example.org", 443)
+//     c.sendStr("HEAD / HTTP/1.1\r\nHost: example.org\r\nConnection: close\r\n\r\n")
+//     io.printLn(c.recvAll())
+//     delete c
+// }
+// ```
+//
+// | Platform | Backend | |
+// |---|---|---|
+// | Windows | Schannel | always there; TLS 1.3 on Windows 11 and Server 2022 |
+// | Linux | OpenSSL 3 | in a program built with `--tls` |
+// | macOS | OpenSSL 3, from Homebrew | in a program built with `--tls` |
+//
+// **Whether TLS is there is known at run time**, not when the program is compiled: one built
+// without `--tls` links on a machine with no OpenSSL, `available()` is `false` and every
+// `TlsConnection` fails with `TlsError.NOT_AVAILABLE`.
+//
+// **The certificate is verified** unless a connection asks otherwise. Turning that off accepts
+// ANY certificate and defeats the point of TLS: it is only for a host with a self-signed
+// certificate you already trust by other means.
 namespace fly.net.tls
 
 import fly.llvm
@@ -6,7 +34,7 @@ import fly.str
 import fly.net.Connection
 import fly.net.NetError
 
-// TlsError — why a TLS connection could not be made or used (fly-lang/fly#451).
+// Why a TLS connection could not be made or used.
 public enum TlsError {
     // no TLS backend is linked into this program
     NOT_AVAILABLE = 1,
@@ -18,24 +46,8 @@ public enum TlsError {
     OTHER = 4
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// fly.net.tls — TLS over a connection of fly.net.
-//
-// AVAILABILITY IS A RUNTIME FACT, not a compile-time one. Ask available() before
-// relying on any of this:
-//   Linux   — OpenSSL, when the program was built with --tls;
-//   Windows — Schannel, always;
-//   macOS   — OpenSSL from Homebrew, when the program was built with --tls.
-//
 // Without --tls the link picks up a no-op stub instead of the real backend (see
-// runtime/lib/tls_available.fly), so a program that never asked for TLS still links on
-// a machine with no libssl — and available() tells the truth rather than failing
-// mysteriously at handshake time.
-//
-// VERIFICATION IS ON BY DEFAULT and is a per-connection parameter. Turning it off
-// accepts ANY certificate and defeats the point of TLS; it exists only for talking to
-// a host with a self-signed certificate you already trust by other means.
-// ─────────────────────────────────────────────────────────────────────────────
+// runtime/lib/tls_available.fly).
 
 // Copy a Fly string into a fresh null-terminated C-string buffer. Duplicated per
 // the std convention rather than shared.
@@ -56,45 +68,51 @@ private pointer strToCstr(const string src) {
     return buf
 }
 
-// available — true when a real TLS backend is linked into this program. When false
-// every TlsConnection fails with TlsError.NOT_AVAILABLE.
+// `true` when there is a TLS backend in this program. Without one every `TlsConnection` fails
+// with `TlsError.NOT_AVAILABLE`.
 public bool available() {
     int v = 0
     runtime.tls_available(v)
     return v != 0
 }
 
-// TlsConnection — a Connection whose bytes are encrypted: send, recv and everything
-// built on them go through the session. `delete` ends the session and closes the
-// connection.
+// A `Connection` whose bytes are encrypted: `send`, `recv` and everything built on them go
+// through the session, and code that takes a `Connection` works with both. `delete` ends the
+// session and closes the connection.
 //
-// It fails with a NetError when the connection cannot be made, and with
-// TlsError.NOT_AVAILABLE when no backend is linked, BAD_CERTIFICATE when the
-// certificate is refused, HANDSHAKE when no session can be agreed on.
+// A constructor fails with a `NetError` when the connection cannot be made, and with
+// `TlsError.NOT_AVAILABLE` when there is no backend, `BAD_CERTIFICATE` when the certificate is
+// refused, `HANDSHAKE` when no session can be agreed on.
+//
+// In a `PollSet` it may hold bytes already decrypted that the system knows nothing of: receive
+// until a receive fails for having nothing to read before waiting again. That failure is
+// `NetError.TIMED_OUT` here, on a non-blocking connection too.
 public class TlsConnection : Connection {
 
     pointer session
 
-    // To a host by its name, which is also the name its certificate must carry.
-    // `verify` false accepts any certificate. `timeoutMs` as for a Connection.
+    // Connects to a host by its name, which is also the name its certificate must carry.
     public TlsConnection(const string host, const int port) {
         super(host, port)
         this.begin(host, true)
     }
 
+    // The same; `verify` `false` accepts ANY certificate. `timeoutMs` bounds the attempt to
+    // connect, and then each wait, as for a `Connection`; 0 leaves it to the system.
     public TlsConnection(const string host, const int port, const bool verify, const int timeoutMs) {
         super(host, port, timeoutMs)
         this.begin(host, verify)
     }
 
-    // Over a connection that is already made, for a protocol that starts in the
-    // clear. The TlsConnection takes the connection out of `plain`: delete `plain` as
-    // usual. When this fails the connection is closed.
+    // Starts a session on a connection already made, for a protocol that begins in the clear. The
+    // certificate must carry the name `host`. The connection moves from `plain` into the
+    // `TlsConnection`: delete `plain` as usual. When this fails the connection is closed.
     public TlsConnection(const Connection plain, const string host) {
         super(plain.release())
         this.begin(host, true)
     }
 
+    // The same; `verify` `false` accepts ANY certificate.
     public TlsConnection(const Connection plain, const string host, const bool verify) {
         super(plain.release())
         this.begin(host, verify)
@@ -111,8 +129,10 @@ public class TlsConnection : Connection {
         }
     }
 
-    // send — ONE attempt to send n bytes. The record layer takes them all.
+    // ONE attempt to send the `n` bytes at `buf`: returns how many went. A failure is
+    // `TlsError.OTHER`.
     public long send(const pointer buf, const int n) {
+        // The record layer takes them all.
         long w = 0
         runtime.tls_send(this.session, buf, n, w)
         if w < 0 {
@@ -121,8 +141,9 @@ public class TlsConnection : Connection {
         return w
     }
 
-    // recv — ONE receive of up to n bytes; 0 at the end of the session. One that waits
-    // too long fails with NetError.TIMED_OUT, another error with TlsError.OTHER.
+    // ONE receive of up to `n` bytes into `buf`: returns how many came, 0 at the end of the session. With
+    // nothing to read in the time given, or at once on a non-blocking connection, it fails
+    // with `NetError.TIMED_OUT`; any other error is `TlsError.OTHER`.
     public long recv(const pointer buf, const int n) {
         long r = 0
         runtime.tls_recv(this.session, buf, n, r)

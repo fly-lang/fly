@@ -2,33 +2,46 @@ namespace fly.data
 
 import fly.error.RuntimeError
 
-// Stack<T> — LIFO over a RawList (fly-lang/fly#387): push, pop and peek at the
-// top. Ownership: push clones owned values (string); pop hands the value to the
-// caller and releases the slot; clear and delete release the live elements.
-// Sizes are `pointer` (the Fly usize).
+// A Stack is a RawList with an iterator and a change count (fly-lang/fly#387).
+
+// A stack: the last element pushed is the first popped.
+//
+// ```fly
+// import fly.data.Stack
+//
+// Stack<int> s = new Stack<int>()
+// s.push(1)
+// s.push(2)
+// int top = s.pop()           // 2
+// top = s.peek()              // 1, still there
+// top = s.pop()               // 1
+// bool empty = s.isEmpty()    // true: one more pop() fails with DataError.EMPTY
+// delete s
+// ```
 public class Stack<T> : Iterable<T> {
     RawList<T> slots
     pointer mods            // structural changes so far: what an iterator checks (fly-lang/fly#395)
 
+    // A new empty stack.
     public Stack() {
         this.slots = new RawList<T>()
         this.mods = 0
     }
 
+    // Puts `val` on the top.
     public void push(const T val) {
         this.slots.add(val)
         this.mods = this.mods + 1
     }
 
-    // pop — the top element, taken off; an empty stack fails with
-    // DataError.EMPTY.
+    // Takes the top element off and returns it. An empty stack fails with `DataError.EMPTY`.
     public T pop() {
         T res = this.slots.removeLast()
         this.mods = this.mods + 1
         return res
     }
 
-    // peek — the top element, left on; an empty stack fails with DataError.EMPTY.
+    // The top element, left on. An empty stack fails with `DataError.EMPTY`.
     public T peek() {
         if this.slots.len == 0 {
             fail DataError.EMPTY, "empty container"
@@ -36,22 +49,24 @@ public class Stack<T> : Iterable<T> {
         return this.slots.get(this.slots.len - 1)
     }
 
+    // True when the stack has no element.
     public bool isEmpty() {
         return this.slots.len == 0
     }
 
-    // iterator — a new iterator over the elements, the top first: the order pop()
-    // gives them (fly-lang/fly#395). The caller deletes it.
+    // A new iterator over the elements, the top first, the order `pop` gives them: what `for … in`
+    // walks. The caller deletes it.
     public Iterator<T> iterator() {
         return new StackIterator<T>(this)
     }
 
+    // The number of elements.
     public pointer size() {
         return this.slots.len
     }
 
-    // clear — release every element and the storage: the container is empty, as a
-    // new one, and may be filled again.
+    // Takes every element out and gives the storage back: the stack is empty, as a new one, and may
+    // be filled again. Objects (class instances) that were in it are not deleted.
     public void clear() {
         this.mods = this.mods + 1
         this.slots.release()
@@ -63,23 +78,29 @@ public class Stack<T> : Iterable<T> {
     }
 }
 
-// StackIterator — the iterator of a Stack: from the top down.
+// The iterator of a `Stack`, from the top down. `stack.iterator()` gives one, and `for … in` uses
+// it.
 public class StackIterator<T> : Iterator<T> {
     Stack<T> stack
     pointer left
     pointer seen
 
+    // A new iterator at the first element of `stack`. It walks the stack itself, not a copy.
     public StackIterator(const Stack<T> stack) {
         this.stack = stack
         this.left = stack.slots.len
         this.seen = stack.mods
     }
 
+    // True while `next` has an element to give. Fails with `RuntimeError.CONTAINER_CHANGED` when
+    // the stack changed since the iterator was made.
     public bool hasNext() {
         this.check()
         return this.left > 0
     }
 
+    // The next element; the iterator moves past it. Past the end it fails with `DataError.EMPTY`,
+    // and with `RuntimeError.CONTAINER_CHANGED` when the stack changed since the iterator was made.
     public T next() {
         this.check()
         T res

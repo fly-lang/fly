@@ -17,16 +17,9 @@ import fly.net.NetError
 import fly.net.PollSet
 import fly.net.UdpSocket
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Server — an HTTP/1.1 server (fly-lang/fly#483): a function from a request to a
-// response.
-//
 // One loop, on the thread that called run(), receives from all the clients and sends
 // to all of them: a slow one holds nobody. The function runs when its request is
 // whole, on that same thread, or on `threads` others when more than one is asked.
-//
-// There is no https on this side: a proxy such as nginx or Caddy goes in front.
-// ─────────────────────────────────────────────────────────────────────────────
 
 // Guest — a client's connection, and how far its request has come.
 class Guest {
@@ -75,19 +68,74 @@ class Guest {
     }
 }
 
+// An HTTP/1.1 server: a function from a request to a response.
+//
+// ```fly
+// import fly.net
+// import fly.net.http
+// import fly.net.http.Request
+// import fly.net.http.Response
+// import fly.net.http.Server
+//
+// void main() {
+//     Server s = new Server((const Request q) {
+//         if q.path == "/hello" {
+//             return http.reply(200, "text/plain", "hello")
+//         }
+//         return http.reply(404, "text/plain", "not here")
+//     })
+//     s.run(net.loopback(), 8080)
+//     delete s
+// }
+// ```
+//
+// - **One loop talks to all the clients**: one that sends nothing, or takes its response
+//   slowly, holds nobody.
+// - The function runs on the thread of `run`, one request at a time: what it uses needs no
+//   `Mutex`. With `threads` above 1 it runs on that many others, and what it shares is yours to
+//   protect. A function that takes long holds the others unless there are threads.
+// - **A function that fails** gives a 500 that says nothing of the reason, which goes to
+//   `fly.log`, and the server goes on.
+// - Connections are kept open between requests; `Expect: 100-continue`, chunked requests and
+//   `HEAD` are handled. A request that is not well formed gets a 400.
+// - There is no `https` on this side: put a proxy such as nginx or Caddy in front.
+//
+// **`admit`** (from 0.22.0) refuses a request before its body is received, so a client that may
+// not send is answered before it sends:
+//
+// ```fly
+// import fly.net.http
+// import fly.net.http.Request
+// import fly.net.http.Response
+// import fly.net.http.Server
+//
+// void main() {
+//     Server s = new Server((const Request q) {
+//         return http.reply(200, "text/plain", "received")
+//     })
+//     s.admit = (const Request q) {
+//         bool known = false
+//         known, _ = http.findHeader(q, "Authorization")
+//         if q.method == "POST" && known == false {
+//             return 401
+//         }
+//         return 0
+//     }
+//     delete s
+// }
+// ```
 public class Server {
 
-    // the longest head of a request, 431 past it
+    // the longest head of a request in bytes, 431 past it
     public int maxHeaders = 65536
-    // the longest body of a request, 413 past it
+    // the longest body of a request in bytes, 413 past it
     public int maxBody = 10485760
-    // the time a client has to send a request, 408 past it, and to take its response;
-    // a connection with nothing to say is closed after it
+    // the time a client has to send a request, 408 past it, and to take its response; a connection
+    // with nothing to say is closed after it
     public int timeoutMs = 30000
-    // asked when the head of a request is here and its body is not: 0 to go on, or the
-    // status that refuses it. A client that may not send a body is so refused before
-    // sending it. The request has no body yet, and `admit` runs on the thread of run()
-    // whatever the number of threads. Until it is given, every request goes on
+    // asked when the head of a request is here and its body is not: 0 to go on, or the status that
+    // refuses it. The request has no body yet. It runs on the thread of `run` whatever the number
+    // of threads, and one that fails gives a 500. Until it is given, every request goes on
     public (int)(const Request) admit
 
     (Response)(const Request) answer
@@ -99,14 +147,14 @@ public class Server {
     Mutex lock                              // guards `done`
     List<Guest> done                        // answered by the threads, to be sent
 
-    // `answer` gives the response to each request. It is called on one thread, so what
-    // it uses needs no Mutex.
+    // `answer` gives the response to each request. It is called on one thread, so what it uses
+    // needs no `Mutex`.
     public Server(const (Response)(const Request) answer) {
         this.setUp(answer, 1)
     }
 
-    // On `threads` threads: several requests are answered at once, and what the
-    // function shares between them is the program's to protect.
+    // The same on `threads` threads: several requests are answered at once, and what the function
+    // shares between them is the program's to protect. Below 2 it is one thread, that of `run`.
     public Server(const (Response)(const Request) answer, const int threads) {
         this.setUp(answer, threads)
     }
@@ -128,9 +176,9 @@ public class Server {
         this.bell.setNonBlocking(true)
     }
 
-    // listen — take the port, without answering yet: a client may connect, and waits for
-    // run(). loopback() is for this machine alone, anyAddress() for the network, port 0
-    // for one the system chooses. It fails as a Listener when it cannot listen.
+    // Takes the port, without answering yet: a client may connect, and waits for `run()`.
+    // `loopback()` is for this machine alone, `anyAddress()` for the network, port 0 for one the
+    // system chooses, which `port()` tells. It fails with a `NetError` as a `Listener` does.
     public void listen(const Address address, const int port) {
         delete this.listener
         Listener l = new Listener(address, port)
@@ -146,13 +194,14 @@ public class Server {
         this.stopping.set(0)
     }
 
-    // run — listen on an address of this machine, and answer until stop().
+    // Listens on an address of this machine, and answers until `stop()`: `listen` and `run()`.
     public void run(const Address address, const int port) {
         this.listen(address, port)
         this.run()
     }
 
-    // run — answer until stop(), where listen() has said. The port is then given back.
+    // Answers until `stop()`, where `listen` has said; call `listen` first. The port is then given
+    // back, and the server can listen and run again.
     public void run() {
         Channel<Guest> jobs = new Channel<Guest>(this.threads)
         Group workers = new Group()
@@ -179,15 +228,15 @@ public class Server {
         }
     }
 
-    // stop — end run(), from another thread or from the function: no new request is
-    // taken, and those being answered are finished first.
+    // Ends `run()`, from another thread or from the function: no new request is taken, and those
+    // being answered are finished first.
     public void stop() {
         this.stopping.set(1)
         this.ring()
     }
 
-    // port — the port the server listens on, 0 while it does not: the one the system
-    // chose when 0 was asked.
+    // The port the server listens on, 0 while it does not: the one the system chose when 0 was
+    // asked.
     public int port() {
         return this.bound.get()
     }

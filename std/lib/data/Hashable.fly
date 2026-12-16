@@ -1,9 +1,41 @@
 namespace fly.data
 
-// Hashable — values with a hash, equal for equal values: what a Map key and a
-// Set element need (fly-lang/fly#387). It inherits equals from Equatable: two
-// values equal by equals() must have the same hash().
+// Values with a hash: what the key of a `Map` and the element of a `Set` need. It inherits `equals`
+// from `Equatable`, and two values equal by `equals` must have the same `hash`.
+//
+// ```fly
+// import fly.data.Hashable
+// import fly.data.Set
+//
+// class Tag : Hashable<Tag> {
+//     string name
+//
+//     Tag(const string name) {
+//         this.name = name
+//     }
+//
+//     public bool equals(const Tag o) {
+//         return this.name.equals(o.name)
+//     }
+//
+//     public int hash() {
+//         return this.name.hash()
+//     }
+// }
+//
+// void main() {
+//     Tag a = new Tag("red")
+//     Tag b = new Tag("red")
+//     Set<Tag> tags = new Set<Tag>()
+//     tags.add(a)
+//     bool there = tags.has(b)            // true
+//     delete tags
+//     delete a
+//     delete b
+// }
+// ```
 public interface Hashable<T> : Equatable<T> {
-    // hash is the hash of this value.
+    // The hash of this value. For the types that have their own it changes from one run of the
+    // program to the next: do not store it.
     int hash()
 }

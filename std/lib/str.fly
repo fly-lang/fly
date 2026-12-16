@@ -1,3 +1,37 @@
+// Text: searching, transforming, splitting, parsing and writing strings.
+//
+// ```fly
+// import fly.str
+//
+// void main() {
+//     string msg = str.concat("Hello, ", "Fly!")   // Hello, Fly!
+//     int size = str.len(msg)                      // 11
+//     bool found = str.contains(msg, "Fly")        // true
+//     msg = str.toUpper(msg)                       // HELLO, FLY!
+// }
+// ```
+//
+// No function changes its arguments: one that transforms a text returns a new string, which
+// is released automatically like every string. A returned `List` is deleted by the caller.
+//
+// **Bytes and characters.** A string is a sequence of bytes, and lengths and indices count
+// bytes: `len`, `byteAt`, `substring`, `find`. Its text is UTF-8, and Fly has no character
+// type: a character is a string of one character. The functions that count characters,
+// which are Unicode code points of 1 to 4 bytes each, say so: `charCount`, `charAt`, `chars`,
+// `charCode`, `reverse`, `padLeft`, `padRight`. For them a byte that does not start a valid
+// UTF-8 sequence (a stray continuation byte, an overlong form, a surrogate, a value past
+// `10FFFF`, a truncated sequence) is one character of one byte, read as U+FFFD.
+//
+// **Upper and lower case** are those of the letters A to Z only, the rule for names of headers,
+// options and file extensions. For the text of people, in any script, use `fly.unicode`.
+//
+// **A value as text** needs no function: a string literal writes it, `"{n}"`, with a format
+// when needed, `"{n:08}"` (see the Language Reference, strings). The text of a `double` is the
+// shortest that `toDouble` reads back as the same value: `0.1`, `1.0`, `1e+16`, `1.5e-05`; one
+// that is not finite is `inf`, `-inf` or `nan`, which `toDouble` does not read.
+//
+// **Failures.** The conversions fail with a constant of `StrError`. An index out of range fails
+// with `RuntimeError.INDEX` of `fly.error`, as in an array.
 namespace fly.str
 
 import fly.llvm
@@ -5,8 +39,8 @@ import fly.runtime
 import fly.data.List
 import fly.error.RuntimeError
 
-// StrError — the failures of the conversions from and to text (fly-lang/fly#448).
-// An index out of range is fly.error.RuntimeError.INDEX, as in an array.
+// The failures of `fly.str`. An index out of range is not one of them: it is
+// `RuntimeError.INDEX`, as in an array.
 public enum StrError {
     // the text does not spell a number
     NOT_A_NUMBER = 1,
@@ -14,21 +48,27 @@ public enum StrError {
     OUT_OF_RANGE = 2,
     // the base of a number is not 2 to 36
     BAD_BASE = 3,
-    // the format is not one format can write the value with
+    // the format is not one that `format` can write the value with
     BAD_FORMAT = 4
 }
 
 // ── Query functions ────────────────────────────────────────────────────────
 
+// The length of `src` in bytes. For the number of characters use `charCount`.
 public int len(const string src) {
     int res
     llvm.strSize(src, res)
     return res
 }
 
-// byteAt — the i-th byte of a string. Public wrapper over the LLVM intrinsic so
-// non-std code reads string bytes without calling fly.llvm directly. An index
-// outside 0 <= i < len fails with RuntimeError.INDEX, like an array index.
+// Byte `i` of `s`, counted from 0. An index outside `0 <= i < len(s)` fails with
+// `RuntimeError.INDEX`, like an array index.
+//
+// ```fly
+// import fly.str
+//
+// byte b = str.byteAt("abc", 1)   // 98, 'b'
+// ```
 public byte byteAt(const string s, const int i) {
     int n = 0
     llvm.strSize(s, n)
@@ -40,11 +80,22 @@ public byte byteAt(const string s, const int i) {
     return b
 }
 
-// fromBytes — a string holding a copy of the `size` bytes at `ptr`. The caller
-// keeps its memory: it may free or reuse it right after (fly-lang/fly#368). The
-// result is built straight in the caller's slot (NRVO), so handing it back
-// costs nothing. A size of 0 or less is the empty string.
+// A string holding a copy of the `size` bytes at `ptr`. The caller keeps its memory and may
+// free or reuse it right after. A size of 0 or less gives the empty string.
+//
+// ```fly
+// import fly.mem
+// import fly.str
+//
+// pointer buf = mem.alloc(2)
+// mem.writeByte(buf, 0, 79)
+// mem.writeByte(buf, 1, 75)
+// string s = str.fromBytes(buf, 2)   // "OK"
+// mem.free(buf, 2)
+// ```
 public string fromBytes(const pointer ptr, const int size) {
+    // The result is built straight in the caller's slot (NRVO), so handing it back costs
+    // nothing. The copy: fly-lang/fly#368.
     string s = ""
     if size <= 0 {
         return s
@@ -56,16 +107,20 @@ public string fromBytes(const pointer ptr, const int size) {
     return s
 }
 
+// `true` when `src` has no bytes.
 public bool isEmpty(const string src) {
     int s = 0
     llvm.strSize(src, s)
     return s == 0
 }
 
+// `true` when `a` and `b` hold the same bytes, as `a == b`.
 public bool equals(const string a, const string b) {
     return a == b
 }
 
+// `true` when `a` and `b` are the same but for the case of the letters A to Z. For any
+// script use `unicode.equalsIgnoreCase`.
 public bool equalsIgnoreCase(const string a, const string b) {
     int sa = 0
     int sb = 0
@@ -98,6 +153,7 @@ public bool equalsIgnoreCase(const string a, const string b) {
     return eq
 }
 
+// `true` when `src` begins with `prefix`. Every string begins with the empty one.
 public bool startsWith(const string src, const string prefix) {
     int ss = 0
     int ps = 0
@@ -122,6 +178,7 @@ public bool startsWith(const string src, const string prefix) {
     return eq
 }
 
+// `true` when `src` ends with `suffix`. Every string ends with the empty one.
 public bool endsWith(const string src, const string suffix) {
     int ss = 0
     int sfs = 0
@@ -147,8 +204,18 @@ public bool endsWith(const string src, const string suffix) {
     return eq
 }
 
-// find — is `sub` in `src`, and the byte index of its first occurrence (0 when it
-// is not). The empty string is found at 0.
+// Whether `sub` is in `src`, and the byte index of its first occurrence. When it is not
+// there the answer is `false` and `0`. The empty string is found at 0. It never fails.
+// (From 0.21.0.)
+//
+// ```fly
+// import fly.str
+//
+// bool found = false
+// int at = 0
+// found, at = str.find("key=value", "=")   // true, 3
+// found, at = str.find("key", "=")         // false, 0
+// ```
 public bool, int find(const string src, const string sub) {
     int at = indexFrom(src, sub, 0)
     if at < 0 {
@@ -157,9 +224,9 @@ public bool, int find(const string src, const string sub) {
     return true, at
 }
 
-// findFrom — as find, for the first occurrence at or after byte `from` (a
-// negative `from` counts as 0). An empty `sub` is found at `from`, when that is
-// inside the string or at its end.
+// As `find`, for the first occurrence at or after byte `from`; the index still counts from
+// the start of `src`. A negative `from` counts as 0. An empty `sub` is found at `from`, when
+// that is inside the string or at its end. (From 0.21.0.)
 public bool, int findFrom(const string src, const string sub, const int from) {
     int at = indexFrom(src, sub, from)
     if at < 0 {
@@ -168,9 +235,10 @@ public bool, int findFrom(const string src, const string sub, const int from) {
     return true, at
 }
 
-// findLast — as find, for the last occurrence. The empty string is found at the
-// end (fly-lang/fly#344).
+// As `find`, for the last occurrence. The empty string is found at the end: the index is
+// `len(src)`. (From 0.21.0.)
 public bool, int findLast(const string src, const string sub) {
+    // The empty string at the end: fly-lang/fly#344.
     int ss = 0
     int ns = 0
     llvm.strSize(src, ss)
@@ -221,10 +289,13 @@ private bool matchesAt(const string src, const string sub, const int ns, const i
     return true
 }
 
+// `true` when `sub` is anywhere in `src`. Every string contains the empty one.
 public bool contains(const string src, const string sub) {
     return indexFrom(src, sub, 0) >= 0
 }
 
+// The number of occurrences of `sub` in `src` that do not overlap, from the left: `"aa"` is
+// once in `"aaa"`. An empty `sub` gives 0.
 public int count(const string src, const string sub) {
     int ss = 0
     int ns = 0
@@ -261,6 +332,8 @@ public int count(const string src, const string sub) {
 
 // ── Transform functions (build in a buffer of fly.runtime.str_alloc) ──────
 
+// `src` in upper case. Only the letters a to z change; for the text of people, in any
+// script, use `unicode.toUpper`.
 public string toUpper(const string src) {
     string res = ""
     int size = 0
@@ -282,6 +355,8 @@ public string toUpper(const string src) {
     return res
 }
 
+// `src` in lower case. Only the letters A to Z change; for the text of people, in any
+// script, use `unicode.toLower`.
 public string toLower(const string src) {
     string res = ""
     int size = 0
@@ -309,6 +384,8 @@ private bool isTrimmed(const byte b) {
     return b == 32 || (b >= 9 && b <= 13)
 }
 
+// `src` without the whitespace at its start and at its end. Whitespace is six ASCII bytes:
+// space, tab, LF, VT, FF and CR.
 public string trim(const string src) {
     string res = ""
     int size = 0
@@ -349,6 +426,7 @@ public string trim(const string src) {
     return res
 }
 
+// `src` without the whitespace at its start (see `trim`).
 public string trimLeft(const string src) {
     string res = ""
     int size = 0
@@ -377,6 +455,7 @@ public string trimLeft(const string src) {
     return res
 }
 
+// `src` without the whitespace at its end (see `trim`).
 public string trimRight(const string src) {
     string res = ""
     int size = 0
@@ -404,9 +483,15 @@ public string trimRight(const string src) {
     return res
 }
 
-// substring — the bytes of `src` from `start` up to `end`, `end` excluded. A range
-// that is not inside the string (start < 0, end > len, start > end) fails with
-// RuntimeError.INDEX.
+// The bytes of `src` from index `start` up to `end`, `end` excluded. A range that is not
+// inside the string (`start < 0`, `end > len(src)` or `start > end`) fails with
+// `RuntimeError.INDEX`.
+//
+// ```fly
+// import fly.str
+//
+// string s = str.substring("hello", 1, 3)   // "el"
+// ```
 public string substring(const string src, const int start, const int end) {
     string res = ""
     int size = 0
@@ -428,12 +513,13 @@ public string substring(const string src, const int start, const int end) {
     return res
 }
 
+// `a` followed by `b`, as `a + b`.
 public string concat(const string a, const string b) {
     return a + b
 }
 
-// repeat — `src`, `count` times; "" when `count` is 0 or less. A result too long
-// for a string fails with StrError.OUT_OF_RANGE.
+// `src` repeated `count` times; `""` when `count` is 0 or less. A result too long for a
+// string (over 2147483647 bytes) fails with `StrError.OUT_OF_RANGE`.
 public string repeat(const string src, const int count) {
     string res = ""
     int size = 0
@@ -466,6 +552,8 @@ public string repeat(const string src, const int count) {
     return res
 }
 
+// `src` with every occurrence of `from` replaced by `to`, from the left, occurrences that
+// do not overlap. An empty `from` leaves `src` as it is.
 public string replace(const string src, const string from, const string to) {
     string res = ""
     int ss = 0
@@ -555,13 +643,6 @@ public string replace(const string src, const string from, const string to) {
 }
 
 // ── Characters (UTF-8) ─────────────────────────────────────────────────────
-//
-// Fly has no character type: a character is a string of one character. A string
-// is a sequence of BYTES (len, byteAt, substring, find count bytes); its text
-// is UTF-8, and the functions below count CHARACTERS — Unicode code points, 1 to
-// 4 bytes each. A byte that does not start a valid sequence (a stray
-// continuation byte, an overlong form, a surrogate, a value past 10FFFF, a
-// truncated sequence) is one character of one byte, read as U+FFFD.
 
 // utf8LenAt — the length in bytes (1 to 4) of the character that starts at
 // byte `at`; 0 when `at` is outside the string.
@@ -651,7 +732,7 @@ private int charOffset(const string s, const int i) {
     return at
 }
 
-// charCount — the number of characters (code points) of `s`.
+// The number of characters of `s`. For the number of bytes use `len`.
 public int charCount(const string s) {
     int n = fly.str.len(s)
     int count = 0
@@ -663,9 +744,9 @@ public int charCount(const string s) {
     return count
 }
 
-// charAt — character `i` of `s` (counted in characters, from 0) as a string of
-// one character; with no such character it fails with RuntimeError.INDEX. It scans
-// the string from the start: to visit every character, use chars().
+// Character `i` of `s`, counted in characters from 0, as a string of one character. With no
+// such character it fails with `RuntimeError.INDEX`. It scans the string from the start: to
+// visit every character use `chars` or `nextCode`.
 public string charAt(const string s, const int i) {
     int at = fly.str.charOffset(s, i)
     if at < 0 {
@@ -674,7 +755,22 @@ public string charAt(const string s, const int i) {
     return fly.str.substring(s, at, at + fly.str.utf8LenAt(s, at))
 }
 
-// chars — every character of `s`, in order, each as a string of one character.
+// Every character of `s`, in order, each as a string of one character. The caller deletes
+// the list.
+//
+// ```fly
+// import fly.data.List
+// import fly.os.io
+// import fly.str
+//
+// void main() {
+//     List<string> cs = str.chars("caf\u{E9}")   // "c", "a", "f", "é"
+//     for c in cs {
+//         io.printLn(c)
+//     }
+//     delete cs
+// }
+// ```
 public List<string> chars(const string s) {
     List<string> res = new List<string>()
     int n = fly.str.len(s)
@@ -687,8 +783,9 @@ public List<string> chars(const string s) {
     return res
 }
 
-// charCode — the code point of character `i` (U+FFFD for an invalid byte); with no
-// such character it fails with RuntimeError.INDEX.
+// The code point of character `i` of `s`, counted in characters from 0; U+FFFD for an invalid
+// byte. With no such character it fails with `RuntimeError.INDEX`. It scans the string from
+// the start, as `charAt`.
 public int charCode(const string s, const int i) {
     int at = fly.str.charOffset(s, i)
     if at < 0 {
@@ -697,10 +794,21 @@ public int charCode(const string s, const int i) {
     return fly.str.utf8CodeAt(s, at, fly.str.utf8LenAt(s, at))
 }
 
-// nextCode — the code point of the character that starts at byte `at`, and the
-// byte where the next one starts: the way through a text one character at a time,
-// with no allocation (fly-lang/fly#458). A byte that starts no valid sequence is
-// one character, U+FFFD. An `at` outside the string fails with RuntimeError.INDEX.
+// The code point of the character that starts at byte `at`, and the byte where the next one
+// starts: the way through a text one character at a time, with no allocation. A byte that
+// starts no valid sequence is one character, U+FFFD, and moves the offset by one. An `at`
+// outside the string fails with `RuntimeError.INDEX`. (From 0.21.0.)
+//
+// ```fly
+// import fly.str
+//
+// string s = "caf\u{E9}"
+// int at = 0
+// int code = 0
+// while at < str.len(s) {
+//     code, at = str.nextCode(s, at)      // 'é' is 233
+// }
+// ```
 public int, int nextCode(const string s, const int at) {
     int n = 0
     llvm.strSize(s, n)
@@ -746,9 +854,8 @@ public int, int nextCode(const string s, const int at) {
     return 65533, at + 1
 }
 
-// fromCharCode — the character with code point `cp`, UTF-8 encoded (1 to 4
-// bytes); U+FFFD for a value that is not a code point (negative, a surrogate,
-// past 10FFFF).
+// The character with code point `cp`, in UTF-8 (1 to 4 bytes). A value that is not a code
+// point (negative, a surrogate, past `10FFFF`) gives U+FFFD.
 public string fromCharCode(const int cp) {
     int v = cp
     if v < 0 || v > 1114111 || (v >= 55296 && v <= 57343) {
@@ -784,7 +891,7 @@ public string fromCharCode(const int cp) {
     return res
 }
 
-// isUtf8 — is every byte of `s` part of a valid UTF-8 sequence?
+// `true` when every byte of `s` is part of a valid UTF-8 sequence. The empty string is valid.
 public bool isUtf8(const string s) {
     int n = fly.str.len(s)
     int at = 0
@@ -798,8 +905,7 @@ public bool isUtf8(const string s) {
     return true
 }
 
-// reverse — the characters of `s` in reverse order (characters, not bytes, so
-// UTF-8 text stays valid).
+// The characters of `s` in reverse order: characters, not bytes, so UTF-8 text stays valid.
 public string reverse(const string s) {
     List<string> cs = fly.str.chars(s)
     string res = ""
@@ -812,16 +918,25 @@ public string reverse(const string s) {
     return res
 }
 
-// padLeft — `s` preceded by copies of `fill` until it is `width` characters
-// long; `s` unchanged when it already is, or when `fill` is empty. A fill of
-// several characters is repeated and cut to the width.
+// `s` preceded by copies of `fill` until it is `width` characters long. A fill of several
+// characters is repeated and cut to the width. `s` comes back as it is when it is already
+// that long, or when `fill` is empty.
+//
+// ```fly
+// import fly.str
+//
+// string s = str.padLeft("7", 3, "0")   // "007"
+// ```
+//
+// With spaces, or zeros in front of a number, the format of an interpolated value is shorter
+// and makes no temporary string: `"{n:08}"`, `"{name:>10}"`.
 public string padLeft(const string s, const int width, const string fill) {
     string pad = fly.str.padding(fly.str.charCount(s), width, fill)
     return fly.str.concat(pad, s)
 }
 
-// padRight — `s` followed by copies of `fill` until it is `width` characters
-// long (see padLeft).
+// `s` followed by copies of `fill` until it is `width` characters long, with the rules of
+// `padLeft`.
 public string padRight(const string s, const int width, const string fill) {
     string pad = fly.str.padding(fly.str.charCount(s), width, fill)
     return fly.str.concat(s, pad)
@@ -847,9 +962,9 @@ private string padding(const int have, const int width, const string fill) {
 
 // ── Split, join, compare, search ───────────────────────────────────────────
 
-// split — the parts of `s` between occurrences of `sep`, in order. Empty parts
-// are kept: "a,,b" gives "a", "", "b", and "" gives one empty part. An empty
-// `sep` splits into characters (as chars()).
+// The parts of `s` between the occurrences of `sep`, in order. Empty parts are kept: `"a,,b"`
+// split at `","` gives `"a"`, `""`, `"b"`, and `""` gives one empty part. An empty `sep`
+// splits into characters, as `chars`. The caller deletes the list.
 public List<string> split(const string s, const string sep) {
     if fly.str.isEmpty(sep) {
         return fly.str.chars(s)
@@ -868,7 +983,7 @@ public List<string> split(const string s, const string sep) {
     return res
 }
 
-// join — the strings of `parts`, in order, with `sep` between each two.
+// The strings of `parts`, in order, with `sep` between each two; `""` for an empty list.
 public string join(const List<string> parts, const string sep) {
     string res = ""
     int n = (int)parts.size()
@@ -883,8 +998,8 @@ public string join(const List<string> parts, const string sep) {
     return res
 }
 
-// compare — -1, 0 or 1 as `a` sorts before, equal to or after `b`, byte by
-// byte (for UTF-8 text, the order of the code points); a prefix sorts first.
+// The order of `a` and `b`: -1, 0 or 1 as `a` sorts before, equal to or after `b`. It goes
+// byte by byte, which for UTF-8 text is the order of the code points; a prefix sorts first.
 public int compare(const string a, const string b) {
     int na = fly.str.len(a)
     int nb = fly.str.len(b)
@@ -909,8 +1024,8 @@ public int compare(const string a, const string b) {
     return 0
 }
 
-// replaceFirst — `src` with its first occurrence of `from` replaced by `to`;
-// `src` unchanged when `from` is empty or absent.
+// `src` with only its first occurrence of `from` replaced by `to`; `src` as it is when `from`
+// is empty or absent.
 public string replaceFirst(const string src, const string from, const string to) {
     if fly.str.isEmpty(from) {
         return fly.str.concat(src, "")
@@ -926,13 +1041,21 @@ public string replaceFirst(const string src, const string from, const string to)
 
 // ── Parsing ────────────────────────────────────────────────────────────────
 
-// The integers: an optional sign, then digits, and nothing else (no blanks, no
-// prefix such as 0x). The base is 10, or the second argument, from 2 to 36; the
-// digits past 9 are the letters, in either case. What is not such a text fails
-// with StrError.NOT_A_NUMBER, a number beyond the type with StrError.OUT_OF_RANGE,
-// a base out of 2 to 36 with StrError.BAD_BASE.
-
-// toInt — the int `s` spells.
+// The `int` that `s` spells in base 10: an optional sign, then digits, and nothing else (no
+// blanks). Any other text fails with `StrError.NOT_A_NUMBER`, a number beyond the type with
+// `StrError.OUT_OF_RANGE`.
+//
+// ```fly
+// import fly.str
+//
+// int port = 0
+// handle {
+//     port = str.toInt("80a")
+// }
+// if error {
+//     port = 80                           // error.code == StrError.NOT_A_NUMBER
+// }
+// ```
 public int toInt(const string s) {
     bool ok = false
     long v = 0
@@ -943,11 +1066,19 @@ public int toInt(const string s) {
     return (int)fly.str.signedOf(s, 10, 2147483647, "an int")
 }
 
+// With a `base` from 2 to 36; another one fails with `StrError.BAD_BASE`. The digits past 9
+// are the letters, in either case. A prefix such as `0x` is not accepted. (From 0.21.0.)
+//
+// ```fly
+// import fly.str
+//
+// int size = str.toInt("fF", 16)          // 255
+// ```
 public int toInt(const string s, const int base) {
     return (int)fly.str.signedOf(s, base, 2147483647, "an int")
 }
 
-// toLong — the long `s` spells.
+// The `long` that `s` spells in base 10, with the rules of `toInt`.
 public long toLong(const string s) {
     bool ok = false
     long v = 0
@@ -958,24 +1089,35 @@ public long toLong(const string s) {
     return fly.str.signedOf(s, 10, 9223372036854775807, "a long")
 }
 
+// With a `base` from 2 to 36, as in `toInt`. (From 0.21.0.)
 public long toLong(const string s, const int base) {
     return fly.str.signedOf(s, base, 9223372036854775807, "a long")
 }
 
-// toUInt — the uint `s` spells; a '-' is not part of one: NOT_A_NUMBER.
+// The `uint` that `s` spells in base 10, with the rules of `toInt`. A `+` is accepted, a `-`
+// fails with `StrError.NOT_A_NUMBER`. (From 0.21.0.)
 public uint toUInt(const string s) {
     return (uint)fly.str.unsignedOf(s, 10, 4294967295, "a uint")
 }
 
+// With a `base` from 2 to 36, as in `toInt`.
 public uint toUInt(const string s, const int base) {
     return (uint)fly.str.unsignedOf(s, base, 4294967295, "a uint")
 }
 
-// toULong — the ulong `s` spells; a '-' is not part of one: NOT_A_NUMBER.
+// The `ulong` that `s` spells in base 10, with the rules of `toInt`. A `+` is accepted, a
+// `-` fails with `StrError.NOT_A_NUMBER`. (From 0.21.0.)
+//
+// ```fly
+// import fly.str
+//
+// ulong top = str.toULong("18446744073709551615")
+// ```
 public ulong toULong(const string s) {
     return fly.str.unsignedOf(s, 10, 18446744073709551615, "a ulong")
 }
 
+// With a `base` from 2 to 36, as in `toInt`.
 public ulong toULong(const string s, const int base) {
     return fly.str.unsignedOf(s, base, 18446744073709551615, "a ulong")
 }
@@ -1141,12 +1283,19 @@ private bool digitAt(const string s, const int i, const int n) {
     return c >= 48 && c <= 57
 }
 
-// toDouble — the decimal number `s` spells: an optional sign, digits with an
-// optional fraction ("1.5", ".5", "5.") and an optional exponent ("1e-3", "2E+8"),
-// and nothing else (no blanks, no "inf" or "nan"). Anything else fails with
-// StrError.NOT_A_NUMBER, a number beyond the range of a double (about 1.8e308)
-// with StrError.OUT_OF_RANGE. A value nearer to zero than the smallest double
-// reads as 0.0.
+// The decimal number `s` spells: an optional sign, digits with an optional fraction (`1.5`,
+// `.5`, `5.`) and an optional exponent (`1e-3`, `2E+8`), and nothing else (no blanks, no
+// `inf` or `nan`). The result is the nearest `double`, correctly rounded; a value nearer to
+// zero than the smallest `double` reads as `0.0`. Any other text fails with
+// `StrError.NOT_A_NUMBER`, a number beyond the range of a `double` (about `1.8e308`) with
+// `StrError.OUT_OF_RANGE`.
+//
+// ```fly
+// import fly.str
+//
+// double d = str.toDouble("2.5e-1")       // 0.25
+// d = str.toDouble("1e999")               // fails with StrError.OUT_OF_RANGE
+// ```
 public double toDouble(const string s) {
     int n = fly.str.len(s)
     int i = 0
@@ -1220,55 +1369,86 @@ private bool isInfD(const double x) {
 }
 
 // ── Formatting ─────────────────────────────────────────────────────────────
-//
-// format — the text of ONE value written with a format of printf, `"%08d"`: text,
-// with exactly one mark for the value, and `%%` for a percent sign. A mark is
-//     %[0|-][width][.decimals]letter
-//   d       an integer                 x X b   an integer in base 16 or 2, a
-//   f       a float or a double                negative one as the bits of its type
-//           (6 decimals unless said)   s       any value, the text of "{value}"
-// `0` fills with zeros after the sign, `-` writes to the left; both need a width,
-// 1 to 1000 characters; the decimals go from 0 to 100. Anything else, and a mark
-// that does not fit the value, fails with StrError.BAD_FORMAT: the format may come
-// from outside the program. When it is known while the program is written,
-// `"{n:08}"` is faster: the compiler has read it already (fly-lang/fly#456).
 
+// The text of one value, written with a format of `printf`. There is one function for each
+// integer type, `float`, `double`, `bool` and `string`. (From 0.21.0.)
+//
+// ```fly
+// import fly.str
+//
+// str.format("%08d", 42)          // 00000042
+// str.format("%.2f", 12.5)        // 12.50
+// str.format("%-10s|", "Ada")     // "Ada       |"
+// str.format("%x", -1)            // ffffffff
+// str.format("%d %%", 5)          // 5 %
+// ```
+//
+// | Mark | Value | Notes |
+// |---|---|---|
+// | `%d` | an integer | |
+// | `%x`, `%X`, `%b` | an integer | base 16 and 2; a negative number shows the bits of its type |
+// | `%f` | `float`, `double` | 6 decimals unless said, as in C |
+// | `%s` | every accepted type | the text that `"{x}"` gives |
+// | `%%` | none | a percent sign |
+//
+// Between `%` and the letter go, in this order: `0` (zeros after the sign) or `-` (to the
+// left), the width in characters, from 1 to 1000, and for `%f` a point and the decimals, from
+// 0 to 100. `0` and `-` need a width, and `%s` takes no `0`. Without `-` every value goes to
+// the right, as in C.
+//
+// The format has exactly one mark that takes the value, and any text around it. Anything else
+// fails with `StrError.BAD_FORMAT`: another mark, a second or a missing one, a mark that does
+// not fit the type. A format that comes from outside the program is therefore safe.
+//
+// When the format is known while the program is written, use the braces: `"{n:08}"` gives the
+// same text in about half the time, because the compiler has read the format already. Several
+// values go in one literal: `"{name}: {str.format("%08d", n)}"`.
 public string format(const string format, const byte value) {
+    // Why both forms exist: fly-lang/fly#456. Every byte of the format is checked, in markOf.
     return fly.str.formatInt(format, value, (ulong)(value & 255), false)
 }
 
+// For a `short`.
 public string format(const string format, const short value) {
     return fly.str.formatInt(format, value, (ulong)(ushort)value, false)
 }
 
+// For a `ushort`.
 public string format(const string format, const ushort value) {
     return fly.str.formatInt(format, 0, value, true)
 }
 
+// For an `int`.
 public string format(const string format, const int value) {
     return fly.str.formatInt(format, value, (ulong)(uint)value, false)
 }
 
+// For a `uint`.
 public string format(const string format, const uint value) {
     return fly.str.formatInt(format, 0, value, true)
 }
 
+// For a `long`.
 public string format(const string format, const long value) {
     return fly.str.formatInt(format, value, (ulong)value, false)
 }
 
+// For a `ulong`.
 public string format(const string format, const ulong value) {
     return fly.str.formatInt(format, 0, value, true)
 }
 
+// For a `float`: `%f` or `%s`.
 public string format(const string format, const float value) {
     return fly.str.formatDouble(format, (double)value)
 }
 
+// For a `double`: `%f` or `%s`.
 public string format(const string format, const double value) {
     return fly.str.formatDouble(format, value)
 }
 
+// For a `bool`: only `%s`, which gives `true` or `false`.
 public string format(const string format, const bool value) {
     if value {
         return fly.str.formatText(format, "true")
@@ -1276,6 +1456,8 @@ public string format(const string format, const bool value) {
     return fly.str.formatText(format, "false")
 }
 
+// For a `string`: only `%s`. The width counts characters, not bytes. A result too long for a
+// string fails with `StrError.OUT_OF_RANGE`.
 public string format(const string format, const string value) {
     return fly.str.formatText(format, value)
 }

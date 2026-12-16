@@ -1,25 +1,99 @@
+// **Experimental.** Calls to the functions of a C library. This module is not yet covered by
+// the stability expectations of the rest of the library.
+//
+// ```fly
+// import fly.bridge.c.Args
+// import fly.bridge.c.CLang
+// import fly.os.io
+//
+// struct StrlenArgs : Args {
+//     string s
+// }
+//
+// void main() {
+//     StrlenArgs args = new StrlenArgs()
+//     args.s = "hello"
+//     CLang libc = new CLang("libc.so.6")
+//     long n = 0
+//     libc.call("strlen", args, n)
+//     io.printLn("{n}")               // 5
+//     delete libc
+// }
+// ```
+//
+// The compiler turns each `call` into a direct call of the C function: nothing is searched at
+// run time, and nothing checks that the fields and the result match the C declaration.
+//
+// To link an existing native library into a program without this module, pass
+// `--link-lib <name>` to `fly` (see Command Line).
+//
+// **Swift code on macOS (from 0.21.0).** A Swift file can expose C functions with `@_cdecl`,
+// and a Fly program calls them like any other: compile it with
+// `swiftc -emit-object -parse-as-library -runtime-compatibility-version none`, put the object
+// in an archive in a `-L` directory, and name the archive in `new CLang("…")`. `fly` finds
+// the Swift libraries of the system by itself, and the program runs on a Mac without Xcode.
 namespace fly.bridge.c
 
-// Args — base struct for C function argument packs.
-// Extend this struct with fields matching the C function parameters in order:
-//   struct OpenArgs : fly.bridge.c.Args { string filename }
+// The base of the arguments of a call. Extend it with one field for each parameter of the C
+// function, in the same order; a function without parameters takes a struct without fields.
+//
+// ```fly
+// import fly.bridge.c.Args
+// import fly.bridge.c.CLang
+//
+// struct PutsArgs : Args {
+//     string text
+// }
+//
+// void main() {
+//     CLang c = new CLang("c")
+//     PutsArgs a = new PutsArgs()
+//     a.text = "hello from C"
+//     int r = 0
+//     c.call("puts", a, r)
+//     delete c
+// }
+// ```
+//
+// Numbers and `bool` are passed by value, with the width of the Fly type; a `pointer` is
+// passed as a C pointer, and 0 is `NULL`. A `string` is passed as a copy that ends with a 0
+// byte, which the C function may keep: the copy is never released. On Windows its text
+// reaches the C function as UTF-8 (from 0.22.0; see Command Line, what a Windows program
+// says).
 public struct Args {}
 
-// CLang — handle to a C library. lib must be a string literal (static linking).
-// Reuse the same instance to call multiple symbols in the same library.
-// sym must also be a string literal at each call site.
+// A C library, whose functions are called with `call`. One instance serves any number of
+// functions and of calls; `delete` releases it.
 public class CLang {
     string lib
 
+    // Name the library. `libPath` must be a string literal, since the library is given to the
+    // linker when the program is built:
+    //
+    // - a path that starts with `/` is linked as it is;
+    // - a name that ends with `.a` is that archive, searched in the `-L` directories;
+    // - any other name loses a first `lib` and all that follows its first dot, and is linked
+    //   as `-l<name>`: `libm.so.6` and `m` are the same library.
     public CLang(const string libPath) {
         this.lib = libPath
     }
 
+    // Call the C function `sym`, which must be a string literal, with the fields of `args` as
+    // its arguments. This form is for a function that returns nothing, or whose result is not
+    // needed; in the others the type of `out` says what the C function returns, and the
+    // result is written in `out`.
     public void call(string sym, const Args args) {}
+    // For a function that returns a C `int`.
     public void call(string sym, const Args args, int out) {}
+    // For a function that returns a 64-bit integer.
     public void call(string sym, const Args args, long out) {}
+    // For a function that returns a C `float`.
     public void call(string sym, const Args args, float out) {}
+    // For a function that returns a C `double`.
     public void call(string sym, const Args args, double out) {}
+    // For a function that returns a C `bool`, or an `int` that is 0 or 1. Only the lowest bit
+    // is read: for one that returns other numbers use an `int`.
     public void call(string sym, const Args args, bool out) {}
+    // For a function that returns a pointer.
     public void call(string sym, const Args args, pointer out) {}
 }

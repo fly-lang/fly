@@ -1,8 +1,48 @@
 namespace fly.data
 
-// Comparable — values in a total order.
+// Values in a total order: what `sort()` and the keys of a `Tree` need. Numbers, `bool`, `pointer`,
+// `string`, enums, and structs whose every member does, have it on their own, in the natural order
+// of the module: `n.compare(7)` is -1 for an `int n = 3`. A class has it when it implements the
+// interface.
+//
+// ```fly
+// import fly.data.Comparable
+// import fly.data.Equatable
+// import fly.data.List
+//
+// class Score : Comparable<Score>, Equatable<Score> {
+//     int points
+//
+//     Score(const int points) {
+//         this.points = points
+//     }
+//
+//     public int compare(const Score o) {
+//         return this.points - o.points
+//     }
+//
+//     public bool equals(const Score o) {
+//         return this.points == o.points
+//     }
+// }
+//
+// void main() {
+//     Score seven = new Score(7)
+//     Score two = new Score(2)
+//     Score other = new Score(7)
+//     List<Score> scores = new List<Score>()
+//     scores.add(seven)
+//     scores.add(two)
+//     scores.sort()                       // by points: two, seven
+//     bool there = scores.has(other)      // true: an equal score, not the same object
+//     delete scores
+//     delete seven
+//     delete two
+//     delete other
+// }
+// ```
 public interface Comparable<T> {
-    // compare is < 0 when this value comes before `o`, 0 when they are equal,
-    // > 0 when it comes after.
+    // Negative when this value comes before `o`, 0 when the two are equal, positive when it comes
+    // after.
     int compare(const T o)
 }

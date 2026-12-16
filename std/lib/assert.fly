@@ -1,33 +1,48 @@
+// Checks for tests.
+//
+// ```fly
+// import fly.assert
+// import fly.str
+//
+// void main() {
+//     int n = str.len("hello")
+//     assert.assertEqI(n, 5, 1)        // passes
+//     assert.assertTrue(n > 0, 2)      // passes
+// }
+// ```
+//
+// A check that holds does nothing. One that does not hold fails with the `code` of its last
+// parameter, and a message that names the check and the values:
+// `assertEqI: got 4, expected 5`.
+//
+// The failure is like any other: it goes up to the enclosing `handle`, or to the end of the
+// `case` of a `suite`, or to `main`. Nothing after the check runs, so the failure reported is
+// the first one. In a suite the runner reports the case and goes on with the next; in a plain
+// program the failure ends the program with its code.
 namespace fly.assert
 
 import fly.llvm
 
-// Assertion helpers. On failure every assert does `fail code, <message>`: the
-// error is recorded in the caller's error struct and — when unhandled — reaches
-// main(), which prints "error <code>: <message>" to stderr and exits with <code>.
-// A passing assertion does nothing.
-//
-// A failure is not ignorable: the caller of a failed assert stops there too, up to
-// the enclosing `handle`, the end of the suite `case` (the runner reports each
-// case on its own and goes on with the next), or main — so the reported failure
-// is the FIRST one. fail is not stack unwinding: each frame returns normally.
-
+// Fail with `code`, unconditionally.
 public void errExit(const int code) {
     fail code, "errExit"
 }
 
+// Check that two `int` are equal.
 public void assertEqI(const int got, const int exp, const int code) {
     if got != exp {
         fail code, "assertEqI: got {got}, expected {exp}"
     }
 }
 
+// Check that two `long` are equal.
 public void assertEqL(const long got, const long exp, const int code) {
     if got != exp {
         fail code, "assertEqL: got {got}, expected {exp}"
     }
 }
 
+// Check that two strings are equal, byte by byte.
 public void assertStr(const string got, const string exp, const int code) {
     int gn = 0
     int en = 0
@@ -53,6 +68,7 @@ public void assertStr(const string got, const string exp, const int code) {
     }
 }
 
+// Check that a string is not empty.
 public void assertNotEmpty(const string s, const int code) {
     int n = 0
     llvm.strSize(s, n)
@@ -61,70 +77,76 @@ public void assertNotEmpty(const string s, const int code) {
     }
 }
 
+// Check that a condition is true.
 public void assertTrue(const bool b, const int code) {
     if b == false {
         fail code, "assertTrue: condition is false"
     }
 }
 
+// Check that a condition is false.
 public void assertFalse(const bool b, const int code) {
     if b {
         fail code, "assertFalse: condition is true"
     }
 }
 
+// Check that `got > threshold`.
 public void assertGtI(const int got, const int threshold, const int code) {
     if got <= threshold {
         fail code, "assertGtI: got {got}, expected > {threshold}"
     }
 }
 
-// ── negative / pointer forms ─────────────────────────────────────────────────
-// Counterparts to the assertEq*/assertStr family above, plus the `pointer`
-// (Fly usize) form used when comparing container sizes and raw addresses. A
-// pointer's value is not printed (no pointer→decimal cast); the message names
-// the check.
+// ── Negative and pointer forms ──────────────────────────────────────────────
 
+// Check that two `int` differ.
 public void assertNeI(const int got, const int notExp, const int code) {
     if got == notExp {
         fail code, "assertNeI: got {got}, expected != {notExp}"
     }
 }
 
+// Check that two `long` differ.
 public void assertNeL(const long got, const long notExp, const int code) {
     if got == notExp {
         fail code, "assertNeL: got {got}, expected != {notExp}"
     }
 }
 
+// Check that two `pointer` are equal: the sizes of containers, or addresses. The message does
+// not give the values.
 public void assertEqP(const pointer got, const pointer exp, const int code) {
     if got != exp {
         fail code, "assertEqP: pointers differ"
     }
 }
 
+// Check that two `pointer` differ. The message does not give the values.
 public void assertNeP(const pointer got, const pointer notExp, const int code) {
     if got == notExp {
         fail code, "assertNeP: pointers are equal"
     }
 }
 
+// Check that `p` is the null address.
 public void assertNull(const pointer p, const int code) {
     if p != 0 {
         fail code, "assertNull: pointer is not null"
     }
 }
 
+// Check that `p` is not the null address.
 public void assertNotNull(const pointer p, const int code) {
     if p == 0 {
         fail code, "assertNotNull: pointer is null"
     }
 }
 
-// assertStrNe — inverse of assertStr: fails when the two strings are equal.
-// Differing lengths already prove inequality; otherwise a single differing byte
-// is enough, so the scan stops as soon as one is found.
+// Check that two strings differ.
 public void assertStrNe(const string got, const string notExp, const int code) {
+    // Differing lengths already prove inequality; otherwise a single differing byte is
+    // enough, so the scan stops as soon as one is found.
     int gn = 0
     int en = 0
     llvm.strSize(got, gn)
@@ -149,6 +171,7 @@ public void assertStrNe(const string got, const string notExp, const int code) {
     }
 }
 
+// Check that a string is empty.
 public void assertEmpty(const string s, const int code) {
     int n = 0
     llvm.strSize(s, n)
@@ -157,6 +180,7 @@ public void assertEmpty(const string s, const int code) {
     }
 }
 
+// Check that two `double` differ by at most `1e-9`. The message does not give the values.
 public void assertApprox(const double got, const double exp, const int code) {
     double diff = got - exp
     if diff < 0.0 {
@@ -168,6 +192,7 @@ public void assertApprox(const double got, const double exp, const int code) {
     }
 }
 
+// Check that two `double` differ by at most `eps`. The message does not give the values.
 public void assertApproxEps(const double got, const double exp, const double eps, const int code) {
     double diff = got - exp
     if diff < 0.0 {

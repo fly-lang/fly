@@ -2,18 +2,33 @@ namespace fly.data
 
 import fly.error.RuntimeError
 
-// Tree<K,V> — ordered map backed by an AVL tree (fly-lang/fly#327): the heights of
-// the two subtrees of every node differ by at most one, so the tree holds n keys in
-// at most ~1.44·log2(n) levels whatever the order they come in, and put, get, has
-// and remove take O(log n). Keys are ordered by compare() (fly-lang/fly#387):
-// numbers by value, strings byte by byte, enums by position, structs member by
-// member, a class key by its own compare (Comparable).
-// A node is [ key | val | left(8) | right(8) | height(1) ]; a leaf has height 1.
-// Ownership: put clones owned key/value; remove/free release them.
-// Sizes, strides and node-field offsets are `pointer` (the Fly usize).
-// put and remove recurse once per level (at most ~90 frames for any n); get and
-// has walk down iteratively; free walks with an explicit stack and decrements it
-// only under `while top > 0` (unsigned-safe).
+// Implementation (fly-lang/fly#327, fly-lang/fly#387). A node is [ key | val | left(8) | right(8) |
+// height(1) ]; a leaf has height 1. Sizes, strides and node-field offsets are `pointer` (the Fly
+// usize). put and remove recurse once per level (at most ~90 frames for any n); get and has walk
+// down iteratively; clear walks with an explicit stack and decrements it only under `while top > 0`
+// (unsigned-safe).
+
+// An ordered map: one value for each key, with the keys in ascending order.
+//
+// ```fly
+// import fly.data.Tree
+// import fly.os.io
+//
+// Tree<int, string> names = new Tree<int, string>()
+// names.put(7, "seven")
+// names.put(2, "two")
+// for e in names {
+//     io.printLn("{e.key} {e.value}")     // 2 two, 7 seven
+// }
+// delete names
+// ```
+//
+// Keys are ordered by `compare`, in the natural order (see the module); a class key implements
+// `Comparable`. Two keys that compare as 0 are the same key, and the first one put stays.
+//
+// It is an AVL tree: the two subtrees of every node differ in height by at most one level, so `n`
+// keys take at most about `1.44 * log2(n)` levels whatever order they arrive in, and `put`, `get`,
+// `has`, `find` and `remove` are O(log n).
 public class Tree<K : Comparable<K>, V> : Iterable<Entry<K, V>> {
     pointer root
     pointer count
@@ -22,6 +37,7 @@ public class Tree<K : Comparable<K>, V> : Iterable<Entry<K, V>> {
     pointer detached        // removeMin's result: the node it unlinked
     pointer mods            // structural changes so far: what an iterator checks (fly-lang/fly#395)
 
+    // A new empty tree.
     public Tree() {
         this.mods = 0
         this.root = 0
@@ -31,6 +47,9 @@ public class Tree<K : Comparable<K>, V> : Iterable<Entry<K, V>> {
         this.detached = 0
     }
 
+    // Gives `key` the value `val`: a new key goes in, the value of a key already there is replaced.
+    // Only a new key counts as a change for a loop that walks the tree. An object that is replaced
+    // is not deleted.
     public void put(const K key, const V val) {
         if this.kstride == 0 {
             int ks = 0
@@ -43,8 +62,8 @@ public class Tree<K : Comparable<K>, V> : Iterable<Entry<K, V>> {
         this.root = this.insertAt(this.root, key, val)
     }
 
-    // get — the value of `key`; a key that is not there fails with
-    // DataError.NO_KEY (find answers whether it is there).
+    // The value of `key`. A key that is not in the tree fails with `DataError.NO_KEY`: use `find`
+    // for one that may be missing.
     public V get(const K key) {
         V res
         pointer valOff = this.kstride
@@ -70,6 +89,7 @@ public class Tree<K : Comparable<K>, V> : Iterable<Entry<K, V>> {
         fail DataError.NO_KEY, "no such key"
     }
 
+    // True when `key` is in the tree.
     public bool has(const K key) {
         pointer leftOff = this.kstride + this.vstride
         pointer rightOff = leftOff + 8
@@ -94,10 +114,22 @@ public class Tree<K : Comparable<K>, V> : Iterable<Entry<K, V>> {
         return found
     }
 
-    // find — has and get in one walk down (fly-lang/fly#388): true and the value
-    // when the key is there, false and the zero value of V when it is not. A
-    // stored zero comes back with true, which get alone cannot tell from a
-    // missing key.
+    // `has` and `get` in one walk down the tree: true and the value when `key` is there, false and
+    // the zero value of `V` when it is not. It does not fail for a missing key, and a stored zero
+    // comes back with true.
+    //
+    // ```fly
+    // import fly.data.Tree
+    //
+    // Tree<int, string> names = new Tree<int, string>()
+    // names.put(7, "")
+    //
+    // bool found = false
+    // string name = ""
+    // found, name = names.find(7)         // true, "": stored, and empty
+    // found, name = names.find(8)         // false, "": not in the tree
+    // delete names
+    // ```
     public bool, V find(const K key) {
         V res
         pointer valOff = this.kstride
@@ -125,6 +157,8 @@ public class Tree<K : Comparable<K>, V> : Iterable<Entry<K, V>> {
         return found, res
     }
 
+    // Takes `key` and its value out; does nothing when the key is not there. Objects taken out are
+    // not deleted.
     public void remove(const K key) {
         if this.root == 0 {
             return
@@ -132,21 +166,20 @@ public class Tree<K : Comparable<K>, V> : Iterable<Entry<K, V>> {
         this.root = this.removeAt(this.root, key)
     }
 
-    // iterator — a new iterator over the entries, each key with its value, in
-    // ascending key order, with no copy of the tree (fly-lang/fly#395). The caller
-    // deletes it.
+    // A new iterator over the entries, each key with its value, in ascending order of the keys:
+    // what `for … in` walks. The caller deletes it.
     public Iterator<Entry<K, V>> iterator() {
         return new TreeIterator<K, V>(this)
     }
 
+    // The number of keys.
     public pointer size() {
         return this.count
     }
 
-    // keys — the keys in ascending order, in a new List the caller deletes
-    // (fly-lang/fly#213). An in-order walk with an explicit stack as deep as the
-    // tree.
+    // The keys in ascending order, in a new list that the caller deletes.
     public List<K> keys() {
+        // An in-order walk with an explicit stack as deep as the tree.
         List<K> out = new List<K>()
         if this.root == 0 {
             return out
@@ -175,9 +208,9 @@ public class Tree<K : Comparable<K>, V> : Iterable<Entry<K, V>> {
         return out
     }
 
-    // values — the values in the order of their keys, ascending, in a new List
-    // the caller deletes (fly-lang/fly#213). The walk of keys().
+    // The values in the order of their keys, in a new list that the caller deletes.
     public List<V> values() {
+        // The walk of keys().
         List<V> out = new List<V>()
         if this.root == 0 {
             return out
@@ -207,8 +240,9 @@ public class Tree<K : Comparable<K>, V> : Iterable<Entry<K, V>> {
         return out
     }
 
-    // clear — release every element and the storage: the container is empty, as a
-    // new one, and may be filled again.
+    // Takes every key and value out and gives the storage back: the tree is empty, as a new one,
+    // and may be filled again. Objects (class instances) that were in it, keys or values, are not
+    // deleted.
     public void clear() {
         this.mods = this.mods + 1
         pointer valOff = this.kstride
@@ -536,9 +570,12 @@ public class Tree<K : Comparable<K>, V> : Iterable<Entry<K, V>> {
     }
 }
 
-// TreeIterator — the iterator of a Tree: an in-order walk, with a stack of the
-// nodes whose left side is being walked, as deep as the tree. A change of the
-// tree frees or moves nodes: check() stops before any is read again.
+// TreeIterator is an in-order walk, with a stack of the nodes whose left side is being walked, as
+// deep as the tree. A change of the tree frees or moves nodes: check() stops before any is read
+// again.
+
+// The iterator of a `Tree`, in ascending order of the keys. `tree.iterator()` gives one, and
+// `for … in` uses it.
 public class TreeIterator<K : Comparable<K>, V> : Iterator<Entry<K, V>> {
     Tree<K, V> tree
     pointer stk             // the stack, 8 bytes a node
@@ -547,6 +584,7 @@ public class TreeIterator<K : Comparable<K>, V> : Iterator<Entry<K, V>> {
     pointer cur             // the subtree to walk next
     pointer seen
 
+    // A new iterator at the first entry of `tree`. It walks the tree itself, not a copy.
     public TreeIterator(const Tree<K, V> tree) {
         this.tree = tree
         this.stk = 0
@@ -570,11 +608,16 @@ public class TreeIterator<K : Comparable<K>, V> : Iterator<Entry<K, V>> {
         }
     }
 
+    // True while `next` has an entry to give. Fails with `RuntimeError.CONTAINER_CHANGED` when the
+    // tree changed since the iterator was made.
     public bool hasNext() {
         this.check()
         return this.cur != 0 || this.top > 0
     }
 
+    // The next entry, a key with its value; the iterator moves past it. Past the end it fails with
+    // `DataError.EMPTY`, and with `RuntimeError.CONTAINER_CHANGED` when the tree changed since the
+    // iterator was made.
     public Entry<K, V> next() {
         this.check()
         Entry<K, V> e

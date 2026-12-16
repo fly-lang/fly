@@ -1,3 +1,40 @@
+// Run other programs, and talk to them while they run.
+//
+// ```fly
+// import fly.os.proc
+// import fly.os.proc.Output
+//
+// int code = proc.run("git", {"fetch"})
+// Output o = proc.capture("git", {"status", "-s"})     // o.code, o.out, o.err
+// ```
+//
+// `run` and `capture` go on when the program has ended. A `Command` says more than a name and
+// its arguments: the directory, the variables, the input, a limit of time. A `Process` is a
+// program that runs while this one goes on.
+//
+// **No shell is involved**: each argument reaches the program as it is given, on every
+// system, and needs no quoting. On Windows the program and the arguments make one command
+// line, at most 32767 characters.
+//
+// **The exit code is a result**, whatever it is. A program that cannot be started is a
+// failure, `ProcError.NOT_STARTED`.
+//
+// **Which program starts** (from 0.20.0, the same on every system): a name with a directory
+// part (`./tool`, `bin/tool`, `/usr/bin/git`) is that file. A bare name is searched in the
+// directories of `PATH`, in order, and only there, so a `git` left in the current directory
+// never starts in place of the installed one:
+//
+// ```fly
+// import fly.os.proc
+//
+// proc.run("git")            // the git that PATH holds
+// proc.run("hello")          // ProcError.NOT_STARTED, even with a hello in the current directory
+// proc.run("./hello")        // the hello of the current directory
+// ```
+//
+// On Windows the search adds `.exe` to the name; a name with a dot is also tried as it is. On
+// Linux and macOS a file without an execute permission is skipped, and an empty `PATH` is
+// `/usr/bin:/bin`. An empty entry of `PATH` is skipped on every system.
 namespace fly.os.proc
 
 import fly.llvm
@@ -9,72 +46,98 @@ import fly.str
 import fly.data.List
 import fly.data.Map
 
-// ProcError — the failures of starting a program and of talking to it
-// (fly-lang/fly#450, fly-lang/fly#484). A program that ends with a code that is not 0
-// is not a failure.
+// The failures of starting a program and of talking to it. A program that ends with a code
+// that is not 0 is not a failure.
 public enum ProcError {
-    // the program cannot be started: no such program, not a program, a directory or an
-    // output file that cannot be used, or the system refused
+    // the program cannot be started: no such program, not a program, a directory or an output
+    // file that cannot be used, or the system refused
     NOT_STARTED = 1,
     // any other reason
     OTHER = 2,
     // the time given to it ran out: it was stopped
     TIMED_OUT = 3,
-    // it wrote more than maxOutput: it was stopped
+    // it wrote more than `maxOutput`: it was stopped
     TOO_LARGE = 4
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// fly.os.proc — run other programs (fly-lang/fly#484).
-//
-//     int code = proc.run("git", {"fetch"})
-//     Output o = proc.capture("git", {"status", "-s"})     // o.code, o.out, o.err
-//
-// No shell is involved: each argument reaches the program as it is. A Command says the
-// rest: the directory, the variables, the input, a limit of time. A Process is a program
-// that runs while this one goes on, and can be talked to.
-//
-// A program name with no directory part is searched in PATH, and only there, with the
-// same rule on every system (fly-lang/fly#425): "git" never starts a file of the
-// current directory, "./git" does.
-//
 // What each system does is in runtime/lib/posix/proc_spawn.fly and
-// runtime/lib/windows/proc_spawn.fly.
-// ─────────────────────────────────────────────────────────────────────────────
+// runtime/lib/windows/proc_spawn.fly (fly-lang/fly#484).
 
-// Command — a program and how to run it. It is only data: nothing to delete but the
-// list and the map, which stay the caller's.
+// A program and how to run it. It is only data: the list and the map stay the caller's to
+// delete. `program`, `outFile` and `errFile` are found from the directory of **this**
+// program, not from `cwd`.
+//
+// Past `timeoutMs` the program is stopped, with every program it started, and the call fails
+// with `ProcError.TIMED_OUT`; past `maxOutput`, with `ProcError.TOO_LARGE`. On Linux and
+// macOS a program that cut itself off from its parent, as a daemon does, is not found and
+// goes on.
+//
+// ```fly
+// import fly.data.List
+// import fly.os.io
+// import fly.os.proc
+// import fly.os.proc.Command
+// import fly.os.proc.Output
+//
+// void main() {
+//     Command c = {program = "git", cwd = "/srv/repo", timeoutMs = 10000}
+//     c.args = new List<string>()
+//     c.args.add("gc")
+//     handle {
+//         Output o = proc.capture(c)
+//         io.printLn("{o.code}: {o.err}")
+//     }
+//     if error {
+//         io.printErrLn(error.message)      // 'git' did not end in 10000 ms
+//     }
+//     delete c.args
+// }
+// ```
 public struct Command {
-    // a name, searched in PATH, or a path, from the current directory of this program
+    // a name, searched in `PATH`, or a path
     string program
-    List<string> args                   // null for none
-    string cwd                          // the directory it runs in; "" for the one of this program
-    Map<string, string> env             // variables to add or change; null for none
-    bool clearEnv                       // only the variables of `env`
-    string input                        // what it reads; "" leaves it the input of this program
-    string outFile                      // its output goes to this file, created or emptied
-    string errFile                      // its errors; the same file as outFile keeps the order
-    int timeoutMs                       // past it the program is stopped; 0 for no limit
-    int maxOutput = 67108864            // the most that is kept of what it writes
+    // its arguments, without the program itself; null for none
+    List<string> args
+    // the directory it runs in; `""` for the one of this program
+    string cwd
+    // variables to add or change; null for none
+    Map<string, string> env
+    // give it only the variables of `env`, and none of those of this program
+    bool clearEnv
+    // the text it reads; with `""` it has the input of this program, or, as a `Process`, what
+    // `write` gives it
+    string input
+    // the file its output goes to, created or emptied; `""` for none
+    string outFile
+    // the file its errors go to; the same file as `outFile` keeps the order of the two
+    string errFile
+    // the milliseconds it may take, from its start; 0 for no limit
+    int timeoutMs
+    // the most bytes of its output and its errors together that are kept in memory
+    int maxOutput = 67108864
 }
 
-// Output — how a program ended, and what it wrote.
+// How a program ended, and what it wrote.
 public struct Output {
+    // its exit code, as `run` gives it
     int code
+    // what it wrote to its output
     string out
+    // what it wrote to its errors
     string err
 }
 
-// run — run a program and wait for it; it uses the input and the output of this one.
-// Its exit code: 128 + the signal when one ended it on Linux and macOS, the code of the
-// exception for a crash on Windows. One that cannot be started fails with
-// ProcError.NOT_STARTED.
+// Run a program and wait for it; it uses the input and the output of this one. It returns its
+// exit code: 0 to 255 on Linux and macOS, `128 + signal` when a signal ended it; on Windows
+// any number, the code of the exception for a crash. A program that cannot be started fails
+// with `ProcError.NOT_STARTED`.
 public int run(const string program) {
     Command c = new Command()
     c.program = program
     return run(c)
 }
 
+// The same, with arguments.
 public int run(const string program, const string[] args) {
     List<string> list = listOf(args)
     int code = 0
@@ -88,6 +151,7 @@ public int run(const string program, const string[] args) {
     return code
 }
 
+// The same, with the arguments in a list, which stays the caller's.
 public int run(const string program, const List<string> args) {
     Command c = new Command()
     c.program = program
@@ -95,6 +159,7 @@ public int run(const string program, const List<string> args) {
     return run(c)
 }
 
+// The same, as the `Command` says. Past its `timeoutMs` it fails with `ProcError.TIMED_OUT`.
 public int run(const Command c) {
     int input = 0
     if str.isEmpty(c.input) == false {
@@ -104,17 +169,21 @@ public int run(const Command c) {
     return o.code
 }
 
-// capture — run a program, wait for it, and give what it wrote. What goes to a file of
-// the Command is not given. It fails as run() does, with ProcError.TIMED_OUT after
-// timeoutMs, and with ProcError.TOO_LARGE past maxOutput; the program, and those it
-// started, are then stopped. It ends when the output does: a program left behind that
-// still holds it is waited for.
+// Run a program, wait for it, and give its exit code and what it wrote. Its output and its
+// errors are read together, so a program that fills both never stops. It reads the input of
+// this program.
+//
+// It ends when the output does: a program left behind in the background, that still holds the
+// output, is waited for. It fails with `ProcError.NOT_STARTED` as `run` does, and with
+// `ProcError.TOO_LARGE` when the program writes more than 64 MiB (`maxOutput` of a `Command`
+// changes the limit); the program, and those it started, are then stopped.
 public Output capture(const string program) {
     Command c = new Command()
     c.program = program
     return capture(c)
 }
 
+// The same, with arguments.
 public Output capture(const string program, const string[] args) {
     List<string> list = listOf(args)
     Output o = new Output()
@@ -128,6 +197,7 @@ public Output capture(const string program, const string[] args) {
     return o
 }
 
+// The same, with the arguments in a list, which stays the caller's.
 public Output capture(const string program, const List<string> args) {
     Command c = new Command()
     c.program = program
@@ -135,6 +205,8 @@ public Output capture(const string program, const List<string> args) {
     return capture(c)
 }
 
+// The same, as the `Command` says. What goes to a file of the `Command` is not in the result.
+// Past its `timeoutMs` it fails with `ProcError.TIMED_OUT`.
 public Output capture(const Command c) {
     int input = 0
     if str.isEmpty(c.input) == false {
@@ -172,22 +244,40 @@ private Output finished(const Command c, const int input, const int output) {
     return o
 }
 
-// Process — a program that runs while this one goes on. Its input, and its output and
-// errors unless the Command gives them a file, are read and written here: what it
-// writes is kept until it is read, at most maxOutput bytes.
+// A program that runs while this one goes on. Its input is written here, and its output and
+// its errors are read here unless the `Command` gives them a file. What it writes is kept
+// until it is read, at most `maxOutput` bytes.
 //
-// `delete` stops it if it still runs, with every program it started; detach() first
-// leaves it running. The limit of timeoutMs counts from the start: when it has passed,
-// the operation that waits stops the program and fails with ProcError.TIMED_OUT.
+// `delete` stops it if it still runs, with every program it started; `detach` first leaves it
+// running. The limit of `timeoutMs` counts from the start: when it has passed, the operation
+// that waits stops the program and fails with `ProcError.TIMED_OUT`. One that finds more than
+// `maxOutput` bytes not read yet stops it and fails with `ProcError.TOO_LARGE`.
+//
+// ```fly
+// import fly.os.io
+// import fly.os.proc.Process
+//
+// void main() {
+//     string[] args = {"-l"}
+//     Process bc = new Process("bc", args)
+//     bc.write("2^64\n")
+//     string answer = ""
+//     _, answer = bc.readLine()
+//     io.printLn(answer)          // 18446744073709551616
+//     delete bc
+// }
+// ```
 public class Process {
 
     Child child
 
-    // It fails with ProcError.NOT_STARTED when the program cannot be started.
+    // Start the program of a `Command`, and give it the `input` of the `Command` if there is
+    // one. It fails with `ProcError.NOT_STARTED` when the program cannot be started.
     public Process(const Command c) {
         this.child = opened(c)
     }
 
+    // Start a program with these arguments. It fails as the other constructor.
     public Process(const string program, const string[] args) {
         List<string> list = listOf(args)
         Command c = new Command()
@@ -204,20 +294,21 @@ public class Process {
         this.child = k
     }
 
-    // write — give it this text to read. It fails when the program reads no more.
+    // Give it this text to read. It fails with `ProcError.OTHER` when the program reads no
+    // more, or after `closeInput`.
     public void write(const string text) {
         if this.child.send(text) == false {
             fail ProcError.OTHER, "'{this.child.command.program}' reads no more"
         }
     }
 
-    // closeInput — it has been given everything: its input ends here.
+    // It has been given everything: its input ends here.
     public void closeInput() {
         this.child.closeInput()
     }
 
-    // readLine — the next line of its output, without the line break: true and the
-    // line, false when there is none left.
+    // Wait for the next line of its output: `true` and the line, without the line break, or
+    // `false` when none is left.
     public bool, string readLine() {
         bool more = false
         string line = ""
@@ -225,7 +316,7 @@ public class Process {
         return more, line
     }
 
-    // readErrLine — the same for its errors.
+    // The same for its errors.
     public bool, string readErrLine() {
         bool more = false
         string line = ""
@@ -233,21 +324,21 @@ public class Process {
         return more, line
     }
 
-    // wait — close its input and wait until it ends: its exit code, as run() gives it.
+    // Close its input and wait until it ends. It returns its exit code, as `run` gives it.
     // What it wrote can still be read.
     public int wait() {
         this.child.closeInput()
         return this.child.finish()
     }
 
-    // kill — stop it at once, with every program it started. On Linux and macOS one that
-    // cut itself off from its parent, as a daemon does, goes on.
+    // Stop it at once, with every program it started. On Linux and macOS one that cut itself
+    // off from its parent, as a daemon does, goes on.
     public void kill() {
         this.child.stop()
     }
 
-    // detach — leave it running when this object is deleted. Its pipes are closed then:
-    // give it files for what it writes.
+    // Leave it running when this object is deleted. Its pipes are closed then: give it files
+    // for what it writes.
     public void detach() {
         this.child.detached = true
     }
@@ -276,9 +367,13 @@ private Child opened(const Command c) {
     return k
 }
 
-// waitAny — wait for the first of these to end: its index in the list, and wait() of it
-// then gives its code. Only these are waited for. An empty list fails with
-// ProcError.OTHER.
+// Wait for the first of these programs to end, and give its index in the list: `wait` of it
+// then gives its code. Take it out of the list before the next call, which would give it
+// again. Only these are waited for.
+//
+// An empty list fails with `ProcError.OTHER`. A program of the list that passes its own
+// `timeoutMs` or `maxOutput` is stopped, and the call fails with `ProcError.TIMED_OUT` or
+// `ProcError.TOO_LARGE`.
 public pointer waitAny(const List<Process> processes) {
     int n = (int)processes.size()
     if n == 0 {
@@ -323,8 +418,9 @@ private int firstEnded(const List<Process> processes, const pointer recs, const 
     return 0 - 1
 }
 
-// cpuCount — the processors this process may run on (Linux: its affinity mask;
-// macOS: those online; Windows: every processor group), at least 1.
+// The processors this process may run on, at least 1 (from 0.19.0): on Linux those of its
+// affinity mask (`taskset`, a container's CPU set), on macOS those online, on Windows those
+// of every processor group.
 public int cpuCount() {
     int n = 0
     runtime.cpu_count(n)

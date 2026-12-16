@@ -1,3 +1,32 @@
+// Digests of text and files: SHA-256, SHA-512, HMAC and CRC-32, in pure Fly.
+//
+// ```fly
+// import fly.codec
+// import fly.hash
+//
+// string hex = hash.sha256Hex("abc")                  // ba7816bf8f01cfea…
+// string raw = hash.sha256Bytes("abc")                // the same, as 32 bytes
+// bool same = codec.hexEncode(raw) == hex             // true
+// ```
+//
+// A digest comes in two forms: hex in lower case (`…Hex`), and the raw bytes (`…Bytes`), for
+// keys and for feeding another hash. `codec.hexEncode` turns the second into the first.
+//
+// **To check who wrote a message** use HMAC with a secret key, and compare the MAC you
+// received with `crypto.equalsConstantTime`, never with `==` or `str.equals`: they stop at the
+// first difference, and their time gives the MAC away one byte at a time.
+//
+// ```fly
+// import fly.crypto
+// import fly.hash
+//
+// string secret = "the key both sides have"
+// string body = "amount=10"
+// string received = hash.hmacSha256Hex(secret, body)  // from the request
+// bool good = crypto.equalsConstantTime(hash.hmacSha256Hex(secret, body), received)
+// ```
+//
+// Random bytes, encryption and signatures are in `fly.crypto`.
 namespace fly.hash
 
 import fly.codec
@@ -8,23 +37,6 @@ import fly.str
 import fly.os.fs
 import fly.math
 
-// ─────────────────────────────────────────────────────────────────────────────
-// fly.hash — content hashes, pure Fly with no FFI and no subprocess.
-//
-// Moved here from the driver's shellutil.fly, which is ABOVE std in the
-// layering: std could not reach it, even though registry checksums, HTTP digest
-// auth, build fingerprints and any user program all want it. fly.driver now
-// forwards to this module in one line each, so every existing caller is
-// untouched.
-//
-// SHA-256, SHA-512 (FIPS 180-4), HMAC over both (RFC 2104, fly-lang/fly#216) and
-// CRC-32. Each digest has a hex form and a byte form (`…Bytes`: the raw digest,
-// for keys and for feeding another hash). Random bytes and the constant-time
-// comparison of a MAC are in fly.crypto.
-//
-// Errors follow the std sentinel convention: a digest is "" only when the input
-// could not be read.
-// ─────────────────────────────────────────────────────────────────────────────
 // ── SHA-256 ───────────────────────────────────────────────────────────────────
 // A self-contained SHA-256, NO subprocess. It began life in the package driver,
 // where an earlier version shelled out to the system `sha256sum` via `/bin/sh -c`
@@ -581,69 +593,70 @@ string hmacDigest(const string key, const string data, const int bits) {
 
 // ── Public entry points ───────────────────────────────────────────────────────
 
-// sha256Hex — the bare 64-character lowercase hex digest of a string's bytes.
+// The SHA-256 digest of the bytes of `data`, as 64 hex characters.
 public string sha256Hex(const string data) {
     return sha256Digest(data)
 }
 
-// sha256String — "sha256:<hex>", the prefixed form the lockfile and the registry
-// protocol use.
+// The SHA-256 digest of `data` as `sha256:` and 64 hex characters, the form that `Lock.fly`
+// and the registry use.
 public string sha256String(const string data) {
     return str.concat("sha256:", sha256Digest(data))
 }
 
-// sha256File — "sha256:<hex>" of a file's contents. A file that cannot be read fails with an
-// FsError, NOT_FOUND when it is missing.
-//
-// readBytes, NOT readStr: a digest is only meaningful over the file's actual bytes.
-// Text-mode reading collapses \r\n and stops at 0x1A, so on Windows a text-mode
-// read would hash a DIFFERENT byte string than every other machine computed —
-// which is precisely the case that matters, since the callers hash downloaded
-// package tarballs to decide whether to trust them.
+// The SHA-256 digest of the content of a file, as `sha256:` and 64 hex characters. The file is
+// read as bytes, so the digest is the same on every system; it is held in memory whole. Fails
+// with an `FsError` when the file cannot be read, `NOT_FOUND` when it is missing.
 public string sha256File(const string path) {
+    // readBytes, NOT readStr: a digest is only meaningful over the file's actual bytes.
+    // Text-mode reading collapses \r\n and stops at 0x1A, so on Windows a text-mode
+    // read would hash a DIFFERENT byte string than every other machine computed —
+    // which is precisely the case that matters, since the callers hash downloaded
+    // package tarballs to decide whether to trust them.
     string data = fs.readBytes(path)
     return str.concat("sha256:", sha256Digest(data))
 }
 
-// sha256Verify — true when the file hashes to `expected` ("sha256:<hex>"). It
-// fails as sha256File does: a missing file is no wrong checksum.
+// Is `expected` the digest of the file, in the form `sha256File` gives: `sha256:` and 64 hex
+// characters in lower case. Fails as `sha256File` does: a missing file is not a wrong digest.
 public bool sha256Verify(const string path, const string expected) {
     return str.equals(sha256File(path), expected)
 }
 
-// sha256Bytes — the 32 bytes of the SHA-256 digest (not hex): for keys and for
-// digests fed to another hash. codec.hexEncode gives the hex form.
+// The SHA-256 digest of `data`, as 32 bytes.
 public string sha256Bytes(const string data) {
     return sha256Raw(data)
 }
 
-// sha512Bytes — the 64 bytes of the SHA-512 digest of a string's bytes.
+// The SHA-512 digest of `data`, as 64 bytes.
 public string sha512Bytes(const string data) {
     return sha512Raw(data)
 }
 
-// sha512Hex — the 128-character lowercase hex digest of a string's bytes.
+// The SHA-512 digest of `data`, as 128 hex characters.
 public string sha512Hex(const string data) {
     return codec.hexEncode(sha512Raw(data))
 }
 
-// hmacSha256Bytes — the 32 bytes of HMAC-SHA-256 of `data` under `key` (RFC 2104;
-// any key length). Compare a received MAC with crypto.equalsConstantTime.
+// The HMAC-SHA-256 (RFC 2104) of `data` with the key `key`, as 32 bytes. A key may have any
+// length: one longer than 64 bytes is hashed first. Compare a MAC you received with
+// `crypto.equalsConstantTime`.
 public string hmacSha256Bytes(const string key, const string data) {
     return hmacDigest(key, data, 256)
 }
 
-// hmacSha256Hex — HMAC-SHA-256 as 64 lowercase hex characters.
+// The HMAC-SHA-256 of `data` with the key `key`, as 64 hex characters.
 public string hmacSha256Hex(const string key, const string data) {
     return codec.hexEncode(hmacDigest(key, data, 256))
 }
 
-// hmacSha512Bytes — the 64 bytes of HMAC-SHA-512 of `data` under `key`.
+// The HMAC-SHA-512 (RFC 2104) of `data` with the key `key`, as 64 bytes. A key may have any
+// length: one longer than 128 bytes is hashed first.
 public string hmacSha512Bytes(const string key, const string data) {
     return hmacDigest(key, data, 512)
 }
 
-// hmacSha512Hex — HMAC-SHA-512 as 128 lowercase hex characters.
+// The HMAC-SHA-512 of `data` with the key `key`, as 128 hex characters.
 public string hmacSha512Hex(const string key, const string data) {
     return codec.hexEncode(hmacDigest(key, data, 512))
 }
@@ -656,13 +669,13 @@ public string hmacSha512Hex(const string key, const string data) {
 // table is not worth the static storage Fly does not have anyway: the bitwise
 // form is 8 shifts per byte.
 
-// crc32 — the CRC-32 of a string's bytes, as a uint. An empty input is 0.
-//
-// Every constant above 2^31 carries an explicit (uint): a decimal literal that
-// large is typed `long` by the reference compiler, so `uint ^ <literal>` would
-// yield a long and fail to assign back. Fly has no hex literals, so there is no
-// way to write these that avoids the cast.
+// The CRC-32 of the bytes of `data`, the one of gzip, zlib and Ethernet; `0` for an empty
+// text. It finds accidental errors, and is no protection against a change made on purpose.
 public uint crc32(const string data) {
+    // Every constant above 2^31 carries an explicit (uint): a decimal literal that
+    // large is typed `long` by the reference compiler, so `uint ^ <literal>` would
+    // yield a long and fail to assign back. Fly has no hex literals, so there is no
+    // way to write these that avoids the cast.
     int n = str.len(data)
     uint c = (uint)4294967295
     int i = 0
@@ -685,7 +698,7 @@ public uint crc32(const string data) {
     return c ^ (uint)4294967295
 }
 
-// crc32Hex — the CRC-32 as 8 lowercase hex characters.
+// The CRC-32 of `data`, as 8 hex characters: `cbf43926` for `"123456789"`.
 public string crc32Hex(const string data) {
     return sha256HexU(crc32(data))
 }

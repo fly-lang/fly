@@ -1,21 +1,22 @@
 namespace fly.data
 
-// RawTable<K, V> — the hash table under Map and Set (fly-lang/fly#387): open
-// addressing with linear probing and tombstones, a power-of-two number of
-// buckets, grown when three quarters are taken. A building block for
-// containers: it has no iterator and no change count, which the container around
-// it keeps. A Set's table holds keys alone (RawTable(false)): no block of values.
-// Keys are hashed with hash() and told apart with equals(): the numbers, bool,
-// pointer, string, enums and plain structs have their own, a class key brings
-// its own (Hashable). The hash is mixed again with the random seed of the
-// process (fly-lang/fly#327), so where a key lands, and the order of the
-// buckets, changes from one run to the next, whatever hash() a class gives.
-// Ownership: keys and values each follow the rule of RawList — owned values
-// (string) are cloned on insert and freed on update, removal and clear; trivial
-// values are copied; handles are borrowed. flags: 0 empty, 1 taken, 2 tombstone.
+// The hash table under Map and Set (fly-lang/fly#387): open addressing with linear probing and
+// tombstones, a power-of-two number of buckets, grown when three quarters are taken. A Set's table
+// has no block of values (RawTable(false)). flags: 0 empty, 1 taken, 2 tombstone.
 //
-// Sizes, capacities, strides and buckets are `pointer` (the Fly usize). The
-// class is final: a container calls its methods directly (fly-lang/fly#424).
+// The hash() of a key is mixed again with the random seed of the process (fly-lang/fly#327), so
+// where a key lands, and the order of the buckets, changes from one run to the next, whatever
+// hash() a class gives.
+//
+// Sizes, capacities, strides and buckets are `pointer` (the Fly usize). The class is final: a
+// container calls its methods directly (fly-lang/fly#424).
+
+// The internals of `Map` and `Set`, not a container for a program: use those. It is public as a
+// building block for a container: a hash table that has no iterator and does not notice a change
+// during a walk, which the container around it does. The table of a `Set` holds keys alone.
+//
+// It holds its keys and values as every container of the module does: strings and arrays by one
+// more reference, structs by copy, objects by a reference it never deletes.
 public final class RawTable<K : Hashable<K>, V> {
     pointer keys
     pointer vals
@@ -26,7 +27,7 @@ public final class RawTable<K : Hashable<K>, V> {
     pointer vstride
     bool values             // false: keys alone, no block of values
 
-    // RawTable — a table of keys and values, as a Map holds.
+    // A new empty table of keys and values, as a `Map` holds.
     public RawTable() {
         this.keys = 0
         this.vals = 0
@@ -38,8 +39,8 @@ public final class RawTable<K : Hashable<K>, V> {
         this.values = true
     }
 
-    // RawTable(values) — with `values` false, a table of keys alone, as a Set
-    // holds: put and get are not for it.
+    // A new empty table. With `values` false it holds keys alone, as a `Set` does: fill it with
+    // `add`, and do not call `put`, `get`, `find` or `values` on it.
     public RawTable(const bool values) {
         this.keys = 0
         this.vals = 0
@@ -51,12 +52,13 @@ public final class RawTable<K : Hashable<K>, V> {
         this.values = values
     }
 
+    // The number of keys.
     public pointer size() {
         return this.count
     }
 
-    // put — `key` holds `val`: a new key goes in, the value of a key already there
-    // is replaced. True when the key is new.
+    // Gives `key` the value `val`: a new key goes in, the value of a key already there is replaced.
+    // True when the key is new.
     public bool put(const K key, const V val) {
         if this.vstride == 0 {
             int vs = 0
@@ -75,7 +77,7 @@ public final class RawTable<K : Hashable<K>, V> {
         return true
     }
 
-    // add — `key` goes in, when it is not there yet. True when it is new.
+    // Puts `key` in a table of keys alone, when it is not there yet. True when it is new.
     public bool add(const K key) {
         pointer b = this.lookup(key)
         if b < this.cap {
@@ -85,8 +87,7 @@ public final class RawTable<K : Hashable<K>, V> {
         return true
     }
 
-    // get — the value of `key`; a key that is not there fails with
-    // DataError.NO_KEY.
+    // The value of `key`. A key that is not there fails with `DataError.NO_KEY`.
     public V get(const K key) {
         pointer b = this.lookup(key)
         if b >= this.cap {
@@ -97,12 +98,13 @@ public final class RawTable<K : Hashable<K>, V> {
         return res
     }
 
+    // True when `key` is in the table.
     public bool has(const K key) {
         return this.lookup(key) < this.cap
     }
 
-    // find — has and get in one lookup: true and the value when the key is
-    // there, false and the zero value of V when it is not.
+    // `has` and `get` in one lookup: true and the value when `key` is there, false and the zero
+    // value of `V` when it is not.
     public bool, V find(const K key) {
         V res
         pointer b = this.lookup(key)
@@ -113,7 +115,7 @@ public final class RawTable<K : Hashable<K>, V> {
         return false, res
     }
 
-    // remove — `key` and its value go. True when the key was there.
+    // Takes `key` and its value out. True when the key was there.
     public bool remove(const K key) {
         pointer b = this.lookup(key)
         if b >= this.cap {
@@ -130,9 +132,9 @@ public final class RawTable<K : Hashable<K>, V> {
         return true
     }
 
-    // keys — the keys, in a new List the caller deletes. Their order follows the
-    // buckets, unspecified, and matches values(): the i-th value belongs to the
-    // i-th key while the table does not change.
+    // The keys, in a new list that the caller deletes. Their order is unspecified but is the one of
+    // `values`: the value at index `i` belongs to the key at index `i` while the table does not
+    // change.
     public List<K> keys() {
         List<K> out = new List<K>()
         K k
@@ -149,8 +151,7 @@ public final class RawTable<K : Hashable<K>, V> {
         return out
     }
 
-    // values — the values, in a new List the caller deletes, in the order of
-    // keys().
+    // The values, in a new list that the caller deletes, in the order of `keys`.
     public List<V> values() {
         List<V> out = new List<V>()
         V v
@@ -167,8 +168,7 @@ public final class RawTable<K : Hashable<K>, V> {
         return out
     }
 
-    // clear — every key, value and the storage go: the table is empty, as a new
-    // one, and the next put allocates again.
+    // Takes every key and value out and gives the storage back: the table is empty, as a new one.
     public void clear() {
         if this.keys != 0 {
             K kprobe

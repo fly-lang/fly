@@ -1,3 +1,22 @@
+// The encodings of bytes as text: Base64, percent-encoding and hex.
+//
+// ```fly
+// import fly.codec
+// import fly.os.io
+//
+// string text = codec.base64Encode("foo")     // Zm9v
+// string raw = ""
+// handle {
+//     raw = codec.base64Decode(text)
+// }
+// if error {
+//     io.printErrLn("not Base64: {error.message}")
+// }
+// ```
+//
+// The encoders never fail. A decoder fails with a constant of `CodecError` when the text is not
+// encoded as it should be. Encoding or decoding `""` gives `""`. What a decoder returns is the
+// bytes that were encoded, which need not be UTF-8 text.
 namespace fly.codec
 
 import fly.llvm
@@ -5,14 +24,9 @@ import fly.runtime
 import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
-// fly.codec — the byte-to-text encodings: Base64, percent-encoding and hex.
-//
 // Pure Fly, no FFI, no platform branches. Not under net/ because none of these
 // is networking: Base64 shows up in Basic auth and JWTs and data URIs,
 // percent-encoding in URLs and form bodies, hex in digests and dumps.
-//
-// Encoders cannot fail. A decoder fails with a CodecError on a text that is not
-// encoded as it should be; decoding "" legitimately yields "".
 //
 // Every result is built into ONE string buffer (runtime.str_alloc) and handed to
 // strMake exactly once: concatenating per character would be quadratic. strMake
@@ -24,7 +38,7 @@ import fly.str
 // byte ≥ 0x80 indexes the alphabet table differently on the two platforms.
 // ─────────────────────────────────────────────────────────────────────────────
 
-// CodecError — why a text could not be decoded.
+// Why a text could not be decoded.
 public enum CodecError {
     // a character outside the alphabet
     BAD_CHARACTER = 1,
@@ -260,28 +274,38 @@ private string b64Decode(const string s) {
     return res
 }
 
-// base64Encode — RFC 4648 section 4: the +/ alphabet, '=' padded. "" only for an
-// empty input.
+// `s` in Base64 (RFC 4648, section 4): the alphabet with `+` and `/`, padded with `=`.
 public string base64Encode(const string s) {
     return b64Encode(s, false, true)
 }
 
-// base64Decode — RFC 4648 section 4, accepting either alphabet and optional
-// padding. It fails with CodecError.BAD_CHARACTER (whitespace included),
-// BAD_LENGTH, or BAD_PADDING ('=' that does not complete the last group of 4, or
-// non-zero leftover bits).
+// The bytes a Base64 text encodes. It accepts either alphabet, the one with `+` and `/` and the
+// one with `-` and `_`, and the padding may be missing.
+//
+// A character outside the alphabet fails with `CodecError.BAD_CHARACTER`, whitespace and a `=`
+// before the end included. A length no Base64 text has fails with `BAD_LENGTH`. Bad padding, or
+// bits left over in the last character that are not zero, fail with `BAD_PADDING`. Padding,
+// when present, completes the last group of four characters and nothing more: `Zg==` and `Zm8=`
+// decode; `Zg=`, `Zg====`, `====` and `=` do not.
+//
+// ```fly
+// import fly.codec
+//
+// string s = codec.base64Decode("Zm9v")   // "foo"
+// s = codec.base64Decode("Zm 9v")         // fails with CodecError.BAD_CHARACTER
+// ```
 public string base64Decode(const string s) {
     return b64Decode(s)
 }
 
-// base64UrlEncode — RFC 4648 section 5: the -_ alphabet, NO padding, so the
-// result is safe in a URL path, a query value or a JWT segment.
+// `s` in the Base64 for URLs (RFC 4648, section 5): the alphabet with `-` and `_`, and no
+// padding, so the result is safe in a URL path, a query value or a JWT segment.
 public string base64UrlEncode(const string s) {
     return b64Encode(s, true, false)
 }
 
-// base64UrlDecode — the inverse; identical to base64Decode, which already
-// accepts both alphabets and optional padding.
+// The inverse of `base64UrlEncode`. It is the same as `base64Decode`, which accepts both
+// alphabets, and fails with the same constants.
 public string base64UrlDecode(const string s) {
     return b64Decode(s)
 }
@@ -342,28 +366,33 @@ private string pctEncode(const string s, const bool keepPathChars) {
     return res
 }
 
-// percentEncode — escape everything outside the RFC 3986 unreserved set EXCEPT
-// the URL structure characters (/ : ? # [ ] @ ! $ & ' ( ) * + , ; =), so a whole
-// path or URL passes through intact. Never fails.
+// `s` with every byte escaped as `%XX`, except the unreserved characters of RFC 3986 (letters,
+// digits and `- . _ ~`) and the ones that structure a URL (`/ : ? # [ ] @ ! $ & ' ( ) * + , ; =`).
+// Use it on a whole path or URL not encoded yet: a `%` is escaped too, so a text already encoded
+// would be encoded twice.
 public string percentEncode(const string s) {
     return pctEncode(s, true)
 }
 
-// percentEncodeComponent — escape every reserved character too, leaving only
-// A-Za-z0-9 and - . _ ~. This is what a single query VALUE or path SEGMENT needs:
-// a '/' or '&' inside one must not be read as structure. Never fails.
+// `s` with the characters that structure a URL escaped too: only letters, digits and `- . _ ~`
+// stay. This is what a single query value or path segment needs: a `/` or a `&` inside one must
+// not be read as structure.
+//
+// ```fly
+// import fly.codec
+//
+// string q = "q=" + codec.percentEncodeComponent("a&b c")   // q=a%26b%20c
+// ```
 public string percentEncodeComponent(const string s) {
     return pctEncode(s, false)
 }
 
-// percentDecode — the inverse of both encoders, accepting hex escapes in EITHER
-// case even though the encoders emit uppercase. It fails with
-// CodecError.TRUNCATED_ESCAPE for an escape cut by the end of the text, and with
-// BAD_CHARACTER for a '%' not followed by two hex digits.
+// The inverse of both encoders; the hex digits of an escape may be in either case. An escape cut
+// by the end of the text (`a%4`) fails with `CodecError.TRUNCATED_ESCAPE`, a `%` not followed by
+// two hex digits (`%zz`) with `BAD_CHARACTER`.
 //
-// A '+' is left ALONE rather than turned into a space: that substitution belongs
-// to the application/x-www-form-urlencoded format, not to percent-encoding, and
-// applying it here would corrupt any path or JSON body containing a plus.
+// A `+` stays a `+`: reading it as a space belongs to `application/x-www-form-urlencoded`, not
+// to percent-encoding, and would corrupt a path or a JSON body that contains a plus.
 public string percentDecode(const string s) {
     string res = ""
     int n = str.len(s)
@@ -406,7 +435,7 @@ public string percentDecode(const string s) {
 
 // ── Hex ───────────────────────────────────────────────────────────────────────
 
-// hexEncode — two lowercase hex characters per byte. Never fails.
+// Two hex digits in lower case for each byte of `s`.
 public string hexEncode(const string s) {
     string res = ""
     int n = str.len(s)
@@ -426,9 +455,8 @@ public string hexEncode(const string s) {
     return res
 }
 
-// hexDecode — the inverse, accepting either case. It fails with
-// CodecError.BAD_LENGTH for an odd length and BAD_CHARACTER for a character that
-// is not a hexadecimal digit.
+// The bytes that pairs of hex digits, in either case, encode. An odd length fails with
+// `CodecError.BAD_LENGTH`, a character that is not a hex digit with `BAD_CHARACTER`.
 public string hexDecode(const string s) {
     string res = ""
     int n = str.len(s)
