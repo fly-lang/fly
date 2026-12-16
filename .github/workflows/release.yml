@@ -271,3 +271,62 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "fly $c failed" }
           }
           if (Test-Path "$HOME\.flylang\current") { throw 'fly uninstall --all left current' }
+
+      # Who already has Fly gets the new version with fly upgrade, run by the release before.
+      - name: The release before
+        run: |
+          before=$(gh release list -R fly-lang/fly -L 100 --exclude-drafts --exclude-pre-releases --json tagName --jq '
+              (env.VERSION | split(".") | map(tonumber)) as $new |
+              [.[].tagName | ltrimstr("v") | split(".") | map(tonumber) | select(. < $new)] |
+              max | map(tostring) | join(".")')
+          gh release download "v$before" -R fly-lang/fly -p 'install.*' -D before
+          echo "BEFORE=$before" | tee -a "$GITHUB_ENV"
+
+      - name: Upgrade from the release before (Linux, macOS)
+        if: runner.os != 'Windows'
+        run: |
+          sh before/install.sh --version "$BEFORE"
+          mkdir upgraded && cd upgraded
+          bash -lc 'fly --version && fly init --name upgraded && fly run' | tee ../before.log
+          grep -qF "fly version $BEFORE " ../before.log
+          bash -lc 'fly upgrade' | tee ../upgrade.log
+          grep -qF "Fly $VERSION is installed" ../upgrade.log
+          grep -qF "Checked the SHA-256 and the attestation" ../upgrade.log
+          bash -lc 'fly --version && fly run' | tee ../after.log
+          grep -qF "fly version $VERSION " ../after.log
+          bash -lc "fly use $BEFORE && fly --version" | tee ../back.log
+          grep -qF "fly version $BEFORE " ../back.log
+          bash -lc "fly use $VERSION && fly uninstall $BEFORE && fly versions && fly uninstall --all"
+          [ ! -e "$HOME/.flylang/versions" ]
+
+      - name: Upgrade from the release before (Windows)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # The fly that ran the uninstall above is deleted once it has ended.
+          for ($i = 0; $i -lt 60 -and (Test-Path "$HOME\.flylang"); $i++) { Start-Sleep 1 }
+          powershell -NoProfile -ExecutionPolicy Bypass -File before\install.ps1 -Version $env:BEFORE
+          if ($LASTEXITCODE -ne 0) { throw "Fly $env:BEFORE was not installed" }
+          $env:Path = [Environment]::GetEnvironmentVariable('Path', 'User') + ';' + $env:Path
+          mkdir upgraded | Out-Null; cd upgraded
+          function Step([string]$Arguments, [string[]]$Expected = @()) {
+            $out = fly $Arguments.Split(' ') | Out-String
+            $code = $LASTEXITCODE
+            "> fly $Arguments"; $out
+            if ($code -ne 0) { throw "fly $Arguments failed" }
+            foreach ($text in $Expected) { if (-not $out.Contains($text)) { throw "fly $Arguments did not say: $text" } }
+          }
+          Step '--version' "fly version $env:BEFORE "
+          Step 'init --name upgraded'
+          Step 'run'
+          Step 'upgrade' "Fly $env:VERSION is installed", 'Checked the SHA-256 and the attestation'
+          Step '--version' "fly version $env:VERSION "
+          Step 'run'
+          Step "use $env:BEFORE"
+          Step '--version' "fly version $env:BEFORE "
+          Step "use $env:VERSION"
+          Step "uninstall $env:BEFORE"
+          Step 'versions'
+          Step 'uninstall --all'
+          if (Test-Path "$HOME\.flylang\current") { throw 'fly uninstall --all left current' }
