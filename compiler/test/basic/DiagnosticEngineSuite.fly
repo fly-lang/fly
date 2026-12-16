@@ -38,6 +38,19 @@ suite DiagnosticEngineSuite {
             delete args
             delete casePool
         }
+        case "a %1 inside an argument stays as it is (fly-lang/fly#525)": {
+            Pool casePool = openPool()
+            List<string> args = new List<string>()
+            args.add("100%1 of %0")
+            args.add("second")
+            assert.assertStr(formatMessage("'%0' and '%1'", args), "'100%1 of %0' and 'second'", 12)
+            assert.assertStr(formatMessage("%1%0%1", args), "second100%1 of %0second", 13)
+            // no argument for it, or no number after it
+            assert.assertStr(formatMessage("%2 50% %", args), "%2 50% %", 14)
+            assert.assertStr(formatMessage("", args), "", 15)
+            delete args
+            delete casePool
+        }
     }
 
     void engineTest() {

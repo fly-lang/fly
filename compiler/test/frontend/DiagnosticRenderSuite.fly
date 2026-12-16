@@ -3,6 +3,8 @@ namespace fly.compiler.frontend.test
 import fly.compiler.frontend.*
 import fly.compiler.basic.*
 import fly.assert
+import fly.json
+import fly.json.JsonValue
 import fly.str
 
 // Phase-C: the caret renderer (TextDiagnostic / TextDiagnosticPrinter) and the
@@ -185,6 +187,18 @@ suite DiagnosticRenderSuite {
             string esc = log.jsonEscape(str.concat(q, bs))
             string want = str.concat(bs, str.concat(q, str.concat(bs, bs)))
             assert.assertStr(esc, want, 60)
+            delete log
+            delete casePool
+        }
+        case "the log is valid JSON with a newline, a tab or a control character (fly-lang/fly#525)": {
+            Pool casePool = openPool()
+            LogDiagnosticPrinter log = new LogDiagnosticPrinter()
+            string message = "one\ntwo\tthree\x01 \"q\""
+            log.add("error", "a.fly", "3", "4", message)
+            JsonValue root = json.parse(log.toJsonReport("a.fly", "out"))
+            JsonValue entry = root.get("diagnostics").at(0)
+            assert.assertStr(entry.get("message").asString(), message, 63)
+            delete root
             delete log
             delete casePool
         }

@@ -732,10 +732,14 @@ public class ToolChain {
                     crt1 = "crt1.o"
                 }
             }
-            if str.isEmpty(crt1) == false {
-                h.add(this.GetFilePath(crt1, pathList))
+            if str.isEmpty(crt1) == false && this.addStartFile(h, crt1, pathList) == false {
+                delete h
+                return false
             }
-            h.add(this.GetFilePath("crti.o", pathList))
+            if this.addStartFile(h, "crti.o", pathList) == false {
+                delete h
+                return false
+            }
         }
 
         if isVE {
@@ -1398,6 +1402,19 @@ public class ToolChain {
             return "elf64ve"
         }
         return ""
+    }
+
+    // addStartFile — add to the link `h` the start-up file `name` of the C library, looked for in the
+    // ";"-delimited `pathList`. False when no directory has it, after an error that says so.
+    bool addStartFile(List<string> h, const string name, const string pathList) {
+        string file = this.GetFilePath(name, pathList)
+        if str.isEmpty(file) {
+            string what = "error: cannot find '{name}', a start-up file of the C library for {this.t.getTriple()}"
+            io.printErrLn(str.concat(what, ": install its development files (libc6-dev, glibc-devel)"))
+            return false
+        }
+        h.add(file)
+        return true
     }
 
     // GetFilePath — find Name within the ";"-delimited path list; "" if absent.

@@ -2530,9 +2530,10 @@ public class Parser {
     // read as its first one.
     public void parseFail(const ASTBlockStmt block) {
         SourceLocation loc = this.curLoc()
+        int kwLine = this.curLine()
         this.expectKw("fail")
         ASTFailStmt s = ASTBuilder.CreateFailStmt(block, loc)
-        if this.startsExpr() {
+        if this.curLine() == kwLine && this.startsExpr() {
             ASTExpr e1 = this.parseExpr()
             s.setFirstExpr(e1)
             if this.curIsPunct(",") {

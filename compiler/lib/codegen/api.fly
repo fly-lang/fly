@@ -71,6 +71,13 @@ struct PtrStrArgs : Args {
     string s
 }
 
+// A pointer, a string and its length: LLVMSetValueName2(Val, Name, NameLen).
+struct PtrStrLenArgs : Args {
+    pointer a
+    string s
+    long n
+}
+
 // LLVMAddFunction(M, Name, FunctionTy).
 struct PtrStrPtrArgs : Args {
     pointer a
@@ -1149,9 +1156,10 @@ public class LLVM {
 
     // Renames a value; LLVM adds a suffix when the name is taken.
     public void setValueName2(const pointer val, const string name) {
-        PtrStrArgs a = new PtrStrArgs()
+        PtrStrLenArgs a = new PtrStrLenArgs()
         a.a = val
         a.s = name
+        a.n = str.len(name)
         CLang lib = new CLang("libLLVM-22.so")
         lib.call("LLVMSetValueName2", a)
         delete lib

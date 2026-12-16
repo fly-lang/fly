@@ -55,10 +55,37 @@ public bool buildAddVerifies() {
     return ok
 }
 
+// renamedFound — is a function renamed with setValueName2 found by its new name, whole?
+bool renamedFound(const string name) {
+    CodeGenLLVM cg = new CodeGenLLVM()
+    LLVM llvm = cg.getLLVM()
+    pointer ctx
+    llvm.contextCreate(ctx)
+    pointer mod
+    llvm.moduleCreateWithNameInContext("m", ctx, mod)
+    pointer voidTy
+    llvm.voidTypeInContext(ctx, voidTy)
+    List<pointer> none = new List<pointer>()
+    pointer fnTy
+    cg.functionTypeN(voidTy, none, false, fnTy)
+    pointer fn
+    llvm.addFunction(mod, "before", fnTy, fn)
+    llvm.setValueName2(fn, name)
+    pointer found
+    llvm.getNamedFunction(mod, name, found)
+    delete none
+    delete cg
+    return found != 0 && found == fn
+}
+
 suite CodeGenLLVMSuite {
     void marshalTest() {
         case "functionTypeN marshalling builds a verifiable int add(int,int)": {
             assert.assertTrue(buildAddVerifies(), 1)
+        }
+        case "setValueName2 gives the whole name and nothing after it (fly-lang/fly#525)": {
+            assert.assertTrue(renamedFound("anon"), 2)
+            assert.assertTrue(renamedFound("a longer name than the others"), 3)
         }
     }
 }

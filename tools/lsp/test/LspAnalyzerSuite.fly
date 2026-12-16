@@ -51,7 +51,8 @@ import fly.lsp
 // 9xx completion/signature/tokens/workspace, 10xx receiver typing + inlay/type,
 // 11xx-16xx the fixtures of their tests, 17xx implementation, 18xx what an
 // analysis that stops before Sema leaves, 19xx completion of members and
-// keywords, 20xx the language of 0.16 (fly-lang/fly#251).
+// keywords, 20xx the language of 0.16 (fly-lang/fly#251),
+// 21xx names inside values (fly-lang/fly#524).
 // ─────────────────────────────────────────────────────────────────────────────
 
 // Every fixture lives in its OWN directory. The analyzer sets the compile's
@@ -2005,6 +2006,104 @@ void main() \{
             assert.assertTrue(found, 2011)
             fs.dirDeleteAll(implFixtureDir())
             lsp.dropUses(uses)
+            delete a
+        }
+    }
+
+    // ── names inside an array or a struct value (fly-lang/fly#524) ────────────
+    //
+    // The file of these cases:
+    //
+    //   1  struct Size {
+    //   2      int w
+    //   3      int h
+    //   4  }
+    //   5
+    //   6  struct Frame {
+    //   7      Size size
+    //   8      int[] marks
+    //   9  }
+    //  10
+    //  11  int area(const Size s) {
+    //  12      return s.w * s.h
+    //  13  }
+    //  14
+    //  15  void main() {
+    //  16      int first = 1
+    //  17      int[] a = {first, 2}
+    //  18      int[][] m = {{first}, {3, first + 1}}
+    //  19      Frame f = {size = {w = first, h = 2}, marks = {first}}
+    //  20      Size w = {w = 4, h = first}
+    //  21      int b = first + area(w)
+    //  22  }
+    private LspAnalyzer valuesCompiled() {
+        string s = "struct Size \{\n    int w\n    int h\n\}\n\n"
+        s = str.concat(s, "struct Frame \{\n    Size size\n    int[] marks\n\}\n\n")
+        s = str.concat(s, "int area(const Size s) \{\n    return s.w * s.h\n\}\n\n")
+        s = str.concat(s, "void main() \{\n    int first = 1\n    int[] a = \{first, 2\}\n")
+        s = str.concat(s, "    int[][] m = \{\{first\}, \{3, first + 1\}\}\n")
+        s = str.concat(s, "    Frame f = \{size = \{w = first, h = 2\}, marks = \{first\}\}\n")
+        s = str.concat(s, "    Size w = \{w = 4, h = first\}\n    int b = first + area(w)\n\}\n")
+        fs.dirCreateAll("lsp_suite_fx_values", 493)
+        fs.writeStr("lsp_suite_fx_values/main.fly", s, 420)
+        LspAnalyzer a = new LspAnalyzer()
+        List<LspDiag> d = a.compileFile("lsp_suite_fx_values/main.fly")
+        int errors = 0
+        for e in d {
+            if e.severity == 1 {
+                errors++
+            }
+        }
+        assert.assertEqI(errors, 0, 2101)
+        lsp.dropDiags(d)
+        return a
+    }
+
+    // goesTo — does go to definition at `line`:`col` lead to `toLine`:`toCol`?
+    private bool goesTo(const LspAnalyzer a, const int line, const int col, const int toLine, const int toCol) {
+        LspTarget t = a.findTargetAt(line, col)
+        LspLoc loc = a.declLocationOf(t)
+        bool there = loc.ok && loc.line == toLine && loc.col == toCol
+        delete loc
+        delete t
+        return there
+    }
+
+    void valuesTest() {
+        case "a name inside an array or a struct value, also nested": {
+            LspAnalyzer a = valuesCompiled()
+            assert.assertTrue(goesTo(a, 17, 16, 16, 9), 2102)      // {first, 2}
+            assert.assertTrue(goesTo(a, 18, 19, 16, 9), 2103)      // {{first}, …}
+            assert.assertTrue(goesTo(a, 18, 31, 16, 9), 2104)      // {3, first + 1}
+            assert.assertTrue(goesTo(a, 19, 28, 16, 9), 2105)      // {size = {w = first, …
+            assert.assertTrue(goesTo(a, 19, 52, 16, 9), 2106)      // marks = {first}
+            assert.assertTrue(goesTo(a, 20, 26, 16, 9), 2107)      // {w = 4, h = first}
+            LspTarget t = a.findTargetAt(17, 16)
+            string md = a.hoverOf(t)
+            assert.assertTrue(str.contains(md, "(var) int first"), 2108)
+            List<LspUse> uses = a.collectUses("first")
+            assert.assertEqI((int)uses.size(), 8, 2109)
+            fs.dirDeleteAll("lsp_suite_fx_values")
+            lsp.dropUses(uses)
+            delete t
+            delete a
+        }
+        case "the name of a field in a struct value is the field, not a variable": {
+            LspAnalyzer a = valuesCompiled()
+            assert.assertTrue(goesTo(a, 19, 16, 7, 10), 2110)      // size = …
+            assert.assertTrue(goesTo(a, 19, 24, 2, 9), 2111)       // w = first
+            assert.assertTrue(goesTo(a, 19, 43, 8, 11), 2112)      // marks = …
+            // `w` is also the variable declared on that line
+            assert.assertTrue(goesTo(a, 20, 15, 2, 9), 2113)
+            LspTarget t = a.findTargetAt(19, 24)
+            assert.assertTrue(str.contains(a.hoverOf(t), "(field) int w"), 2114)
+            // and the variable keeps its own declaration
+            assert.assertTrue(goesTo(a, 21, 26, 20, 10), 2115)
+            List<LspUse> uses = a.collectUses("w")
+            assert.assertEqI((int)uses.size(), 5, 2116)
+            fs.dirDeleteAll("lsp_suite_fx_values")
+            lsp.dropUses(uses)
+            delete t
             delete a
         }
     }

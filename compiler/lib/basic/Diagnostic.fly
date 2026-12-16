@@ -13,20 +13,28 @@ import fly.str
 // engine.report(loc, id).addStr(x).emit().
 // ─────────────────────────────────────────────────────────────────────────────
 
-// formatMessage — substitute %0..%9 placeholders in a description with args[i].
+// formatMessage — `desc` with each %0..%9 replaced by the argument of that number; one with no
+// argument stays. The text is read once: a `%1` inside an argument is left as it is.
 public string formatMessage(const string desc, const List<string> args) {
-    string res = desc
-    int n = (int)args.size()
+    string res = ""
+    int n = str.len(desc)
+    int from = 0
     int i = 0
-    while i < n {
-        string ph = "%{i}"
-        // NOTE: must use a distinct temp — `res = replace(res, …)` (reassigning a
-        // string var from a result computed over itself) corrupts under this compiler.
-        string next = str.replace(res, ph, args.get(i))
-        res = next
+    while i < n - 1 {
+        int c = str.byteAt(desc, i)
+        if c == 37 {                                 // '%'
+            int d = str.byteAt(desc, i + 1)
+            int k = d - 48
+            if k >= 0 && k <= 9 && k < args.size() {
+                res += str.substring(desc, from, i)
+                res += args.get(k)
+                i = i + 1
+                from = i + 1
+            }
+        }
         i = i + 1
     }
-    return res
+    return str.concat(res, str.substring(desc, from, n))
 }
 
 // FixItHint — a suggested source edit attached to a diagnostic (insert/remove/

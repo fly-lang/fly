@@ -1,0 +1,58 @@
+// The value of a `fail` starts on the line of the `fail` (fly-lang/fly#521): one without a value
+// does not take the next line, be it a `case` or a call.
+import fly.os.io
+
+int next() {
+    io.printLn("next")
+    return 42
+}
+
+void pick(const int c) {
+    switch c {
+        case 1:
+            fail
+        case 2:
+            io.printLn("two")
+        default:
+            io.printLn("other")
+    }
+}
+
+void oneLine(const int c) {
+    if c == 1 fail
+    io.printLn("went on")
+}
+
+void beforeCall(const int c) {
+    if c == 1 fail
+    next()
+}
+
+void severalLines() {
+    fail 7,
+            "a message that goes on " +
+            "over more lines"
+}
+
+void main() {
+    handle {
+        pick(1)
+    }
+    io.printLn("{error.code}")
+    pick(2)
+    pick(3)
+    handle {
+        oneLine(1)
+    }
+    io.printLn("{error.code}")
+    oneLine(2)
+    handle {
+        beforeCall(1)
+    }
+    io.printLn("{error.code}")
+    beforeCall(2)
+    handle {
+        severalLines()
+    }
+    io.printLn("{error.code} {error.message}")
+}

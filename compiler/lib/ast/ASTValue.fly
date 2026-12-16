@@ -165,12 +165,14 @@ public class ASTStructValue : ASTValue {
     List<string> names
     List<ASTExpr> exprs
     List<SourceLocation> nameLocs    // where each field's name is written
+    ASTClass decl                    // the struct it is a value of, once resolved; not owned
 
     public ASTStructValue(const SourceLocation loc) {
         super(ASTValueKind.VAL_STRUCT, loc)
         this.names = new List<string>()
         this.exprs = new List<ASTExpr>()
         this.nameLocs = new List<SourceLocation>()
+        this.decl = null
     }
 
     public List<string> getNames() {
@@ -184,6 +186,14 @@ public class ASTStructValue : ASTValue {
     }
     public List<SourceLocation> getNameLocs() {
         return this.nameLocs
+    }
+    // The declaration of the struct the literal is a value of, which only its context tells: the
+    // resolver sets it. Null before, and for a literal where no struct is expected.
+    public ASTClass getDecl() {
+        return this.decl
+    }
+    public void setDecl(const ASTClass d) {
+        this.decl = d
     }
     public void addField(const string name, const ASTExpr e, const SourceLocation nameLoc) {
         this.names.add(name)

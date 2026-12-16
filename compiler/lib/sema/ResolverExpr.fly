@@ -1045,6 +1045,7 @@ public class ResolverExpr {
             r.setCurrentExpr(null)
             return
         }
+        node.setDecl(ct.getAST())
         SemaStructValue sv = SemaBuilder.CreateStructValue(node, ct)
         List<string> names = node.getNames()
         List<ASTExpr> exprs = node.getExprs()

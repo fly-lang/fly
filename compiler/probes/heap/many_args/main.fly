@@ -1,0 +1,51 @@
+// A program sees every argument it was started with (fly-lang/fly#523: on Linux the first 64 KiB of
+// them only). It starts itself again with more than that, where the system allows it: Windows takes
+// 32767 characters at most.
+import fly.os.env
+import fly.os.io
+import fly.os.proc
+import fly.data.List
+import fly.str
+
+// argAt — the text of argument `i`, 1 for the first after the program.
+string argAt(const int i) {
+    return "arg{i:06}"
+}
+
+// check — are the arguments argAt(1), argAt(2) and so on up to `n`?
+bool check(const List<string> args, const int n) {
+    if args.size() != n + 1 || env.argsCount() != n + 1 {
+        return false
+    }
+    for i in 1..n {
+        if str.equals(args.get(i), argAt(i)) == false {
+            return false
+        }
+    }
+    return true
+}
+
+void main() {
+    int n = 20000
+    if str.equals(env.osname(), "windows") {
+        n = 3000
+    }
+    List<string> args = env.argsGet()
+    if args.size() > 1 {
+        bool all = check(args, n)
+        int seen = (int)args.size() - 1
+        delete args
+        if all == false {
+            fail 3, "{seen} arguments of {n}"
+        }
+        return
+    }
+    delete args
+    List<string> more = new List<string>()
+    for i in 1..n {
+        more.add(argAt(i))
+    }
+    int code = proc.run(env.exePath(), more)
+    delete more
+    io.printLn("child {code}")
+}

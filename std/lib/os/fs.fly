@@ -585,8 +585,6 @@ public void append(const string path, const fly.os.io.Buf data, const int perm) 
 
 // What the system knows of `path`; a symbolic link is followed. Fails with `FsError.NOT_FOUND`
 // when `path` does not exist: to ask whether it does, use `exists`, `isFile` or `isDir`.
-//
-// On Windows the size is that of the file a link leads to, the time that of the link itself.
 public Stat stat(const string path) {
     Stat res = new Stat()
     pointer cpath = strToCstr(path)

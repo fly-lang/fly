@@ -52,6 +52,8 @@ public void CreateThread(const pointer attrs, const ulong stack, const pointer s
         const int flags, const pointer threadId, pointer out) {}
 public void CloseHandle(const pointer h, int out) {}
 public void GetFileSizeEx(const pointer h, const pointer size, int out) {}
+public void GetFileTime(const pointer h, const pointer created, const pointer accessed, const pointer written,
+        int out) {}
 // thread-local slot of the wipe calls (tls_key_new, ObjHeapState.fly)
 public void TlsAlloc(int out) {}
 public void TlsGetValue(const int index, pointer out) {}
@@ -971,8 +973,46 @@ public void fs_mtime(const pointer path, long out) {
         out = 0 - 1
     } else {
         winMtimeFromInfo(info, out)
+        int attr = 0
+        llvm.ptrReadInt(info, 0, attr)
+        if (attr & 1024) != 0 {
+            // a link: the attributes are the link's own. The time asked for is
+            // the one of what it leads to.
+            winLinkedMtime(path, info, out)
+        }
     }
     freeKeep(info)
+}
+
+// winLinkedMtime — fs_mtime of what the link `path` leads to, -1 when it leads nowhere; `info` is
+// the block of winAttrs, where the time goes.
+private void winLinkedMtime(const pointer path, const pointer info, long out) {
+    out = 0 - 1
+    pointer w = 0
+    winWidePath(path, w)
+    if w == 0 {
+        return
+    }
+    pointer h = 0
+    // FILE_READ_ATTRIBUTES, shared with everyone, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS: a
+    // directory opens with it
+    fly.runtime.CreateFileW(w, 128, 7, 0, 3, 33554432, 0, h)
+    freeKeep(w)
+    pointer inv = 0
+    inv = inv - 1
+    if h == inv {
+        return
+    }
+    int ok = 0
+    fly.runtime.GetFileTime(h, 0, 0, info + 20, ok)
+    if (ok & 255) != 0 {
+        winMtimeFromInfo(info, out)
+    }
+    int why = 0
+    fly.runtime.GetLastError(why)
+    int rc = 0
+    fly.runtime.CloseHandle(h, rc)
+    fly.runtime.SetLastError(why)
 }
 
 // The same time of a link, read from the entry in its directory.
@@ -1902,10 +1942,12 @@ public void env_all_count(int out) {
         if u == 0 {
             short u2 = 0
             llvm.ptrReadShort(env, i * 2 + 2, u2)
+            if i > 0 {
+                n = n + 1                               // the end of a variable, the last one too
+            }
             if u2 == 0 {
                 go = false
             } else {
-                n = n + 1
                 i = i + 1
             }
         } else {

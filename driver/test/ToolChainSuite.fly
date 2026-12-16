@@ -7,6 +7,7 @@ import fly.compiler.basic.*
 import fly.compiler.target.*
 import fly.compiler.basic.strlist
 import fly.assert
+import fly.data.List
 import fly.os.env
 import fly.os.fs
 import fly.os.path
@@ -161,6 +162,26 @@ suite ToolChainSuite {
             delete tr3
             delete tc
             delete o
+        }
+    }
+
+    void startFilesTest() {
+        case "a missing start-up file stops the link (fly-lang/fly#525)": {
+            TestChain tcChain = new TestChain("x86_64-unknown-linux-gnu")
+            ToolChain tc = tcChain.tc
+            string dir = path.join(scratchDir(), "fly_tc_start_files")
+            fs.dirCreateAll(dir, 493)
+            fs.writeStr(path.join(dir, "crti.o"), "x", 420)
+            List<string> h = new List<string>()
+            string dirs = strlist.segAppend(";", dir)
+            assert.assertFalse(tc.addStartFile(h, "crt1.o", dirs), 43)
+            assert.assertEqI((int)h.size(), 0, 44)         // no empty argument for the linker
+            assert.assertTrue(tc.addStartFile(h, "crti.o", dirs), 45)
+            assert.assertEqI((int)h.size(), 1, 46)
+            assert.assertTrue(str.endsWith(h.get(0), "crti.o"), 47)
+            fs.dirDeleteAll(dir)
+            delete h
+            delete tcChain
         }
     }
 

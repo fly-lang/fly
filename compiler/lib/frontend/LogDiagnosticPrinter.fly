@@ -3,6 +3,7 @@ namespace fly.compiler.frontend
 import fly.compiler.frontend.*
 import fly.compiler.basic.*
 import fly.data.List
+import fly.json
 import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -52,13 +53,9 @@ public class LogDiagnosticPrinter : DiagnosticConsumer {
         return (int)this.levels.size()
     }
 
-    // jsonEscape — escape `\` then `"` so messages embed safely in JSON strings.
+    // jsonEscape — `s` as it is written inside a JSON string, without the quotes around it.
     public string jsonEscape(const string s) {
-        string bs = "\\"
-        string q = "\""
-        string a = str.replace(s, bs, str.concat(bs, bs))
-        string b = str.replace(a, q, str.concat(bs, q))
-        return b
+        return json.escape(s)
     }
 
     // jstr — a JSON `"key":"val"` pair (val quoted), with real `"` bytes.

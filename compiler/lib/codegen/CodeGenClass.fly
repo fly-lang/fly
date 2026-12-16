@@ -1452,7 +1452,7 @@ public class CodeGenClass {
                 cg.constArrayN(ptrTy, its, itInit)
                 pointer itTy
                 llvm.arrayType(ptrTy, (int)its.size(), itTy)
-                string itName = "{vtableName(cls)}.itable.{ifc.getName()}"
+                string itName = "{vtableName(cls)}.itable.{structName(ifc)}"
                 pointer itG
                 llvm.addGlobal(cgm.getModule(), itTy, itName, itG)
                 llvm.setInitializer(itG, itInit)
@@ -1706,15 +1706,15 @@ public class CodeGenClass {
     }
 
     // implementedInterfaces — every INTERFACE reachable through the base list
-    // (all bases, recursively), deduplicated by name.
+    // (all bases, recursively), each once.
     public static List<SemaClassType> implementedInterfaces(const SemaClassType cls) {
         List<SemaClassType> r = new List<SemaClassType>()
         collectInterfaces(cls, r)
         return r
     }
 
-    // Adds to `acc` the interfaces above `cls`, at any depth, without clearing it. Two interfaces
-    // with the same name count as one, whatever their namespaces.
+    // Adds to `acc` the interfaces above `cls`, at any depth, without clearing it. One already in it
+    // is not added again; two with the same name from two namespaces are two interfaces.
     public static void collectInterfaces(const SemaClassType cls, List<SemaClassType> acc) {
         List<SemaClassType> bases = cls.getBaseClasses()
         int i = 0
@@ -1725,7 +1725,7 @@ public class CodeGenClass {
                 int k = 0
                 while k < acc.size() {
                     SemaClassType ak = acc.get(k)
-                    if str.equals(ak.getName(), b.getName()) {
+                    if ak.isEquals(b) {
                         seen = true
                     }
                     k = k + 1
@@ -2605,7 +2605,7 @@ public class CodeGenClass {
                 cg.constArrayN(ptrTy, its, itInit)
                 pointer itTy
                 llvm.arrayType(ptrTy, (int)its.size(), itTy)
-                string itName = "{name}.itable.{ifc.getName()}"
+                string itName = "{name}.itable.{structName(ifc)}"
                 pointer itG
                 llvm.addGlobal(cgm.getModule(), itTy, itName, itG)
                 llvm.setInitializer(itG, itInit)
@@ -2934,7 +2934,8 @@ public class CodeGenClass {
     }
 
     // sameSignature — overload-aware method identity: same name AND same parameter
-    // type list, compared by type NAME (the synthetic out param is part of the list
+    // type list, compared by type identity: `f(a.P)` and `f(b.P)`, `f(List<int>)` and
+    // `f(List<string>)` are two methods (the synthetic out param is part of the list
     // and matches naturally). NAME-ONLY matching collapsed the ~50 `visit(...)`
     // overloads of the AST/Sema visitors into one vtable slot, so a stage-3
     // compiler (compiled by the self-host) dispatched every visit to the LAST
@@ -2952,15 +2953,11 @@ public class CodeGenClass {
         while i < pa.size() {
             SemaType ta = pa.get(i).getType()
             SemaType tb = pb.get(i).getType()
-            string na = ""
-            string nb = ""
-            if ta != null {
-                na = ta.getName()
-            }
-            if tb != null {
-                nb = tb.getName()
-            }
-            if str.equals(na, nb) == false {
+            if ta != null && tb != null {
+                if ta.isEquals(tb) == false {
+                    return false
+                }
+            } elsif ta != null || tb != null {
                 return false
             }
             i = i + 1

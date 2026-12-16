@@ -1309,6 +1309,25 @@ public class LspAnalyzer {
         if scope == null {
             scope = this.moduleScope()
         }
+        // The name of a field in a struct value, `{x = 1}`, is of the struct the
+        // value is of: never a variable of the scope with the same name.
+        if v.foundKind == 4 {
+            SemaClassType sc = this.classOfAst(v.foundStruct)
+            delete v
+            if sc == null {
+                return t
+            }
+            SemaClassAttribute sa = sc.LookupAttribute(t.name)
+            if sa != null {
+                t.kind = 2
+                t.attr = sa
+                SemaType st = sa.getType()
+                if st != null {
+                    t.varTypeName = st.getName()
+                }
+            }
+            return t
+        }
         if v.foundExpr != null {
             ASTExpr recv = v.foundExpr.getParent()
             if recv != null {
@@ -1414,6 +1433,30 @@ public class LspAnalyzer {
         }
         delete v
         return t
+    }
+
+    // classOfAst — the resolved type `decl` declares, in whatever file it is; null when there is none.
+    SemaClassType classOfAst(const ASTClass decl) {
+        if decl == null || this.navSema == null {
+            return null
+        }
+        for mod in this.navSema {
+            SymbolTable syms = mod.getSymbols()
+            if syms == null {
+                continue
+            }
+            for s in syms.getAllSymbols() {
+                SemaType ty = s.getTypeRef()
+                if ty == null {
+                    continue
+                }
+                SemaClassType ct = ty.asClass()
+                if ct != null && ct.getAST() == decl {
+                    return ct
+                }
+            }
+        }
+        return null
     }
 
     // scopeOfAstFn — the SymbolTable Sema built for the function whose AST is
@@ -1872,12 +1915,15 @@ public class LspAnalyzer {
             v.mode = navModeCollect()
             v.wantName = t.name
             v.visit(fn)
-            if v.uses.size() > 0 {
-                LspUse first = v.uses.get(0)
-                loc.ok = true
-                loc.file = this.navPath
-                loc.line = first.line
-                loc.col = first.col
+            for u in v.uses {
+                // a field of the same name may come before: `p.x`, `{x = 1}`
+                if u.isField == false {
+                    loc.ok = true
+                    loc.file = this.navPath
+                    loc.line = u.line
+                    loc.col = u.col
+                    break
+                }
             }
             delete v
             return loc

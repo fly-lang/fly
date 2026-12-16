@@ -1,0 +1,6 @@
+namespace probe.right
+
+public interface I {
+    int two()
+    int three()
+}

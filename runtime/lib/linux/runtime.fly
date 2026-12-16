@@ -730,47 +730,100 @@ private void toCStr(const string s, pointer out) {
     out = buf
 }
 
-// procRead — read a whole /proc file into buf[0..cap); returns bytes read.
-// /proc files report size 0, so read until EOF or the buffer fills.
-private void procRead(const pointer cpath, const pointer buf, const long cap, long out) {
-    int fd = 0
-    fly.runtime.open(cpath, 0, 0, fd)
-    if fd < 0 {
-        out = 0
-        return
+// procRead — the whole /proc file `file` in a fresh block the caller frees: its length, 8 bytes,
+// then its bytes; a length of 0 when it cannot be read. /proc files report size 0, so it reads to
+// the end of the file, in a block that grows (fly-lang/fly#523: the first 64 KiB only, before).
+private void procRead(const string file, pointer out) {
+    long cap = 65536
+    pointer buf = 0
+    fly.runtime.malloc((ulong)(cap + 8), buf)
+    if buf == 0 {
+        fly.runtime.mem_oom()
     }
     long total = 0
-    long n = 1
-    while n > 0 {
-        long room = cap - total
-        if room <= 0 {
-            n = 0
-        } else {
-            pointer at = buf + total
-            fly.runtime.read(fd, at, (ulong)room, n)
+    pointer cpath = 0
+    toCStr(file, cpath)
+    int fd = 0
+    fly.runtime.open(cpath, 0, 0, fd)
+    fly.runtime.free(cpath)
+    if fd >= 0 {
+        long n = 1
+        while n > 0 {
+            if total == cap {
+                cap = cap * 2
+                pointer bigger = 0
+                fly.runtime.realloc(buf, (ulong)(cap + 8), bigger)
+                if bigger == 0 {
+                    fly.runtime.mem_oom()
+                }
+                buf = bigger
+            }
+            pointer at = buf + 8 + total
+            fly.runtime.read(fd, at, (ulong)(cap - total), n)
             if n > 0 {
                 total = total + n
             }
         }
+        int rc = 0
+        fly.runtime.close(fd, rc)
     }
-    int rc = 0
-    fly.runtime.close(fd, rc)
-    out = total
+    llvm.ptrPokeLong(buf, 0, total)
+    out = buf
 }
 
-// countNul — number of NUL-terminated records in buf[0..len).
-private void countNul(const pointer buf, const long len, int out) {
+// procCount — how many NUL-terminated records the /proc file `file` holds.
+private void procCount(const string file, int out) {
+    pointer buf = 0
+    procRead(file, buf)
+    long len = 0
+    llvm.ptrReadLong(buf, 0, len)
+    pointer text = buf + 8
     int c = 0
     long i = 0
     while i < len {
         byte b = 0
-        llvm.ptrReadByte(buf, i, b)
+        llvm.ptrReadByte(text, i, b)
         if b == 0 {
             c = c + 1
         }
         i = i + 1
     }
+    fly.runtime.free(buf)
     out = c
+}
+
+// procFill — the first `count` records of the /proc file `file` into the slots at `arr_base`, each
+// a fresh copy the caller frees.
+private void procFill(const string file, const pointer arr_base, const int count) {
+    pointer buf = 0
+    procRead(file, buf)
+    long len = 0
+    llvm.ptrReadLong(buf, 0, len)
+    pointer text = buf + 8
+    int idx = 0
+    long start = 0
+    long i = 0
+    while i < len && idx < count {
+        byte b = 0
+        llvm.ptrReadByte(text, i, b)
+        if b == 0 {
+            long size = i - start
+            pointer dst = 0
+            fly.runtime.malloc((ulong)(size + 1), dst)
+            if dst == 0 {
+                fly.runtime.mem_oom()
+            }
+            // the NUL of the record with it
+            llvm.memcpy(dst, text + start, size + 1)
+            int isize = 0
+            llvm.longToInt(size, isize)
+            fly.runtime.str_slot_set(arr_base, idx, dst, isize)
+            idx = idx + 1
+            start = i + 1
+        }
+        i = i + 1
+    }
+    fly.runtime.free(buf)
 }
 
 // copyCStr — copy the NUL-terminated C string at src into dst[0..cap), truncated to
@@ -907,70 +960,13 @@ public void env_exe_path(const pointer buf, const ulong size, int out) {
 
 // env_args_count / env_args_fill — from /proc/self/cmdline (arg0\0arg1\0…\0).
 public void env_args_count(int out) {
-    pointer cp = 0
-    toCStr("/proc/self/cmdline", cp)
-    pointer buf = 0
-    fly.runtime.malloc(65536, buf)
-    if buf == 0 {
-        fly.runtime.mem_oom()
-    }
-    long len = 0
-    procRead(cp, buf, 65536, len)
-    countNul(buf, len, out)
-    fly.runtime.free(buf)
-    fly.runtime.free(cp)
+    procCount("/proc/self/cmdline", out)
 }
 
 // The first `count` arguments, the program's name included, into the slots at `arr_base`: each a
-// fresh copy the caller frees. Only the first 64 KiB of the command line are read, here and in
-// `env_args_count`.
+// fresh copy the caller frees.
 public void env_args_fill(const pointer arr_base, const int count) {
-    pointer cp = 0
-    toCStr("/proc/self/cmdline", cp)
-    pointer buf = 0
-    fly.runtime.malloc(65536, buf)
-    if buf == 0 {
-        fly.runtime.mem_oom()
-    }
-    long len = 0
-    procRead(cp, buf, 65536, len)
-    // Walk NUL-separated records; for each, malloc a copy and set the slot.
-    int idx = 0
-    long start = 0
-    long i = 0
-    while i < len {
-        byte b = 0
-        llvm.ptrReadByte(buf, i, b)
-        if b == 0 {
-            if idx < count {
-                long slen = i - start
-                int isl = 0
-                llvm.longToInt(slen, isl)
-                pointer dst = 0
-                fly.runtime.malloc((ulong)(slen + 1), dst)
-                if dst == 0 {
-                    fly.runtime.mem_oom()
-                }
-                long j = 0
-                while j < slen {
-                    byte cb = 0
-                    pointer sp = buf + start
-                    llvm.ptrReadByte(sp, j, cb)
-                    int ij = 0
-                    llvm.longToInt(j, ij)
-                    llvm.ptrPokeByte(dst, ij, cb)
-                    j = j + 1
-                }
-                llvm.ptrPokeByte(dst, isl, 0)
-                fly.runtime.str_slot_set(arr_base, idx, dst, isl)
-            }
-            idx = idx + 1
-            start = i + 1
-        }
-        i = i + 1
-    }
-    fly.runtime.free(buf)
-    fly.runtime.free(cp)
+    procFill("/proc/self/cmdline", arr_base, count)
 }
 
 // liveEnviron — libc's `environ` (char**, NULL-terminated): the LIVE environment,
@@ -1010,18 +1006,7 @@ public void env_all_count(int out) {
         out = n
         return
     }
-    pointer cp = 0
-    toCStr("/proc/self/environ", cp)
-    pointer buf = 0
-    fly.runtime.malloc(65536, buf)
-    if buf == 0 {
-        fly.runtime.mem_oom()
-    }
-    long len = 0
-    procRead(cp, buf, 65536, len)
-    countNul(buf, len, out)
-    fly.runtime.free(buf)
-    fly.runtime.free(cp)
+    procCount("/proc/self/environ", out)
 }
 
 // The first `count` variables, as KEY=VALUE, into the slots at `arr_base`: each a fresh copy the
@@ -1059,51 +1044,7 @@ public void env_all_fill(const pointer arr_base, const int count) {
         }
         return
     }
-    pointer cp = 0
-    toCStr("/proc/self/environ", cp)
-    pointer buf = 0
-    fly.runtime.malloc(65536, buf)
-    if buf == 0 {
-        fly.runtime.mem_oom()
-    }
-    long len = 0
-    procRead(cp, buf, 65536, len)
-    int idx = 0
-    long start = 0
-    long i = 0
-    while i < len {
-        byte b = 0
-        llvm.ptrReadByte(buf, i, b)
-        if b == 0 {
-            if idx < count {
-                long slen = i - start
-                int isl = 0
-                llvm.longToInt(slen, isl)
-                pointer dst = 0
-                fly.runtime.malloc((ulong)(slen + 1), dst)
-                if dst == 0 {
-                    fly.runtime.mem_oom()
-                }
-                long j = 0
-                while j < slen {
-                    byte cb = 0
-                    pointer sp = buf + start
-                    llvm.ptrReadByte(sp, j, cb)
-                    int ij = 0
-                    llvm.longToInt(j, ij)
-                    llvm.ptrPokeByte(dst, ij, cb)
-                    j = j + 1
-                }
-                llvm.ptrPokeByte(dst, isl, 0)
-                fly.runtime.str_slot_set(arr_base, idx, dst, isl)
-            }
-            idx = idx + 1
-            start = i + 1
-        }
-        i = i + 1
-    }
-    fly.runtime.free(buf)
-    fly.runtime.free(cp)
+    procFill("/proc/self/environ", arr_base, count)
 }
 
 // env_init — the generated main wrapper calls this with argc/argv; the arg/env

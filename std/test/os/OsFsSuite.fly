@@ -2,6 +2,7 @@ import fly.os.fs
 import fly.os.fs.DirEntry
 import fly.os.fs.File
 import fly.os.fs.FsError
+import fly.os.fs.Stat
 import fly.os.env
 import fly.os.path
 import fly.os.proc
@@ -603,10 +604,25 @@ suite OsFsSuite {
                     read = fs.symlinkRead(link)
                 }
             }
+            // the time of a link is that of the file it leads to, written again
+            // later than the link (fly-lang/fly#525)
+            bool ofTarget = false
+            if made && isSym {
+                Duration d = new Duration()
+                d.nsec = 1100000000
+                time.sleep(d)
+                fs.writeStr("fly_fs_sym_dir/target.txt", "pointed-to", 420)
+                Stat st = fs.stat(link)
+                Stat want = fs.stat("fly_fs_sym_dir/target.txt")
+                Stat own = fs.lstat(link)
+                ofTarget = st.mtime_sec == want.mtime_sec && st.mtime_nsec == want.mtime_nsec
+                ofTarget = ofTarget && (st.mtime_sec != own.mtime_sec || st.mtime_nsec != own.mtime_nsec)
+            }
             fs.dirDeleteAll(dir)
             if made && isSym {
                 assert.assertTrue(follows, 701)
                 assert.assertStr(through, "pointed-to", 718)
+                assert.assertTrue(ofTarget, 719)
                 if str.len(read) > 0 {
                     assert.assertStr(read, target, 702)
                 }

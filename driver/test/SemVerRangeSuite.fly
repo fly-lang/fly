@@ -164,6 +164,24 @@ suite SemVerRangeSuite {
             assert.assertFalse(rangeMatchesStr("1.*", "2.0.0"), 63)
             delete casePool
         }
+        case "1.2.x stays on 1.2, and 1.2.3.x on 1.2.3 (fly-lang/fly#522)": {
+            Pool casePool = new Pool()
+            casePool.activate()
+            assert.assertTrue(rangeMatchesStr("1.2.x", "1.2.0"), 73)
+            assert.assertTrue(rangeMatchesStr("1.2.x", "1.2.9"), 74)
+            assert.assertFalse(rangeMatchesStr("1.2.x", "1.3.0"), 75)
+            assert.assertFalse(rangeMatchesStr("1.2.x", "1.9.0"), 76)
+            assert.assertFalse(rangeMatchesStr("1.2.x", "1.1.9"), 77)
+            assert.assertTrue(rangeMatchesStr("1.2.*", "1.2.5"), 78)
+            assert.assertFalse(rangeMatchesStr("1.2.*", "1.9.0"), 79)
+            assert.assertTrue(rangeMatchesStr("0.x", "0.9.0"), 80)
+            assert.assertFalse(rangeMatchesStr("0.x", "1.0.0"), 81)
+            assert.assertTrue(rangeMatchesStr("1.2.3.x", "1.2.3.7"), 82)
+            assert.assertFalse(rangeMatchesStr("1.2.3.x", "1.2.4"), 83)
+            assert.assertTrue(rangeMatchesStr("1.2.3.4.x", "1.2.3.4.9"), 84)
+            assert.assertFalse(rangeMatchesStr("1.2.3.4.x", "1.2.3.5"), 85)
+            delete casePool
+        }
     }
 
     void isAnyAndEdgesTest() {
@@ -184,6 +202,23 @@ suite SemVerRangeSuite {
             assert.assertFalse(rangeMatchesStr("^0.0.1", "0.0.2"), 70)
             assert.assertTrue(rangeMatchesStr("^10.20.30", "10.99.0"), 71)
             assert.assertFalse(rangeMatchesStr("^10.20.30", "11.0.0"), 72)
+            delete casePool
+        }
+        case "a caret with zeros alone stops at the last number written (fly-lang/fly#522)": {
+            Pool casePool = new Pool()
+            casePool.activate()
+            assert.assertTrue(rangeMatchesStr("^0", "0.5.0"), 86)
+            assert.assertTrue(rangeMatchesStr("^0", "0.0.0"), 87)
+            assert.assertFalse(rangeMatchesStr("^0", "1.0.0"), 88)
+            assert.assertTrue(rangeMatchesStr("^0.0", "0.0.5"), 89)
+            assert.assertFalse(rangeMatchesStr("^0.0", "0.1.0"), 90)
+            assert.assertTrue(rangeMatchesStr("^0.0.3", "0.0.3"), 91)
+            assert.assertFalse(rangeMatchesStr("^0.0.3", "0.0.4"), 92)
+            assert.assertFalse(rangeMatchesStr("^0.0.0", "0.0.1"), 93)
+            assert.assertTrue(rangeMatchesStr("^1", "1.9.0"), 94)
+            assert.assertFalse(rangeMatchesStr("^1", "2.0.0"), 95)
+            assert.assertTrue(rangeMatchesStr("^0.2", "0.2.9"), 96)
+            assert.assertFalse(rangeMatchesStr("^0.2", "0.3.0"), 97)
             delete casePool
         }
     }

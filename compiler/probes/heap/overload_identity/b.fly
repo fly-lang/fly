@@ -1,0 +1,10 @@
+namespace probe.b
+
+public class P {
+
+    public int x
+
+    public P() {
+        this.x = 2
+    }
+}
