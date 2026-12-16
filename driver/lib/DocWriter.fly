@@ -1,0 +1,431 @@
+namespace fly.driver
+
+import fly.compiler.parser.Parser
+import fly.compiler.parser.stringscan
+import fly.compiler.frontend.DocComment
+import fly.compiler.frontend.HeaderGen
+import fly.compiler.ast.*
+import fly.data.List
+import fly.os.fs
+import fly.os.io
+import fly.os.path
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// DocWriter — the pages of `fly doc` (fly-lang/fly#222): one Markdown file for
+// each namespace, with what its files declare `public`, in the order of the
+// source. The signatures are the text of the source, cut where the parser says
+// the declaration begins and where its parameters end; the descriptions are the
+// comments above the declarations (DocComment), copied as they are.
+//
+// A public declaration with no comment is on the page with its signature alone,
+// and a warning says so. A file with no `namespace` has no page: the default
+// namespace is the program's, and nothing outside can use what it declares.
+// ─────────────────────────────────────────────────────────────────────────────
+
+public class DocWriter {
+
+    List<string> names      // the namespaces, in the order they are met
+    List<string> places     // for each, the `file:line:col` of its first `namespace`
+    List<string> intros     // the comments above its `namespace` lines
+    List<string> bodies     // its declarations, as Markdown
+    int missing             // public declarations with no comment
+    int broken              // files that could not be read or do not parse
+
+    // the file being read
+    string file
+    string src
+    string heading          // the last heading written: overloads share one
+
+    public DocWriter() {
+        this.names = new List<string>()
+        this.places = new List<string>()
+        this.intros = new List<string>()
+        this.bodies = new List<string>()
+        this.missing = 0
+        this.broken = 0
+        this.file = ""
+        this.src = ""
+        this.heading = ""
+    }
+
+    delete() {
+        delete this.names
+        delete this.places
+        delete this.intros
+        delete this.bodies
+    }
+
+    public int missingCount() {
+        return this.missing
+    }
+
+    public int brokenCount() {
+        return this.broken
+    }
+
+    // pageCount — how many namespaces have a page.
+    public int pageCount() {
+        return (int)this.names.size()
+    }
+
+    // addFile — reads the source file `f` into the pages. One that cannot be read
+    // or does not parse is reported, and the others go on.
+    public void addFile(const string f) {
+        string text = ""
+        bool failed = false
+        handle {
+            text = fs.readBytes(f)
+        }
+        if error {
+            failed = true
+        }
+        if failed {
+            io.printErrLn("doc: cannot read '{f}'")
+            this.broken = this.broken + 1
+            return
+        }
+        this.addSource(f, text)
+    }
+
+    // addSource — addFile for the text of the file `f`.
+    public void addSource(const string f, const string text) {
+        this.file = f
+        this.src = str.replace(text, "\r\n", "\n")
+        this.heading = ""
+        Parser p = new Parser(this.src)
+        ASTModule m = p.parseModule(f)
+        if p.isSuccess() == false {
+            Formatter fm = new Formatter()
+            fm.setFile(f)
+            fm.reportParseErrors(p)
+            delete fm
+            io.printErrLn("doc: does not parse, left out: {f}")
+            this.broken = this.broken + 1
+            delete p
+            return
+        }
+        ASTNameSpace ns = m.getNameSpace()
+        if ns != null {
+            string body = ""
+            for nd in m.getNodes() {
+                if HeaderGen.isPublicDecl(nd) {
+                    body += this.declText(nd)
+                }
+            }
+            string intro = DocComment.above(this.src, ns.getLoc().getOffset())
+            if str.isEmpty(body) == false || str.isEmpty(intro) == false {
+                this.addPage(ns, intro, body)
+            }
+        }
+        delete p
+    }
+
+    // addPage — what one file adds to the page of its namespace.
+    void addPage(const ASTNameSpace ns, const string intro, const string body) {
+        string name = ""
+        for part in ns.getNames() {
+            if str.isEmpty(name) == false {
+                name += "."
+            }
+            name += part.getName()
+        }
+        int at = 0
+        int n = (int)this.names.size()
+        while at < n && str.equals(this.names.get(at), name) == false {
+            at = at + 1
+        }
+        if at == n {
+            this.names.add(name)
+            this.places.add(this.place(ns.getLoc().getOffset()))
+            this.intros.add("")
+            this.bodies.add("")
+        }
+        if str.isEmpty(intro) == false {
+            this.intros.set(at, "{this.intros.get(at)}{intro}\n\n")
+        }
+        this.bodies.set(at, str.concat(this.bodies.get(at), body))
+    }
+
+    // page — the page of the namespace number `i`.
+    public string page(const int i) {
+        string text = "## {this.names.get(i)}\n\n{this.intros.get(i)}{this.bodies.get(i)}"
+        return str.concat(str.trimRight(text), "\n")
+    }
+
+    // write — writes the pages into the directory `outDir`, each in
+    // `<namespace>.md`. A namespace none of whose files presents it is reported
+    // here: any of them may hold the comment.
+    public void write(const string outDir) {
+        if this.names.size() > 0 && path.isDir(outDir) == false {
+            fs.dirCreateAll(outDir, 493)
+        }
+        int i = 0
+        while i < this.names.size() {
+            string name = this.names.get(i)
+            if str.isEmpty(this.intros.get(i)) {
+                io.printErrLn("{this.places.get(i)}: warning: the namespace '{name}' has no comment")
+                this.missing = this.missing + 1
+            }
+            fs.writeBytes(path.join(outDir, "{name}.md"), this.page(i), 420)
+            i = i + 1
+        }
+    }
+
+    // ── Declarations ─────────────────────────────────────────────────────────
+
+    // declText — a declaration of the top level.
+    string declText(const ASTNode nd) {
+        ASTFunction f = nd.asFunction()
+        if f != null {
+            return this.functionText(f, "### `{f.getName()}`", f.getName())
+        }
+        ASTEnum e = nd.asEnum()
+        if e != null {
+            string en = e.getName()
+            string t = this.entry("### `{en}`", this.headText(e, e.getModifiers(), en), e, en)
+            for x in e.getNodes() {
+                ASTEnumEntry c = x.asEnumEntry()
+                if c != null {
+                    t += this.item(c, "", c.getName(), "{en}.{c.getName()}")
+                }
+            }
+            return str.concat(t, "\n")
+        }
+        ASTClass c = nd.asClass()
+        if c == null || c.getClassKind() == ASTClassKind.SUITE {
+            return ""
+        }
+        return this.classText(c)
+    }
+
+    // classText — a class, a struct or an interface: its fields as a list, then its
+    // constructors and methods. Every member of a struct and of an interface can be
+    // used from outside unless it is `private`; a class says `public`.
+    string classText(const ASTClass c) {
+        string name = c.getName()
+        string t = this.entry("### `{name}`", this.headText(c, c.getModifiers(), name), c, name)
+        bool open = c.getClassKind() != ASTClassKind.CLASS
+        string fields = ""
+        for x in c.getNodes() {
+            ASTVar v = x.asVar()
+            if v != null && DocWriter.isShown(v.getModifiers(), open) {
+                string mods = HeaderGen.modifiersStr(v.getModifiers())
+                string type = str.substring(this.src, v.getLoc().getOffset(), v.getNameLoc().getOffset())
+                fields += this.item(v, str.concat(mods, type), v.getName(), "{name}.{v.getName()}")
+            }
+        }
+        if str.isEmpty(fields) == false {
+            t += fields
+            t += "\n"
+        }
+        for x in c.getNodes() {
+            ASTFunction f = x.asFunction()
+            // the destructor, named `-<class>`, is never called
+            if f != null && str.startsWith(f.getName(), "-") == false && DocWriter.isShown(f.getModifiers(), open) {
+                string shown = "{name}.{f.getName()}"
+                string head = "#### `{shown}`"
+                if str.equals(f.getName(), name) {
+                    head = "#### `new {name}`"
+                }
+                t += this.functionText(f, head, shown)
+            }
+        }
+        return t
+    }
+
+    // isShown — is a member with these modifiers part of what others can use?
+    static bool isShown(const List<ASTModifier> mods, const bool open) {
+        if open {
+            return HeaderGen.hasModifier(mods, ASTModifierKind.MOD_PRIVATE) == false
+        }
+        return HeaderGen.hasModifier(mods, ASTModifierKind.MOD_PUBLIC)
+    }
+
+    // functionText — a function, a method or a constructor.
+    string functionText(const ASTFunction f, const string head, const string shown) {
+        int end = this.signatureEnd(f)
+        string sig = this.slice(f, f.getModifiers(), end)
+        return this.entry(head, sig, f, shown)
+    }
+
+    // entry — a heading, the signature and the comment of `nd`. An overload that
+    // follows another goes under the heading of the first.
+    string entry(const string head, const string sig, const ASTNode nd, const string shown) {
+        string t = ""
+        if str.equals(head, this.heading) == false {
+            t = "{head}\n\n"
+            this.heading = head
+        }
+        t += "```fly\n{sig}\n```\n\n"
+        string doc = this.docOf(nd, shown)
+        if str.isEmpty(doc) == false {
+            t += "{doc}\n\n"
+        }
+        return t
+    }
+
+    // item — a field or a constant of an enum, as a line of a list: `type`, its
+    // name, the value written for it, and its comment, indented under the item.
+    string item(const ASTNode nd, const string type, const string name, const string shown) {
+        int from = nd.getNameLoc().getOffset()
+        string decl = "{type}{name}{this.valueText(from + str.len(name))}"
+        string doc = this.docOf(nd, shown)
+        if str.isEmpty(doc) {
+            return "- `{decl}`\n"
+        }
+        return "- `{decl}`: {str.replace(doc, "\n", "\n  ")}\n"
+    }
+
+    // docOf — the comment of `nd`; a warning when it has none.
+    string docOf(const ASTNode nd, const string shown) {
+        string doc = DocComment.above(this.src, nd.getLoc().getOffset())
+        if str.isEmpty(doc) {
+            string at = this.place(nd.getNameLoc().getOffset())
+            io.printErrLn("{at}: warning: '{shown}' is public and has no comment")
+            this.missing = this.missing + 1
+        }
+        return doc
+    }
+
+    // ── The text of the source ───────────────────────────────────────────────
+
+    // place — `file:line:col` of an offset of the file being read.
+    string place(const int at) {
+        int line = 1
+        int i = 0
+        while i < at {
+            if str.byteAt(this.src, i) == 10 {
+                line = line + 1
+            }
+            i = i + 1
+        }
+        int col = at - DocComment.lineStart(this.src, at) + 1
+        return "{this.file}:{line}:{col}"
+    }
+
+    // headText — the declaration of a type, up to the brace that opens it.
+    string headText(const ASTNode nd, const List<ASTModifier> mods, const string name) {
+        int from = nd.getNameLoc().getOffset() + str.len(name)
+        return this.slice(nd, mods, this.scanTo(from, "\{"))
+    }
+
+    // slice — the source of `nd` from its modifiers to `end`, without the
+    // indentation of its line.
+    string slice(const ASTNode nd, const List<ASTModifier> mods, const int end) {
+        int at = nd.getLoc().getOffset()
+        string text = str.concat(HeaderGen.modifiersStr(mods), str.trim(str.substring(this.src, at, end)))
+        int ls = DocComment.lineStart(this.src, at)
+        int ind = ls
+        while ind < at && str.byteAt(this.src, ind) == 32 {
+            ind = ind + 1
+        }
+        if ind == ls {
+            return text
+        }
+        return str.replace(text, str.concat("\n", str.substring(this.src, ls, ind)), "\n")
+    }
+
+    // signatureEnd — the offset just past the parameters of `f` and the words
+    // written after them.
+    int signatureEnd(const ASTFunction f) {
+        int open = this.scanTo(f.getNameLoc().getOffset() + str.len(f.getName()), "(")
+        int end = this.scanTo(open + 1, ")") + 1
+        bool go = true
+        while go {
+            int b = end
+            while b < str.len(this.src) && str.byteAt(this.src, b) == 32 {
+                b = b + 1
+            }
+            int e = b
+            while e < str.len(this.src) && str.byteAt(this.src, e) >= 97 && str.byteAt(this.src, e) <= 122 {
+                e = e + 1
+            }
+            string w = str.substring(this.src, b, e)
+            go = (str.equals(w, "nofail") && f.isNofail()) || (str.equals(w, "wipe") && f.isWipe())
+            go = go || (str.equals(w, "wait") && f.isWait())
+            if go {
+                end = e
+            }
+        }
+        return end
+    }
+
+    // valueText — ` = <value>` as it is written at `from`, just past the name of a
+    // field or a constant; "" for none, or for one that goes on past its line.
+    string valueText(const int from) {
+        int i = from
+        int n = str.len(this.src)
+        while i < n && str.byteAt(this.src, i) == 32 {
+            i = i + 1
+        }
+        if i >= n || str.byteAt(this.src, i) != 61 {
+            return ""
+        }
+        int end = this.scanTo(i, ",\}\n")
+        string v = str.trim(str.substring(this.src, i, end))
+        if end > DocComment.lineEnd(this.src, i) {
+            return ""
+        }
+        return str.concat(" ", v)
+    }
+
+    // scanTo — the offset of the first byte at or after `from` that is one of
+    // `stops`, outside brackets, literals and comments; the end of the text when
+    // there is none. A comment ends where it begins for a `\n` among the stops.
+    int scanTo(const int from, const string stops) {
+        int i = from
+        int n = str.len(this.src)
+        int depth = 0
+        while i < n {
+            string c = str.substring(this.src, i, i + 1)
+            if str.equals(c, "/") && i + 1 < n && str.byteAt(this.src, i + 1) == 47 {
+                if str.contains(stops, "\n") {
+                    return i
+                }
+                i = DocComment.lineEnd(this.src, i)
+            } elsif depth == 0 && str.contains(stops, c) {
+                return i
+            } elsif str.equals(c, "\"") || str.equals(c, "'") {
+                i = this.literalEnd(i)
+            } else {
+                if str.contains("(\{[", c) {
+                    depth = depth + 1
+                } elsif str.contains(")\}]", c) {
+                    depth = depth - 1
+                }
+                i = i + 1
+            }
+        }
+        return n
+    }
+
+    // literalEnd — the offset just past the literal that starts at `from`: a
+    // character, an ordinary string, whose interpolations may hold strings of their
+    // own, or a raw one between three quotes.
+    int literalEnd(const int from) {
+        int n = str.len(this.src)
+        if str.byteAt(this.src, from) == 34 {
+            if from + 2 < n && str.byteAt(this.src, from + 1) == 34 && str.byteAt(this.src, from + 2) == 34 {
+                bool closed = false
+                int at = 0
+                closed, at = str.findFrom(this.src, "\"\"\"", from + 3)
+                if closed {
+                    return at + 3
+                }
+                return n
+            }
+            pointer p = 0
+            fly.llvm.strGetPtr(this.src, p)
+            return stringscan.scanString(p, n, from + 1) + 1
+        }
+        int i = from + 1
+        while i < n && str.byteAt(this.src, i) != 39 {
+            if str.byteAt(this.src, i) == 92 {
+                i = i + 1
+            }
+            i = i + 1
+        }
+        return i + 1
+    }
+}

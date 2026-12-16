@@ -22,7 +22,7 @@
 #      source directory that cannot be read stops the build with its path;
 #   6. the command line is strict: unknown options, missing or invalid values and
 #      extra arguments are errors, and --target-cpu / --mcmodel reach LLVM.
-#   7. fly init, the target paths of fly build, --entry, fly test and fly fmt
+#   7. fly init, the target paths of fly build, --entry, fly test, fly fmt and fly doc
 #      do what they say (fly-lang/fly#347), and a workspace (Workspace.fly)
 #      builds, tests and cleans its packages with its own (fly-lang/fly#297).
 #   8. fly build runs independent targets at the same time, -j 1 one by one;
@@ -664,6 +664,7 @@ cli_error "unknown option '--bogus' for fly test" test --bogus
 cli_error "unknown option '--bogus' for fly clean" clean --bogus
 cli_error "unexpected argument 'a'" run a b
 cli_error "unknown option '--bogus' for fly fmt" fmt --bogus main.fly
+cli_error "unknown option '--bogus' for fly doc" doc --bogus main.fly
 cli_error "option '--name' requires a value" init --name
 echo "  ok    $cli_errors unknown options, invalid values and extra arguments are errors (exit 1)"
 hrc=0
@@ -898,6 +899,54 @@ fi
 fo="$(run_in "$F" fmt --check .)"
 has "$fo" 'rc=0' || { echo '  FAIL  fly fmt is not stable on its own output:'; echo "$fo"; exit 1; }
 echo '  ok    fly fmt: errors for what it cannot format, no dot-directories, switch layout, comments in place, stable'
+
+# fly doc (fly-lang/fly#222): the pages of a project and of the paths named, a
+# missing comment is a warning and no error, what cannot be read is one (exit 2)
+D="$C/doc"
+mkdir -p "$D/src"
+cat > "$D/Manifest.fly" <<'EOF'
+import fly.meta.*
+
+class Manifest : fly.meta.Manifest {
+    string name = "shop"
+    string version = "0.1.0"
+    Target[] targets = { { name = "shop", srcDirs = { "src" }, lib = "static" } }
+}
+EOF
+printf '// Sells things.\nnamespace shop\n\n// The price.\npublic int price() {\n    return 1\n}\n\npublic void bare() { }\n' > "$D/src/shop.fly"
+echo x > "$D/notes.txt"
+printf 'namespace bad\n\npublic void f( {\n' > "$D/bad.fly"
+cat > "$D/want.md" <<'EOF'
+## shop
+
+Sells things.
+
+### `price`
+
+```fly
+public int price()
+```
+
+The price.
+
+### `bare`
+
+```fly
+public void bare()
+```
+EOF
+do="$(run_in "$D" doc)"
+has "$do" 'rc=0' && has "$do" "shop.fly:9:13: warning: 'bare' is public and has no comment" &&
+    cmp -s "$D/want.md" "$D/.fly/doc/shop.md" || { echo '  FAIL  fly doc:'; echo "$do"; exit 1; }
+do="$(run_in "$D" doc --out-dir pages src)"
+has "$do" 'rc=0' && cmp -s "$D/want.md" "$D/pages/shop.md" || { echo '  FAIL  fly doc --out-dir pages src:'; echo "$do"; exit 1; }
+do="$(run_in "$D" doc nothere)"
+has "$do" 'rc=2' && has "$do" "doc: no such file or directory: 'nothere'" || { echo '  FAIL  fly doc nothere:'; echo "$do"; exit 1; }
+do="$(run_in "$D" doc notes.txt)"
+has "$do" 'rc=2' && has "$do" "doc: not a Fly source file: 'notes.txt'" || { echo '  FAIL  fly doc notes.txt:'; echo "$do"; exit 1; }
+do="$(run_in "$D" doc bad.fly)"
+has "$do" 'rc=2' && has "$do" 'doc: does not parse, left out: bad.fly' || { echo '  FAIL  fly doc bad.fly:'; echo "$do"; exit 1; }
+echo '  ok    fly doc: the pages of a project and of a path, a warning for a missing comment, errors for what it cannot read'
 
 # A workspace (fly-lang/fly#297): Workspace.fly lists the packages built with
 # the root's. One `fly build` at the root builds the root's library, then the

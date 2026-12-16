@@ -21,7 +21,7 @@
 #   7. the command line is strict: an unknown option, a missing or invalid value
 #      and an argument too many are errors, in every subcommand too, and
 #      --target-cpu / --mcmodel reach LLVM.
-#   8. fly init, the target paths of fly build, --entry, fly test and fly fmt
+#   8. fly init, the target paths of fly build, --entry, fly test, fly fmt and fly doc
 #      do what they say (fly-lang/fly#347), and a workspace (Workspace.fly)
 #      builds, tests and cleans its packages with its own (fly-lang/fly#297).
 #   9. fly build runs independent targets at the same time, -j 1 one by one;
@@ -747,6 +747,7 @@ $cliErrors = @(
     @(@('clean', '--bogus'), "unknown option '--bogus' for fly clean"),
     @(@('run', 'a', 'b'), "unexpected argument 'a'"),
     @(@('fmt', '--bogus', 'main.fly'), "unknown option '--bogus' for fly fmt"),
+    @(@('doc', '--bogus', 'main.fly'), "unknown option '--bogus' for fly doc"),
     @(@('init', '--name'), "option '--name' requires a value")
 )
 foreach ($ce in $cliErrors) { Expect-CliError $ce[0] $ce[1] }
@@ -977,6 +978,38 @@ if ([IO.File]::ReadAllText("$F/.fly/gen/g.fly") -ne $oneLine) { Write-Host '  FA
 $fo = Invoke-In $F fmt --check .
 if ($fo -notmatch 'rc=0') { Write-Host '  FAIL  fly fmt is not stable on its own output:'; Write-Host $fo; exit 1 }
 Write-Host '  ok    fly fmt: errors for what it cannot format, no dot-directories, switch layout, comments in place, stable'
+
+# fly doc (fly-lang/fly#222): the pages of a project and of the paths named, a
+# missing comment is a warning and no error, what cannot be read is one (exit 2)
+$D = (New-Item -ItemType Directory -Force "$C/doc/src").Parent.FullName
+[IO.File]::WriteAllText("$D/Manifest.fly", @'
+import fly.meta.*
+
+class Manifest : fly.meta.Manifest {
+    string name = "shop"
+    string version = "0.1.0"
+    Target[] targets = { { name = "shop", srcDirs = { "src" }, lib = "static" } }
+}
+'@)
+[IO.File]::WriteAllText("$D/src/shop.fly", "// Sells things.`nnamespace shop`n`n// The price.`npublic int price() {`n    return 1`n}`n`npublic void bare() { }`n")
+[IO.File]::WriteAllText("$D/notes.txt", 'x')
+[IO.File]::WriteAllText("$D/bad.fly", "namespace bad`n`npublic void f( {`n")
+$page = "## shop`n`nSells things.`n`n### ``price```n`n``````fly`npublic int price()`n```````n`nThe price.`n`n" +
+        "### ``bare```n`n``````fly`npublic void bare()`n```````n"
+foreach ($dc in @(@('doc'), @('doc', '--out-dir', 'pages', 'src'))) {
+    $do = Invoke-In $D @dc
+    $file = if ($dc.Count -eq 1) { "$D/.fly/doc/shop.md" } else { "$D/pages/shop.md" }
+    if ($do -notmatch 'rc=0' -or $do -notmatch "shop\.fly:9:13: warning: 'bare' is public and has no comment" -or
+            -not (Test-Path $file) -or [IO.File]::ReadAllText($file) -cne $page) {
+        Write-Host "  FAIL  fly $($dc -join ' '):"; Write-Host $do; exit 1
+    }
+}
+foreach ($dc in @(@('nothere', "doc: no such file or directory: 'nothere'"), @('notes.txt', "doc: not a Fly source file: 'notes.txt'"),
+        @('bad.fly', 'doc: does not parse, left out: bad.fly'))) {
+    $do = Invoke-In $D doc $dc[0]
+    if ($do -notmatch 'rc=2' -or -not $do.Contains($dc[1])) { Write-Host "  FAIL  fly doc $($dc[0]):"; Write-Host $do; exit 1 }
+}
+Write-Host '  ok    fly doc: the pages of a project and of a path, a warning for a missing comment, errors for what it cannot read'
 
 # A workspace (fly-lang/fly#297): Workspace.fly lists the packages built with
 # the root's. One `fly build` at the root builds the root's library, then the

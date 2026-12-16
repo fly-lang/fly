@@ -1,0 +1,160 @@
+namespace fly.driver.test.doc
+
+import fly.assert
+import fly.driver.DocWriter
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// DocSuite — the pages of `fly doc` (fly-lang/fly#222): which comment belongs to a
+// declaration, what is public, how a signature and a value are cut out of the
+// source. The command line is tested by test_fly_build.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// pageOf — the page of the one namespace `src` declares.
+private string pageOf(const string src) {
+    DocWriter w = new DocWriter()
+    w.addSource("t.fly", src)
+    string page = ""
+    if w.pageCount() == 1 {
+        page = w.page(0)
+    }
+    delete w
+    return page
+}
+
+// missingIn — how many public declarations of `src` have no comment.
+private int missingIn(const string src) {
+    DocWriter w = new DocWriter()
+    w.addSource("t.fly", src)
+    int n = w.missingCount()
+    delete w
+    return n
+}
+
+suite DocSuite {
+
+    void commentTest() {
+        case "the comment right above a declaration is its description": {
+            string src = "// Sells things.\nnamespace shop\n\n// The price of `n` pieces.\n"
+            src += "public long price(const int n) \{\n"
+            src += "    // not this one\n    return 1\n\}\n"
+            string want = "## shop\n\nSells things.\n\n### `price`\n\n```fly\npublic long price(const int n)\n```\n\n"
+            want += "The price of `n` pieces.\n"
+            assert.assertStr(pageOf(src), want, 10)
+            assert.assertEqI(missingIn(src), 0, 11)
+        }
+        case "a blank line detaches a comment": {
+            string src = "namespace shop\n\n// A note.\n\npublic void f() \{ \}\n"
+            assert.assertFalse(str.contains(pageOf(src), "A note"), 12)
+            assert.assertEqI(missingIn(src), 1, 13)
+        }
+        case "the Markdown of a comment is kept: paragraphs, indentation, a block of code": {
+            string src = "namespace shop\n\n// One\n// two.\n//\n//     four\n// ```fly\n// f()\n// ```\n"
+            src += "public void f() \{ \}\n"
+            assert.assertTrue(str.contains(pageOf(src), "One\ntwo.\n\n    four\n```fly\nf()\n```\n"), 14)
+        }
+        case "CRLF line endings read like LF": {
+            string src = "namespace shop\r\n\r\n// One\r\n// two.\r\npublic void f() \{ \}\r\n"
+            assert.assertTrue(str.contains(pageOf(src), "\n\nOne\ntwo.\n"), 15)
+            assert.assertFalse(str.contains(pageOf(src), "\r"), 16)
+        }
+        case "a comment above two declarations of one line is of the first": {
+            assert.assertEqI(missingIn("namespace shop\n\n// E\npublic enum E \{\n    // both?\n    A, B\n\}\n"), 1, 17)
+        }
+        case "a /* */ block and an empty comment are no description": {
+            string src = "namespace shop\n\n/* f */\npublic void f() \{ \}\n\n//\npublic void g() \{ \}\n"
+            assert.assertEqI(missingIn(src), 2, 18)
+        }
+    }
+
+    void publicTest() {
+        case "only what is public is on the page": {
+            string src = "namespace shop\n\n// a\nvoid hidden() \{ \}\n\n// b\nprivate void secret() \{ \}\n\n"
+            src += "// c\npublic class C \{\n"
+            src += "    int inner\n\n    // d\n    public int shown\n\n    // e\n    void off() \{ \}\n\n"
+            src += "    delete() \{ \}\n\}\n"
+            string page = pageOf(src)
+            assert.assertFalse(str.contains(page, "hidden") || str.contains(page, "secret"), 20)
+            assert.assertFalse(str.contains(page, "inner") || str.contains(page, "off"), 21)
+            assert.assertFalse(str.contains(page, "delete"), 19)
+            assert.assertTrue(str.contains(page, "- `public int shown`: d\n"), 22)
+            assert.assertEqI(missingIn(src), 0, 23)
+        }
+        case "the members of a struct and of an interface are public unless private": {
+            string src = "namespace shop\n\n// s\npublic struct S \{\n    // x\n    int x\n    private int y\n"
+            src += "    int z\n\}\n\n"
+            src += "// i\npublic interface I \{\n    // draws\n    void draw()\n\}\n"
+            string page = pageOf(src)
+            assert.assertTrue(str.contains(page, "- `int x`: x\n- `int z`\n"), 24)
+            assert.assertFalse(str.contains(page, "int y"), 25)
+            assert.assertTrue(str.contains(page, "#### `I.draw`\n\n```fly\nvoid draw()\n```\n\ndraws\n"), 26)
+            assert.assertEqI(missingIn(src), 1, 27)
+        }
+        case "a comment on the line of a field is private": {
+            string src = "namespace shop\n\n// s\npublic struct S \{\n    int x    // only a note\n\}\n"
+            assert.assertFalse(str.contains(pageOf(src), "note"), 28)
+            assert.assertEqI(missingIn(src), 1, 29)
+        }
+        case "a file with no namespace has no page": {
+            DocWriter w = new DocWriter()
+            w.addSource("t.fly", "// f\npublic void f() \{ \}\n")
+            assert.assertEqI(w.pageCount(), 0, 30)
+            delete w
+        }
+    }
+
+    void textTest() {
+        case "a signature is the text of the source, without its body": {
+            string src = "namespace shop\n\n// f\n"
+            src += "public bool, int f<T : Equatable<T>>(const T v, const string s = \") \\\{\",\n"
+            src += "        const (int)(const T) g) nofail \{\n    return true, 1\n\}\n"
+            string want = "public bool, int f<T : Equatable<T>>(const T v, const string s = \") \\\{\",\n"
+            want += "        const (int)(const T) g) nofail\n```"
+            assert.assertTrue(str.contains(pageOf(src), want), 40)
+        }
+        case "a method loses the indentation of its class": {
+            string src = "namespace shop\n\n// c\npublic class C : B, D<int> \{\n\n    // m\n"
+            src += "    public static void m(const int a,\n"
+            src += "            const int b) \{ \}\n\n    // n\n    public C() \{ \}\n\}\n"
+            string page = pageOf(src)
+            assert.assertTrue(str.contains(page, "\npublic class C : B, D<int>\n```"), 41)
+            assert.assertTrue(str.contains(page, "\npublic static void m(const int a,\n        const int b)\n```"), 42)
+            assert.assertTrue(str.contains(page, "#### `new C`\n\n```fly\npublic C()\n```"), 43)
+        }
+        case "the written value of a constant and of a field": {
+            string src = "namespace shop\n\n// e\npublic enum E \{\n    // a\n    A = 1,\n    // b\n    // again\n"
+            src += "    B = 2\n\}\n\n"
+            src += "// s\npublic struct S \{\n    // m\n    string m = \"a, b // c\"  // note\n\}\n"
+            string page = pageOf(src)
+            assert.assertTrue(str.contains(page, "- `A = 1`: a\n- `B = 2`: b\n  again\n"), 44)
+            assert.assertTrue(str.contains(page, "- `string m = \"a, b // c\"`: m\n"), 45)
+        }
+        case "overloads that follow each other share a heading": {
+            string src = "namespace shop\n\n// one\npublic void f() \{ \}\n\n// two\npublic void f(const int a) \{ \}\n"
+            string want = "### `f`\n\n```fly\npublic void f()\n```\n\none\n\n"
+            want += "```fly\npublic void f(const int a)\n```\n\ntwo\n"
+            assert.assertTrue(str.contains(pageOf(src), want), 46)
+        }
+    }
+
+    void filesTest() {
+        case "the files of one namespace make one page, and one presents it": {
+            DocWriter w = new DocWriter()
+            w.addSource("a.fly", "namespace shop.till\n\n// f\npublic void f() \{ \}\n")
+            w.addSource("b.fly", "// The till.\nnamespace shop.till\n\n// g\npublic void g() \{ \}\n")
+            assert.assertEqI(w.pageCount(), 1, 50)
+            string page = w.page(0)
+            assert.assertTrue(str.startsWith(page, "## shop.till\n\nThe till.\n\n### `f`\n"), 51)
+            assert.assertTrue(str.endsWith(page, "\n\ng\n"), 52)
+            delete w
+        }
+        case "a file that does not parse is counted and the others go on": {
+            DocWriter w = new DocWriter()
+            w.addSource("a.fly", "namespace shop\n\npublic void f( \{\n")
+            w.addSource("b.fly", "namespace shop\n\n// g\npublic void g() \{ \}\n")
+            assert.assertEqI(w.brokenCount(), 1, 53)
+            assert.assertEqI(w.pageCount(), 1, 54)
+            delete w
+        }
+    }
+}

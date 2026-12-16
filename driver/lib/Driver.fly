@@ -10,6 +10,7 @@ import fly.compiler.sema.FileTags
 import fly.compiler.basic.strlist
 import fly.compiler.parser.declscan
 import fly.driver.commands
+import fly.driver.doc
 import fly.driver.format
 import fly.driver.installation
 import fly.os.env
@@ -657,7 +658,7 @@ public class Driver {
                 if str.equals(a, "why") {
                     firstIsPkg = true
                 }
-                if str.equals(a, "fmt") {
+                if str.equals(a, "fmt") || str.equals(a, "doc") {
                     firstIsPkg = true
                 }
                 if this.isInstallCommand(a) {
@@ -1914,6 +1915,9 @@ public class Driver {
         if str.equals(cmd, "fmt") {
             return "fly fmt [--check] [<file-or-dir>...]"
         }
+        if str.equals(cmd, "doc") {
+            return "fly doc [--out-dir <dir>] [<file-or-dir>...]"
+        }
         if str.equals(cmd, "upgrade") {
             return "fly upgrade"
         }
@@ -2164,7 +2168,7 @@ public class Driver {
     public int runPackage(const List<string> args) {
         int n = (int)args.size()
         if n < 2 {
-            string cmds = "version|init|build|run|test|clean|why|verify|release|registry|fmt"
+            string cmds = "version|init|build|run|test|clean|why|verify|release|registry|fmt|doc"
             cmds = str.concat(cmds, "|upgrade|versions|use|uninstall")
             io.printLn("usage: fly <{cmds}> [options]")
             return 1
@@ -2200,6 +2204,8 @@ public class Driver {
             pr = this.parsePackageArgs(args, n, cmd, ";", ";", 1)
         } elsif str.equals(cmd, "fmt") {
             pr = this.parsePackageArgs(args, n, cmd, ";", ";--check;", 0 - 1)
+        } elsif str.equals(cmd, "doc") {
+            pr = this.parsePackageArgs(args, n, cmd, ";--out-dir;", ";", 0 - 1)
         } else {
             return commands.cmdNotPorted(cmd)
         }
@@ -2250,6 +2256,9 @@ public class Driver {
         }
         if str.equals(cmd, "why") {
             return commands.cmdWhy(this.pkgArg(0))
+        }
+        if str.equals(cmd, "doc") {
+            return doc.cmdDoc(this.pkgPos, this.pkgValue("--out-dir"))
         }
         return format.cmdFmt(this.pkgPos, this.pkgFlag("--check"))
     }
