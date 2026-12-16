@@ -18,10 +18,12 @@ public void fly_cryptokit_seal(const pointer key, const pointer nonce, const poi
 public void fly_cryptokit_open(const pointer key, const pointer nonce, const pointer sealed, const int len,
         const pointer aad, const int aadLen, const pointer text, int out) {}
 
+// Always 1: this is a backend.
 public void aes_available(int out) {
     out = 1
 }
 
+// Release a key handle; 0 is ignored. Its 32 bytes are cleared first.
 public void aes_free(const pointer h) {
     if h == 0 {
         return
@@ -30,16 +32,21 @@ public void aes_free(const pointer h) {
     fly.runtime.mem_free(h, 32)
 }
 
+// A handle for the key at `bytes` (32 bytes): never 0 here, as it is only a copy of them.
 public void aes_load(const pointer bytes, pointer h) {
     fly.runtime.mem_alloc(32, h)
     llvm.memcpy(h, bytes, 32)
 }
 
+// Encrypt `len` bytes of `text` into `sealed`, followed by the tag of 16 bytes; `rc` is 0 when it
+// worked.
 public void aes_seal(const pointer h, const pointer nonce, const pointer text, const int len, const pointer aad,
         const int aadLen, const pointer sealed, int rc) {
     fly.runtime.fly_cryptokit_seal(h, nonce, text, len, aad, aadLen, sealed, rc)
 }
 
+// Decrypt `len` bytes of `sealed`, whose tag follows them, into `text`; `rc` is 1 when the tag does
+// not match. On any failure `text` is cleared, so nobody reads bytes that were not verified.
 public void aes_open(const pointer h, const pointer nonce, const pointer sealed, const int len, const pointer aad,
         const int aadLen, const pointer text, int rc) {
     fly.runtime.fly_cryptokit_open(h, nonce, sealed, len, aad, aadLen, text, rc)

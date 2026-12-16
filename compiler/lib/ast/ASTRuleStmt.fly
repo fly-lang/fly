@@ -6,6 +6,7 @@ import fly.compiler.ast.ASTStmt
 import fly.compiler.ast.ASTStmtKind
 import fly.compiler.ast.ASTVisitor
 
+// A condition and the statement it guards: an `elsif`, and the base of `ASTIfStmt`.
 public class ASTRuleStmt : ASTStmt {
 
     ASTExpr expr

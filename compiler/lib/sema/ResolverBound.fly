@@ -49,6 +49,7 @@ public class BoundCheck {
     }
 }
 
+// Static functions only, like the other Resolver companions.
 public class ResolverBound {
 
     public ResolverBound() { }

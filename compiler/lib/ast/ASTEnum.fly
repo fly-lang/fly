@@ -8,6 +8,8 @@ import fly.compiler.ast.ASTType
 import fly.compiler.ast.ASTVisitor
 import fly.data.List
 
+// An enum. `nodes` are its constants, `ASTEnumEntry`, in order. `bases` is always empty: the
+// language has no base for an enum.
 public class ASTEnum : ASTNode {
 
     List<ASTNode> nodes

@@ -40,6 +40,7 @@ void main() {
     env.exit(code)
 }
 
+// The exit code of the command line of this process. The `Driver` is gone when it returns.
 int runDriver() {
     List<string> args = env.argsGet()
     Driver d = new Driver()
@@ -125,6 +126,8 @@ public bool declSuiteSelMatches(const string entry, const string sel) {
     return false
 }
 
+// One run of `fly`, from its arguments to its exit code. It holds what the steps of the run pass to
+// each other.
 public class Driver {
 
     // Output stem chosen by input discovery (the suite name, or the source-root
@@ -176,6 +179,10 @@ public class Driver {
         return this.discFailed
     }
 
+    // Does what the command line asks and returns the exit code of the process, with the errors
+    // already printed. `args` starts with the name of the program. A package command goes to
+    // `runPackage`; the rest is a compile: options, conflicts, inputs, the front end, then the link
+    // and, with `--suite`, the run of the suite, whose code is returned.
     public int run(const List<string> args) {
         string input = ""
         string outPath = ""
@@ -1183,12 +1190,9 @@ public class Driver {
     // collectFlySources — walk `root` and return every `*.fly` under it (never
     // `*.fly.h`) as a ";"-list, in the filesystem's per-directory order (breadth
     // first). ITERATIVE on purpose, with a ";"-list worklist of pending dirs and
-    // only segAppend/segAt string ops:
-    //   - a string-returning RECURSION hands back the caller's own buffer when a
-    //     subtree adds nothing, and `acc = f(acc)` then self-aliases (the
-    //     documented `x = concat(x, …)` gotcha, generalized);
-    //   - a List<string> accumulator drops entries past its growth boundary
-    //     (fly.data.List stores long — see the strlist.fly note).
+    // only segAppend/segAt string ops: a string-returning RECURSION hands back the
+    // caller's own buffer when a subtree adds nothing, and `acc = f(acc)` then
+    // self-aliases (the documented `x = concat(x, …)` gotcha, generalized).
     // The per-entry work lives in scanOneDirAt, called with a SCALAR index only:
     // every string argument at a call site inside this loop would cost a dynamic
     // call-site alloca under the pinned seed's codegen, and a repo-sized walk
@@ -1731,6 +1735,7 @@ public class Driver {
         return 0
     }
 
+    // The message for a code of `axisError`, `entryError` or `suiteError`, "" for 0.
     public string axisErrorText(const int code) {
         if code == 1 {
             return "error: cannot specify both --lib and --lib-dyn"

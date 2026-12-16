@@ -5,6 +5,8 @@ import fly.compiler.ast.ASTBase
 import fly.compiler.ast.ASTKind
 import fly.compiler.ast.ASTNode
 
+// One argument of a call, with its position from 0. The receivers of `q, r = f(x)` are
+// arguments too: the parser appends them after the written ones (`ASTCall.getMultiRecvCount`).
 public class ASTArg : ASTBase {
 
     ASTNode expr

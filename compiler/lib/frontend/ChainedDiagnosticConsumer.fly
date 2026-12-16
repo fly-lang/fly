@@ -7,6 +7,7 @@ import fly.compiler.basic.*
 // then a secondary (e.g. the printer + a log); a null one is skipped.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// Tells two consumers every diagnostic. It owns neither: deleting the chain leaves both.
 public class ChainedDiagnosticConsumer : DiagnosticConsumer {
     DiagnosticConsumer primary
     DiagnosticConsumer secondary
@@ -17,6 +18,7 @@ public class ChainedDiagnosticConsumer : DiagnosticConsumer {
         this.secondary = secondary
     }
 
+    // The primary sees the diagnostic first.
     public void handleDiagnostic(const Diagnostic diag) {
         if this.primary != null {
             this.primary.handleDiagnostic(diag)

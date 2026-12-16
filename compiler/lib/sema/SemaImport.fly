@@ -7,7 +7,8 @@ import fly.compiler.ast.ASTImport
 import fly.compiler.ast.ASTName
 import fly.data.List
 
-// SemaImport — a resolved import and the symbols it brings into scope.
+// SemaImport — an import of a module. The symbols it brings go into the module's scope
+// (Resolver.resolveImports), not here: getSymbols() is null.
 public class SemaImport : SemaNode {
 
     ASTImport importAst
@@ -24,6 +25,7 @@ public class SemaImport : SemaNode {
     public List<ASTName> getNames() {
         return this.importAst.getNames()
     }
+    // The name after `as`: one element, or an empty list without it.
     public List<ASTName> getTarget() {
         return this.importAst.getAlias()
     }

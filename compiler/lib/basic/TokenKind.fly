@@ -15,6 +15,8 @@ import fly.str
 // the Parser turns a coarse token into its fine kind.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// The kinds of token. Two names can differ in case alone and mean two kinds: `EOF` is what the
+// lexer emits, `eof` what the parser tests.
 public enum TokenKind {
     // ── legacy coarse kinds (current Lexer) ──────────────────────────────────
     EOF,

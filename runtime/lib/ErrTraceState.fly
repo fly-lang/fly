@@ -32,6 +32,8 @@ import fly.llvm
 // 0 the function   8 the position (int).
 // ─────────────────────────────────────────────────────────────────────────────
 
+// The state of the whole program: the table of paths and the enum of the checks of the language,
+// both made once and never released.
 class ErrTraceState {
     static pointer table = 0
     static bool none = false        // no memory for the table: no path is kept
@@ -120,12 +122,14 @@ private void etEntry(const long key, const int k, pointer out) {
     out = ErrTraceState.table + ((h + k) & 63) * 528
 }
 
+// Take the lock of the entry `e`, only once a thread was spawned: before, nobody else can hold it.
 private void etLock(const pointer e) {
     if ObjHeapState.threaded != 0 {
         fly.runtime.word_lock(e)
     }
 }
 
+// Give back the lock `etLock` took.
 private void etUnlock(const pointer e) {
     if ObjHeapState.threaded != 0 {
         fly.runtime.word_unlock(e)
@@ -316,6 +320,7 @@ public void err_fail_at(const pointer slot, const int code, const pointer desc, 
 // ── texts ────────────────────────────────────────────────────────────────────
 // A text under construction, 16 bytes: 0 its bytes   8 length (int)   12 room (int)
 
+// A new empty text with room for 256 bytes, released with `txFree`. No memory stops the program.
 private void txNew(pointer out) {
     pointer t = 0
     fly.runtime.malloc(16, t)
@@ -330,6 +335,7 @@ private void txNew(pointer out) {
     out = t
 }
 
+// Append the byte `c`; a full text doubles its room.
 private void txByte(const pointer t, const int c) {
     long b = 0
     llvm.ptrReadLong(t, 0, b)
@@ -370,6 +376,7 @@ private void txStr(const pointer t, const pointer s) {
     }
 }
 
+// Append the bytes of a Fly string.
 private void txLit(const pointer t, const string s) {
     pointer p = 0
     llvm.strGetPtr(s, p)
@@ -384,6 +391,7 @@ private void txLit(const pointer t, const string s) {
     }
 }
 
+// Append `v` in decimal.
 private void txNum(const pointer t, const int v) {
     long k = v
     if k < 0 {
@@ -400,6 +408,7 @@ private void txNum(const pointer t, const int v) {
     }
 }
 
+// Release a text and its bytes: what must outlive it is copied before.
 private void txFree(const pointer t) {
     long b = 0
     llvm.ptrReadLong(t, 0, b)
@@ -407,6 +416,7 @@ private void txFree(const pointer t) {
     fly.runtime.free(t)
 }
 
+// The length of the NUL-terminated `s`, 0 for a null one.
 private void cLen(const pointer s, int out) {
     out = 0
     if s == 0 {

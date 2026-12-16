@@ -15,6 +15,7 @@ import fly.compiler.sema.SemaFuncRef
 // produced for it, and the ownership flags below.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// The type may be null: for `null`, for a reference still pending and after an error.
 public class SemaExpr : SemaNode {
 
     SemaExpr child

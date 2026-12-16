@@ -8,6 +8,8 @@ import fly.compiler.ast.ASTNode
 import fly.compiler.ast.ASTVisitor
 import fly.data.List
 
+// A source file or a header, the root of its tree. `nameSpace` is null when the file declares
+// none; `nodes` holds everything else in order, the imports included.
 public class ASTModule : ASTNode {
 
     ASTNameSpace nameSpace

@@ -13,6 +13,8 @@ import fly.str
 // (basic/strlist.fly).
 // ─────────────────────────────────────────────────────────────────────────────
 
+// What the `Frontend` is asked to do. The driver fills it from the command line, the language
+// server by hand.
 public class FrontendOptions {
     string inputFiles    // ";a.fly;b.fly;" — Inputs
     string outputFile    // Output

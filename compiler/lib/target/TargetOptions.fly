@@ -6,6 +6,8 @@ import fly.compiler.target.*
 // triple, the CPU, the (comma-joined) feature string and the code model.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// What the user asks of the target, as text: nothing is checked here. The feature string is kept
+// but not used yet: `targetInfoCreate` reads the rest.
 public class TargetOptions {
     string triple      // e.g. "x86_64-unknown-linux-gnu" (already defaulted by the caller)
     string cpu         // e.g. "" (generic) or "x86-64-v2"

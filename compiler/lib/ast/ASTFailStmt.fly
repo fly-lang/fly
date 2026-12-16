@@ -6,6 +6,8 @@ import fly.compiler.ast.ASTStmt
 import fly.compiler.ast.ASTStmtKind
 import fly.compiler.ast.ASTVisitor
 
+// `fail`, `fail code` or `fail code, message`. The operands not written are null; a third one
+// is kept only for the resolver to refuse it with a clear error.
 public class ASTFailStmt : ASTStmt {
 
     ASTExpr firstExpr

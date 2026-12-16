@@ -22,6 +22,7 @@ import fly.str
 // the context is deleted.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// Keep it as long as anything it resolved is in use: the nodes go with it.
 public class SemaContext {
 
     DiagnosticsEngine diags
@@ -31,6 +32,7 @@ public class SemaContext {
     // carry it (FileTags.tagLibrary, fly-lang/fly#421)
     string libName
 
+    // From here on what is built joins this analysis's pool, until `endRun` or the deletion.
     public SemaContext(const DiagnosticsEngine diags) {
         this.pool = new Pool()
         this.pool.activate()
@@ -70,6 +72,9 @@ public class SemaContext {
         return this.reg
     }
 
+    // Analyses `modules`, the headers among them, as one program. Errors are only in the
+    // diagnostics: the list, which the registry keeps, is returned all the same. `testMode`
+    // keeps the `test` blocks.
     public List<SemaModule> Resolve(const List<ASTModule> modules, const bool testMode) {
         // which file each file tag in a symbol names, before anything is named
         FileTags.assign(modules)

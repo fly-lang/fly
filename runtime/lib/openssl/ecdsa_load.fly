@@ -79,10 +79,12 @@ public void openssl_error(int sys) {
     }
 }
 
+// Always 1: this is a backend.
 public void ecdsa_available(int out) {
     out = 1
 }
 
+// Release a key handle; 0 is ignored. OpenSSL clears its copy of the secret.
 public void ecdsa_free(const pointer h) {
     if h == 0 {
         return
@@ -90,6 +92,8 @@ public void ecdsa_free(const pointer h) {
     fly.runtime.EVP_PKEY_free(h)
 }
 
+// A new random key, written at `secret` (97 bytes). OpenSSL gives it in DER: the numbers are read
+// at their fixed positions, and the bytes around them are checked against the frame.
 public void ecdsa_generate(const pointer secret, int rc) {
     rc = 2
     pointer ctx = 0
@@ -150,6 +154,8 @@ public void ecdsa_generate(const pointer secret, int rc) {
     fly.runtime.EVP_PKEY_CTX_free(ctx)
 }
 
+// A handle for the key at `bytes`: a secret one (97 bytes) when `isSecret` is not 0, else a public
+// one (65 bytes); 0 when OpenSSL refuses it.
 public void ecdsa_load(const pointer bytes, const int isSecret, pointer h) {
     h = 0
     pointer slot = 0
@@ -177,6 +183,8 @@ public void ecdsa_load(const pointer bytes, const int isSecret, pointer h) {
     }
 }
 
+// The signature of `digest` with a secret key, written at `sig`: OpenSSL gives it in DER,
+// `ecdsa_der_read` turns it into the 64 bytes of `r` and `s`.
 public void ecdsa_sign(const pointer h, const pointer digest, const pointer sig, int rc) {
     rc = 2
     pointer ctx = 0
@@ -212,6 +220,7 @@ public void ecdsa_sign(const pointer h, const pointer digest, const pointer sig,
     fly.runtime.EVP_PKEY_CTX_free(ctx)
 }
 
+// `rc` is 0 when `sig` is the signature of `digest` by this key, 1 when it is not.
 public void ecdsa_verify(const pointer h, const pointer digest, const pointer sig, int rc) {
     rc = 2
     pointer ctx = 0

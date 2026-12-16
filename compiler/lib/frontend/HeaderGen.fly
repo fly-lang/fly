@@ -33,13 +33,11 @@ import fly.str
 // archive".
 // ─────────────────────────────────────────────────────────────────────────────
 
+// The writer of headers. It has no state: its functions are static.
 public class HeaderGen {
 
     public HeaderGen() { }
 
-    // typeStr — a type printed as it appears in source: a builtin keyword, or a
-    // qualified `A.B.C` name preserving generic args `<X, Y>`. Empty for void/complex/
-    // error (callers emit an explicit `void` where a return type is required).
     // fnTypeStr — a function type as written (fly-lang/fly#376): the return
     // types in parentheses (`void` for none), the parameter types with their
     // `const`, then `nofail`. "" when a part cannot be written.
@@ -107,6 +105,9 @@ public class HeaderGen {
         return r
     }
 
+    // typeStr — a type printed as it appears in source: a builtin keyword, or a
+    // qualified `A.B.C` name preserving generic args `<X, Y>`. Empty for void/complex/
+    // error (callers emit an explicit `void` where a return type is required).
     public static string typeStr(const ASTType t) {
         if t == null {
             return ""
@@ -261,7 +262,6 @@ public class HeaderGen {
         return dv
     }
 
-    // paramListStr — `p0, p1, …` for a function/method signature.
     // returnTypeListStr — `A, B, C` for a multi-return declaration; "" when the
     // function has no extra return types (the ordinary single/void case).
     public static string returnTypeListStr(const List<ASTType> rts) {
@@ -291,6 +291,7 @@ public class HeaderGen {
         return ret
     }
 
+    // paramListStr — `p0, p1, …` for a function/method signature.
     public static string paramListStr(const List<ASTParam> params) {
         string s = ""
         int i = 0
@@ -1065,6 +1066,7 @@ public class HeaderGen {
         return ""
     }
 
+    // Whether a class, an enum or a function carries `public`; false for any other node.
     public static bool isPublicDecl(const ASTNode nd) {
         ASTClass c = nd.asClass()
         if c != null {
@@ -1081,6 +1083,7 @@ public class HeaderGen {
         return false
     }
 
+    // Whether `s` is one of `l`, compared by value.
     public static bool listHasStr(const List<string> l, const string s) {
         int i = 0
         while i < l.size() {
@@ -1294,6 +1297,8 @@ public class HeaderGen {
         return ok
     }
 
+    // Whether `w` is a modifier a declaration can begin with. `wipe` and `nofail` are not: they
+    // come after the parameters.
     public static bool isModifierWord(const string w) {
         if str.equals(w, "public") {
             return true

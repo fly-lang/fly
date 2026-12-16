@@ -95,6 +95,7 @@ public class SemaEnumType : SemaType {
         this.entries.put(entry.getName(), entry)
     }
 
+    // Null when the enum has no constant of that name.
     public SemaEnumEntry LookupEntry(const string name) {
         SemaEnumEntry r = null
         _, r = this.entries.find(name)
@@ -130,6 +131,8 @@ public class SemaEnumType : SemaType {
         return true
     }
 
+    // Whether this enum is `base` or has it among its bases. No enum has a base today, so it
+    // amounts to `isEquals`.
     public bool isDerivedOrEquals(const SemaEnumType base) {
         bool r = false
         if this.isEquals(base) {
@@ -145,6 +148,7 @@ public class SemaEnumType : SemaType {
         return r
     }
 
+    // Like `isDerivedOrEquals`, but false for the enum itself.
     public bool isDerived(const SemaEnumType base) {
         bool r = false
         int i = 0

@@ -40,6 +40,8 @@ public enum Arch {
     VE
 }
 
+// A target triple taken apart (`tripleParse`), with the questions the linker and the code generator
+// ask of it.
 public class Triple {
     string full        // the original/normalised triple string
     Arch arch
@@ -99,9 +101,11 @@ public class Triple {
     public bool isOSWindows() {
         return str.equals(this.os, "windows")
     }
+    // Android is told by the environment (`android`, `androideabi`): its system is `linux`.
     public bool isAndroid() {
         return str.contains(this.env, "android")
     }
+    // The Intel MCU: a system of its own name, `elfiamcu`.
     public bool isOSIAMCU() {
         return str.equals(this.os, "elfiamcu")
     }
@@ -117,6 +121,7 @@ public class Triple {
     public bool isAArch64() {
         return this.arch == Arch.AARCH64 || this.arch == Arch.AARCH64_BE
     }
+    // 32-bit ARM alone: AArch64 big-endian is `Arch.AARCH64_BE`.
     public bool isArmBigEndian() {
         return this.arch == Arch.ARMEB
     }
@@ -146,18 +151,20 @@ public class Triple {
            || this.arch == Arch.NVPTX64 || this.arch == Arch.AMDGCN || this.arch == Arch.LE64
            || this.arch == Arch.SPIR64 || this.arch == Arch.VE
     }
+    // Every architecture that is not 64-bit: the 16-bit ones and an unknown one too.
     public bool isArch32Bit() {
         return this.isArch64Bit() == false
     }
 }
 
-// archFromName — map the raw arch token onto the Arch enum, accepting the
-// canonical token plus the common aliases LLVM's parseArch recognises. The
-// `eq` helper keeps the long chain readable.
+// String equality under a short name, for the long chain of `archFromName`.
 public bool archEq(const string a, const string b) {
     return str.equals(a, b)
 }
 
+// archFromName — map the raw arch token onto the Arch enum, accepting the canonical token plus the
+// common aliases LLVM's parseArch recognises. Arch.UNKNOWN for anything else, a version in the name
+// (`armv7`) included.
 public Arch archFromName(const string name) {
     // x86 family
     if archEq(name, "x86_64") || archEq(name, "amd64") {
@@ -290,9 +297,8 @@ public Arch archFromName(const string name) {
     return Arch.UNKNOWN
 }
 
-// tripleComponent — return the substring of `s` up to the first '-', and (via the
-// shared cursor pattern is not available) leave splitting to tripleParse. This
-// helper returns the head; tripleParse advances the tail itself.
+// tripleHead — the component of `s` before the first '-' (all of `s` if there is
+// none); tripleTail gives the rest.
 public string tripleHead(const string s) {
     bool hasP = false
     int p = 0

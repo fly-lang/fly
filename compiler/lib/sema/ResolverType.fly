@@ -65,14 +65,14 @@ public class ResolverType {
     }
 
     // named — resolve a class/enum/type-param by name via the symbol table's
-    // typeRef. (Generic type arguments are handled in Stage 8.)
+    // typeRef; with type arguments, the specialization for them (instantiate).
     public static void named(const Resolver r, const ASTNamedType node) {
         SemaType t = null
         List<ASTName> names = node.getNames()
         if names.size() > 0 {
             ASTName last = names.get(names.size() - 1)
             Registry reg = r.getReg()
-            // A dotted name (pointer) resolves via the namespace path — no import
+            // A dotted name (`left.P`) resolves via the namespace path — no import
             // needed. Fall back to a scope lookup of the last component (unqualified
             // types, or names brought into scope by an import).
             Symbol sym = null
@@ -195,8 +195,6 @@ public class ResolverType {
         return false
     }
 
-    // instantiate — build (or fetch) the specialization of generic `t` for `targs`;
-    // null if `t` is not an instantiable generic class or a type arg fails to resolve.
     // importedType — a dotted type name whose first segment names an import: the
     // last segment of the imported namespace or its alias. The prefix expands to
     // the full namespace path (ResolverCall.expandNsPath) and the last name is
@@ -327,6 +325,8 @@ public class ResolverType {
         return sym
     }
 
+    // instantiate — build (or fetch) the specialization of generic `t` for `targs`;
+    // null if `t` is not an instantiable generic class or a type arg fails to resolve.
     public static SemaClassType instantiate(const Resolver r, const SemaType t, const List<ASTType> targs) {
         if t == null {
             return null
@@ -470,6 +470,8 @@ public class ResolverType {
         r.setCurrentType(new SemaFunctionType(sig))
     }
 
+    // Always gives an array type: when the element type did not resolve, it is the element type
+    // inside that is null.
     public static void array(const Resolver r, const ASTArrayType node) {
         ASTType et = node.getElementType()
         et.accept(r)

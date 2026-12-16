@@ -211,6 +211,7 @@ public int lineStartOf(const string src, const int off) {
     return s
 }
 
+// The offset of the `\n` that ends the line holding `off`, the length of `src` on the last line.
 public int lineEndOf(const string src, const int off) {
     int e = off
     int n = str.len(src)

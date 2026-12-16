@@ -161,6 +161,7 @@ public bool buildDeps(const Manifest m, const Builder b, const string prof, cons
     return true
 }
 
+// `fly version` as a command; always 0.
 public int cmdVersion() {
     // Same single source of truth as `fly --version` (the root Manifest.fly, via the
     // fly.meta.package module `fly build` generates).
@@ -747,6 +748,8 @@ public class RealFetcher : ManifestFetcher {
         this.errors.add(what)
     }
 
+    // What the last fetch of the package `name` gave: its version and where its files are. null
+    // when it was never fetched, or no fetch of it succeeded.
     public FetchResult resultFor(const string name) {
         int i = 0
         while i < this.resNames.size() {
@@ -865,6 +868,9 @@ public class RealFetcher : ManifestFetcher {
         return true
     }
 
+    // The manifest of the package `dep` names, its files brought to this machine first. null, with
+    // the error recorded, when it cannot be had. The relative paths of its own dependencies come
+    // out below the directory of the package. The fetcher keeps the manifest.
     public Manifest fetch(const string name, const GitDep dep) {
         FetchResult fr = null
         if dep.isPathDep() {

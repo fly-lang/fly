@@ -136,6 +136,7 @@ public class SemaFunction : SemaFunctionBase {
     public bool isLambdaInTemplate() {
         return this.lambdaInTemplate
     }
+    // Makes the function a lambda; nothing undoes it. `cls` may be null.
     public void setLambda(const bool inTemplate, const SemaClassType cls) {
         this.lambda = true
         this.lambdaInTemplate = inTemplate

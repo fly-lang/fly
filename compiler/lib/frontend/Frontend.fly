@@ -27,6 +27,8 @@ import fly.str
 // (the Parser owns its own sink and doesn't carry a SourceManager for carets yet).
 // ─────────────────────────────────────────────────────────────────────────────
 
+// One compile, from the sources to the artifact: `execute` runs it all. A language server calls the
+// single steps instead; what they parsed goes when the `Frontend` is deleted.
 public class Frontend {
 
     CompilerInstance ci
@@ -154,8 +156,8 @@ public class Frontend {
     // (.ll/.o/.s) the output goes to FrontendOptions.outputFile. `noOutput` type-
     // checks only. Returns 0 on success, 1 on the first failing phase.
     //
-    // Thin wrapper over executeImpl: the body has many early returns, so the
-    // --log-file flush needs a single point AFTER the pipeline — here.
+    // Thin wrapper over executeImpl: the body has many early returns, so
+    // the --log-file flush needs a single point AFTER the pipeline — here.
     public int execute(const string objPath, const bool noOutput) {
         FrontendOptions wfo = this.ci.getFrontendOptions()
         if str.isEmpty(wfo.getLogFile()) == false {
@@ -174,6 +176,8 @@ public class Frontend {
         return rc
     }
 
+    // The objects of the compile go with it, the pools of the modules no cache took included. The
+    // `CompilerInstance` and the module cache are the caller's.
     delete() {
         // what a caller of the steps (a language server) left: no cache took it
         this.releasePools()
@@ -239,6 +243,10 @@ public class Frontend {
         }
     }
 
+    // The pipeline behind `execute`: parse the inputs, load the headers and the imported sources,
+    // resolve, generate and verify the code, write the headers, emit. 0, or 1 at the first phase
+    // that fails, its error already printed. With `noOutput` the headers are still written, the
+    // artifact is not.
     public int executeImpl(const string objPath, const bool noOutput) {
         FrontendOptions fo = this.ci.getFrontendOptions()
         TargetOptions topts = this.ci.getTargetOptions()
@@ -1710,8 +1718,8 @@ public class Frontend {
         }
     }
 
-    // inputsJoined — the input file list as one space-separated string (for the
-    // --log-file report header).
+    // inputsJoined — the input file list as one space-separated string (for
+    // the --log-file report header).
     public string inputsJoined(const FrontendOptions fo) {
         string res = ""
         int n = fo.inputCount()

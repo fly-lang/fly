@@ -115,7 +115,7 @@ public class SemaFunctionBase : SemaNode {
     public void setReleasing(const bool v) {
         this.releasing = v
     }
-    // isKeeping — its header says `keeps` (ASTFunction.setKeeps).
+    // isKeeping — its header says `keeps` (ASTFunction.setSigMods).
     public bool isKeeping() {
         if this.funcAst == null {
             return false
@@ -238,8 +238,8 @@ public class SemaFunctionBase : SemaNode {
     }
 
     // getParamTypes — the EXPLICIT parameter types (excludes the synthetic trailing
-    // 'out' param a non-void function carries). Overrides SemaNode.getParamTypes so
-    // function symbols can be matched by signature from a Symbol ref. The list is
+    // 'out' param a non-void function carries), what the overload lookup compares
+    // through the function's Symbol. The list is
     // the function's own, refreshed at each call (fly-lang/fly#238): it used to be
     // a new list per call, which nobody deleted.
     public List<SemaType> getParamTypes() {

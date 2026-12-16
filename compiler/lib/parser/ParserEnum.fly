@@ -11,6 +11,7 @@ import fly.str
 // threading the Parser `p`.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// The part of the parser for enums.
 public class ParserEnum {
 
     public ParserEnum() { }

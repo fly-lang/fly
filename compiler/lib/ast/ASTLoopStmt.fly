@@ -7,6 +7,8 @@ import fly.compiler.ast.ASTStmtKind
 import fly.compiler.ast.ASTVisitor
 import fly.data.List
 
+// A `while` or a C-style `for`. `init` and `post` are empty for a `while`; `expr`, the
+// condition, is null when `for ;;` leaves it out.
 public class ASTLoopStmt : ASTStmt {
 
     bool verifyConditionAtEnd

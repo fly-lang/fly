@@ -18,6 +18,7 @@ public class SemaMember : SemaExpr {
     SemaExpr ref
     SemaClassAttribute staticAttr
 
+    // Names static storage when `ref` does. `parent`, the receiver, may be null.
     public SemaMember(const ASTMember memberAst, const SemaExpr ref, const SemaExpr parent, const SemaType type) {
         super(SemaKind.MEMBER, type)
         this.memberAst = memberAst
@@ -42,6 +43,7 @@ public class SemaMember : SemaExpr {
     public SemaClassAttribute getStaticAttr() {
         return this.staticAttr
     }
+    // Also marks the expression as naming static storage. Null clears the field but not the mark.
     public void setStaticAttr(const SemaClassAttribute a) {
         this.staticAttr = a
         if a != null {

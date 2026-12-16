@@ -33,6 +33,7 @@ import fly.data.Map
 //   GET <url>/packages/<name>/<version>/files/<path>  one file
 // ─────────────────────────────────────────────────────────────────────────────
 
+// Downloads, and nothing else: it knows nothing of the registry its files end up in.
 public class Fetcher {
 
     // where the repositories are cloned, and removed once read
@@ -66,6 +67,8 @@ public class Fetcher {
         return head
     }
 
+    // The work of `git`, in the directory `dir` the caller removes: a bare clone of the one tag,
+    // its files packed as a tar and unpacked below `dest`. The commit of the tag.
     private string gitIn(const string dir, const string url, const string tag, const string dest) {
         string bare = path.join(dir, "repo.git")
         string[] clone = {"clone", "--quiet", "--bare", "--depth=1", "--branch", tag, "--", url, bare}
@@ -202,6 +205,8 @@ public class Fetcher {
         return sum
     }
 
+    // The work of `remote`, with a client the caller deletes. The names of all the files are
+    // checked before the first one is asked for, so that none is written outside `dest`.
     private string remoteWith(const Client client, const string url, const string name, const string version,
             const string dest) {
         string at = "{this.base(url)}/packages/{name}/{codec.percentEncodeComponent(version)}"
@@ -259,6 +264,7 @@ public class Fetcher {
         return b
     }
 
+    // A path of a package in an address: each part escaped by itself, the '/' between them kept.
     private string encodedPath(const string file) {
         List<string> parts = str.split(file, "/")
         string out = ""
@@ -271,6 +277,8 @@ public class Fetcher {
         return out
     }
 
+    // The answer to a GET, whatever its status: `wantOk` looks at that. It fails only when there is
+    // no answer, within 60 seconds.
     private Response ask(const Client client, const string url) {
         Request q = new Request()
         q.url = url
@@ -285,12 +293,14 @@ public class Fetcher {
         return r
     }
 
+    // Fail unless the status says it worked.
     private void wantOk(const Response r, const string url) {
         if r.status < 200 || r.status >= 300 {
             fail RegistryError.UPSTREAM, "the registry at '{url}' answered {r.status}"
         }
     }
 
+    // The body of an answer as JSON, which the caller deletes.
     private JsonValue parsed(const string body, const string url) {
         JsonValue v = null
         handle {
@@ -302,6 +312,7 @@ public class Fetcher {
         return v
     }
 
+    // Delete a directory and what it holds. What cannot be deleted stays, without a failure.
     private void dropTree(const string dir) {
         handle {
             fs.dirDeleteAll(dir)

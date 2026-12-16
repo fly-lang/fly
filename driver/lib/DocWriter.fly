@@ -23,6 +23,8 @@ import fly.str
 // namespace is the program's, and nothing outside can use what it declares.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// Collects the pages of a set of files: `addFile` for each, then the pages are written together,
+// since the files of one namespace share a page.
 public class DocWriter {
 
     List<string> names      // the namespaces, in the order they are met

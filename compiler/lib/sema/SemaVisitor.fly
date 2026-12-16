@@ -12,6 +12,7 @@ import fly.compiler.sema.*
 // asFunctionBase virtual; a second skip-level root virtual regresses dispatch).
 // ─────────────────────────────────────────────────────────────────────────────
 
+// A node is visited alone: the visitor goes down to what it holds by itself.
 public interface SemaVisitor {
 
     // ── statements ────────────────────────────────────────────────────────────

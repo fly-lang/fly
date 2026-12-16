@@ -26,10 +26,15 @@ import fly.str
 // arrays directly).
 // ─────────────────────────────────────────────────────────────────────────────
 
+// Calls to functions and through function values, and what both share with method calls: the
+// arguments and the returned values. It has no state.
 public class CodeGenCall {
 
     public CodeGenCall() { }
 
+    // A call to a function known by name. One of `fly.llvm` or `fly.runtime` has no Fly symbol
+    // and is replaced by its own code; one that logs takes its position along; the others are
+    // plain calls.
     public static void call(const CodeGenExpr cge, const SemaCall node) {
         SemaFunctionBase fn = node.getFunction()
 

@@ -10,11 +10,13 @@ import fly.str
 // CodeGenType — lower a resolved SemaType to an LLVM type handle. No downcast is
 // available, so integer/float widths come from getKind() + getRank() (both on the
 // SemaType base): rank encodes the bit width (byte=8, short=15, int=31, long=63,
-// and the unsigned siblings 16/32/64; float=32, double=64). LLVM uses opaque
-// pointers, so strings/classes/enums/arrays/errors all lower to a single `ptr`.
-// The result is cached on the SemaType's llvmType slot.
+// and the unsigned siblings 16/32/64; float=320, double=640). LLVM uses opaque
+// pointers, so classes and errors lower to a single `ptr`; a string, an array and a
+// function value are small structs of the module, an enum an i32. Nothing is cached.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// One per module: the module gives it the types of strings, arrays and function values, which
+// must be set before they are asked for.
 public class CodeGenType {
 
     CodeGenLLVM cg
@@ -58,6 +60,8 @@ public class CodeGenType {
         return this.targetInfo.getPointerWidth()
     }
 
+    // The LLVM type a variable of type `t` holds. A class gives `ptr`, and a struct too: for the
+    // type of its storage ask CodeGenClass.fieldLlvmType.
     public pointer lowerType(const SemaType t) {
         LLVM llvm = this.cg.getLLVM()
         pointer r
@@ -104,7 +108,7 @@ public class CodeGenType {
             // enums are plain i32 (each entry is its integer index)
             llvm.int32TypeInContext(this.ctx, r)
         } elsif t.isString() {
-            // string = the %string { ptr, i64 } value struct
+            // string = the %string { ptr, i32 } value struct
             r = this.stringTy
         } elsif t.isArray() {
             // T[] = the %array { ptr data, i64 len } value struct

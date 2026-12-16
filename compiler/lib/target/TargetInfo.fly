@@ -44,6 +44,8 @@ import fly.str
 // widths.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// The machine the code is generated for, made by `targetInfoCreate`. Until `applyData` fills it, it
+// is not valid.
 public class TargetInfo {
     Triple triple
     bool valid
@@ -79,6 +81,7 @@ public class TargetInfo {
         this.codeModel = 0
     }
 
+    // The triple goes with it.
     delete() {
         if this.triple != null {
             delete this.triple

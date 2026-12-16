@@ -138,6 +138,7 @@ public class LspText {
     string src
     List<int> starts             // byte offset of each line's first byte
 
+    // Finds where each line starts, once, so that any line is reached without a scan.
     public LspText(const string src) {
         this.src = src
         this.starts = new List<int>()

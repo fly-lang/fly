@@ -22,6 +22,7 @@ import fly.data.Map
 //   library earlier never needs a slot for a type a program picks.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// Static functions only, like the other Resolver companions.
 public class ResolverGenericMethod {
 
     public ResolverGenericMethod() { }

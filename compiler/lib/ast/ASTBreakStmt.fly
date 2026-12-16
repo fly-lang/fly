@@ -5,6 +5,7 @@ import fly.compiler.ast.ASTStmt
 import fly.compiler.ast.ASTStmtKind
 import fly.compiler.ast.ASTVisitor
 
+// `break`, out of the loop or the switch around it.
 public class ASTBreakStmt : ASTStmt {
 
     public ASTBreakStmt(const SourceLocation loc) {

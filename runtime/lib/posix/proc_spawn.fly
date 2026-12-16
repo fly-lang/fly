@@ -66,6 +66,7 @@ private void procPipe(const int reads, const pointer ends) {
     fly.runtime.os_error_set(e)
 }
 
+// Close `fd`, unless it is negative: a pipe that was never made, or is closed already.
 private void procCloseFd(const int fd) {
     if fd >= 0 {
         int r = 0

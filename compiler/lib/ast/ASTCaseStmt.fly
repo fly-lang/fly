@@ -7,6 +7,8 @@ import fly.compiler.ast.ASTBlockStmt
 import fly.compiler.ast.ASTStmtKind
 import fly.compiler.ast.ASTVisitor
 
+// A `case`, of a `switch` (`case 3:`) or of a test suite (`case "label":`, which has a label
+// and may have an `expect`). The body is never null, only empty.
 public class ASTCaseStmt : ASTStmt {
 
     ASTExpr expr

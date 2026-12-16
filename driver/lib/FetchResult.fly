@@ -7,6 +7,8 @@ import fly.compiler.basic.Pooled
 // why it gave none.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// The answer about one package. It is a failure until `setOk(true)`: the reason is in `getErrMsg`,
+// and the other fields mean nothing.
 public class FetchResult : Pooled {
     string rev          // the commit of a package from git, else ""
     string version      // the version of the package

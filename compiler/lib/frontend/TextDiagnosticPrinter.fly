@@ -11,6 +11,7 @@ import fly.str
 // color), after an optional prefix, and counts the errors and warnings it printed.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// The consumer of a compile on the command line: what it is told, the user reads at once.
 public class TextDiagnosticPrinter : DiagnosticConsumer {
     TextDiagnostic td
     string prefix
@@ -25,10 +26,12 @@ public class TextDiagnosticPrinter : DiagnosticConsumer {
         this.warnings = 0
     }
 
+    // A text printed before each diagnostic, followed by `: `; "" (the default) for none.
     public void setPrefix(const string p) {
         this.prefix = p
     }
 
+    // Prints the diagnostic and counts it; a fatal error counts as an error, a note as nothing.
     public void handleDiagnostic(const Diagnostic diag) {
         string text = this.td.render(diag)
         if str.isEmpty(this.prefix) == false {

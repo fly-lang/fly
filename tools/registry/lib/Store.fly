@@ -46,6 +46,7 @@ public struct Package {
     string description
 }
 
+// Reads and writes the directory. It keeps nothing in memory: every question reads the files.
 public class Store {
 
     string root
@@ -73,10 +74,12 @@ public class Store {
         return this.root
     }
 
+    // Where the packages are, each in `<name>/<version>`.
     public string packagesDir() {
         return path.join(this.root, "packages")
     }
 
+    // Where packages are made before they are moved. It is emptied every time a store is opened.
     public string tmpDir() {
         return path.join(this.root, "tmp")
     }
@@ -115,6 +118,7 @@ public class Store {
         return p
     }
 
+    // The text `o` has under `key`, "" when it has none or another kind of value.
     private string textIn(const JsonValue o, const string key) {
         if o.isObject() && o.has(key) {
             JsonValue v = o.get(key)
@@ -125,6 +129,7 @@ public class Store {
         return ""
     }
 
+    // The flag `o` has under `key`, false when it has none or another kind of value.
     private bool flagIn(const JsonValue o, const string key) {
         if o.isObject() && o.has(key) {
             JsonValue v = o.get(key)
@@ -135,6 +140,7 @@ public class Store {
         return false
     }
 
+    // The number `o` has under `key`, 0 when it has none or another kind of value.
     private long numberIn(const JsonValue o, const string key) {
         if o.isObject() && o.has(key) {
             JsonValue v = o.get(key)
@@ -171,6 +177,8 @@ public class Store {
         return found
     }
 
+    // The names of the directories in `dir`, in no order; none when `dir` is not there. The caller
+    // deletes the list.
     private List<string> dirsIn(const string dir) {
         List<string> found = new List<string>()
         if path.isDir(dir) == false {
@@ -204,6 +212,8 @@ public class Store {
         return found
     }
 
+    // Add to `found` the files below `dir`, as paths that start with `prefix` and use '/'. Links
+    // and other special files are left out.
     private void walk(const string dir, const string prefix, const List<string> found) {
         List<DirEntry> entries = fs.dirRead(dir)
         handle {
@@ -325,6 +335,8 @@ public class Store {
         }
     }
 
+    // Put the old version back after the new one could not be moved. If that fails too, the failure
+    // the caller reports stays the first one.
     private void moveBack(const string from, const string to) {
         handle {
             fs.rename(from, to)

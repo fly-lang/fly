@@ -12,6 +12,8 @@ import fly.str
 // codegen "Broken function" bug).
 // ─────────────────────────────────────────────────────────────────────────────
 
+// The reader of tokens. It reports no error: what it cannot read becomes a token of kind UNKNOWN,
+// and a literal left open is noted for the parser (`noteOpen`).
 public class Lexer {
     string source
     int pos
@@ -23,6 +25,7 @@ public class Lexer {
     int openStart
     DiagID openId
 
+    // The tokens have locations that name no buffer until `setSourceManager` is called.
     public Lexer(const string src) {
         this.source = src
         this.pos = 0

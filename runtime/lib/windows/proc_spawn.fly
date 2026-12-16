@@ -145,6 +145,7 @@ private void procName(const pointer name, const int at, const byte a, const byte
     llvm.ptrPokeByte(name, at * 2 + 6, d)
 }
 
+// The value 0 to 15 of `digit` as a letter from A to P, at the letter `at` of `name`.
 private void procDigit(const pointer name, const int at, const int digit) {
     byte b = (byte)(65 + digit)                        // A to P
     llvm.ptrPokeByte(name, at * 2, b)
@@ -237,6 +238,8 @@ private void procEnvironment(const pointer envp, pointer out) {
     fly.runtime.free(text)
 }
 
+// The child was not started: what it was about and the code of the system go into `rec`, then the
+// pipes made so far are closed. Called before anything changes the thread's error code.
 private void procFailed(const pointer rec, const int what) {
     int e = 0
     fly.runtime.GetLastError(e)

@@ -27,6 +27,7 @@ public class SemaFuncRef : SemaExpr {
                       // it goes to: its environment is on the stack of the code
                       // that creates it (fly-lang/fly#379, CodeGenEscape)
 
+    // Takes `candidates` as its own, and deletes it.
     public SemaFuncRef(const ASTExpr refAst, const string name, const List<SemaFunction> candidates) {
         super(SemaKind.FUNC_REF, null)
         this.refAst = refAst

@@ -28,6 +28,7 @@ import fly.str
 // fly-lang/fly#403), which the reader set.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// Static functions only: `assign`, then `tagLibrary` when the build is a library.
 public class FileTags {
 
     public FileTags() { }

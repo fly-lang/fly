@@ -18,6 +18,7 @@ import fly.os.io
 // accepts these arguments"), whichever function it was.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// The formatter of one text at a time: call `format`, then ask `isOk`.
 public class Formatter {
 
     bool ok

@@ -9,6 +9,8 @@ import fly.compiler.ast.ASTVisitor
 import fly.compiler.ast.ASTFunction
 import fly.data.List
 
+// Which subclass of `ASTType` a type is, in the order named, builtin, array, type parameter,
+// function.
 public enum ASTTypeKind {
     TYPE_NAMED,
     TYPE_BUILTIN,
@@ -17,6 +19,7 @@ public enum ASTTypeKind {
     TYPE_FUNCTION
 }
 
+// The types that are keywords.
 public enum ASTBuiltinTypeKind {
     TYPE_VOID,
     TYPE_BOOL,
@@ -35,6 +38,8 @@ public enum ASTBuiltinTypeKind {
     TYPE_ERROR
 }
 
+// A type as written, not resolved yet. Two uses of the same type are two nodes: compare the
+// `SemaType` they resolve to.
 public class ASTType : ASTNode {
 
     ASTTypeKind typeKind
@@ -70,6 +75,7 @@ public class ASTType : ASTNode {
     }
 }
 
+// A type written with a keyword: `int`, `string`, `void`.
 public class ASTBuiltinType : ASTType {
 
     ASTBuiltinTypeKind builtinKind
@@ -91,6 +97,8 @@ public class ASTBuiltinType : ASTType {
     }
 }
 
+// A type written by name: `P`, `left.P`, `List<int>`. `names` are the segments, `typeArgs` is
+// empty without `<…>`. A use of a type parameter `T` is one of these too.
 public class ASTNamedType : ASTType {
 
     List<ASTName> names
@@ -128,9 +136,6 @@ public class ASTNamedType : ASTType {
     }
 }
 
-// ASTTypeParam — a generic type parameter as declared: `T`, or `T : Bound`
-// with its constraint (fly-lang/fly#382), an interface or a class. One
-// constraint per parameter.
 // ASTTypeParamKeys — the last key given to a type parameter (ASTTypeParam.key).
 class ASTTypeParamKeys {
     static int last = 0
@@ -138,6 +143,9 @@ class ASTTypeParamKeys {
     }
 }
 
+// ASTTypeParam — a generic type parameter as declared: `T`, or `T : Bound`
+// with its constraint (fly-lang/fly#382), an interface or a class. One
+// constraint per parameter.
 public class ASTTypeParam : ASTType {
 
     string name
@@ -179,6 +187,8 @@ public class ASTTypeParam : ASTType {
     }
 }
 
+// `T[]` or `T[size]`; the size is null for the first. `int[2][3]` is an array of 2 whose
+// element type is `int[3]`.
 public class ASTArrayType : ASTType {
 
     ASTType elementType

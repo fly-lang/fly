@@ -9,6 +9,7 @@ import fly.str
 // none of them has an empty one and gets no version resource (WinResource.fly).
 // ─────────────────────────────────────────────────────────────────────────────
 
+// The texts as they were written: `versionNumbers` makes numbers of the version.
 public class VersionInfo {
     string product          // the product: the package, or the workspace it belongs to
     string version          // as the manifest writes it
@@ -58,6 +59,7 @@ public class VersionInfo {
         return true
     }
 
+    // Whether no option set anything: the file then gets no version resource.
     public bool isEmpty() {
         string all = "{this.product}{this.version}{this.description}{this.publisher}{this.copyright}"
         return str.len(all) == 0

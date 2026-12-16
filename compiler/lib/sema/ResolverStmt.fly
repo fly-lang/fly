@@ -275,6 +275,8 @@ public class ResolverStmt {
         }
     }
 
+    // An expression as a statement. When it is a call, the call is noted: one that returns
+    // several values is allowed here, where nobody takes them.
     public static void expr(const Resolver r, const ASTExprStmt node) {
         SemaExpr se = null
         ASTExpr e = node.getExpr()
@@ -755,7 +757,9 @@ public class ResolverStmt {
             i = i + 1
         }
         return false
-    }    // loop — init / condition / body / post, all sharing one loop scope.
+    }
+
+    // loop — init / condition / body / post, all sharing one loop scope.
     public static void loopStmt(const Resolver r, const ASTLoopStmt node) {
         SemaLoopStmt slp = SemaBuilder.CreateLoopStmt(node, false)
         r.enterLoop()
@@ -1548,6 +1552,8 @@ public class ResolverStmt {
         return ""
     }
 
+    // Refused outside a loop and a switch. It also tells an endless loop around it that it can
+    // be left.
     public static void breakStmt(const Resolver r, const ASTBreakStmt node) {
         // `break` leaves the innermost loop or switch; with neither around it has
         // nowhere to go, and codegen would branch to a block that does not exist.
@@ -1564,6 +1570,7 @@ public class ResolverStmt {
         }
     }
 
+    // Refused outside a loop: unlike `break`, a switch is not enough.
     public static void continueStmt(const Resolver r, const ASTContinueStmt node) {
         if r.getLoopDepth() == 0 {
             r.diag(node.getLoc(), DiagID.err_sema_continue_outside_loop)

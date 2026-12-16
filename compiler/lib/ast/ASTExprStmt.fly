@@ -6,6 +6,7 @@ import fly.compiler.ast.ASTStmt
 import fly.compiler.ast.ASTStmtKind
 import fly.compiler.ast.ASTVisitor
 
+// An expression used as a statement: a call, an assignment, `i++`.
 public class ASTExprStmt : ASTStmt {
 
     ASTExpr expr

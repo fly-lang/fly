@@ -14,6 +14,8 @@ import fly.str
 // assignment → ternary → binary → unary → postfix → primary.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// The part of the parser for expressions. Each method starts at the first token of what it reads
+// and leaves the cursor after the last.
 public class ParserExpr {
 
     public ParserExpr() { }
@@ -36,6 +38,8 @@ public class ParserExpr {
         return e
     }
 
+    // `a = b`, `a += b` and the like, or a ternary. They group from the right: `a = b = c` is
+    // `a = (b = c)`. Whether the left side can be assigned is for Sema.
     public static ASTExpr parseAssignIn(const Parser p) {
         ASTExpr left = ParserExpr.parseTernary(p)
         if p.curIsPunct("=") {
@@ -109,6 +113,8 @@ public class ParserExpr {
         return cond
     }
 
+    // The binary operators of precedence `minPrec` or higher (`binPrec`), grouped from the left.
+    // The operator left on top goes to `setLastBinOp`, for the caller to check.
     public static ASTExpr parseBin(const Parser p, const int minPrec) {
         ASTExpr left = ParserExpr.parseUnary(p)
         // the operator at the top of `left` when `left` is a binary built HERE, so
@@ -168,6 +174,8 @@ public class ParserExpr {
         }
     }
 
+    // The prefix operators `!`, `++`, `--` and `-`, else a postfix expression. The removed `weak h`
+    // is reported here.
     public static ASTExpr parseUnary(const Parser p) {
         // `weak h` was a weak reference (fly-lang/fly#321 removed it): an error
         // that names the replacement. Only when a name follows, as it was, so
@@ -218,6 +226,8 @@ public class ParserExpr {
         return e
     }
 
+    // A primary and its suffixes: `.name`, `.name(…)`, `[index]`, then one `++` or `--` on the same
+    // line.
     public static ASTExpr parsePostfix(const Parser p) {
         ASTExpr e = ParserExpr.parsePrimary(p)
         bool go = true
@@ -450,6 +460,9 @@ public class ParserExpr {
         return null
     }
 
+    // A literal, a name, a direct call, `new`, a cast, a lambda, a `{ … }` literal or an expression
+    // in parentheses. Never null: with anything else, an error and a null literal, and the token
+    // stays.
     public static ASTExpr parsePrimary(const Parser p) {
         SourceLocation loc = p.curLoc()
         if p.curIsKw("new") {
@@ -531,10 +544,6 @@ public class ParserExpr {
         return new ASTLambda(loc, fn)
     }
 
-    // parseArrayLiteral — `{ expr (, expr)* }` → ASTArrayValue. A trailing comma and
-    // the empty `{}` are accepted. `{ ident = expr, ... }` is a STRUCT literal
-    // (B029): ident + `=` can't begin an
-    // array element (assignment isn't a value), so the shape is unambiguous.
     // callOpens — the current `(` after a name opens its argument list. Not when
     // it begins the next line with a function-type declaration
     // (`(int)(const int) g = …`, fly-lang/fly#376): `f = h` then that line is
@@ -549,6 +558,10 @@ public class ParserExpr {
         return p.fnTypeDeclAhead() == false
     }
 
+    // parseArrayLiteral — `{ expr (, expr)* }` → ASTArrayValue. A trailing comma and
+    // the empty `{}` are accepted. `{ ident = expr, ... }` is a STRUCT literal
+    // (B029): ident + `=` can't begin an
+    // array element (assignment isn't a value), so the shape is unambiguous.
     public static ASTExpr parseArrayLiteral(const Parser p) {
         SourceLocation loc = p.curLoc()
         p.expectPunct("\{")
@@ -614,6 +627,8 @@ public class ParserExpr {
         return st
     }
 
+    // `new a.b.C<T>(args)`: a call of kind CALL_NEW named `C`, with `a` and `b` as its qualifiers.
+    // The parentheses are required.
     public static ASTExpr parseNew(const Parser p) {
         SourceLocation loc = p.curLoc()
         p.expectKw("new")

@@ -28,6 +28,7 @@ import fly.driver.shell
 // directories (setDeps, filled by DepBuilder in DepBuilder.fly).
 // ─────────────────────────────────────────────────────────────────────────────
 
+// The builder of one package, with one profile and one output directory.
 public class Builder {
     Manifest manifest
     string profile
@@ -1128,6 +1129,8 @@ public class Builder {
         return l
     }
 
+    // `label` and the values of `xs`, separated by commas. The label is there even for an empty
+    // list, so adding the first value changes the fingerprint.
     public string listLine(const string label, const List<string> xs) {
         string l = label
         int i = 0

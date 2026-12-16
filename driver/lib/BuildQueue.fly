@@ -29,6 +29,8 @@ import fly.data.List
 // ran at the same time.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// The queue of one `fly build`: fill it with `addPackage` and `addLine`, in the order of the
+// output, then run it.
 public class BuildQueue {
     static const int WAITING = 0
     static const int RUNNING = 1
@@ -67,6 +69,7 @@ public class BuildQueue {
         this.owned.add(b)
     }
 
+    // Deletes the jobs, then the builders given with `own`, which the jobs refer to.
     delete() {
         int i = 0
         while i < this.jobs.size() {

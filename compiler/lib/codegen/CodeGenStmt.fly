@@ -24,6 +24,8 @@ import fly.data.List
 // br (branch only if the current block isn't already terminated).
 // ─────────────────────────────────────────────────────────────────────────────
 
+// Declarations, `return`, branches, loops and `delete`, with the body of the release helpers. It
+// has no state.
 public class CodeGenStmt {
 
     public CodeGenStmt() { }
@@ -846,6 +848,8 @@ public class CodeGenStmt {
         cge.br(cge.getBreakTarget())
         cge.getNull().setDead()
     }
+    // The same as `breakStmt`, toward the post block of the innermost loop: a `switch` in between
+    // is left too.
     public static void continueStmt(const CodeGenExpr cge, const SemaContinueStmt node) {
         if cge.isTerminated() {
             return

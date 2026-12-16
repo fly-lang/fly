@@ -32,30 +32,39 @@ import fly.str
 // follows grows it in place (fly-lang/fly#369).
 // ─────────────────────────────────────────────────────────────────────────────
 
+// The code of an interpolated string. The functions below that write a value are also used for
+// the lines of `--trace-calls`. It has no state.
 public class CodeGenInterp {
 
     public CodeGenInterp() { }
 
-    // how an expression's value is written
+    // How an expression's value is written: here, bytes to copy (a string, a bool, an enum name).
     public static int bytesPart() {
         return 0
     }
+    // A signed integer, widened to a long.
     public static int signedPart() {
         return 1
     }
+    // An unsigned integer or a pointer, widened to a ulong.
     public static int unsignedPart() {
         return 2
     }
+    // A floating-point number, written with as many digits as it needs.
     public static int doublePart() {
         return 3
     }
+    // An integer written in the base its format asks for, from its bits.
     public static int basePart() {
         return 4
     }
+    // A floating-point number with the decimals its format asks for.
     public static int fixedPart() {
         return 5
     }
 
+    // The string is a new one that nobody holds: the node is marked as an owned temporary. Each
+    // value is evaluated once, before the buffer is made.
     public static void interp(const CodeGenExpr cge, const SemaInterp node) {
         LLVM llvm = cge.getLLVM()
         pointer b = cge.getBuilder()

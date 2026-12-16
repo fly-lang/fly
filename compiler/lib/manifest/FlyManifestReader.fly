@@ -93,6 +93,8 @@ public class ManifestIssue {
     }
 }
 
+// Reads a `Manifest.fly` or a `Workspace.fly` from its text, without running it. One reader can
+// read several files: each read forgets the issues and the tree of the one before.
 public class FlyManifestReader {
 
     List<ManifestIssue> issues
@@ -345,6 +347,8 @@ public class FlyManifestReader {
         return null
     }
 
+    // Whether `c` names `base` among its bases. Only the last part of a name counts:
+    // `fly.meta.Manifest` and `Manifest` are the same here.
     bool extendsBase(const ASTClass c, const string base) {
         List<ASTType> bases = c.getBases()
         int i = 0
@@ -364,6 +368,8 @@ public class FlyManifestReader {
         return false
     }
 
+    // Every field of the class into `m`. An issue does not stop it, so all of them are found in one
+    // read; methods are ignored.
     void readManifestClass(const ASTClass c, const Manifest m) {
         List<ASTNode> members = c.getNodes()
         List<string> written = new List<string>()
@@ -440,6 +446,9 @@ public class FlyManifestReader {
         return 0
     }
 
+    // One field into `m`, by the kind `manifestField` gives its name. What the schema does not
+    // know, or a value of another kind, is an issue and is not read; a field with no value is
+    // skipped.
     void readField(const ASTVar v, const Manifest m) {
         string name = v.getName()
         int kind = this.manifestField(name)
@@ -932,6 +941,7 @@ public class FlyManifestReader {
         return 0
     }
 
+    // The kinds of library a target may name; "" is for an executable.
     bool libOk(const string v) {
         if str.isEmpty(v) || str.equals(v, "static") {
             return true
@@ -943,6 +953,7 @@ public class FlyManifestReader {
         return this.msg3("'", v, "' is not a kind of library (static, dynamic or both)")
     }
 
+    // The systems a target may name; "" is for all of them.
     bool osOk(const string v) {
         if str.isEmpty(v) || str.equals(v, "linux") {
             return true

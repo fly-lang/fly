@@ -12,7 +12,8 @@ public class ResolverExpr {
     public ResolverExpr() { }
 
     // identifier — resolve a name to the variable it references (via the symbol's
-    // exprRef). Function/type identifiers and member chains come later.
+    // exprRef), or to the value of the function it names
+    // (ResolverFunctionValue.reference). A type or a namespace is no value: reported.
     public static void identifier(const Resolver r, const ASTIdentifier node) {
         // The implicit `error` variable: reads as bool ("did the last handle
         // block record a failure?"). handle blocks update it automatically.
@@ -116,6 +117,9 @@ public class ResolverExpr {
         r.setCurrentExpr(e)
     }
 
+    // Any operator with two operands, assignments included: the checks on the operand types,
+    // the result type and, for an assignment, whether the left side can be written. The left
+    // operand is resolved first, since a function value on the right is chosen by its type.
     public static void binary(const Resolver r, const ASTBinary node) {
         ASTExpr l = node.getLeftExpr()
         l.accept(r)
@@ -288,6 +292,8 @@ public class ResolverExpr {
         r.setCurrentExpr(b)
     }
 
+    // `!x` is a bool whatever `x` is, `-x`, `++` and `--` keep the type of the operand. The
+    // last two write it: refused on a const variable.
     public static void unary(const Resolver r, const ASTUnary node) {
         ASTExpr e = node.getExpr()
         e.accept(r)
@@ -494,6 +500,8 @@ public class ResolverExpr {
         return t.isString() || t.isInteger() || t.isFloat() || t.isBool() || t.isEnum()
     }
 
+    // Two branches of function type choose each other's overload before their types are
+    // compared. The result type is chosen by `SemaBuilder.CreateTernary`.
     public static void ternary(const Resolver r, const ASTTernary node) {
         ASTExpr c = node.getConditionExpr()
         c.accept(r)
@@ -515,6 +523,8 @@ public class ResolverExpr {
         r.setCurrentExpr(t)
     }
 
+    // Gives null, with nothing reported here, when the operand did not resolve: its error is out
+    // already.
     public static void cast(const Resolver r, const ASTCast node) {
         ASTExpr e = node.getExpr()
         e.accept(r)
@@ -535,7 +545,8 @@ public class ResolverExpr {
 
     // member — `obj.field` / `this.field`: resolve the receiver expression, then
     // look up the field on its class (LookupAttribute traverses the inheritance
-    // chain). Enum accessors / static / namespace member access are Stage 7+.
+    // chain). Enum accessors, static fields and names of a namespace are handled
+    // here too, each before the receiver is taken for an object.
     public static void member(const Resolver r, const ASTMember node) {
         ASTExpr parent = node.getParent()
         if parent == null {
@@ -895,10 +906,6 @@ public class ResolverExpr {
         return "the result of an expression"
     }
 
-    // writesConst — does writing `left` (resolved from `ast`) assign a const?
-    // A const local, parameter or member expression carries the flag itself; a
-    // field named bare inside a method (`v = 1`) resolves to the attribute shared
-    // by every use, which cannot carry a per-site flag, so it is judged here.
     // noteParamWrite — `target` is written: the left side of an assignment, the
     // operand of ++/--, a receiver of a multi-assignment, a variable passed to a
     // non-const parameter, the operand of delete. When it is a parameter named bare,
@@ -946,6 +953,10 @@ public class ResolverExpr {
         r.diagStr(loc, DiagID.err_sema_const_assign, name)
     }
 
+    // writesConst — does writing `left` (resolved from `ast`) assign a const?
+    // A const local, parameter or member expression carries the flag itself; a
+    // field named bare inside a method (`v = 1`) resolves to the attribute shared
+    // by every use, which cannot carry a per-site flag, so it is judged here.
     public static bool writesConst(const Resolver r, const ASTExpr ast, const SemaExpr left) {
         if left.isConstVar() {
             return true

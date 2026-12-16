@@ -3,10 +3,12 @@ import fly.compiler.target.*
 
 // BPF — eBPF, 64-bit, little- and big-endian. Layouts of the LLVM 22 target machines.
 
+// Little-endian (`bpf`, `bpfel`).
 public void populateEl(const TargetInfo ti) {
     ti.applyData("e-m:e-p:64:64-i64:64-i128:128-n32:64-S128", 64, false, 32, 64)
 }
 
+// Big-endian (`bpfeb`).
 public void populateEb(const TargetInfo ti) {
     ti.applyData("E-m:e-p:64:64-i64:64-i128:128-n32:64-S128", 64, true, 32, 64)
 }

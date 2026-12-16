@@ -5,6 +5,7 @@ import fly.compiler.ast.ASTExpr
 import fly.compiler.ast.ASTExprKind
 import fly.compiler.ast.ASTVisitor
 
+// `condition ? a : b`, with the places of `?` and `:`. The node starts at the condition.
 public class ASTTernary : ASTExpr {
 
     ASTExpr conditionExpr

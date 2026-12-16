@@ -47,6 +47,7 @@ import fly.data.List
 // while another request is answered.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// Turns each request into calls of the store and the fetcher.
 public class RegistryHandler {
 
     Store store
@@ -431,6 +432,8 @@ public class RegistryHandler {
         return r
     }
 
+    // The work of `route`, which makes a response of its failures. What other machines and the
+    // browser may read comes first; everything below `/api/` needs the token.
     private Response answer(const Request q) {
         bool reads = q.method == "GET" || q.method == "HEAD"
         if q.path == "/" {
@@ -615,6 +618,7 @@ public class RegistryHandler {
         return sent && crypto.equalsConstantTime(value, "Bearer {this.token}")
     }
 
+    // The text `o` has under `key`, "" when it has none or another kind of value.
     private string textIn(const JsonValue o, const string key) {
         if o.has(key) {
             JsonValue v = o.get(key)
@@ -625,6 +629,7 @@ public class RegistryHandler {
         return ""
     }
 
+    // The flag `o` has under `key`, false when it has none or another kind of value.
     private bool flagIn(const JsonValue o, const string key) {
         if o.has(key) {
             JsonValue v = o.get(key)

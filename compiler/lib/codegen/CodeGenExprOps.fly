@@ -21,6 +21,8 @@ import fly.str
 // small (the "Broken function" codegen bug bites large many-branch methods).
 // ─────────────────────────────────────────────────────────────────────────────
 
+// Assignments, operators, comparisons, casts and `?:`, with the checks they need (overflow,
+// division by 0, shift, conversion). It has no state.
 public class CodeGenExprOps {
 
     public CodeGenExprOps() { }

@@ -6,6 +6,7 @@ import fly.compiler.ast.ASTStmt
 import fly.compiler.ast.ASTStmtKind
 import fly.compiler.ast.ASTVisitor
 
+// `delete expr`: the object to free.
 public class ASTDeleteStmt : ASTStmt {
 
     ASTExpr expr

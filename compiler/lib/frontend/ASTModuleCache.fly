@@ -60,6 +60,7 @@ public class CachedModule {
     }
 }
 
+// The cache. It keeps counts of its hits and misses, for a caller that reports them.
 public class ASTModuleCache {
 
     Map<string, CachedModule> byPath
@@ -78,6 +79,8 @@ public class ASTModuleCache {
         this.misses = 0
     }
 
+    // Deletes every module the cache holds, the retired ones too, with the pool of its file: no
+    // analysis that read them may still be alive.
     delete() {
         this.dropRetired()
         int i = (int)this.entries.size() - 1

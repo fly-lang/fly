@@ -197,6 +197,8 @@ public bool isExactVersion(const string s) {
 // Subclass and override fetch to return a package's manifest (null = not found).
 public class ManifestFetcher {
     public ManifestFetcher() { }
+    // The manifest of the package `dep` names. It stays the property of the fetcher: the resolver
+    // does not delete it.
     public fly.driver.Manifest fetch(const string name, const fly.driver.GitDep dep) {
         return null
     }
@@ -213,6 +215,8 @@ public class ManifestFetcher {
 }
 
 // ── MVSResolver ───────────────────────────────────────────────────────────────
+// One resolution: which version of each package the project gets. The errors are collected, not
+// printed.
 public class MVSResolver {
     bool includeDev
     List<ResolveError> errors
@@ -280,6 +284,7 @@ public class MVSResolver {
         return ng
     }
 
+    // Whether `name` was already queued in this round: `enqueue` queues a package once.
     public bool isVisited(const string name) {
         int i = 0
         while i < this.visited.size() {

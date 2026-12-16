@@ -12,6 +12,7 @@ import fly.str
 // constructor / method) self-register into the class via ASTBuilder.Create*.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// The part of the parser for classes, structs, interfaces and suites.
 public class ParserClass {
 
     public ParserClass() { }

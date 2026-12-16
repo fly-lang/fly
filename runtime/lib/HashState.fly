@@ -13,11 +13,13 @@ import fly.llvm
 // with fixed keys.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// Holds the key, one for the whole program.
 class HashState {
     static ulong seed = 0
     public HashState() { }
 }
 
+// The key, for the hash code the compiler emits.
 public void hash_seed(ulong out) {
     out = HashState.seed
 }

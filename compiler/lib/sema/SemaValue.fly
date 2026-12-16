@@ -20,6 +20,7 @@ import fly.data.List
 // for now (deferred until a consumer needs them).
 // ─────────────────────────────────────────────────────────────────────────────
 
+// Its type is the one the literal has on its own; what it is assigned to may convert it.
 public class SemaValue : SemaExpr {
 
     ASTValue valueAst
@@ -34,6 +35,7 @@ public class SemaValue : SemaExpr {
     }
 }
 
+// `true` or `false`.
 public class SemaBoolValue : SemaValue {
 
     bool value
@@ -51,6 +53,7 @@ public class SemaBoolValue : SemaValue {
     }
 }
 
+// An integer literal, an int or a long.
 public class SemaIntValue : SemaValue {
 
     string value   // the integer literal text
@@ -68,6 +71,7 @@ public class SemaIntValue : SemaValue {
     }
 }
 
+// A literal with a point or an exponent, a double.
 public class SemaFloatValue : SemaValue {
 
     string value   // the float literal text
@@ -85,6 +89,7 @@ public class SemaFloatValue : SemaValue {
     }
 }
 
+// A complex literal. Nothing builds one at present: the language has no way to write it.
 public class SemaComplexValue : SemaValue {
 
     string realPart
@@ -108,6 +113,7 @@ public class SemaComplexValue : SemaValue {
     }
 }
 
+// A string literal, with its escapes already decoded.
 public class SemaStringValue : SemaValue {
 
     string value
@@ -125,6 +131,7 @@ public class SemaStringValue : SemaValue {
     }
 }
 
+// An array literal: its type is the array's, not the element's.
 public class SemaArrayValue : SemaValue {
 
     // Elements are held as SemaExpr (SemaValue *is* a SemaExpr), not SemaValue:
@@ -189,6 +196,7 @@ public class SemaStructValue : SemaValue {
     }
 }
 
+// `null`. Its type is null: it fits any class and any function type.
 public class SemaNullValue : SemaValue {
     public SemaNullValue(const ASTNullValue ast, const SemaType type) {
         super(ast, type)

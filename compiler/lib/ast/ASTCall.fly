@@ -9,11 +9,15 @@ import fly.compiler.ast.ASTArg
 import fly.compiler.ast.ASTName
 import fly.compiler.ast.ASTVisitor
 
+// `f(x)`, a method call included, or `new C(x)`.
 public enum ASTCallKind {
     CALL_DIRECT,
     CALL_NEW
 }
 
+// A call. `name` is only the last segment: what stands before the dot of `a.b.f(x)` is
+// `getParent()`, null for a plain call; for `new` it is `getQualifier()`. `typeArgs` are the
+// ones written, `f<int>(x)`, empty when they are left to inference.
 public class ASTCall : ASTExpr {
 
     ASTCallKind callKind

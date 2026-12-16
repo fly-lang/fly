@@ -13,6 +13,8 @@ import fly.compiler.target.*
 // once the entry file is read); until then getSourceManager() is null.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// What one compilation shares. It owns the two managers it creates; the engine and the options
+// belong to the caller, and the engine may be null (the `Frontend` makes its own).
 public class CompilerInstance {
     DiagnosticsEngine diags
     FileManager fileMgr
@@ -31,6 +33,7 @@ public class CompilerInstance {
         this.sourceMgr = null
     }
 
+    // Makes the `FileManager`, replacing one made before. Until then `getFileManager()` is null.
     public void createFileManager() {
         delete this.fileMgr
         this.fileMgr = new FileManager()

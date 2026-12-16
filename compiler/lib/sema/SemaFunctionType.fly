@@ -21,6 +21,7 @@ import fly.str
 // environment is null.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// It does not own its signature.
 public class SemaFunctionType : SemaType {
 
     SemaFunctionBase sig
@@ -45,6 +46,7 @@ public class SemaFunctionType : SemaType {
         List<SemaParam> ps = this.sig.getParams()
         return (int)ps.size() - this.sig.getOutParamCount()
     }
+    // 0 for `(void)`.
     public int returnCount() {
         return this.sig.getOutParamCount()
     }

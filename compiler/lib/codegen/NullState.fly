@@ -43,6 +43,7 @@ public class NullState {
     List<SemaExpr> fresh
     bool dead
 
+    // Copies both lists: the facts go on changing after it.
     public NullState(const List<SemaExpr> known, const List<SemaExpr> fresh, const bool dead) {
         this.known = NullFacts.copyOf(known)
         this.fresh = NullFacts.copyOf(fresh)
@@ -65,6 +66,7 @@ public class NullLoop {
     List<SemaExpr> pendVar      // the variable it checks
     List<pointer> pendFails     // 1 when its failure leaves the function
 
+    // Copies both lists; `killMark` is where the writes of the loop begin (`NullFacts.mark`).
     public NullLoop(const pointer killMark, const List<SemaExpr> entry, const List<SemaExpr> outerFresh) {
         this.killMark = killMark
         this.entry = NullFacts.copyOf(entry)
@@ -83,6 +85,7 @@ public class NullLoop {
     }
 }
 
+// The facts where the code is being generated now, one per function body.
 public class NullFacts {
     List<SemaExpr> known       // not null here
     List<SemaExpr> fresh       // of those, learned inside the innermost loop
@@ -102,6 +105,7 @@ public class NullFacts {
         this.captured = false
     }
 
+    // The loops still open go with it, when the body ends before they do.
     delete() {
         delete this.known
         delete this.fresh
@@ -116,6 +120,7 @@ public class NullFacts {
     }
 
     // ── the lists ─────────────────────────────────────────────────────────────
+    // A new list, which the caller deletes, of the same variables.
     public static List<SemaExpr> copyOf(const List<SemaExpr> l) {
         List<SemaExpr> c = new List<SemaExpr>()
         int i = 0
@@ -126,6 +131,7 @@ public class NullFacts {
         return c
     }
 
+    // Whether the list has this variable: the same node, not one with the same name.
     public static bool has(const List<SemaExpr> l, const SemaExpr e) {
         int i = 0
         while i < l.size() {
@@ -137,12 +143,14 @@ public class NullFacts {
         return false
     }
 
+    // Adds the variable unless it is already there.
     public static void addTo(const List<SemaExpr> l, const SemaExpr e) {
         if NullFacts.has(l, e) == false {
             l.add(e)
         }
     }
 
+    // Removes the variable wherever it is in the list.
     public static void removeFrom(const List<SemaExpr> l, const SemaExpr e) {
         int i = 0
         while i < l.size() {
@@ -165,6 +173,7 @@ public class NullFacts {
         return k == SemaKind.LOCAL_VAR || k == SemaKind.PARAM_VAR
     }
 
+    // Known not null here. In a loop it may rest on what held before it: see `safe`.
     public bool knows(const SemaExpr e) {
         return NullFacts.has(this.known, e)
     }
@@ -181,6 +190,7 @@ public class NullFacts {
         return NullFacts.has(this.fresh, e)
     }
 
+    // From here on `e` is not null. Nothing happens for what is not tracked, e.g. a field.
     public void add(const SemaExpr e) {
         if NullFacts.tracked(e) {
             NullFacts.addTo(this.known, e)
@@ -281,10 +291,13 @@ public class NullFacts {
     }
 
     // ── saving and meeting ────────────────────────────────────────────────────
+    // A copy of the facts, which the caller deletes. With `terminated` no path arrives from here,
+    // as after a `return`.
     public NullState save(const bool terminated) {
         return new NullState(this.known, this.fresh, this.dead || terminated)
     }
 
+    // A point in the log of the writes, for `since`, `writtenSince` and `dropWritten`.
     public pointer mark() {
         return this.kills.size()
     }
@@ -347,6 +360,7 @@ public class NullFacts {
         this.dead = false
     }
 
+    // Whether `e` was written after `mark`.
     public bool writtenSince(const SemaExpr e, const pointer mark) {
         pointer i = mark
         while i < this.kills.size() {
@@ -358,6 +372,7 @@ public class NullFacts {
         return false
     }
 
+    // Forgets every variable written after `mark`, also if it was known again since.
     public void dropWritten(const pointer mark) {
         pointer i = mark
         while i < this.kills.size() {

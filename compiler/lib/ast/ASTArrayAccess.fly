@@ -18,6 +18,7 @@ import fly.compiler.ast.ASTVisitor
 // subscript is not a member of its base.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// A subscript, read or written. Neither operand is ever null.
 public class ASTArrayAccess : ASTExpr {
 
     ASTExpr base

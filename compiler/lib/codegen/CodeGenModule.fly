@@ -29,6 +29,8 @@ import fly.str
 // Sema params list). The body stores the result into the out pointer and `ret`s.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// One per module compiled. It drives the generation, and holds what is shared by its bodies: the
+// types, the helpers, the checks to settle at the end.
 public class CodeGenModule {
 
     CodeGenLLVM cg
@@ -125,6 +127,8 @@ public class CodeGenModule {
     int expectCount
     string name
 
+    // An empty module, with its LLVM context and the types every module has (`%error`, `%string`,
+    // `%array`, `%fnval`). It has no target until `configureTarget`.
     public CodeGenModule(const string name) {
         this.expectFns = new List<SemaFunctionBase>()
         this.expectLo = new List<int>()
@@ -208,7 +212,7 @@ public class CodeGenModule {
         efields.add(p2)
         this.cg.structSetBodyN(et, efields, false)
 
-        // %string = { i8* ptr, i64 size } — the string value type (a literal is a
+        // %string = { ptr, i32 size } — the string value type (a literal is a
         // global byte array + a constant { ptr, len } of this type).
         pointer st
         llvm.structCreateNamed(c, "string", st)
@@ -255,6 +259,8 @@ public class CodeGenModule {
         delete efields
     }
 
+    // The options stay the caller's: the module also writes the linker flags there. With
+    // `--debug-symbols` this creates the debug information, so it must come before any code.
     public void setCodeGenOpts(const CodeGenOptions o) {
         this.codeGenOpts = o
         if o != null {
@@ -1290,6 +1296,7 @@ public class CodeGenModule {
     public int groupSize(const int g) {
         return this.grpLen.get(g)
     }
+    // Function number `k` of group `g`, from 0 to `groupSize(g)` - 1.
     public SemaFunctionBase groupFn(const int g, const int k) {
         return this.grpFns.get(this.grpOff.get(g) + k)
     }
@@ -1707,6 +1714,8 @@ public class CodeGenModule {
         return r
     }
 
+    // Computes what `dynamicBelow` remembers; each call adds a new entry, so only that one calls
+    // it.
     public int findDynamicBelow(const SemaClassType cls) {
         if this.genClasses == null {
             return 0 - 1
@@ -2045,6 +2054,7 @@ public class CodeGenModule {
         return 0
     }
 
+    // The other end of `expectFirst`, 0 also when the method has no such case.
     public int expectLast(const SemaFunctionBase fn) {
         int i = 0
         while i < this.expectFns.size() {
@@ -2559,10 +2569,6 @@ public class CodeGenModule {
         return sel
     }
 
-    // emitSuiteMethodCall — `call m(errSlot, this, null…)` (method ABI; the
-    // shared handler is arg 0). `thisPtr` is
-    // the REAL suite instance (B018) so fields and helper dispatch work in
-    // suite methods; declared params (rare) are padded with null.
     // emitStepFailCheck — after a suite step that runs before the methods (the
     // field initializers, setup): when it failed, report `suite_step_fail(step,
     // code, message)`, count one failed case, clear the slot and skip to the
@@ -2619,6 +2625,10 @@ public class CodeGenModule {
         delete args
     }
 
+    // emitSuiteMethodCall — `call m(errSlot, this, null…)` (method ABI; the
+    // shared handler is arg 0). `thisPtr` is
+    // the REAL suite instance (B018) so fields and helper dispatch work in
+    // suite methods; declared params (rare) are padded with null.
     public void emitSuiteMethodCall(const SemaClassMethod m, const pointer errSlot, const pointer thisPtr) {
         pointer fn = m.getLlvmFn()
         pointer fnTy = m.getLlvmFnType()
@@ -3300,6 +3310,8 @@ public class CodeGenModule {
     public static bool holdsObjects(const SemaType t) {
         return CodeGenModule.holdsObjectsAt(t, 0)
     }
+    // `holdsObjects`, with the levels of arrays and structs entered so far. Past 8 the answer is
+    // false: a struct may reach itself through an array.
     public static bool holdsObjectsAt(const SemaType t, const int depth) {
         if t == null || depth > 8 {
             return false
@@ -3805,6 +3817,7 @@ public class CodeGenModule {
         delete attrs
     }
 
+    // The type of `@__fly_wipe_run`: `void (ptr err, ptr frame)`.
     public pointer wipeRunFnTy() {
         LLVM llvm = this.cg.getLLVM()
         pointer voidTy
@@ -4224,9 +4237,6 @@ public class CodeGenModule {
         return ""
     }
 
-    // emitItableLookup — at the current insertion point, the itable the object
-    // with vtable `vt` holds for the interface with id `ifaceId`: a call to the
-    // module's lookup helper (see itableLookupFn).
     // nullTrapCode — the exit code of a program stopped by a null reference: 134,
     // what an abort reports on POSIX, so it reads as a crash and not as a value a
     // program chose with `fail`.
@@ -4281,6 +4291,7 @@ public class CodeGenModule {
         _, g = this.failFiles.find(file)
         return g
     }
+    // Keeps the constant made for the name of `file`, for the next failure in it.
     public void setFailFile(const string file, const pointer g) {
         this.failFiles.put(file, g)
     }
@@ -4382,11 +4393,6 @@ public class CodeGenModule {
         return fn
     }
 
-    // nullTrapFnGet — `void @__fly_null_trap(ptr msg)`: print "error 134: <msg>" to
-    // stderr and exit with 134. One per module, WeakODR + COMDAT like
-    // `@__fly_itable`, so separately compiled objects share it. It calls the
-    // runtime's C-ABI err_print and proc_exit, whose declarations here match the
-    // wrappers the runtime module itself emits (emitRuntimeCABIWrapper reuses them).
     // dropFnTy — the type every `@__fly_drop.<class>` shares: void (ptr err, ptr slot).
     public pointer dropFnTy() {
         if this.dropFnTyV == 0 {
@@ -4600,6 +4606,7 @@ public class CodeGenModule {
         return fn
     }
 
+    // The type of `@__fly_teardown_run`: `void (ptr err)`.
     public pointer teardownRunFnTy() {
         LLVM llvm = this.cg.getLLVM()
         pointer voidTy
@@ -4881,12 +4888,14 @@ public class CodeGenModule {
         return savedLoc
     }
 
+    // The block to come back to, 0 when the builder is in none; to ask before moving it.
     public pointer helperCaller() {
         pointer callerBB
         this.cg.getLLVM().getInsertBlock(this.builder, callerBB)
         return callerBB
     }
 
+    // Goes back to the block of `helperCaller` with the location of `helperEnter`.
     public void helperLeave(const pointer callerBB, const pointer savedLoc) {
         if callerBB != 0 {
             this.cg.getLLVM().positionBuilderAtEnd(this.builder, callerBB)
@@ -4961,6 +4970,11 @@ public class CodeGenModule {
         return fn
     }
 
+    // nullTrapFnGet — `void @__fly_null_trap(ptr msg)`: print "error 134: <msg>" to
+    // stderr and exit with 134. One per module, WeakODR + COMDAT like
+    // `@__fly_itable`, so separately compiled objects share it. It calls the
+    // runtime's C-ABI err_print and proc_abort, whose declarations here match the
+    // wrappers the runtime module itself emits (emitRuntimeCABIWrapper reuses them).
     public pointer nullTrapFnGet() {
         if this.nullTrapFn != 0 {
             return this.nullTrapFn
@@ -5273,6 +5287,9 @@ public class CodeGenModule {
         return fn
     }
 
+    // emitItableLookup — at the current insertion point, the itable the object
+    // with vtable `vt` holds for the interface with id `ifaceId`: a call to the
+    // module's lookup helper (see itableLookupFn).
     public pointer emitItableLookup(const pointer vt, const long ifaceId) {
         LLVM llvm = this.cg.getLLVM()
         pointer fn = this.itableLookupFn()
@@ -5625,6 +5642,7 @@ public class CodeGenModule {
         return g2
     }
 
+    // The type of every `@enum.name.` function: `%string (i32 value)`.
     public pointer enumNameFnTy() {
         LLVM llvm = this.cg.getLLVM()
         pointer i32
@@ -5685,6 +5703,7 @@ public class CodeGenModule {
         return fn
     }
 
+    // Whether LLVM finds the module valid, without saying why not (`verifyMsg` does).
     public void verify(bool ok) {
         LLVM llvm = this.cg.getLLVM()
         llvm.verifyModule(this.module, ok)
@@ -5701,6 +5720,7 @@ public class CodeGenModule {
         return m
     }
 
+    // Writes the module as text (`.ll`); a failure to write goes unnoticed, see `emitIRChecked`.
     public void emitIR(const string filename) {
         LLVM llvm = this.cg.getLLVM()
         llvm.printModuleToFile(this.module, filename)
@@ -5878,8 +5898,8 @@ public class CodeGenModule {
     // "cf-protection-return" states that the code keeps the shadow stack intact
     // (SHSTK: a call and its ret always pair). The backend then writes the GNU
     // property note with both features, and the linker keeps them in the program
-    // when every input object has them. Behavior 3 = Override, as clang. Off with
-    // --no-cet, and on the other targets.
+    // when every input object has them. Behavior 3 = Override, as clang. It does
+    // nothing with --no-cet, and on the other targets.
     public void addControlFlowProtection(const TargetInfo ti) {
         if this.windowsTarget || this.machO || this.codeGenOpts.getCet() == false {
             return

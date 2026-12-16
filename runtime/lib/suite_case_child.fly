@@ -93,6 +93,7 @@ private void scOut(const pointer s) {
     fly.runtime.io_write(1, s, (ulong)n, w)
 }
 
+// A Fly string on stdout.
 private void scLit(const string s) {
     pointer p = 0
     llvm.strGetPtr(s, p)
@@ -102,6 +103,7 @@ private void scLit(const string s) {
     fly.runtime.io_write(1, p, (ulong)n, w)
 }
 
+// `v` in decimal on stdout.
 private void scNum(const int v) {
     pointer buf = 0
     fly.runtime.malloc(16, buf)

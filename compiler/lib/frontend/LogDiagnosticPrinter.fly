@@ -13,6 +13,8 @@ import fly.str
 // line/col are kept pre-rendered as strings.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// Collects the diagnostics for `--log-file`. It writes no file: the `Frontend` writes the text of
+// `toTextReport` or `toJsonReport`.
 public class LogDiagnosticPrinter : DiagnosticConsumer {
     List<string> levels
     List<string> files

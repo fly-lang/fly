@@ -7,6 +7,8 @@ import fly.compiler.ast.ASTStmtKind
 import fly.compiler.ast.ASTVisitor
 import fly.data.List
 
+// `if … elsif … else`. The first condition and its body are the inherited ones; each `elsif` is
+// an `ASTRuleStmt` of the list. `getElse()` is null without an `else`.
 public class ASTIfStmt : ASTRuleStmt {
 
     List<ASTRuleStmt> elseIfList

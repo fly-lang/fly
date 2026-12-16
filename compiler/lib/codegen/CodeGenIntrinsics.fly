@@ -22,6 +22,8 @@ import fly.os.io
 // reports an honest per-name error instead of a cryptic undefined symbol.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// The code that replaces the calls to `fly.llvm` and `fly.runtime`, and the order, equality and
+// hash of a value. It has no state.
 public class CodeGenIntrinsics {
 
     public CodeGenIntrinsics() { }

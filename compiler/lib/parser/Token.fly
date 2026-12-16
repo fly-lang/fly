@@ -39,6 +39,7 @@ public class Token : Pooled {
         return this.loc.getOffset()
     }
 
+    // Whether this is a string literal between triple quotes.
     public bool isRaw() {
         return this.raw
     }

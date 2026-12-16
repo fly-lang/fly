@@ -68,6 +68,7 @@ public bool fileIDEquals(const FileID a, const FileID b) {
 public bool fileIDNe(const FileID a, const FileID b) {
     return a.getOpaqueValue() != b.getOpaqueValue()
 }
+// Orders the opaque values: an id loaded from another module, negative, comes first.
 public bool fileIDLt(const FileID a, const FileID b) {
     return a.getOpaqueValue() <  b.getOpaqueValue()
 }
@@ -109,10 +110,12 @@ public class SourceLocation : Pooled {
         this.sm = m
     }
 
+    // Whether this is a place in a file, not in a macro expansion.
     public bool isFileID() {
         return (this.id & macroIDBit()) == 0
     }
 
+    // 0 is also the encoding of the first byte of a file: a location there counts as invalid.
     public bool isValid() {
         return this.id != 0
     }
@@ -141,7 +144,6 @@ public class SourceLocation : Pooled {
 
     // str — the raw encoding (id) as text. With no SourceManager this is the
     // bare position id; SourceManager.getPresumedLoc decodes it to line:col.
-    // fully-qualified: inside a method named `str` the short prefix is shadowed
     public string str() {
         return "{this.id}"
     }
@@ -173,6 +175,7 @@ public SourceLocation slGetFileLocIn(const int offset, const SourceManager m) {
 public SourceLocation slGetMacroLoc(const int offset) {
     return new SourceLocation(macroIDBit() | offset)
 }
+// The encoding alone: the location names no buffer (`getSourceManager` is null).
 public SourceLocation slGetFromRawEncoding(const int enc) {
     return new SourceLocation(enc)
 }
@@ -201,6 +204,7 @@ public bool slGe(const SourceLocation a, const SourceLocation b) {
     return a.getRawEncoding() >= b.getRawEncoding()
 }
 
+// Whether both ends are valid places in a file. That the file is the same is not checked.
 public bool slIsPairOfFileLocations(const SourceLocation start, const SourceLocation end) {
     return start.isValid() && start.isFileID() && end.isValid() && end.isFileID()
 }
@@ -233,6 +237,7 @@ public class SourceRange {
         this.e = x
     }
 
+    // Both ends are valid. That the end comes after the start is not checked.
     public bool isValid() {
         return this.b.isValid() && this.e.isValid()
     }
@@ -257,6 +262,7 @@ public SourceRange srcRange(const SourceLocation b, const SourceLocation e) {
     return new SourceRange(b, e)
 }
 
+// Compares the two ends by their encoding, not the buffers they are in.
 public bool srcRangeEquals(const SourceRange x, const SourceRange y) {
     return slEquals(x.getBegin(), y.getBegin()) && slEquals(x.getEnd(), y.getEnd())
 }
@@ -295,6 +301,7 @@ public class CharSourceRange {
         return this.range
     }
 
+    // Changes the range the object was built with, which others may hold too.
     public void setBegin(const SourceLocation x) {
         this.range.setBegin(x)
     }

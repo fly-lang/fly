@@ -5,6 +5,8 @@ import fly.compiler.ast.ASTBase
 import fly.compiler.ast.ASTKind
 import fly.compiler.ast.ASTVisitor
 
+// The base of every node a visitor can meet. `ASTArg`, `ASTModifier` and `ASTName` are only
+// `ASTBase`.
 public class ASTNode : ASTBase {
 
     // Which RESOLVE RUN last visited this node; 0 = never visited. A stamp

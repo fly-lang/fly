@@ -30,6 +30,8 @@ import fly.str
 // results and reaches the DiagnosticsEngine kept here through getDiags().
 // ─────────────────────────────────────────────────────────────────────────────
 
+// One per analysis, owned by `SemaContext`. Deleting it deletes its lists, not the modules, the
+// classes and the functions in them, which belong to the pool of the analysis.
 public class Registry {
 
     DiagnosticsEngine diags
@@ -43,6 +45,7 @@ public class Registry {
     string packageName                    // the package compiled ("" outside fly build)
     string indirectNs                     // ";ns=pkg;": namespaces it cannot import (fly-lang/fly#416)
 
+    // The default namespace is made here, a child of the global scope, entered there as `default`.
     public Registry(const DiagnosticsEngine diags) {
         this.diags = diags
         this.builtinScope = this.createBuiltinScope()
@@ -115,6 +118,7 @@ public class Registry {
     public List<SemaModule> getModules() {
         return this.modules
     }
+    // Queues a function for the body pass, which also reaches one added while it runs.
     public void addBody(const SemaFunctionBase fb) {
         this.bodies.add(fb)
     }
@@ -226,11 +230,13 @@ public class Registry {
         return firstOf(this.builtinScope.lookup(typeName))
     }
 
+    // The type `name` denotes from `scope` outwards, or null. A scope where the name is only a
+    // function or a variable does not stop the search.
     public Symbol LookupNamedType(const string name, const SymbolTable scope) {
         return firstOf(scope.lookupTypeInParents(name))
     }
 
-    // LookupQualifiedType — resolve a dotted type name (e.g. `pointer`) by walking
+    // LookupQualifiedType — resolve a dotted type name (e.g. `left.P`) by walking
     // the namespace path (all names but the last) via nsByPath, then looking the final
     // name up directly in that namespace's own symbols. Returns null for a single-name
     // (unqualified) type or when the namespace/type is absent. This makes qualified

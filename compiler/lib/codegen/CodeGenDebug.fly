@@ -19,8 +19,8 @@ import fly.os.env
 // What it describes: one DICompileUnit per module, one DIFile per source file,
 // one DISubprogram per function or method body, and a !dbg location on every
 // instruction a statement emits. That is what a debugger needs to map an address
-// to file:line, set a breakpoint on a line and step; variables and types are not
-// described yet.
+// to file:line, set a breakpoint on a line and step. Locals, parameters and `this`
+// are described too, with their types (typeFor).
 //
 // The one rule that keeps the module valid: an instruction may only carry a
 // location whose scope is the subprogram of ITS OWN function. So the current
@@ -29,6 +29,7 @@ import fly.os.env
 // runner, lazily created helpers) then gets no location at all.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// One per module, made only with `--debug-symbols`: elsewhere `CodeGenModule.getDebug` is null.
 public class CodeGenDebug {
 
     LLVM llvm
@@ -46,6 +47,8 @@ public class CodeGenDebug {
     pointer ptrTy              // the opaque `ptr` type (parameter spill slots)
     string prefixMap           // --debug-prefix-map pairs, ";OLD=NEW;" (CodeGenOptions)
 
+    // Opens the description of `module`, whose source is `name`. `prefixMap` is the text of
+    // `--debug-prefix-map`, already in the form `;OLD=NEW;`.
     public CodeGenDebug(const LLVM llvm, const pointer ctx, const pointer module, const pointer builder,
             const string name, const string prefixMap, const pointer ptrTy) {
         this.ptrTy = ptrTy
@@ -182,6 +185,8 @@ public class CodeGenDebug {
         this.setLine(sm.getLineNumber(loc), sm.getColumnNumber(loc))
     }
 
+    // Gives the next instructions this position. Only inside a described body, when `scope` is
+    // not 0.
     public void setLine(const int line, const int col) {
         pointer dl
         this.llvm.diCreateDebugLocation(this.ctx, line, col, this.scope, dl)
@@ -197,6 +202,7 @@ public class CodeGenDebug {
         return cur
     }
 
+    // Puts back the location `suspend` returned.
     public void resume(const pointer saved) {
         this.llvm.setCurrentDebugLocation(this.builder, saved)
     }
@@ -369,6 +375,7 @@ public class CodeGenDebug {
         return d
     }
 
+    // The DWARF type of a number or a bool, made anew at each call; `encoding` is a DW_ATE value.
     public pointer basic(const string name, const long bits, const int encoding) {
         pointer d
         this.llvm.diCreateBasicType(this.db, name, bits, encoding, d)
@@ -465,6 +472,9 @@ public class CodeGenDebug {
         this.declareAt("this", cls, ast.getNameLoc(), slot, 1, false)
     }
 
+    // Describes a variable from here on. `argNo` is the number of a parameter, from 1, or 0 for a
+    // local; with `deref` the slot holds the address of the variable. Without a valid position or
+    // a type that can be described the variable is left out, silently.
     public void declareAt(const string name, const SemaType t, const SourceLocation loc, const pointer storage,
             const int argNo, const bool deref) {
         if loc == null {

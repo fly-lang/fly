@@ -48,12 +48,15 @@ public class FixItHint {
     }
 }
 
+// The hint that puts `text` at `loc`. The range it holds is new, and the hint does not delete it:
+// that is for whoever deletes the hint (`getRange`).
 public FixItHint fixItInsert(const SourceLocation loc, const string text) {
     return new FixItHint(srcRangeFromLoc(loc), text)
 }
 public FixItHint fixItReplace(const SourceRange range, const string text) {
     return new FixItHint(range, text)
 }
+// A removal is a replacement with nothing.
 public FixItHint fixItRemove(const SourceRange range) {
     return new FixItHint(range, "")
 }
@@ -148,6 +151,7 @@ public class StoringDiagnosticConsumer : DiagnosticConsumer {
         this.warnings = 0
     }
 
+    // Copies what it keeps of the diagnostic, which its sender deletes next.
     public void handleDiagnostic(const Diagnostic diag) {
         this.messages.add(diag.getRendered())
         this.levels.add(levelName(diag.getLevel()))
@@ -166,6 +170,7 @@ public class StoringDiagnosticConsumer : DiagnosticConsumer {
     public int count() {
         return (int)this.messages.size()
     }
+    // The rendered form, `line:col: level: message`; `getText` gives the message alone.
     public string getMessage(const int i) {
         return this.messages.get(i)
     }
@@ -219,6 +224,7 @@ public class DiagnosticBuilder {
         this.fixits = new List<FixItHint>()
     }
 
+    // The value of the next placeholder of the message: the first call gives `%0`, the second `%1`.
     public DiagnosticBuilder addStr(const string s) {
         this.args.add(s)
         return this
@@ -227,6 +233,7 @@ public class DiagnosticBuilder {
         this.args.add("{n}")
         return this
     }
+    // The builder does not delete the hint, and the engine does not read it yet.
     public DiagnosticBuilder addFixIt(const FixItHint h) {
         this.fixits.add(h)
         return this
@@ -245,6 +252,7 @@ public class DiagnosticBuilder {
         return this.fixits
     }
 
+    // Reports the diagnostic. The builder stays, for the caller to delete.
     public void emit() {
         this.engine.emitDiagnostic(this)
     }
@@ -282,6 +290,8 @@ public class DiagnosticsEngine {
         return b
     }
 
+    // Tells the consumer the diagnostic `b` holds, and counts it. A warning switched off, or about
+    // a `.fly.h` header, is dropped and not counted; with warnings as errors it becomes an error.
     public void emitDiagnostic(const DiagnosticBuilder b) {
         DiagLevel level = getDefaultLevel(b.getId())
         SourceLocation loc = b.getLoc()

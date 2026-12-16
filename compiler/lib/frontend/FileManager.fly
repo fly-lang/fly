@@ -10,6 +10,7 @@ import fly.os.fs
 // getFile() reading via fly.os.fs.readStr.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// The files the front end is given, by path.
 public class FileManager {
     public FileManager() { }
 

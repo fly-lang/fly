@@ -35,6 +35,8 @@ import fly.os.path
 // given with -L, and a stamp of their contents for the fingerprints.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// The build of the dependencies of one project. `prepare` does it all; what it found is asked
+// afterwards (`getLibDirs`, `getStamp`, `indirectFor`).
 public class DepBuilder {
     Manifest root
     string profile
@@ -263,6 +265,7 @@ public class DepBuilder {
         return ok
     }
 
+    // The place of the namespace `s` in `xs`, -1 when it is not there.
     int nsIndex(const List<string> xs, const string s) {
         int i = 0
         while i < xs.size() {
@@ -348,6 +351,8 @@ public class DepBuilder {
         }
     }
 
+    // The place of the package in `names`, and in the lists in step with it; -1 when it is not of
+    // this build.
     int indexOf(const string name) {
         int i = 0
         while i < this.names.size() {
@@ -359,6 +364,7 @@ public class DepBuilder {
         return 0 - 1
     }
 
+    // Whether `s` is one of `xs`, compared by value.
     bool inList(const List<string> xs, const string s) {
         int i = 0
         while i < xs.size() {

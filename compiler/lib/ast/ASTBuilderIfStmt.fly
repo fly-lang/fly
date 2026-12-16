@@ -17,6 +17,7 @@ public class ASTBuilderIfStmt {
     public static ASTBuilderIfStmt Create(const ASTBlockStmt parent) {
         return new ASTBuilderIfStmt(parent)
     }
+    // To be called first, and once: `ElseIf` and `Else` need the statement it makes.
     public ASTBuilderIfStmt If(const SourceLocation loc, const ASTExpr expr, const ASTBlockStmt stmt) {
         this.ifStmt = new ASTIfStmt(loc)
         this.ifStmt.setExpr(expr)
@@ -25,6 +26,7 @@ public class ASTBuilderIfStmt {
         this.ifStmt.setParent(this.parent)
         return this
     }
+    // Adds an `elsif` after the ones already there.
     public ASTBuilderIfStmt ElseIf(const SourceLocation loc, const ASTExpr expr, const ASTBlockStmt stmt) {
         ASTRuleStmt elsifRule = new ASTRuleStmt(loc, ASTStmtKind.STMT_IF)
         elsifRule.setExpr(expr)

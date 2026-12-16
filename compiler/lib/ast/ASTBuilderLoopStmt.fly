@@ -14,6 +14,7 @@ public class ASTBuilderLoopStmt {
 
     public ASTBuilderLoopStmt() { }
 
+    // A loop with no condition and no body yet, already in `parent`.
     public static ASTBuilderLoopStmt Create(const ASTBlockStmt parent, const SourceLocation loc) {
         ASTBuilderLoopStmt b = new ASTBuilderLoopStmt()
         b.loopStmt = new ASTLoopStmt(loc)
@@ -26,6 +27,7 @@ public class ASTBuilderLoopStmt {
         this.loopStmt.setLoop(stmt)
         return this
     }
+    // Moves the statements of `blockStmt` into the init part; the block itself is not kept.
     public ASTBuilderLoopStmt setInit(const ASTBlockStmt blockStmt) {
         List<ASTStmt> content = blockStmt.getContent()
         int n = (int)content.size()
@@ -37,6 +39,7 @@ public class ASTBuilderLoopStmt {
         }
         return this
     }
+    // Moves the statements of `blockStmt` into the post part; the block itself is not kept.
     public ASTBuilderLoopStmt setPost(const ASTBlockStmt blockStmt) {
         List<ASTStmt> content = blockStmt.getContent()
         int n = (int)content.size()

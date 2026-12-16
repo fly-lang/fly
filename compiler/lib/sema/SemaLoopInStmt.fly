@@ -6,7 +6,8 @@ import fly.compiler.sema.SemaStmt
 import fly.compiler.sema.SemaExpr
 import fly.compiler.ast.ASTStmt
 
-// SemaLoopInStmt — a for-in loop over an iterable: the item, the list and the body.
+// SemaLoopInStmt — a for-in loop over an array: the item, the list and the body. Over
+// an iterable or a range it becomes a SemaLoopStmt (ResolverStmt.loopInStmt).
 public class SemaLoopInStmt : SemaStmt {
 
     SemaExpr item

@@ -22,16 +22,19 @@ import fly.math
 import fly.os.io
 
 // ─────────────────────────────────────────────────────────────────────────────
-// CodeGenClass — class lowering (Stage 5a: single classes, no inheritance yet).
+// CodeGenClass — class lowering.
 // The object layout: every object is `{ ptr vtable, fields… }`
-// (the vtable pointer at slot 0, attributes from slot 1 in declaration order).
-// Each class gets a vtable global `[null, method0, method1, …]` (methodList order);
+// (the vtable pointer at slot 0, then the fields, those of the base class first).
+// Each class gets a vtable global (buildVTable): the itable directory at slot 0, then
+// the methods, those of the base first and an override in the place of what it overrides;
 // instance method calls dispatch through it (vtable load → slot GEP → indirect
 // call). Methods lower to `void (errPtr, this, params…, [out])`; `this` is a real
 // object pointer passed by value (so it gets its own alloca, unlike by-pointer
-// params). Inheritance / base subobjects / this-adjusting thunks: Stage 5b.
+// params). A base is not an object inside the object, so `this` is never adjusted.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// What a class needs once (struct type, vtable, initializers, method bodies), and the expressions
+// on objects: `new`, members, method calls. It has no state.
 public class CodeGenClass {
 
     public CodeGenClass() { }
@@ -211,6 +214,7 @@ public class CodeGenClass {
         return str.concat(b2, className(cls))
     }
 
+    // The type of every `fieldinit.` routine: `void (ptr err, ptr obj)`.
     public static pointer fieldInitFnType(const CodeGenModule cgm) {
         CodeGenLLVM cg = cgm.getCg()
         LLVM llvm = cg.getLLVM()
@@ -474,6 +478,7 @@ public class CodeGenClass {
         return at
     }
 
+    // Whether `name` is in the list, by comparing one by one.
     public static bool listHasName(const List<string> names, const string name) {
         int i = 0
         while i < names.size() {
@@ -552,6 +557,7 @@ public class CodeGenClass {
     // A header marks a lazy static field (`= 0`, HeaderGen): the program then
     // reads the archive's `done` and calls the archive's entry.
 
+    // The symbol of the entry that runs the lazy static initializers of `cls`.
     public static string staticInitName(const SemaClassType cls) {
         string ns = SemaBuilder.classSymbolNs(cls)
         string a = str.concat("staticinit.", ns)
@@ -566,6 +572,7 @@ public class CodeGenClass {
         return 2990
     }
 
+    // The type of every `staticinit.` entry: `void (ptr err, i32 ordinal)`.
     public static pointer staticInitFnType(const CodeGenModule cgm) {
         CodeGenLLVM cg = cgm.getCg()
         LLVM llvm = cg.getLLVM()
@@ -958,6 +965,8 @@ public class CodeGenClass {
     // hold, at any depth (fly-lang/fly#503); an array is not followed, as the
     // elements of an array an object holds are not.
 
+    // Whether `a` is a static field the heap must know of: an object reference, or a struct that
+    // has one inside. False for a field that is not static.
     public static bool holdsObject(const SemaClassAttribute a) {
         if a.isStatic() == false {
             return false
@@ -1017,6 +1026,8 @@ public class CodeGenClass {
         delete attrs
     }
 
+    // Whether `cls` must be registered with the heap: one of its own static fields holds an
+    // object. The ones of its bases belong to the bases.
     public static bool hasObjectStatics(const SemaClassType cls) {
         List<SemaClassAttribute> own = cls.getAttributeList()
         int i = 0
@@ -1330,7 +1341,6 @@ public class CodeGenClass {
         }
     }
 
-    // buildVTable — emit `@vtable.<ns>.<Class> = constant [N x ptr] [null, m0, …]`.
     // emitInitCtor — define `ptr <ns>.<Class>.init_ctor(ptr obj)`: zero the instance then store
     // the vtable at slot 0, returning obj. A program
     // constructing a HEADER class (a non-generic std class via its .fly.h stub) CALLS it
@@ -1377,6 +1387,9 @@ public class CodeGenClass {
         delete ps
     }
 
+    // buildVTable — emit `@vtable.<ns>.<Class>`: three entries before the address point (magic
+    // word, type info, release entry), the itable directory at slot 0 (null when the class
+    // implements no interface), then the methods. The class's vtable becomes the address point.
     public static void buildVTable(const CodeGenModule cgm, const SemaClassType cls) {
         CodeGenLLVM cg = cgm.getCg()
         LLVM llvm = cg.getLLVM()
@@ -1700,6 +1713,8 @@ public class CodeGenClass {
         return r
     }
 
+    // Adds to `acc` the interfaces above `cls`, at any depth, without clearing it. Two interfaces
+    // with the same name count as one, whatever their namespaces.
     public static void collectInterfaces(const SemaClassType cls, List<SemaClassType> acc) {
         List<SemaClassType> bases = cls.getBaseClasses()
         int i = 0
@@ -2520,10 +2535,6 @@ public class CodeGenClass {
 
     // ── name + index helpers ──────────────────────────────────────────────────
 
-    // fieldIndex — slot index of a field.
-    //   CLASS:  1 + position in the FLATTENED list (slot 0 = vtable) — inherited
-    //           fields included, which the old header layout could not reach;
-    //   STRUCT: plain position (no vtable slot).
     // allocObject — memory for a class object, from the runtime's object heap
     // (fly-lang/fly#235): what `new` allocates; not zeroed. From the spans of
     // `cls` alone (fly-lang/fly#314).
@@ -2748,6 +2759,11 @@ public class CodeGenClass {
         return true
     }
 
+    // fieldIndex — slot index of a field.
+    //   CLASS:  1 + position in the FLATTENED list (slot 0 = vtable) — inherited
+    //           fields included, which the old header layout could not reach;
+    //   STRUCT: plain position (no vtable slot).
+    // A name that is not there gives the first slot: the caller must know the field exists.
     public static int fieldIndex(const SemaClassType cls, const string name) {
         int base = 1
         if cls.getClassKind() == SemaClassKind.STRUCT {
@@ -2898,6 +2914,8 @@ public class CodeGenClass {
         return r
     }
 
+    // The position of the first method called `name`, -1 when there is none. With overloads use
+    // `indexOfMethodSig`.
     public static int indexOfMethodName(const List<SemaClassMethod> ms, const string name) {
         int i = 0
         while i < ms.size() {
@@ -2990,6 +3008,7 @@ public class CodeGenClass {
         return str.concat(a, className(cls))
     }
 
+    // The symbol of the vtable of `cls`; its itables add a suffix to it.
     public static string vtableName(const SemaClassType cls) {
         string a = str.concat("vtable.", structName(cls))
         return a

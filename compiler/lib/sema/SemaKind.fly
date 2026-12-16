@@ -7,6 +7,8 @@ namespace fly.compiler.sema
 // and statements.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// `TYPE_INTEGER` covers every integer type, `pointer` included, and `TYPE_CLASS` interfaces,
+// structs and suites too: `SemaIntTypeKind` and `SemaClassKind` tell them apart.
 public enum SemaKind {
     NAMESPACE,
     IMPORT,

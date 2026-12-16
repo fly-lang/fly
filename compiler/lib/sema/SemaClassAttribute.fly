@@ -57,6 +57,7 @@ public class SemaClassAttribute : SemaVar {
     public bool isStatic() {
         return this.staticFlag
     }
+    // Also marks the expression as naming static storage (`SemaExpr.isStaticStorage`).
     public void setStatic(const bool staticFlag) {
         this.staticFlag = staticFlag
         this.setStaticStorage(staticFlag)
@@ -83,14 +84,15 @@ public class SemaClassAttribute : SemaVar {
         this.constInit = constInit
     }
 
-    // isHeaderInit — a field of a HEADER type whose declaration has an
-    // initializer: the archive's fieldinit routine sets it (HeaderGen).
+    // A static array field with a size and no initializer: its array is built on first use.
     public bool isBornFull() {
         return this.bornFull
     }
     public void setBornFull(const bool bornFull) {
         this.bornFull = bornFull
     }
+    // isHeaderInit — a field of a HEADER type whose declaration has an
+    // initializer: the archive's fieldinit routine sets it (HeaderGen).
     public bool isHeaderInit() {
         return this.headerInit
     }

@@ -8,9 +8,9 @@ import fly.str
 // and setter.
 //
 // Representation conventions:
-//   • a list of strings → a single ";a;b;" string (fly.data.List stores
-//     `long`, so List<string> is avoided); addX appends, getX returns the raw
-//     string, callers iterate with strlist.segCount/segAt (basic/strlist.fly).
+//   • a list of strings → a single ";a;b;" string; addX appends, getX returns
+//     the raw string, callers iterate with strlist.segCount/segAt
+//     (basic/strlist.fly).
 //   • relocation model and denormal mode → the canonical string
 //     ("static"/"pic"/… ; "ieee").
 //   • the sanitizer sets (sanitizeRecover/sanitizeTrap) → ";"-delimited
@@ -19,6 +19,8 @@ import fly.str
 //     the bitcode files to link → ";"-delimited filenames.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// What the code generator and the linker are asked to do. It only carries the values: the driver
+// checks them first.
 public class CodeGenOptions {
     // ── flags (directly-declared bools) ──
     bool isStatic

@@ -8,6 +8,8 @@ import fly.compiler.ast.*
 // its `accept(ASTVisitor)` method.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// Implemented by `Resolver` and, in fly-lsp, by `LspNavVisitor`. A node is visited alone:
+// whoever visits it goes down to its children, `accept` does not.
 public interface ASTVisitor {
 
     public void visit(const ASTModule node)

@@ -11,11 +11,16 @@ import fly.compiler.ast.ASTParam
 import fly.compiler.ast.ASTVisitor
 import fly.data.List
 
+// Whether the node is an `ASTMethod` or a function outside a class.
 public enum ASTFunctionKind {
     F_FUNCTION,
     F_METHOD
 }
 
+// A function, or the part a method shares with it. `body` is null for a declaration only. One
+// return type is in `returnType`, two or more are in `returnTypes` and then `returnType` is
+// null; a constructor has neither. Lambdas and function types hold one too, without a name of
+// their own.
 public class ASTFunction : ASTNode {
 
     ASTFunctionKind functionKind

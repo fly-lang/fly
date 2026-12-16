@@ -14,6 +14,8 @@ import fly.str
 // widened when the value does not fit an int.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// Static functions only. What a `Create` adds to the module, the class or the enum it takes is
+// said at each: the others only make the node.
 public class SemaBuilder {
 
     public SemaBuilder() { }
@@ -24,6 +26,7 @@ public class SemaBuilder {
         return imp
     }
 
+    // Added to the module's declarations. Its signature is still empty.
     public static SemaFunction CreateFunction(const SemaModule module, const SymbolTable symbols,
             const ASTFunction ast) {
         SemaFunction function = new SemaFunction(ast, symbols)
@@ -34,6 +37,7 @@ public class SemaBuilder {
         return function
     }
 
+    // Added to the module's declarations, with its `this` and its modifiers, and no member yet.
     public static SemaClassType CreateClass(const SemaModule module, const SymbolTable symbols, const ASTClass ast) {
         SemaClassType cls = new SemaClassType(ast, module, symbols)
         cls.setThis(new SemaClassInstance(cls))
@@ -140,6 +144,8 @@ public class SemaBuilder {
         return spec
     }
 
+    // Not added to the class: the caller does it with `addAttribute`. Its parent is the `this`
+    // of the class.
     public static SemaClassAttribute CreateClassAttribute(const SemaClassType cls, const ASTAttribute ast,
             const SemaType type) {
         SemaClassAttribute attr = new SemaClassAttribute(ast, cls, type)
@@ -409,6 +415,8 @@ public class SemaBuilder {
         return t.getName()
     }
 
+    // The public constructor with no parameters and an empty body of a class that declares
+    // none. The caller adds it to the class.
     public static SemaClassMethod CreateDefaultConstructor(const SemaClassType cls, const SymbolTable scope) {
         ASTClass ac = cls.getAST()
         ASTMethod ast = ASTBuilder.CreateDefaultConstructor(ac)
@@ -418,6 +426,8 @@ public class SemaBuilder {
         return dm
     }
 
+    // A method with the name of its class is a constructor. It is not added to the class, and
+    // the `abstract` modifier is not read here: `ResolverClass.method` sees to both.
     public static SemaClassMethod CreateClassMethod(const SemaClassType cls, const ASTMethod ast,
             const SymbolTable scope) {
         SemaBuilderModifiers mods = SemaBuilderModifiers.Build(ast.getModifiers())
@@ -433,6 +443,7 @@ public class SemaBuilder {
         return meth
     }
 
+    // Added to the module's declarations, without its constants.
     public static SemaEnumType CreateEnum(const SemaModule module, const SymbolTable symbols, const ASTEnum ast) {
         SemaEnumType en = new SemaEnumType(ast, module, symbols)
         SemaBuilderModifiers mods = SemaBuilderModifiers.Build(ast.getModifiers())
@@ -442,6 +453,8 @@ public class SemaBuilder {
         return en
     }
 
+    // Adds the constant to the enum with its position as value: one written in the source
+    // replaces it later (`ResolverClass.resolveEnumValues`).
     public static SemaEnumEntry CreateEnumEntry(const SemaEnumType en, const ASTEnumEntry ast) {
         // the entry's type is the ENUM itself: overloads
         // with enum params must match, and `entry.value/.name` accessor
@@ -454,6 +467,7 @@ public class SemaBuilder {
         return entry
     }
 
+    // `E.list()`, typed as an array of the enum.
     public static SemaEnumList CreateEnumList(const SemaEnumType en) {
         Map<string, SemaEnumEntry> es = en.getEntries()
         long size = (long)es.size()
@@ -461,6 +475,8 @@ public class SemaBuilder {
         return new SemaEnumList(en, arrayType)
     }
 
+    // `.name`, a string, or `.value`, an int, of the constant `entry` or of the variable `var`:
+    // the other one is null.
     public static SemaEnumAccessor CreateEnumAccessor(const SemaEnumType en, const SemaEnumEntry entry,
             const SemaVar var, const bool isName) {
         SemaType type = SemaBuiltin.getIntType()
@@ -474,6 +490,7 @@ public class SemaBuilder {
         return new SemaComment(ast)
     }
 
+    // Only the variable: the caller registers its symbol and declares it in a block.
     public static SemaLocalVar CreateLocalVar(const ASTLocalVar ast, const SemaType type) {
         SemaLocalVar v = new SemaLocalVar(ast, type)
         SemaBuilderModifiers mods = SemaBuilderModifiers.Build(ast.getModifiers())
@@ -482,6 +499,8 @@ public class SemaBuilder {
         return v
     }
 
+    // Not added to a function: the caller does it. A hidden return slot is one of these, marked
+    // with `setSynthetic`.
     public static SemaParam CreateParam(const ASTParam ast, const SemaType type) {
         SemaParam v = new SemaParam(ast, type)
         SemaBuilderModifiers mods = SemaBuilderModifiers.Build(ast.getModifiers())
@@ -490,6 +509,8 @@ public class SemaBuilder {
         return v
     }
 
+    // `ref` is what the member names, null when there is nothing to point to: then the member
+    // has no type either.
     public static SemaMember CreateMemberVar(const ASTMember ast, const SemaExpr ref, const SemaExpr parent) {
         // the member expr carries the referenced attribute's type (it used to be
         // null, which broke chained accesses like `this.kind.value` and starved
@@ -508,10 +529,13 @@ public class SemaBuilder {
         return new SemaArrayAccess(ast, base, index, elemType)
     }
 
+    // The variable of a `handle`. It has no declaration and no type.
     public static SemaError CreateErrorHandler() {
         return new SemaError(null)
     }
 
+    // Marks the code it reaches as used: the bodies of the class, and of the method, that
+    // waited for a first use are queued now. `function` may be null.
     public static SemaCall CreateCall(const ASTCall ast, const SemaType type, const SemaFunctionBase function) {
         SemaCall call = new SemaCall(ast, type)
         call.setFunction(function)
@@ -541,6 +565,8 @@ public class SemaBuilder {
         return new SemaUnary(ast, expr, t)
     }
 
+    // Typed as the left operand: the resolver changes it for a comparison or a promotion.
+    // Either operand may be null after an error.
     public static SemaBinary CreateBinary(const ASTBinary ast, const SemaExpr left, const SemaExpr right) {
         SemaType t = null
         if left != null {
@@ -549,6 +575,7 @@ public class SemaBuilder {
         return new SemaBinary(ast, left, right, t)
     }
 
+    // Also decides the result type, from the two branches. Either may be null after an error.
     public static SemaTernary CreateTernary(const ASTTernary ast, const SemaExpr cond, const SemaExpr trueExpr,
             const SemaExpr falseExpr) {
         SemaType t = null
@@ -643,6 +670,9 @@ public class SemaBuilder {
         return new SemaBoolValue(ast, t)
     }
 
+    // A literal with a point or an exponent is a double, any other an int, or a long when it
+    // does not fit. A ulong above the long range is a long here too: the check on the target
+    // type deals with it.
     public static SemaValue CreateNumberValue(const ASTNumberValue ast) {
         string raw = ast.getValue()
         SemaValue v = null
@@ -711,6 +741,7 @@ public class SemaBuilder {
         return new SemaStringValue(ast, t)
     }
 
+    // `type` is the type of an element. The elements are copied: `values` stays the caller's.
     public static SemaArrayValue CreateArrayValue(const ASTArrayValue ast, const SemaType type,
             const List<SemaExpr> values) {
         long size = (long)values.size()
@@ -724,14 +755,15 @@ public class SemaBuilder {
         return v
     }
 
+    // `type` is the struct. The caller adds the fields.
     public static SemaStructValue CreateStructValue(const ASTStructValue ast, const SemaType type) {
         return new SemaStructValue(ast, type)
     }
 
+    // `null` has no type: callers must expect a null `getType()`.
     public static SemaValue CreateNullValue(const ASTNullValue ast) {
         return new SemaNullValue(ast, null)
     }
-
 
     // ─── Statement factory methods ──────────────────────────────────────────
     public static SemaBlockStmt CreateBlockStmt(const ASTStmt ast) {
@@ -755,6 +787,7 @@ public class SemaBuilder {
     public static SemaLoopStmt CreateLoopStmt(const ASTStmt ast, const bool verifyAtEnd) {
         return new SemaLoopStmt(ast, verifyAtEnd)
     }
+    // Only for a loop over an array: the others become a `SemaLoopStmt`.
     public static SemaLoopInStmt CreateLoopInStmt(const ASTStmt ast, const SemaExpr item, const SemaExpr list,
             const SemaStmt body) {
         return new SemaLoopInStmt(ast, item, list, body)
@@ -776,16 +809,6 @@ public class SemaBuilder {
     }
 }
 
-// buildMangleKey — the memoization key of a generic specialization and its name
-// in every symbol: the specialization as it is written, `Box<int>`,
-// `Pair<int,probe.left.P>`, each argument spelled by typeSymbolName (a class or
-// an enum with the namespace of its symbols, a nested specialization with its
-// own arguments). '<', '>' and ',' cannot be part of an identifier, so no class
-// can be written with the name of a specialization, and the name depends on the
-// identity of the arguments alone. Up to 0.15 it was `Box_int`, the name a class
-// written `Box_int` has too (the two shared one initializer and one release
-// helper), and a class argument was its short name plus a number computed from
-// the path its file was given to the compiler with (fly-lang/fly#288).
 // typeParamIds — `#<id>` for each type parameter `t` is built on, in order
 // (SemaTypeParam.getId), "" for a type built on none. Not `@`: in an ELF
 // symbol it starts a version, and a shared library does not link.
@@ -831,6 +854,16 @@ public string typeParamIds(const SemaType t) {
     return r
 }
 
+// buildMangleKey — the memoization key of a generic specialization and its name
+// in every symbol: the specialization as it is written, `Box<int>`,
+// `Pair<int,probe.left.P>`, each argument spelled by typeSymbolName (a class or
+// an enum with the namespace of its symbols, a nested specialization with its
+// own arguments). '<', '>' and ',' cannot be part of an identifier, so no class
+// can be written with the name of a specialization, and the name depends on the
+// identity of the arguments alone. Up to 0.15 it was `Box_int`, the name a class
+// written `Box_int` has too (the two shared one initializer and one release
+// helper), and a class argument was its short name plus a number computed from
+// the path its file was given to the compiler with (fly-lang/fly#288).
 public string buildMangleKey(const string base, const List<SemaType> typeArgs) {
     string key = str.concat(base, "<")
     int i = 0

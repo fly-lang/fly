@@ -137,6 +137,7 @@ public string notificationJson(const string method, const JsonValue params) {
     return s
 }
 
+// The half that reads stdin and writes stdout.
 public class LspTransport {
     Reader inR
     Writer outW

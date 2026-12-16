@@ -32,6 +32,8 @@ import fly.str
 // exit a function's failures share hands it to the runtime (err_trace).
 // ─────────────────────────────────────────────────────────────────────────────
 
+// Writes the constants that describe a failure, records the path it takes, and reads both back
+// for `error`. It has no state.
 public class CodeGenFailInfo {
 
     public CodeGenFailInfo() { }

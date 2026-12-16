@@ -31,6 +31,8 @@ import fly.str
 // no parameter for it and never reads it.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// The environment of a lambda: its layout, its creation, the function that releases its captures,
+// and the captures as the lambda reads them. It has no state.
 public class CodeGenClosure {
 
     public CodeGenClosure() { }

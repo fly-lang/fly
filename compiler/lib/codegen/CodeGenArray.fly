@@ -21,6 +21,8 @@ import fly.data.List
 // the self-host "Broken function" codegen bug).
 // ─────────────────────────────────────────────────────────────────────────────
 
+// Array literals, sized declarations, subscripts, `for … in` over an array, and the reference
+// count of the buffers. It has no state: every function is static.
 public class CodeGenArray {
 
     public CodeGenArray() { }

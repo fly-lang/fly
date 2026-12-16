@@ -6,8 +6,9 @@ import fly.compiler.basic.*
 import fly.data.List
 
 // ─────────────────────────────────────────────────────────────────────────────
-// ResolverLambda — lambdas without captures (fly-lang/fly#377). Static methods
-// threading the Resolver, like the other Resolver companions.
+// ResolverLambda — lambdas (fly-lang/fly#377) and what they capture
+// (fly-lang/fly#378). Static methods threading the Resolver, like the other
+// Resolver companions.
 //
 // A lambda `(Type name, …) { body }` becomes a function of its own: a
 // SemaFunction with no symbol, private to its file, called `lambda` (its
@@ -17,15 +18,18 @@ import fly.data.List
 // declarations, so there is always one). Its
 // body is queued with the other bodies, in a scope whose parent is the block
 // that holds the lambda: a local or a parameter of the code around it is found
-// there, and reported, since capturing is not done here. The value of the
-// lambda is that function's, `{code, null}`, as for a named function
-// (SemaFuncRef).
+// there, and read through a capture, a read-only copy made when the lambda is
+// created (capture). The value of the lambda is that function's, with the
+// captures as its environment: `{code, null}` without any, as for a named
+// function (SemaFuncRef).
 //
 // A call argument has no target type while the arguments are resolved: the
 // lambda stays a pending reference until the callee's parameter type is known
 // (bindArg, from ResolverFunctionValue.bindArgs).
 // ─────────────────────────────────────────────────────────────────────────────
 
+// Static functions only. `resolve` is the entry for a lambda written where its type is known,
+// `bindArg` for one that is a call argument.
 public class ResolverLambda {
 
     public ResolverLambda() { }

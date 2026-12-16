@@ -24,10 +24,9 @@ import fly.math
 import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
-// CodeGenExpr — the SemaVisitor that lowers a function body. It implements the
-// whole SemaVisitor (statements + expressions); Stage 2 fills in expressions and
-// the minimal statement scaffolding (block / expr-stmt / return) needed to observe
-// them, leaving control-flow statements stubbed for Stage 3.
+// CodeGenExpr — the SemaVisitor that lowers a function body: statements and
+// expressions. Most visits are one line: the code is in the static companions
+// (CodeGenStmt, CodeGenExprOps, CodeGenCall, CodeGenClass, CodeGenArray, …).
 //
 // Each expr visit stores its LLVM value on the node (SemaExpr.llvmValue); gen()
 // reads it back. addrMode flips a variable visit between LOAD (rvalue) and its
@@ -44,6 +43,9 @@ struct HeldTemp {
     int window          // needed only if the window may give a value back (CodeGenEffects); -1: always
 }
 
+// One visitor per body: it holds what is true of the body being generated (the exits, the open
+// scopes, the temporaries held). It is also used for helpers of the module that have no Fly
+// function.
 public class CodeGenExpr : SemaVisitor {
 
     CodeGenModule cgm
@@ -102,6 +104,8 @@ public class CodeGenExpr : SemaVisitor {
     pointer handleTemps    // temps.size() when handleSafe was set: those above it are the
                            // ones a failure releases on its way to handleSafe
 
+    // Writes with the builder of `cgm`, where it is now. Who makes it sets what the body has: the
+    // function, the error slot.
     public CodeGenExpr(const CodeGenModule cgm) {
         this.cgm = cgm
         CodeGenLLVM c = cgm.getCg()
@@ -194,6 +198,7 @@ public class CodeGenExpr : SemaVisitor {
         this.position(onBB)
         return offBB
     }
+    // Ends the guarded code; `offBB` is what `guardBegin` returned.
     public void guardEnd(const pointer offBB) {
         if offBB != 0 {
             this.br(offBB)
@@ -297,7 +302,6 @@ public class CodeGenExpr : SemaVisitor {
         this.movedVar = v
     }
 
-    // isMoved — is `e` the local `return` is moving (its reference taken as it is)
     // setCallValue — the function value the next call through a value calls
     // (CodeGenCall.valueCall).
     public void setCallValue(const pointer fv) {
@@ -307,6 +311,7 @@ public class CodeGenExpr : SemaVisitor {
         return this.callValue
     }
 
+    // isMoved — is `e` the local `return` is moving (its reference taken as it is)
     public bool isMoved(const SemaExpr e) {
         if this.movedVar == null {
             return false
@@ -897,7 +902,9 @@ public class CodeGenExpr : SemaVisitor {
         return e.getLlvmValue()
     }
 
-    // ── statements (minimal for Stage 2) ──────────────────────────────────────
+    // ── statements ──────────────────────────────────────
+    // A scope: its statements, then the release of its locals if the end is reached. In a suite
+    // `case` a statement that failed jumps to the end of the case.
     public void visit(const SemaBlockStmt node) {
         List<SemaStmt> content = node.getContent()
         // Enter the scope. Its allocs are the locals DECLARED in it, so none has
@@ -970,6 +977,8 @@ public class CodeGenExpr : SemaVisitor {
             this.emitFrameCleanup(this.frames.get(i))
         }
     }
+    // For a `return`: releases the temporaries held and the locals of every scope of the
+    // function. A failure leaves through `emitFailReturnCleanup`.
     public void emitReturnCleanup() {
         bool saved = this.returnCleanup
         this.returnCleanup = true
@@ -985,6 +994,8 @@ public class CodeGenExpr : SemaVisitor {
         this.emitTempsRelease(this.handleTemps)
         this.emitFailCleanup(this.spanAbove(this.handleDepth))
     }
+    // Whether `emitHandleCleanup` has anything to release; if not, a check can branch straight to
+    // `handleSafe`.
     public bool handleNeedsCleanup() {
         return this.temps.size() > this.handleTemps || this.needsCleanup(this.spanAbove(this.handleDepth))
     }
@@ -995,6 +1006,7 @@ public class CodeGenExpr : SemaVisitor {
         this.emitTempsRelease(0)
         this.emitFailCleanup(this.spanAbove(this.caseDepth))
     }
+    // The same for `emitCaseCleanup`.
     public bool caseNeedsCleanup() {
         return this.temps.size() > 0 || this.needsCleanup(this.spanAbove(this.caseDepth))
     }
@@ -1209,6 +1221,7 @@ public class CodeGenExpr : SemaVisitor {
         }
     }
 
+    // An expression used as a statement: the values it returns are released at once.
     public void visit(const SemaExprStmt node) {
         SemaExpr e = node.getExpr()
         if e != null {
@@ -1224,6 +1237,8 @@ public class CodeGenExpr : SemaVisitor {
     public void visit(const SemaReturnStmt node) {
         CodeGenStmt.ret(this, node)
     }
+    // A declaration: the local with its value, what is now known of its null, and its description
+    // for the debugger.
     public void visit(const SemaDeclStmt node) {
         CodeGenStmt.decl(this, node)
         this.nn.assigned(node.getVar(), node.getExpr())
@@ -1252,6 +1267,7 @@ public class CodeGenExpr : SemaVisitor {
     }
 
     // ── value expressions ─────────────────────────────────────────────────────
+    // An integer constant of the type the literal resolved to.
     public void visit(const SemaIntValue node) {
         pointer ty = this.lowerType(node.getType())
         long v = parseLong(node.getValue())
@@ -1259,6 +1275,7 @@ public class CodeGenExpr : SemaVisitor {
         this.llvm.constInt(ty, v, true, c)
         node.setLlvmValue(c)
     }
+    // `true` is 1 and `false` is 0, in an `i1`.
     public void visit(const SemaBoolValue node) {
         pointer ty = this.lowerType(node.getType())
         long v = 0
@@ -1269,6 +1286,7 @@ public class CodeGenExpr : SemaVisitor {
         this.llvm.constInt(ty, v, false, c)
         node.setLlvmValue(c)
     }
+    // A floating-point constant of the type the literal resolved to.
     public void visit(const SemaFloatValue node) {
         pointer ty = this.lowerType(node.getType())
         // LLVM parses the literal's text: correctly rounded, exponent included.
@@ -1278,6 +1296,7 @@ public class CodeGenExpr : SemaVisitor {
         this.llvm.constRealOfString(ty, node.getValue(), c)
         node.setLlvmValue(c)
     }
+    // Always a null `ptr`, whatever type it is used as.
     public void visit(const SemaNullValue node) {
         pointer ty = this.ptrType()
         pointer c
@@ -1329,6 +1348,8 @@ public class CodeGenExpr : SemaVisitor {
         node.setLlvmValue(cmp)
     }
 
+    // A parameter, a local or `this`: its value, or its address in `addrMode`. Taking the address
+    // counts as a write: the variable is no longer known not null.
     public void genVarAccess(const SemaVar v) {
         pointer addr = v.getLlvmAlloca()
         if this.addrMode {
@@ -1393,6 +1414,8 @@ public class CodeGenExpr : SemaVisitor {
     }
 
     // ── binary ────────────────────────────────────────────────────────────────
+    // Chooses the function of CodeGenExprOps for the operator. After an assignment the left side
+    // may be known not null.
     public void visit(const SemaBinary node) {
         ASTBinary ba = node.getAST()
         ASTBinaryKind k = ba.getBinaryKind()
@@ -1423,6 +1446,8 @@ public class CodeGenExpr : SemaVisitor {
     }
 
     // ── calls + member access ─────────────────────────────────────────────────
+    // Keeps the position of the call while its code is generated, for the failures it may have;
+    // the position of an outer call comes back afterwards.
     public void visit(const SemaCall node) {
         SourceLocation outer = this.callLoc
         ASTCall ast = node.getAST()
@@ -1432,6 +1457,8 @@ public class CodeGenExpr : SemaVisitor {
         this.genCall(node)
         this.callLoc = outer
     }
+    // The four kinds of call, in the order they are told apart: through a function value, `new`,
+    // on a receiver, to a function.
     void genCall(const SemaCall node) {
         if node.getCallee() != null {
             CodeGenCall.valueCall(this, node)
@@ -1489,6 +1516,7 @@ public class CodeGenExpr : SemaVisitor {
     }
 
     // ── enums (each entry is its value, lowered to i32) ───────────────
+    // An entry is its value, a constant.
     public void visit(const SemaEnumEntry node) {
         pointer ty = this.lowerType(node.getType())
         long idx = node.getValue()
@@ -1531,6 +1559,8 @@ public class CodeGenExpr : SemaVisitor {
     public void visit(const SemaFailStmt node) {
         CodeGenError.emitFail(this, node)
     }
+    // After a `handle`, only what was known not null before it, and the block never wrote, still
+    // is.
     public void visit(const SemaHandleStmt node) {
         // a failure leaves the block from anywhere in it
         NullState before = this.nn.save(this.terminated)
@@ -1540,7 +1570,7 @@ public class CodeGenExpr : SemaVisitor {
         delete before
     }
 
-    // ── stubbed (later stages) ────────────────────────────────────────────────
+    // ── the other nodes ────────────────────────────────────────────────
     public void visit(const SemaEnumList node) { }
 
     // string literal → a constant %string { ptr, len } over a private global with
@@ -1557,6 +1587,7 @@ public class CodeGenExpr : SemaVisitor {
     public void visit(const SemaStructValue node) {
         CodeGenClass.structValue(this, node)
     }
+    // A `for … in`, with the null checks of its body settled at its end, as for every loop.
     public void visit(const SemaLoopInStmt node) {
         this.nn.loopBegin()
         // the item is written at every turn
@@ -1564,6 +1595,8 @@ public class CodeGenExpr : SemaVisitor {
         CodeGenArray.loopIn(this, node)
         this.nn.loopEnd(this)
     }
+    // A `delete` gives back the values of the object: noted before its code, for the values in
+    // use around it.
     public void visit(const SemaDeleteStmt node) {
         // the object's values are given back (fly-lang/fly#501)
         this.cgm.getEffects().touch(this.getFailNode())

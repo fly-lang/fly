@@ -4,6 +4,7 @@ import fly.compiler.basic.SourceLocation
 import fly.compiler.ast.ASTBase
 import fly.compiler.ast.ASTKind
 
+// One segment of a dotted name, with its own place.
 public class ASTName : ASTBase {
 
     string name

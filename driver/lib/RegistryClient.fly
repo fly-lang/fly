@@ -109,6 +109,8 @@ public string registryRoot() {
     return path.join(dir, "registry")
 }
 
+// The client of one command: it connects once and keeps the address. A call that gives nothing
+// leaves the reason in `getProblem`.
 public class RegistryClient {
 
     // how long a fly-registry this fly started waits for a request before it

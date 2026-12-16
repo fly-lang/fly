@@ -64,6 +64,8 @@ import fly.llvm
 //   128 bitmaps (small)
 // ─────────────────────────────────────────────────────────────────────────────
 
+// The state of the heap, the threads, the wait calls and the wipe calls that is not in the control
+// block at `base`.
 class ObjHeapState {
     static pointer base = 0         // the control block (64 KiB aligned)
     static int state = 0            // 0 not set up, 1 on, 2 off (system malloc), 3 released
@@ -236,6 +238,8 @@ public void fn_run(const pointer at, const pointer slot, bool out) {
 public void atomic_load_i64(const pointer addr, long out) {
     llvm.ptrReadLong(addr, 0, out)
 }
+
+// Never run as it is: see `atomic_load_i64`.
 public void atomic_store_i64(const pointer addr, const long val) {
     llvm.ptrPokeLong(addr, 0, val)
 }
@@ -343,6 +347,9 @@ public void word_lock(const pointer w) {
     }
     fly.runtime.os_error_set(code)
 }
+
+// Release the lock word `w`. Only when others sleep on it (the word was 2) does it call the system,
+// to wake one; the thread's error code stays as it was.
 public void word_unlock(const pointer w) {
     int old = 0
     fly.runtime.__atomic_fetch_add_4(w, 0 - 1, 4, old)
@@ -626,10 +633,12 @@ public void thread_wait_all() {
 
 // ── locking ──────────────────────────────────────────────────────────────────
 
+// Take the heap's lock. Callers do it only once a thread was spawned.
 private void ohLock() {
     fly.runtime.word_lock(ObjHeapState.base)
 }
 
+// Release the heap's lock.
 private void ohUnlock() {
     fly.runtime.word_unlock(ObjHeapState.base)
 }
@@ -645,6 +654,7 @@ private void ohBit(const pointer bm, const int i, bool out) {
     out = (w & m) != 0
 }
 
+// Set or clear bit `i` of the bitmap at `bm`.
 private void ohSetBit(const pointer bm, const int i, const bool on) {
     int off = (i >> 6) * 8
     long w = 0
@@ -807,24 +817,32 @@ private void ohCur(const pointer st, const int c, pointer out) {
         out = ObjHeapState.base + 256 + 8 * c
     }
 }
+
+// Where the list of the spans with free slots starts.
 private void ohPart(const pointer st, const int c, pointer out) {
     out = st + 8
     if st == 0 {
         out = ObjHeapState.base + 512 + 8 * c
     }
 }
+
+// Where the list of the empty spans kept for reuse starts.
 private void ohPool(const pointer st, pointer out) {
     out = st + 16
     if st == 0 {
         out = ObjHeapState.base + 72
     }
 }
+
+// Where the number of spans in that pool is kept.
 private void ohPoolN(const pointer st, pointer out) {
     out = st + 32
     if st == 0 {
         out = ObjHeapState.base + 80
     }
 }
+
+// Where the list of the freed runs of large objects starts.
 private void ohRuns(const pointer st, pointer out) {
     out = st + 24
     if st == 0 {
@@ -854,6 +872,7 @@ private void ohPartialPush(const pointer s, const pointer head) {
     llvm.ptrPokeInt(s, 48, 1)
 }
 
+// Take span `s` out of the list at `head`; nothing when it is not in one.
 private void ohPartialRemove(const pointer s, const pointer head) {
     int inList = 0
     llvm.ptrReadInt(s, 48, inList)
@@ -1016,8 +1035,6 @@ private void ohPoolSpan(const pointer s) {
 
 // ── allocation ───────────────────────────────────────────────────────────────
 
-// ohLarge — an object above 2 KiB of the class `st`: a run of spans of its
-// own, the object 128 bytes in (a run of enough spans the class freed first).
 // ohTakeRun — a freed run of the class `st` of at least `need` spans,
 // recommitted; 0 when it has none or the system refuses.
 private void ohTakeRun(const pointer st, const long need, pointer out) {
@@ -1066,6 +1083,8 @@ private void ohTakeRun(const pointer st, const long need, pointer out) {
     out = s
 }
 
+// ohLarge — an object above 2 KiB of the class `st`: a run of spans of its
+// own, the object 128 bytes in (a run of enough spans the class freed first).
 private void ohLarge(const ulong size, const pointer st, pointer out) {
     out = 0
     pointer cb = ObjHeapState.base
@@ -2338,6 +2357,8 @@ public void obj_case_begin() {
     ohStaticClear()
 }
 
+// The other half of `obj_case_begin`: print the warning, with how many objects and bytes the case
+// left. What static fields hold is not counted.
 public void obj_case_end() {
     long held = ObjStaticState.count
     long heldBytes = ObjStaticState.bytes
@@ -2537,6 +2558,7 @@ private void ohHeld(const pointer s, const int i, bool out) {
 
 // ── output (stderr; the report runs once, allocating is fine) ────────────────
 
+// A Fly string on stderr.
 private void ohLit(const string s) {
     pointer p = 0
     llvm.strGetPtr(s, p)
@@ -2546,6 +2568,7 @@ private void ohLit(const string s) {
     fly.runtime.io_write(2, p, (ulong)n, w)
 }
 
+// The NUL-terminated `s` on stderr.
 private void ohCStr(const pointer s) {
     int n = 0
     bool go = true
@@ -2562,6 +2585,7 @@ private void ohCStr(const pointer s) {
     fly.runtime.io_write(2, s, (ulong)n, w)
 }
 
+// `v`, not negative, in decimal on stderr.
 private void ohDec(const long v) {
     pointer buf = 0
     fly.runtime.malloc(24, buf)
@@ -4677,6 +4701,7 @@ public void obj_wipe_exit(const pointer frame) {
 // Entry, 32 bytes: 0 slot   8 code (int)   12 what its path is kept under (int)
 // 16 message   24 descriptor.
 
+// The list of the attached failures, one for all slots and threads.
 class ErrChainState {
     static pointer buf = 0          // the entries
     static long count = 0
@@ -4685,6 +4710,7 @@ class ErrChainState {
     public ErrChainState() { }
 }
 
+// Take the lock of the list, which exists only once a thread was spawned.
 private void ecLock() {
     pointer lk = ErrChainState.lock
     if lk == 0 {
@@ -4693,6 +4719,7 @@ private void ecLock() {
     fly.runtime.word_lock(lk)
 }
 
+// Release the lock `ecLock` took.
 private void ecUnlock() {
     pointer lk = ErrChainState.lock
     if lk == 0 {

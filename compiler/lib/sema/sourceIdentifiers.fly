@@ -207,6 +207,7 @@ public string importDisplayName(const SemaImport imp) {
     return res
 }
 
+// A space, a tab or a carriage return; not a newline, which ends a line.
 bool isBlank(const int c) {
     return c == 32 || c == 9 || c == 13
 }

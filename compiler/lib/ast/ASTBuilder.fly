@@ -14,6 +14,8 @@ import fly.data.*
 //     (pass null).
 // ─────────────────────────────────────────────────────────────────────────────
 
+// How the parser makes nodes; some (loops, switches, calls) it builds by hand. Except where
+// said, a `Create` that takes the parent has already added the node to it.
 public class ASTBuilder {
 
     public ASTBuilder() { }
@@ -22,6 +24,7 @@ public class ASTBuilder {
     public static ASTModule CreateModule(const SourceLocation loc, const string name) {
         return new ASTModule(loc, name)
     }
+    // A module read from a `.fly.h`: declarations only, defined in another library.
     public static ASTModule CreateHeader(const SourceLocation loc, const string name) {
         ASTModule m = new ASTModule(loc, name)
         m.setHeader(true)
@@ -41,6 +44,7 @@ public class ASTBuilder {
         module.setNameSpace(ns)
         return ns
     }
+    // Adds the import to the module twice, as a node and in its typed list of imports.
     public static ASTImport CreateImport(const ASTModule module, const SourceLocation loc, const List<ASTName> names,
             const List<ASTName> alias, const bool wildcard) {
         ASTImport imp = new ASTImport(loc, names, alias, wildcard)
@@ -50,6 +54,7 @@ public class ASTBuilder {
     }
 
     // ── Function / class / attribute / method / enum ─────────────────────────
+    // A null `body` is a declaration only, as in a header.
     public static ASTFunction CreateFunction(const ASTModule module, const SourceLocation loc, const string name,
             const List<ASTModifier> modifiers, const List<ASTParam> params, const ASTBlockStmt body) {
         ASTFunction function = new ASTFunction(loc, modifiers, name, params, ASTFunctionKind.F_FUNCTION)
@@ -65,6 +70,7 @@ public class ASTBuilder {
         module.addNode(cls)
         return cls
     }
+    // `expr` is the field's initializer, null for none.
     public static ASTAttribute CreateClassAttribute(const SourceLocation loc, const ASTClass cls, const ASTType type,
             const string name, const List<ASTModifier> modifiers, const ASTExpr expr) {
         ASTAttribute attr = new ASTAttribute(loc, type, name, modifiers)
@@ -72,6 +78,8 @@ public class ASTBuilder {
         cls.addNode(attr)
         return attr
     }
+    // The constructor without parameters of a class that declares none: public, empty body. Its
+    // place is offset 0 of the source, since no text stands for it.
     public static ASTMethod CreateDefaultConstructor(const ASTClass cls) {
         SourceLocation loc = slGetFileLoc(0)
         List<ASTModifier> modifiers = new List<ASTModifier>()
@@ -83,6 +91,8 @@ public class ASTBuilder {
         // NOT added to the class: the Resolver registers the default ctor at the Sema level.
         return method
     }
+    // A method or a constructor. A null `body` is one without a body: abstract, of an
+    // interface, or declared in a header.
     public static ASTMethod CreateClassMethod(const SourceLocation loc, const ASTClass cls, const string name,
             const List<ASTModifier> modifiers, const List<ASTParam> params, const ASTBlockStmt body) {
         ASTMethod method = new ASTMethod(loc, modifiers, name, params)
@@ -98,6 +108,8 @@ public class ASTBuilder {
         module.addNode(e)
         return e
     }
+    // Numbers the constant by the ones already in `e`. `modifiers` is not kept: a constant has
+    // none.
     public static ASTEnumEntry CreateEnumEntry(const SourceLocation loc, const ASTEnum e, const string name,
             const List<ASTModifier> modifiers) {
         ASTEnumEntry entry = new ASTEnumEntry(loc, e, name)
@@ -137,6 +149,7 @@ public class ASTBuilder {
     public static ASTType CreateLongType(const SourceLocation loc) {
         return new ASTBuiltinType(loc, ASTBuiltinTypeKind.TYPE_LONG)
     }
+    // The `pointer` type.
     public static ASTType CreatePtrSizeType(const SourceLocation loc) {
         return new ASTBuiltinType(loc, ASTBuiltinTypeKind.TYPE_POINTER)
     }
@@ -158,10 +171,13 @@ public class ASTBuilder {
     public static ASTType CreateErrorType(const SourceLocation loc) {
         return new ASTBuiltinType(loc, ASTBuiltinTypeKind.TYPE_ERROR)
     }
+    // `sizeExpr` is null for `T[]`. With several dimensions the parser calls it from the last
+    // to the first, so the outermost array is the first bracket.
     public static ASTArrayType CreateArrayType(const SourceLocation loc, const ASTType elementType,
             const ASTExpr sizeExpr) {
         return new ASTArrayType(loc, elementType, sizeExpr)
     }
+    // A type named by its path, `A.B.C`, without type arguments.
     public static ASTType CreateType(const SourceLocation loc, const List<ASTName> names) {
         return new ASTNamedType(loc, names)
     }
@@ -173,16 +189,19 @@ public class ASTBuilder {
     public static ASTBoolValue CreateBoolValue(const SourceLocation loc, const bool val) {
         return new ASTBoolValue(loc, val)
     }
+    // `val` is the number as written, already checked by the parser.
     public static ASTNumberValue CreateNumberValue(const SourceLocation loc, const string val) {
         return new ASTNumberValue(loc, val)
     }
     public static ASTStringValue CreateStringValue(const SourceLocation loc, const string val) {
         return new ASTStringValue(loc, val)
     }
+    // `texts` has one element more than `exprs`; the node takes the three lists as its own.
     public static ASTInterp CreateInterp(const SourceLocation loc, const List<string> texts,
             const List<ASTExpr> exprs, const List<ASTFormat> formats) {
         return new ASTInterp(loc, texts, exprs, formats)
     }
+    // Copies `values`: the list stays the caller's to delete.
     public static ASTArrayValue CreateArrayValue(const SourceLocation loc, const List<ASTExpr> values) {
         ASTArrayValue arr = new ASTArrayValue(loc)
         arr.setValues(values)
@@ -193,6 +212,8 @@ public class ASTBuilder {
     }
 
     // ── Vars ─────────────────────────────────────────────────────────────────
+    // Not added to anything: the caller collects the parameters in the list it hands to the
+    // function. `defaultValue` is null for a parameter without one.
     public static ASTParam CreateParam(const SourceLocation loc, const ASTType type, const string name,
             const List<ASTModifier> modifiers, const ASTValue defaultValue) {
         ASTParam param = new ASTParam(loc, type, name, modifiers)
@@ -206,12 +227,15 @@ public class ASTBuilder {
         }
         return param
     }
+    // Only the variable: `CreateDeclStmt` puts it in a block.
     public static ASTLocalVar CreateLocalVar(const SourceLocation loc, const ASTType type, const string name,
             const List<ASTModifier> modifiers) {
         return new ASTLocalVar(loc, type, name, modifiers)
     }
 
     // ── Expressions ──────────────────────────────────────────────────────────
+    // Wraps each expression of `args` in an `ASTArg`; the list stays the caller's. `parent` is
+    // the receiver, what stands before the dot, null for a plain call.
     public static ASTCall CreateCall(const SourceLocation loc, const string name, const List<ASTExpr> args,
             const ASTCallKind callKind, const ASTExpr parent) {
         ASTCall call = new ASTCall(loc, name, callKind)
@@ -228,11 +252,13 @@ public class ASTBuilder {
         }
         return call
     }
+    // A use of `var` made by the compiler, at the place of its declaration.
     public static ASTIdentifier CreateIdentifier(const ASTVar var) {
         ASTIdentifier identifier = new ASTIdentifier(var.getLoc(), var.getName())
         identifier.setVar(var)
         return identifier
     }
+    // A name as written. `parent` may be null.
     public static ASTIdentifier CreateIdentifier(const SourceLocation loc, const string name, const ASTExpr parent) {
         ASTIdentifier identifier = new ASTIdentifier(loc, name)
         if parent != null {
@@ -249,9 +275,11 @@ public class ASTBuilder {
     public static ASTUnary CreateUnary(const SourceLocation loc, const ASTUnaryKind opKind, const ASTExpr expr) {
         return new ASTUnary(loc, opKind, expr)
     }
+    // The node is placed at the type, where `(T)x` begins.
     public static ASTCast CreateCast(const ASTExpr expr, const ASTType toType) {
         return new ASTCast(expr, toType)
     }
+    // `opLocation` is the operator's place: the node itself starts at `leftExpr`.
     public static ASTBinary CreateBinary(const SourceLocation opLocation, const ASTBinaryKind opKind,
             const ASTExpr leftExpr, const ASTExpr rightExpr) {
         return new ASTBinary(opKind, opLocation, leftExpr, rightExpr)
@@ -273,16 +301,19 @@ public class ASTBuilder {
         parent.addContent(stmt)
         return stmt
     }
+    // An empty statement: the caller sets its expression.
     public static ASTExprStmt CreateExprStmt(const ASTBlockStmt parent, const SourceLocation loc) {
         ASTExprStmt stmt = new ASTExprStmt(loc)
         parent.addContent(stmt)
         return stmt
     }
+    // A bare `fail`: the caller adds the operands that were written.
     public static ASTFailStmt CreateFailStmt(const ASTBlockStmt parent, const SourceLocation loc) {
         ASTFailStmt stmt = new ASTFailStmt(loc)
         parent.addContent(stmt)
         return stmt
     }
+    // Also makes the statement the parent of `blockStmt`, its body.
     public static ASTHandleStmt CreateHandleStmt(const ASTBlockStmt parent, const SourceLocation loc,
             const ASTBlockStmt blockStmt) {
         ASTHandleStmt handleStmt = new ASTHandleStmt(loc)
@@ -291,18 +322,21 @@ public class ASTBuilder {
         blockStmt.setParent(handleStmt)
         return handleStmt
     }
+    // Also sets `parent` as the statement's parent.
     public static ASTBreakStmt CreateBreakStmt(const ASTBlockStmt parent, const SourceLocation loc) {
         ASTBreakStmt brk = new ASTBreakStmt(loc)
         parent.addContent(brk)
         brk.setParent(parent)
         return brk
     }
+    // Also sets `parent` as the statement's parent.
     public static ASTContinueStmt CreateContinueStmt(const ASTBlockStmt parent, const SourceLocation loc) {
         ASTContinueStmt cont = new ASTContinueStmt(loc)
         parent.addContent(cont)
         cont.setParent(parent)
         return cont
     }
+    // `delete target`. Also sets `parent` as the statement's parent.
     public static ASTDeleteStmt CreateDeleteStmt(const ASTBlockStmt parent, const SourceLocation loc,
             const ASTExpr target) {
         ASTDeleteStmt del = new ASTDeleteStmt(loc, target)
@@ -310,6 +344,7 @@ public class ASTBuilder {
         del.setParent(parent)
         return del
     }
+    // Makes `body` the function's body, with no parent statement, and returns it.
     public static ASTBlockStmt CreateBody(const ASTFunction function, const ASTBlockStmt body) {
         body.setParent(null)
         function.setBody(body)
@@ -318,11 +353,14 @@ public class ASTBuilder {
     public static ASTBlockStmt CreateBlockStmt(const SourceLocation loc) {
         return new ASTBlockStmt(loc)
     }
+    // An empty block whose parent is `parent`. It is not added to its content.
     public static ASTBlockStmt CreateBlockStmtChild(const ASTStmt parent, const SourceLocation loc) {
         ASTBlockStmt block = new ASTBlockStmt(loc)
         block.setParent(parent)
         return block
     }
+    // A case of a test suite, added to the block as a statement; the cases of a `switch` go to
+    // `ASTSwitchStmt.addCase` instead.
     public static ASTCaseStmt CreateCaseStmt(const ASTBlockStmt parent, const SourceLocation loc, const ASTExpr expr,
             const ASTBlockStmt body) {
         ASTCaseStmt c = new ASTCaseStmt(loc)
@@ -331,6 +369,7 @@ public class ASTBuilder {
         parent.addContent(c)
         return c
     }
+    // A `test` statement with an empty body already in it.
     public static ASTTestStmt CreateTestStmt(const ASTBlockStmt parent, const SourceLocation loc) {
         ASTTestStmt stmt = new ASTTestStmt(loc)
         ASTBlockStmt body = new ASTBlockStmt(loc)

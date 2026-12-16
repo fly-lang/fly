@@ -8,6 +8,7 @@ import fly.data.List
 // DiagnosticsEngine (emitWith). Arguments are kept as a List<string>.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// A diagnostic not reported yet. Nothing is shown, checked or counted until `emitWith`.
 public class PartialDiagnostic {
     DiagID id
     SourceLocation loc

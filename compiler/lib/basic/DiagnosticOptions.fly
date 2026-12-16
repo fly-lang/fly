@@ -8,6 +8,8 @@ import fly.str
 // plus the list of warnings switched off by name.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// How the engine treats the warnings. The engine reads the three warning settings alone:
+// `pedantic`, the tab stop and the error limit change nothing.
 public class DiagnosticOptions {
     bool warningsAsErrors   // -Werror: promote warnings to errors
     bool ignoreWarnings     // -w: suppress all warnings
@@ -59,6 +61,7 @@ public class DiagnosticOptions {
         this.disabled = list
     }
 
+    // `name` is what `warningName` gives for the warning, as in `--no-warn=<name>`.
     public bool isWarningDisabled(const string name) {
         return str.contains(this.disabled, ";{name};")
     }

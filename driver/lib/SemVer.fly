@@ -54,6 +54,8 @@ public class SemVer : Pooled {
     public int moreCount() {
         return (int)this.more.size()
     }
+    // The number at `idx` after the third, 0 past the last one: `1.2.3` and `1.2.3.0` compare
+    // equal.
     public int moreAt(const int idx) {
         if idx < this.more.size() {
             return this.more.get(idx)
@@ -64,6 +66,8 @@ public class SemVer : Pooled {
         this.more.add(n)
     }
 
+    // Whether this is a free version. `fly.str` is written in full in this class: its method `str`
+    // hides the short prefix.
     public bool isFree() {
         return fly.str.isEmpty(this.free) == false
     }
@@ -74,7 +78,7 @@ public class SemVer : Pooled {
         this.free = text
     }
 
-    // fully-qualified: inside a method named `str` the short prefix is shadowed
+    // The version as text: the text of a free one, else its numbers, at least three of them.
     public string str() {
         if this.isFree() {
             return this.free
@@ -141,15 +145,18 @@ public class SemVer : Pooled {
     public bool eq(const SemVer o) {
         return this.cmp(o) == 1
     }
+    // True for two different versions when either is free: they have no order (see `cmp`).
     public bool lt(const SemVer o) {
         return this.cmp(o) == 0
     }
     public bool gt(const SemVer o) {
         return this.cmp(o) == 2
     }
+    // As `lt`, true for any pair with a free version in it.
     public bool lte(const SemVer o) {
         return this.cmp(o) <= 1
     }
+    // With a free version on either side, true only for the same text.
     public bool gte(const SemVer o) {
         return this.cmp(o) >= 1
     }
@@ -213,10 +220,12 @@ public class SemVerRange : Pooled {
     public void add(const Atom a) {
         this.atoms.add(a)
     }
+    // Whether the range was written `*` or left empty. `matches` is then always true.
     public bool isAny() {
         return this.atoms.size() == 0
     }
 
+    // Whether every atom takes `v`; true for a range with none, even for a free version.
     public bool matches(const SemVer v) {
         // `int i` (not pointer): matches the compiler-sources convention so this
         // compiles under BOTH std trees (reference List.size()=int, self-host=pointer).
@@ -405,6 +414,8 @@ public void rangeAddAtom(const SemVerRange range, const string tok) {
     range.add(new Atom(1, semverParse(tok)))
 }
 
+// The first version `^base` does not take: the next one of the leftmost number that is not 0. For
+// `^0.0.3` it is `0.0.4`, and for `^0` it is `0.0.1`.
 public SemVer caretUpper(const SemVer base) {
     if base.getMajor() > 0 {
         return new SemVer(base.getMajor() + 1, 0, 0)
@@ -415,6 +426,8 @@ public SemVer caretUpper(const SemVer base) {
     }
 }
 
+// The first version `~base` does not take. `dots` is how many dots the requirement is written with:
+// `~1` stops before `2`, `~1.2` and `~1.2.3` before `1.3`.
 public SemVer tildeUpper(const SemVer base, const int dots) {
     if dots >= 1 {
         return new SemVer(base.getMajor(), base.getMinor() + 1, 0)

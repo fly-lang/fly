@@ -188,6 +188,8 @@ public string darwinSdkPath() {
     return ""
 }
 
+// The link of one artifact for one target. The triple and the options it is given stay the
+// caller's.
 public class ToolChain {
 
     DiagnosticsEngine diags
@@ -323,6 +325,9 @@ public class ToolChain {
     }
 
     // ── BuildOutput — top-level dispatcher ────────────────────────────────────
+    // Links the objects and archives of the ";"-list into the output file of `frontendOpts`, with
+    // the function of the target's system. False when it fails, the error printed by this class or
+    // by the linker.
     public bool BuildOutput(const string inFilesSemi, const FrontendOptions frontendOpts) {
         string outFileName = frontendOpts.getOutputFile()
         // A generated .fly.h is a standalone artifact, never an input to the linker.
@@ -589,6 +594,8 @@ public class ToolChain {
     }
 
     // ── LinkLinux — the core ──────────────────────────────────────────────────
+    // An ELF program or dynamic library, through `ld.lld`. The order of the arguments matters: the
+    // start files, the objects, the archives of Fly, then the system libraries.
     public bool LinkLinux(const string inFilesSemi, const string outFile, const FrontendOptions frontendOpts) {
         List<string> h = new List<string>()
 
@@ -940,6 +947,9 @@ public class ToolChain {
     }
 
     // ── LinkWindows — the -msvc triple (lld-link); SDK discovery stubbed ──────
+    // Only for an explicit `-msvc` target: `LinkWindowsGNU` is the link of every other Windows
+    // build. With no search for Visual Studio, its libraries must be where the linker finds them by
+    // itself, or in a `-L` directory.
     public bool LinkWindows(const string inFilesSemi, const string outFile) {
         List<string> h = new List<string>()
         // A dynamic library (--lib-dyn) is a .dll produced with /dll — which also
@@ -1305,6 +1315,8 @@ public class ToolChain {
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
+    // Whether to link a position-independent executable. Never for a dynamic library or a static
+    // program, whatever the option says.
     public bool getPIE() {
         if this.codeGenOpts.getShared() || this.codeGenOpts.getStatic() {
             return false
@@ -1312,6 +1324,7 @@ public class ToolChain {
         return this.codeGenOpts.getPIE()
     }
 
+    // True for 32-bit ARM alone; AArch64 big-endian is told apart by the caller.
     public bool isArmBigEndian() {
         return this.t.getArch() == Arch.ARMEB
     }
@@ -1404,6 +1417,8 @@ public class ToolChain {
         return ""
     }
 
+    // The path of the file `name` in the first directory of the ";"-list that has it, "" when none
+    // does. Unlike `GetFilePath`, an empty directory is tried too.
     public string getCompilerRT(const string name, const string pathList) {
         int n = strlist.segCount(pathList)
         int i = 0
@@ -1624,6 +1639,7 @@ public class ToolChain {
         return ""
     }
 
+    // The archive of the runtime, "" when it is missing (`requireFlyArchives` says so).
     public string GetRuntimeLibPath() {
         string base = this.codeGenOpts.getRuntimeLibDir()
         string p1 = path.join(base, "fly_runtime_lib.a")
@@ -1682,6 +1698,7 @@ public class ToolChain {
         return ""
     }
 
+    // The archive that takes the place of the TLS backend when the link has none.
     public string GetTlsStubPath() {
         string base = this.codeGenOpts.getRuntimeLibDir()
         string p1 = path.join(base, "fly_tls_stub.a")
@@ -1695,15 +1712,6 @@ public class ToolChain {
         return ""
     }
 
-    // addTlsArchives — the real backend (when wantsTls() and only where one exists),
-    // else the stub.
-    //
-    // `dep1`/`dep2` are the SYSTEM libraries that backend needs, and they differ
-    // per platform: OpenSSL wants -lssl -lcrypto, Schannel wants -lsecur32
-    // -lcrypt32. They are passed in rather than chosen here because the caller is
-    // already the platform-specific link function, and hardcoding one pair made
-    // the Windows link ask for OpenSSL. They must follow the archive: the linker
-    // resolves left to right.
     // addLibDirs — one `<prefix><dir>` per -L, in the order given: the linker
     // searches every package dir (fly-lang/fly#287 — only the last one was kept).
     public void addLibDirs(const List<string> h, const string prefix) {
@@ -1749,8 +1757,8 @@ public class ToolChain {
 
     // effectiveRpaths — the --rpath list, plus `$ORIGIN` when a dynamic library
     // is linked and the list does not name it: a program finds its dynamic
-    // libraries next to itself on every system (PE does so by itself), and
-    // --rpath adds other places. Pure, for ToolChainSuite.
+    // libraries next to itself on every system (PE does so by itself),
+    // and --rpath adds other places. Pure, for ToolChainSuite.
     public string effectiveRpaths(const string rpaths, const string dynLibs) {
         if strlist.segCount(dynLibs) == 0 {
             return rpaths
@@ -1790,6 +1798,15 @@ public class ToolChain {
         return dir
     }
 
+    // addTlsArchives — the real backend (when wantsTls() and only where one exists),
+    // else the stub.
+    //
+    // `dep1`/`dep2` are the SYSTEM libraries that backend needs, and they differ
+    // per platform: OpenSSL wants -lssl -lcrypto, Schannel wants -lsecur32
+    // -lcrypt32. They are passed in rather than chosen here because the caller is
+    // already the platform-specific link function, and hardcoding one pair made
+    // the Windows link ask for OpenSSL. They must follow the archive: the linker
+    // resolves left to right.
     public void addTlsArchives(const List<string> h, const string dep1, const string dep2) {
         bool tookReal = false
         if this.wantsTls() {

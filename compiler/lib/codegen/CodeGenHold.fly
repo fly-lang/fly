@@ -36,6 +36,8 @@ import fly.str
 // its environment under the address of its code (obj_fn_add).
 // ─────────────────────────────────────────────────────────────────────────────
 
+// The code that tells the runtime which objects a value holds, and the readers of arrays and
+// environments. It has no state.
 public class CodeGenHold {
 
     public CodeGenHold() { }
@@ -355,6 +357,7 @@ public class CodeGenHold {
         cge.position(nextBB)
     }
 
+    // Writes field `i` of the block a reader gets, whose type is `bt`.
     static void storeWord(const CodeGenExpr cge, const pointer bt, const pointer block, const int i,
             const pointer v) {
         LLVM llvm = cge.getLLVM()
@@ -363,6 +366,7 @@ public class CodeGenHold {
         llvm.buildStore(cge.getBuilder(), v, p)
     }
 
+    // Reads field `i`, of type `ty`, of the block a reader gets.
     static pointer loadWord(const CodeGenExpr cge, const pointer bt, const pointer block, const int i,
             const pointer ty) {
         LLVM llvm = cge.getLLVM()

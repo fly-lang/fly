@@ -20,6 +20,7 @@ import fly.str
 //     callee is the value (SemaCall.getCallee).
 // ─────────────────────────────────────────────────────────────────────────────
 
+// Static functions only, like the other Resolver companions.
 public class ResolverFunctionValue {
 
     public ResolverFunctionValue() { }
@@ -206,6 +207,7 @@ public class ResolverFunctionValue {
         return res
     }
 
+    // Is `f`, the same object, in `l`? A function seen through two scopes is one candidate.
     public static bool holds(const List<SemaFunction> l, const SemaFunction f) {
         int i = 0
         while i < l.size() {
@@ -481,6 +483,8 @@ public class ResolverFunctionValue {
         return t.asFunctionType()
     }
 
+    // One side of a `? :`, with `t` the type of the other: nothing to do unless it is still
+    // pending. With `t` null it stays so, and the error is reported here.
     static void bindArm(const Resolver r, const SemaExpr e, const SourceLocation loc, const SemaFunctionType t) {
         if e == null {
             return

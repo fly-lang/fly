@@ -21,6 +21,7 @@ import fly.str
 // caller could not see was an error in the caller.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// Static functions only, like the other Resolver companions.
 public class ResolverDefault {
 
     public ResolverDefault() { }
@@ -54,6 +55,7 @@ public class ResolverDefault {
         }
     }
 
+    // Checks each method of `ms`, declared in the class `cls`.
     public static void checkMethods(const Resolver r, const SemaClassType cls, const List<SemaClassMethod> ms) {
         int i = 0
         while i < ms.size() {

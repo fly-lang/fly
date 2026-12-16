@@ -10,6 +10,8 @@ import fly.str
 // `i`; `tail` is the text after the last value.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// Only compile-time data: CodeGenTrace turns it into code, and releases the values marked as
+// owned.
 public class TraceText {
 
     List<string> texts      // the text before each value

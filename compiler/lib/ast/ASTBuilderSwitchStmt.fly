@@ -12,6 +12,7 @@ public class ASTBuilderSwitchStmt {
 
     public ASTBuilderSwitchStmt() { }
 
+    // A switch on `expr` with no case yet, already in `parent`.
     public static ASTBuilderSwitchStmt Create(const ASTBlockStmt parent, const SourceLocation loc, const ASTExpr expr) {
         ASTBuilderSwitchStmt b = new ASTBuilderSwitchStmt()
         b.switchStmt = new ASTSwitchStmt(loc)
@@ -20,6 +21,7 @@ public class ASTBuilderSwitchStmt {
         b.switchStmt.setExpr(expr)
         return b
     }
+    // Adds a case after the ones already there.
     public ASTBuilderSwitchStmt addCase(const SourceLocation loc, const ASTExpr expr, const ASTBlockStmt stmt) {
         ASTCaseStmt c = new ASTCaseStmt(loc)
         c.setExpr(expr)

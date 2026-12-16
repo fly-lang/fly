@@ -10,6 +10,7 @@ import fly.compiler.ast.ASTStmt
 // Holds a back-pointer to the originating AST statement.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// The AST statement is null for a block the resolver makes itself, as around a `for … in`.
 public class SemaStmt : SemaNode {
 
     ASTStmt ast

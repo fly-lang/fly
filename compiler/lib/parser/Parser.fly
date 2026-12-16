@@ -118,6 +118,8 @@ public DiagID punctDiag(const string p) {
     return DiagID.err_parser_syntax_error
 }
 
+// The parser of one source text. It stops at the first syntax error, which is in `getSink()`: the
+// methods below then return what they have, null included, and every loop ends on `hadErr`.
 public class Parser {
     bool header         // the text is a header: it starts with `// fly-abi` (HeaderGen)
     Lexer lx
@@ -174,6 +176,8 @@ public class Parser {
     bool rangeOk             // the expression about to be parsed may be followed by `..`:
                              // the first bound of a for-in range (fly-lang/fly#396)
 
+    // Reads the first two tokens, and makes the pool of the file the active one until `parseModule`
+    // ends.
     public Parser(const string src) {
         // what the parser builds joins the pool of the file (fly-lang/fly#238)
         this.pool = new Pool()
@@ -254,6 +258,7 @@ public class Parser {
         return true
     }
 
+    // Only after an `enterNest` that returned true.
     public void leaveNest() {
         this.nest = this.nest - 1
     }
@@ -281,6 +286,8 @@ public class Parser {
     }
 
     // ── token cursor ──────────────────────────────────────────────────────────
+    // Moves to the next token: `cur` becomes the old `nxt`. Tokens a probe gave back are read again
+    // before the lexer is asked for more.
     public void bump() {
         this.prevLine = this.curLine()
         this.cur = this.nxt
@@ -730,6 +737,7 @@ public class Parser {
         this.bodyLocals = new List<string>()
         return l
     }
+    // Deletes the lists of the lambda and puts back the ones taken before it.
     public void restoreBody(const List<ASTReturnStmt> returns, const List<string> locals) {
         delete this.bodyReturns
         delete this.bodyLocals
@@ -1097,12 +1105,14 @@ public class Parser {
     }    public string curText() {
         return this.lx.tokenText(this.cur)
     }
+    // A new location at each call, in the pool of the file.
     public SourceLocation curLoc() {
         return slGetFileLocIn(this.cur.offset(), this.sm)
     }
     public int curLine() {
         return this.sm.getLineNumber(this.cur.getLoc())
     }
+    // The line of the last token consumed, 0 at the start of the file.
     public int prevTokenLine() {
         return this.prevLine
     }
@@ -1181,6 +1191,8 @@ public class Parser {
         delete this.bodyLocals
         this.bodyLocals = new List<string>()
     }
+    // Gives `f` what was collected since `beginBody`, and starts the lists again. With a null `f`
+    // nothing happens, and the lists stay.
     public void endBody(const ASTFunction f) {
         if f == null {
             return
@@ -1222,6 +1234,7 @@ public class Parser {
         return this.diags.hasErrorOccurred()
     }
 
+    // Before `parseModule`: what is parsed while it is off is not recorded.
     public void setRecordBlocks(const bool on) {
         this.recordBlocks = on
     }
@@ -1257,6 +1270,7 @@ public class Parser {
         return this.paramGroupId
     }
 
+    // A parameter of the list `group` starts at the current token.
     public void noteParam(const int group) {
         if this.recordBlocks {
             this.paramStarts.add(this.curLoc().getOffset())
@@ -1436,6 +1450,8 @@ public class Parser {
         this.lastBinOp = op
     }
 
+    // An error at the current token with one argument for its message; the first-error rule of
+    // `reportErr` holds.
     public void reportErrStr(const DiagID id, const string arg) {
         this.reportErrAt(this.curLoc(), id, arg)
     }
@@ -1452,6 +1468,7 @@ public class Parser {
         return false
     }
 
+    // Consumes `p`; anything else is an error, and the token stays.
     public void expectPunct(const string p) {
         if this.curIsPunct(p) {
             this.bump()
@@ -1498,6 +1515,7 @@ public class Parser {
         }
         this.reportErr(punctDiag(">"))
     }
+    // Consumes the keyword `w`; anything else is an error, and the token stays.
     public void expectKw(const string w) {
         if this.curIsKw(w) {
             this.bump()
@@ -1507,6 +1525,9 @@ public class Parser {
     }
 
     // ── ParseModule ───────────────────────────────────────────────────────────
+    // The whole file, up to its end or to the first error. Never null: with an error (`isSuccess`)
+    // the module holds what came before it. The tree goes with the parser unless `takeTree` is
+    // called.
     public ASTModule parseModule(const string name) {
         // `name` is the caller's identity for this buffer (the source path in the
         // Frontend): adopt it so parse diagnostics carry the real file instead of
@@ -1587,6 +1608,7 @@ public class Parser {
     }
 
     // ── ParseNameSpace / ParseNames ───────────────────────────────────────────
+    // `namespace a.b.c`. The node joins the module by itself.
     public ASTNameSpace parseNameSpace() {
         SourceLocation loc = this.curLoc()
         this.expectKw("namespace")
@@ -1623,6 +1645,8 @@ public class Parser {
     }
 
     // ── ParseImport ───────────────────────────────────────────────────────────
+    // `import a.b`, `import a.b.*`, `import a.b as c`. The node joins the module by itself; the
+    // parser accepts an alias after `.*` too.
     public ASTImport parseImport() {
         SourceLocation loc = this.curLoc()
         this.expectKw("import")
@@ -1736,6 +1760,8 @@ public class Parser {
     }
 
     // ── ParseNode (top-level declaration dispatch) ───────────────────────────
+    // One import or one declaration at the top level of the file, modifiers first. What cannot
+    // begin a declaration is an error, and its token is not consumed.
     public void parseNode(const ASTModule m) {
         // Nodes self-register into `this.module` via ASTBuilder.Create*.
         if this.curIsKw("import") {
@@ -1767,6 +1793,7 @@ public class Parser {
     }
 
     // ── ParseType ─────────────────────────────────────────────────────────────
+    // `void` and `error` count as types here. The words are those of `isBuiltinTypeWord`.
     public bool curIsBuiltinType() {
         return this.curIsKw("void") || this.curIsKw("bool") || this.curIsKw("byte")
            || this.curIsKw("short") || this.curIsKw("ushort") || this.curIsKw("int")
@@ -1776,6 +1803,8 @@ public class Parser {
            || this.curIsKw("string") || this.curIsKw("error")
     }
 
+    // One type keyword, consumed. Only after `curIsBuiltinType`: any other token is taken for
+    // `error`.
     public ASTType parseBuiltinType() {
         SourceLocation loc = this.curLoc()
         if this.curIsKw("void") {
@@ -1838,6 +1867,8 @@ public class Parser {
         return ASTBuilder.CreateErrorType(loc)
     }
 
+    // A type: builtin, function type or qualified name, with its type arguments and its array
+    // dimensions. null, with an error, when the current token begins none.
     public ASTType parseType() {
         SourceLocation loc = this.curLoc()
         ASTType t = null
@@ -1960,9 +1991,6 @@ public class Parser {
         return new ASTFunctionType(loc, sig)
     }
 
-    // ── ParseParams ───────────────────────────────────────────────────────────
-    // ── ParseTypeParams ───────────────────────────────────────────────────────
-    // Generic type parameter declarations: `<T, U : Bound>`. The bound is parsed
     // ── ParseTypeParams / ParseParams ─────────────────────────────────────────
     // Delegated to the ParserFunction companion (ParserFunction.fly).
     public List<ASTType> parseTypeParams() {
@@ -2050,6 +2078,9 @@ public class Parser {
     }
 
     // ── ParseFunction ─────────────────────────────────────────────────────────
+    // A function at the top level, its modifiers already read: `T name(…)`, `T, U name(…)` or
+    // `name(…)`, which returns nothing. The body may be missing, as in a header. null, with an
+    // error, when the name is missing or no parameter list follows it.
     public ASTFunction parseFunction(const List<ASTModifier> mods) {
         SourceLocation loc = this.curLoc()
         // bridge-header style (llvm.fly.h / runtime.fly.h): `public name(params)`
@@ -2184,6 +2215,8 @@ public class Parser {
     }
 
     // ── ParseBlock / ParseStmt ───────────────────────────────────────────────
+    // `{ … }`, both braces consumed. The block is not added to the one around it: that is for the
+    // caller.
     public ASTBlockStmt parseBlock() {
         SourceLocation loc = this.curLoc()
         ASTBlockStmt block = ASTBuilder.CreateBlockStmt(loc)
@@ -2215,6 +2248,8 @@ public class Parser {
         this.leaveNest()
     }
 
+    // The statement itself, told apart by its first tokens and added to `block`. What is neither a
+    // keyword nor a declaration is an expression.
     public void parseStmtIn(const ASTBlockStmt block) {
         this.noteStmt(block)
         if this.curIsKw("return") {
@@ -2290,6 +2325,8 @@ public class Parser {
     }
 
     // ── for: C-style `for init; cond; post { }` or for-in `for x in coll { }` ──
+    // The two forms differ in the variable: for-in names one that the loop declares, the other
+    // takes any declarations. A body of one statement needs no braces, except after for-in.
     public void parseFor(const ASTBlockStmt block) {
         SourceLocation loc = this.curLoc()
         this.expectKw("for")
@@ -2379,6 +2416,8 @@ public class Parser {
     }
 
     // ── switch: `switch e { case v: stmts break  default: stmts }` ────────────
+    // A `case` with several values becomes one case for each, all but the last with an empty body
+    // and marked shared. A `break` stays in the body as a statement.
     public void parseSwitch(const ASTBlockStmt block) {
         SourceLocation loc = this.curLoc()
         this.expectKw("switch")
@@ -2487,6 +2526,8 @@ public class Parser {
     }
 
     // ── fail: `fail [code [, msg]]`, a third operand for Sema to refuse ─────────────────────────────────
+    // The operands may begin on the next line: whatever can begin an expression after `fail` is
+    // read as its first one.
     public void parseFail(const ASTBlockStmt block) {
         SourceLocation loc = this.curLoc()
         this.expectKw("fail")
@@ -2522,6 +2563,7 @@ public class Parser {
     }
 
     // ── handle: `handle { body }` ─────────────────────────────────────────────
+    // The `{` is required: a single statement is not a body here.
     public void parseHandle(const ASTBlockStmt block) {
         SourceLocation loc = this.curLoc()
         this.expectKw("handle")
@@ -2530,6 +2572,7 @@ public class Parser {
     }
 
     // ── test: `test { body }` ─────────────────────────────────────────────────
+    // As `handle`, with the braces required.
     public void parseTest(const ASTBlockStmt block) {
         SourceLocation loc = this.curLoc()
         this.expectKw("test")
@@ -2672,6 +2715,8 @@ public class Parser {
         }
     }
 
+    // `if c … elsif c … else …`, each body a block or one statement. An `else` belongs to the
+    // nearest `if`.
     public void parseIf(const ASTBlockStmt block) {
         SourceLocation loc = this.curLoc()
         this.expectKw("if")
@@ -2706,6 +2751,8 @@ public class Parser {
         block.addContent(s)
     }
 
+    // `while c …`, the body a block or one statement. The node is the one of a `for` with no init
+    // and no post.
     public void parseWhile(const ASTBlockStmt block) {
         SourceLocation loc = this.curLoc()
         this.expectKw("while")
@@ -2760,6 +2807,8 @@ public class Parser {
         return false
     }
 
+    // `[const] T name [= value]`. The name joins the locals of the body. When it is missing, an
+    // error, and nothing is added to `block`.
     public void parseDecl(const ASTBlockStmt block) {
         SourceLocation loc = this.curLoc()
         // `const T name` local (B022): harvest the modifier before the type —
@@ -2880,6 +2929,7 @@ public class Parser {
         delete names
     }
 
+    // An expression standing as a statement; whether it may (a call, an assignment) is for Sema.
     public void parseExprStmt(const ASTBlockStmt block) {
         SourceLocation loc = this.curLoc()
         ASTExpr e = this.parseExpr()

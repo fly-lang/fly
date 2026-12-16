@@ -11,6 +11,7 @@ import fly.str
 // Parser. Static methods thread the Parser `p` (no stored field).
 // ─────────────────────────────────────────────────────────────────────────────
 
+// The part of the parser for the parameters, of a function and of a generic.
 public class ParserFunction {
 
     public ParserFunction() { }

@@ -22,6 +22,8 @@ import fly.str
 // consumed with it by `handle` and reported after it by `main`.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// The code of `fail` and `handle`, of the check after every call, and of the exits a failure
+// takes. It has no state.
 public class CodeGenError {
 
     public CodeGenError() { }

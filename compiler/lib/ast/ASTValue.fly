@@ -6,6 +6,7 @@ import fly.compiler.ast.ASTExprKind
 import fly.compiler.ast.ASTVisitor
 import fly.data.List
 
+// The kinds of literal. `VAL_DEFAULT` and `VAL_ENUM` have no node of their own.
 public enum ASTValueKind {
     VAL_BOOL,
     VAL_NUMBER,
@@ -17,6 +18,7 @@ public enum ASTValueKind {
     VAL_ENUM
 }
 
+// The base of the literals. `ASTInterp`, a string with interpolations, is not one of them.
 public class ASTValue : ASTExpr {
 
     ASTValueKind valueKind
@@ -52,6 +54,7 @@ public class ASTValue : ASTExpr {
     }
 }
 
+// `true` or `false`.
 public class ASTBoolValue : ASTValue {
 
     bool value
@@ -73,6 +76,8 @@ public class ASTBoolValue : ASTValue {
     }
 }
 
+// A number without sign, kept as the text written: what it is worth and its type depend on
+// where it is used, so the resolver converts it.
 public class ASTNumberValue : ASTValue {
 
     string value
@@ -94,6 +99,7 @@ public class ASTNumberValue : ASTValue {
     }
 }
 
+// A string literal without interpolations. `value` is its text with the escapes decoded.
 public class ASTStringValue : ASTValue {
 
     string value
@@ -115,6 +121,7 @@ public class ASTStringValue : ASTValue {
     }
 }
 
+// `{a, b, c}`, an array literal.
 public class ASTArrayValue : ASTValue {
 
     List<ASTExpr> values
@@ -196,6 +203,7 @@ public class ASTStructValue : ASTValue {
     }
 }
 
+// `null`.
 public class ASTNullValue : ASTValue {
 
     public ASTNullValue(const SourceLocation loc) {

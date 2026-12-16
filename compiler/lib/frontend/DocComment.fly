@@ -13,6 +13,7 @@ import fly.str
 // line of the declaration, a comment inside a body, a `/* */` block.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// The reader of documentation comments. It has no state: its functions are static.
 public class DocComment {
 
     public DocComment() { }

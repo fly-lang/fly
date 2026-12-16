@@ -5,6 +5,7 @@ import fly.compiler.ast.ASTExprKind
 import fly.compiler.ast.ASTType
 import fly.compiler.ast.ASTVisitor
 
+// `(toType)expr`. The node starts at the type.
 public class ASTCast : ASTExpr {
 
     ASTExpr expr

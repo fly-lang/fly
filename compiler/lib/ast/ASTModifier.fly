@@ -4,6 +4,8 @@ import fly.compiler.basic.SourceLocation
 import fly.compiler.ast.ASTBase
 import fly.compiler.ast.ASTKind
 
+// The modifiers written before a declaration. `nofail`, `wipe`, `wait` and `keeps`, written
+// after the parameters, are flags of `ASTFunction` instead.
 public enum ASTModifierKind {
     MOD_CONSTANT,
     MOD_STATIC,
@@ -14,6 +16,7 @@ public enum ASTModifierKind {
     MOD_FINAL
 }
 
+// One modifier, with the place where it is written.
 public class ASTModifier : ASTBase {
 
     ASTModifierKind modifierKind

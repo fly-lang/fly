@@ -191,6 +191,7 @@ class Desk {
     AtomicInt busy
     AtomicInt closed
 
+    // The handler stays the caller's. `server` is set right after: the server needs the desk first.
     Desk(const RegistryHandler handler) {
         this.handler = handler
         this.turn = new Mutex()
@@ -300,6 +301,8 @@ bool serve(const string root, const Address address, const string host, const in
     return failed == false
 }
 
+// Read the command line, take the lock of the registry and serve until it is stopped. Another
+// fly-registry that runs already is a success; whatever goes wrong exits with 1.
 void main() {
     Args a = options()
     string problem = problemIn(a)

@@ -31,6 +31,8 @@ import fly.data.List
 // statement, and for a write to one local variable.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// Whether code that is about to run may write `target`, or run anything that gives a value back;
+// the static functions ask it, and take the reference when the answer calls for one.
 public class CodeGenBorrow : SemaVisitor {
 
     SemaExpr target     // the local variable whose writes are looked for, or null
@@ -58,6 +60,7 @@ public class CodeGenBorrow : SemaVisitor {
         return r
     }
 
+    // Like `runsCode`, for a statement, which must not be null.
     public static bool stmtRuns(const SemaStmt s) {
         CodeGenBorrow w = new CodeGenBorrow(null)
         s.accept(w)
@@ -217,6 +220,9 @@ public class CodeGenBorrow : SemaVisitor {
         cge.guardEnd(off)
         return w
     }
+    // Gives back, at the end of a turn, the reference `keepItem` took; `w` is what it returned.
+    // The caller must not call it for -2, when there is no reference: `guardBegin` would release
+    // all the same.
     public static void dropItem(const CodeGenExpr cge, const pointer addr, const SemaType t, const int w) {
         pointer off = cge.guardBegin(w)
         CodeGenOwn.releaseAt(cge, addr, t)
@@ -262,16 +268,19 @@ public class CodeGenBorrow : SemaVisitor {
             this.writes = true
         }
     }
+    // The expression, when there is one: null is accepted, for the optional parts of a node.
     void walk(const SemaExpr e) {
         if e != null {
             e.accept(this)
         }
     }
+    // The statement, when there is one: null is accepted, as in `walk`.
     void walkStmt(const SemaStmt s) {
         if s != null {
             s.accept(this)
         }
     }
+    // Every statement of the list, which may be null.
     void walkStmts(const List<SemaStmt> l) {
         if l != null {
             for s in l {
@@ -279,6 +288,7 @@ public class CodeGenBorrow : SemaVisitor {
             }
         }
     }
+    // Every expression of the list, which may be null.
     void walkExprs(const List<SemaExpr> l) {
         if l != null {
             for e in l {
@@ -286,6 +296,7 @@ public class CodeGenBorrow : SemaVisitor {
             }
         }
     }
+    // The condition and the body of each `elsif` or `case`; the list may be null.
     void walkRules(const List<SemaRuleStmt> l) {
         if l == null {
             return
@@ -312,6 +323,7 @@ public class CodeGenBorrow : SemaVisitor {
     public void visit(const SemaReturnStmt node) {
         this.walk(node.getExpr())
     }
+    // The condition and every branch: which one runs is not known here.
     public void visit(const SemaIfStmt node) {
         this.walk(node.getCond())
         this.walkStmt(node.getThen())
@@ -323,6 +335,7 @@ public class CodeGenBorrow : SemaVisitor {
         this.walkRules(node.getCases())
         this.walkStmt(node.getDefault())
     }
+    // The four parts of the loop, each looked at once.
     public void visit(const SemaLoopStmt node) {
         this.walkStmts(node.getInit())
         this.walk(node.getCond())
@@ -343,6 +356,7 @@ public class CodeGenBorrow : SemaVisitor {
     public void visit(const SemaHandleStmt node) {
         this.walkStmt(node.getHandle())
     }
+    // A `delete` gives back what the object holds, and may run a destructor.
     public void visit(const SemaDeleteStmt node) {
         this.runs = true
         this.walk(node.getExpr())
@@ -356,6 +370,8 @@ public class CodeGenBorrow : SemaVisitor {
 
     // ── expressions ───────────────────────────────────────────────────────────
 
+    // A call always counts as code that runs. It writes the variables given to a parameter that
+    // is not `const`, and those that receive its results.
     public void visit(const SemaCall node) {
         this.runs = true
         this.walk(node.getCallee())
@@ -383,10 +399,14 @@ public class CodeGenBorrow : SemaVisitor {
             i = i + 1
         }
     }
+    // Whether the operator writes its left side: the assignments, plain and compound, are the
+    // last ones of ASTBinaryKind.
     static bool isAssign(const SemaBinary node) {
         ASTBinaryKind k = node.getAST().getBinaryKind()
         return k >= ASTBinaryKind.OP_BINARY_ASSIGN
     }
+    // An assignment is code that runs and a write to its left side; the other operators only lead
+    // to their operands.
     public void visit(const SemaBinary node) {
         if CodeGenBorrow.isAssign(node) {
             this.runs = true
@@ -403,6 +423,7 @@ public class CodeGenBorrow : SemaVisitor {
         this.walk(node.getTrueExpr())
         this.walk(node.getFalseExpr())
     }
+    // A static field named through its class may run the initializers of that class.
     public void visit(const SemaMember node) {
         if node.isStaticStorage() {
             this.runs = true

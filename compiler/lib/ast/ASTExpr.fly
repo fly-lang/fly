@@ -7,6 +7,8 @@ import fly.compiler.ast.ASTIdentifier
 import fly.compiler.ast.ASTMember
 import fly.compiler.ast.ASTLambda
 
+// The kinds of expression. Assignments are `EXPR_BINARY`; literals are `EXPR_VALUE`, told apart
+// by `ASTValueKind`.
 public enum ASTExprKind {
     EXPR_VALUE,
     EXPR_IDENTIFIER,
@@ -23,6 +25,8 @@ public enum ASTExprKind {
     EXPR_INTERP    // a string literal with interpolations (fly-lang/fly#390)
 }
 
+// The base of every expression. `parent` is not the enclosing node but the receiver: in `a.b.c`
+// the parent of `c` is `b`, whose parent is `a`. Null when nothing stands before the dot.
 public class ASTExpr : ASTNode {
 
     ASTExprKind exprKind

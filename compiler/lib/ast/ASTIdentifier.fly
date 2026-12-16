@@ -8,6 +8,8 @@ import fly.compiler.ast.ASTVar
 import fly.compiler.ast.ASTVisitor
 import fly.data.List
 
+// A single name, not yet resolved: a variable, a function, a type or the first segment of a
+// namespace. `var` is set only on identifiers made from a variable, null on a parsed one.
 public class ASTIdentifier : ASTExpr {
 
     string name

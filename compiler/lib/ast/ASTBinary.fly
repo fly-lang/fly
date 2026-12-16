@@ -5,6 +5,7 @@ import fly.compiler.ast.ASTExpr
 import fly.compiler.ast.ASTExprKind
 import fly.compiler.ast.ASTVisitor
 
+// The operators of `ASTBinary`. Assignments are among them: `a = b` is an expression node too.
 public enum ASTBinaryKind {
     OP_BINARY_ARITH_ADD,
     OP_BINARY_ARITH_SUB,
@@ -37,6 +38,8 @@ public enum ASTBinaryKind {
     OP_BINARY_ASSIGN_OR
 }
 
+// `left op right`, assignments included. The node starts where its left operand starts;
+// `getOpLocation()` is the operator's own place, where the operand errors are reported.
 public class ASTBinary : ASTExpr {
 
     ASTBinaryKind binaryKind

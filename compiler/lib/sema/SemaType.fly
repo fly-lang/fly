@@ -32,11 +32,13 @@ public enum SemaIntTypeKind {
     TYPE_POINTER  // pointer-sized (unsigned); rank 64, lowered to ptr width
 }
 
+// The floating types, with their width in bits.
 public enum SemaFloatTypeKind {
     TYPE_FLOAT,   // 32
     TYPE_DOUBLE   // 64
 }
 
+// Types are compared with `isEquals`, never with `==`: each use of a builtin has its own object.
 public class SemaType : SemaNode {
 
     string typeName
@@ -94,6 +96,7 @@ public class SemaType : SemaNode {
     public bool isInteger() {
         return this.getKind() == SemaKind.TYPE_INTEGER
     }
+    // Integer or floating: `pointer` and `byte` count, bool, enums and complex do not.
     public bool isNumber() {
         return this.isInteger() || this.isFloat()
     }
@@ -106,6 +109,7 @@ public class SemaType : SemaNode {
     public bool isString() {
         return this.getKind() == SemaKind.TYPE_STRING
     }
+    // True for an interface, a struct and a suite too.
     public bool isClass() {
         return this.getKind() == SemaKind.TYPE_CLASS
     }
@@ -200,12 +204,14 @@ public class SemaType : SemaNode {
     }
 }
 
+// `bool`, which is not a number.
 public class SemaBoolType : SemaType {
     public SemaBoolType() {
         super(SemaKind.TYPE_BOOL, "bool")
     }
 }
 
+// What integer and floating types share: the promotion rank, the wider type having the higher.
 public class SemaNumberType : SemaType {
 
     int rank
@@ -220,6 +226,7 @@ public class SemaNumberType : SemaType {
     }
 }
 
+// An integer type, `pointer` and `byte` included.
 public class SemaIntType : SemaNumberType {
 
     SemaIntTypeKind intKind
@@ -242,6 +249,7 @@ public class SemaIntType : SemaNumberType {
     }
 }
 
+// `float` or `double`. Its rank is above that of every integer.
 public class SemaFloatType : SemaNumberType {
 
     SemaFloatTypeKind floatKind
@@ -256,30 +264,36 @@ public class SemaFloatType : SemaNumberType {
     }
 }
 
+// `complex`: a name only, not a number for `isNumber` and without a rank.
 public class SemaComplexType : SemaType {
     public SemaComplexType() {
         super(SemaKind.TYPE_COMPLEX, "complex")
     }
 }
 
+// `string`.
 public class SemaStringType : SemaType {
     public SemaStringType() {
         super(SemaKind.TYPE_STRING, "string")
     }
 }
 
+// `void`: the return type of a function without a value, never the type of a variable.
 public class SemaVoidType : SemaType {
     public SemaVoidType() {
         super(SemaKind.TYPE_VOID, "void")
     }
 }
 
+// `error` as a type. No local can be declared with it, and reading `error` gives a bool.
 public class SemaErrorType : SemaType {
     public SemaErrorType() {
         super(SemaKind.TYPE_ERROR, "error")
     }
 }
 
+// An array: its name is always `array`, the element type tells two apart. The size is no part
+// of the type, so `int[2]` and `int[]` are equal.
 public class SemaArrayType : SemaType {
 
     SemaType elementType

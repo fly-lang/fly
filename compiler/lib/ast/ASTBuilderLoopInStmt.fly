@@ -11,6 +11,7 @@ public class ASTBuilderLoopInStmt {
 
     public ASTBuilderLoopInStmt() { }
 
+    // `stmt`, the body, may be null and be given later with `setCycle`.
     public static ASTBuilderLoopInStmt Create(const ASTBlockStmt parent, const SourceLocation loc, const ASTExpr item,
             const ASTExpr list, const ASTBlockStmt stmt) {
         ASTBuilderLoopInStmt b = new ASTBuilderLoopInStmt()
@@ -22,6 +23,7 @@ public class ASTBuilderLoopInStmt {
         }
         return b
     }
+    // Unlike `Create`, it does not set the loop as the parent of `stmt`.
     public ASTBuilderLoopInStmt setCycle(const ASTBlockStmt stmt) {
         this.loopStmt.setStmt(stmt)
         return this

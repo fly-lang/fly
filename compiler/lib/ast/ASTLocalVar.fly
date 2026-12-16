@@ -7,6 +7,7 @@ import fly.compiler.ast.ASTModifier
 import fly.compiler.ast.ASTVisitor
 import fly.data.List
 
+// A variable declared in a body. Its initializer is in the `ASTDeclStmt` that holds it.
 public class ASTLocalVar : ASTVar {
 
     public ASTLocalVar(const SourceLocation loc, const ASTType type, const string name,

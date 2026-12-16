@@ -5,6 +5,8 @@ import fly.compiler.ast.ASTKind
 import fly.compiler.ast.ASTNode
 import fly.compiler.ast.ASTVisitor
 
+// A comment as a node. The parser makes none: comments are read from the source text when
+// needed, so a parsed tree never holds one.
 public class ASTComment : ASTNode {
 
     string content

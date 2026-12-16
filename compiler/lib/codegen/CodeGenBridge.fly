@@ -29,6 +29,8 @@ import fly.os.io
 // bool → i32 + trunc, float/double by kind; 2-arg variant → void.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// The calls to C functions made with `CLang`: recognizing them, the linker flag of their library,
+// and their code. It has no state.
 public class CodeGenBridge {
 
     public CodeGenBridge() { }

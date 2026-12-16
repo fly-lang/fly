@@ -7,11 +7,14 @@ import fly.compiler.ast.ASTType
 import fly.compiler.ast.ASTVisitor
 import fly.data.List
 
+// `parent.name`, not called: a field, an enum constant, a function as a value or a step of a
+// qualified name. Only the resolver knows which. A called one is an `ASTCall`.
 public class ASTMember : ASTExpr {
 
     string name
     List<ASTType> typeArgs   // `ns.pick<int>` as a value (fly-lang/fly#384)
 
+    // `parent` is what stands before the dot, never null.
     public ASTMember(const SourceLocation loc, const string name, const ASTExpr parent) {
         super(loc, ASTExprKind.EXPR_MEMBER)
         this.setParent(parent)

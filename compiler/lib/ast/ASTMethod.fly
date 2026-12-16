@@ -8,6 +8,7 @@ import fly.compiler.ast.ASTParam
 import fly.compiler.ast.ASTVisitor
 import fly.data.List
 
+// A method, a constructor (it has the name of the class) or a destructor (`-` and the name).
 public class ASTMethod : ASTFunction {
 
     public ASTMethod(const SourceLocation loc, const List<ASTModifier> modifiers, const string name,

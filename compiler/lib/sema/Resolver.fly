@@ -32,6 +32,8 @@ class ResolverRun {
     public ResolverRun() { }
 }
 
+// One resolver analyses all the modules of a build together: `accept` on each module declares
+// what it holds, then one call of `Resolve` does the rest.
 public class Resolver : ASTVisitor {
 
     Registry reg
@@ -162,6 +164,7 @@ public class Resolver : ASTVisitor {
     List<List<string> > scratch
     List<List<SemaFunctionBase> > sigLists   // the lists of seenSigs, deleted with the resolver
 
+    // Takes a new run number, so that no node of a tree analysed before looks visited.
     public Resolver(const Registry reg, const bool testMode) {
         this.scratch = new List<List<string> >()
         this.sigLists = new List<List<SemaFunctionBase> >()
@@ -213,6 +216,8 @@ public class Resolver : ASTVisitor {
         }
     }
 
+    // The lists go, with the checks and the name paths in them; the nodes are in the pool of
+    // the analysis.
     delete() {
         int i = (int)this.scratch.size() - 1
         while i >= 0 {
@@ -496,8 +501,6 @@ public class Resolver : ASTVisitor {
     public void setExpectedType(const SemaType t) {
         this.currentExpectedType = t
     }
-    // nextLambdaName — the name of the next lambda's function, unique in what
-    // this resolver compiles (fly-lang/fly#377): `.` is no part of a name written.
     // lambdaCount — how many lambdas this resolver has created.
     public int lambdaCount() {
         return this.lambdaCounter
@@ -507,6 +510,8 @@ public class Resolver : ASTVisitor {
     public void unusedLater(const Symbol s) {
         this.unusedPending.add(s)
     }
+    // nextLambdaName — the name of the next lambda's function, unique in what
+    // this resolver compiles (fly-lang/fly#377): `.` is no part of a name written.
     public string nextLambdaName() {
         string n = "lambda.{this.lambdaCounter}"
         this.lambdaCounter = this.lambdaCounter + 1
@@ -584,6 +589,7 @@ public class Resolver : ASTVisitor {
     public void enterScope() {
         this.currentScope = this.currentScope.pushScope()
     }
+    // The scope left is not deleted: it stays a child of its parent, for the editor to look into.
     public void exitScope() {
         this.currentScope = this.currentScope.getParent()
     }
@@ -594,6 +600,8 @@ public class Resolver : ASTVisitor {
         this.currentFunction = null
     }
 
+    // For names the compiler makes: a name already taken is kept, and nothing says so. A
+    // declaration written in the source goes through `declareLocal`.
     public void addSymbol(const Symbol sym) {
         bool _ok = this.currentScope.insert(sym)
     }
@@ -1162,6 +1170,7 @@ public class Resolver : ASTVisitor {
         }
         return d.getNumErrors()
     }
+    // A diagnostic with one argument.
     public void diagStr(const SourceLocation loc, const DiagID id, const string arg) {
         DiagnosticsEngine d = this.reg.getDiags()
         if d != null {
@@ -1171,6 +1180,7 @@ public class Resolver : ASTVisitor {
             delete b
         }
     }
+    // A diagnostic with two arguments, in the order of the message.
     public void diagStr2(const SourceLocation loc, const DiagID id, const string a0, const string a1) {
         DiagnosticsEngine d = this.reg.getDiags()
         if d != null {
@@ -1181,6 +1191,7 @@ public class Resolver : ASTVisitor {
             delete b
         }
     }
+    // A diagnostic with three arguments, in the order of the message.
     public void diagStr3(const SourceLocation loc, const DiagID id, const string a0, const string a1,
             const string a2) {
         DiagnosticsEngine d = this.reg.getDiags()
@@ -1288,6 +1299,8 @@ public class Resolver : ASTVisitor {
     }
 
     // ── top-level visits ────────────────────────────────────────────────────
+    // Declares what the module holds, in a scope of its own: no signature, member or body is
+    // resolved yet, since it may name something of a module not visited. Once per run.
     public void visit(const ASTModule node) {
         if node.isVisited(this.run) == false {
             node.setVisited(this.run)
@@ -1313,6 +1326,7 @@ public class Resolver : ASTVisitor {
         }
     }
 
+    // Finds or creates the namespace, and makes it the current one and the module's.
     public void visit(const ASTNameSpace node) {
         if node.isVisited(this.run) == false {
             node.setVisited(this.run)
@@ -1325,6 +1339,7 @@ public class Resolver : ASTVisitor {
         }
     }
 
+    // Only recorded: the imports are resolved once every module has been declared.
     public void visit(const ASTImport node) {
         SemaImport imp = new SemaImport(node)
         this.currentModule.addImport(imp)
@@ -1622,7 +1637,9 @@ public class Resolver : ASTVisitor {
             i = i + 1
         }
         delete ids
-    }    // injectAll — copy every symbol of `from` into `into` (insert() dedups).
+    }
+
+    // injectAll — copy every symbol of `from` into `into` (insert() dedups).
     public void injectAll(const SymbolTable from, const SymbolTable into) {
         List<Symbol> all = from.getAllSymbols()
         int i = 0
@@ -1758,6 +1775,7 @@ public class Resolver : ASTVisitor {
     public void visit(const ASTBoolValue node) {
         this.currentExpr = SemaBuilder.CreateBoolValue(node)
     }
+    // Also notes the literal, for the checks that need its value.
     public void visit(const ASTNumberValue node) {
         this.currentExpr = SemaBuilder.CreateNumberValue(node)
         this.noteLiteral(this.currentExpr, node.getValue(), false)

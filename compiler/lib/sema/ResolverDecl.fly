@@ -57,10 +57,6 @@ public class ResolverDecl {
         reg.addBody(fn)
     }
 
-    // resolveSignature — resolve a free function's params + return type + synthetic
-    // 'out' param, then publish the param types on its symbol for overload lookup.
-    // Runs in the signature phase (after every module is visited + imports resolved),
-    // so qualified cross-namespace signature types resolve regardless of visit order.
     // enterOwnerModule — make the module that declares `fb` the current one:
     // currentModule otherwise still points at the LAST visited module (a
     // discovery-pulled one), so expandNsPath would read the wrong module's
@@ -88,6 +84,10 @@ public class ResolverDecl {
         }
     }
 
+    // resolveSignature — resolve a free function's params + return type + synthetic
+    // 'out' param, then publish the param types on its symbol for overload lookup.
+    // Runs in the signature phase (after every module is visited + imports resolved),
+    // so qualified cross-namespace signature types resolve regardless of visit order.
     public static void resolveSignature(const Resolver r, const SemaFunctionBase fb) {
         r.resetCurrents()
         r.setCurrentFunctionBase(fb)
@@ -361,9 +361,6 @@ public class ResolverDecl {
         return name
     }
 
-    // resolveBody — resolve a function/method body against its own scope. The
-    // class context is restored for METHOD bodies (Phase C runs after
-    // resolveClassType cleared it): `super`/`super.x` resolution needs it.
     // restrict — the constraints the method `m` adds to its class's type
     // parameters (fly-lang/fly#386), put on them (`on`) or taken off.
     public static void restrict(const SemaClassMethod m, const bool on) {
@@ -384,6 +381,9 @@ public class ResolverDecl {
         }
     }
 
+    // resolveBody — resolve a function/method body against its own scope. The
+    // class context is restored for METHOD bodies (Phase C runs after
+    // resolveClassType cleared it): `super`/`super.x` resolution needs it.
     public static void resolveBody(const Resolver r, const SemaFunctionBase fb) {
         r.setCurrentFunctionBase(fb)
         r.setCurrentScope(fb.getSymbols())

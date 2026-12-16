@@ -12,6 +12,7 @@ namespace fly.runtime
 // body declares a function of C.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// Always 0: no backend is linked.
 public void ecdsa_available(int out) {
     out = 0
 }

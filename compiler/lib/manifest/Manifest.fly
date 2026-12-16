@@ -11,7 +11,8 @@ import fly.str
 // never written back: the file is its author's (fly-lang/fly#499).
 //
 // Map-like sections (deps/repos/profiles) are stored as ordered Lists of entry
-// classes (Fly's Map has no key iteration, and we need both lookup and order).
+// classes: they are looked up by name and read in the order they are written in,
+// which a Map does not keep.
 // ─────────────────────────────────────────────────────────────────────────────
 
 // A git/path/registry dependency. refKind: 0=Tag 1=Branch 2=Rev.
@@ -59,6 +60,7 @@ public class GitDep {
     public void setGitUrl(const string v) {
         this.gitUrl = v
     }
+    // The tag, branch or commit to take (`refKind`), with its name.
     public void setRef(const int k, const string v) {
         this.refKind = k
         this.refValue = v
@@ -524,15 +526,18 @@ public class Manifest {
     public void setReleaseWritten(const bool w) {
         this.releaseWritten = w
     }
+    // Whether the manifest writes the `release` field, even empty.
     public bool isReleaseWritten() {
         return this.releaseWritten
     }
+    // 1, for `src`, when the manifest does not write the field.
     public int releaseCount() {
         if this.releaseWritten == false {
             return 1
         }
         return (int)this.release.size()
     }
+    // One entry of the release, as written; `src` when the manifest does not write the field.
     public string releaseAt(const int idx) {
         if this.releaseWritten == false {
             return "src"
@@ -560,6 +565,7 @@ public class Manifest {
         return this.devDeps.get(idx)
     }
 
+    // Looks among the `dependencies` alone, not the dev-dependencies.
     public bool hasDep(const string n) {
         int i = 0
         while i < this.deps.size() {
@@ -571,6 +577,8 @@ public class Manifest {
         }
         return false
     }
+    // The dependency called `n`, not looked for among the dev-dependencies; null when there is
+    // none. The manifest keeps it.
     public GitDep getDep(const string n) {
         int i = 0
         while i < this.deps.size() {
@@ -593,6 +601,7 @@ public class Manifest {
     public StrEntry repoAt(const int idx) {
         return this.repos.get(idx)
     }
+    // The address of the registry called `n`, "" when the manifest lists none by that name.
     public string getRepo(const string n) {
         int i = 0
         while i < this.repos.size() {
@@ -615,6 +624,7 @@ public class Manifest {
     public ProfileEntry profileAt(const int idx) {
         return this.profiles.get(idx)
     }
+    // Whether the manifest writes the profile; `debug` and `release` exist without it.
     public bool hasProfile(const string n) {
         int i = 0
         while i < this.profiles.size() {
@@ -626,6 +636,8 @@ public class Manifest {
         }
         return false
     }
+    // The profile called `n` as the manifest writes it, null when it does not. The manifest keeps
+    // it.
     public BuildProfile getProfile(const string n) {
         int i = 0
         while i < this.profiles.size() {

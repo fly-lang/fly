@@ -79,6 +79,7 @@ public class SemaClassMethod : SemaFunctionBase {
         this.ownTypeParamAsts = null
     }
 
+    // `instances` goes as a table: the instances themselves are in the pool.
     delete() {
         delete this.typeParams
         delete this.instances
@@ -114,6 +115,7 @@ public class SemaClassMethod : SemaFunctionBase {
     public bool isRefused() {
         return this.refusedFlag
     }
+    // `typeName` is the argument that does not satisfy `bound`: both are for the error at the call.
     public void refuse(const string typeName, const SemaType bound) {
         this.refusedFlag = true
         this.refusedType = typeName
@@ -137,6 +139,7 @@ public class SemaClassMethod : SemaFunctionBase {
     public List<ASTType> getOwnTypeParamAsts() {
         return this.ownTypeParamAsts
     }
+    // The method takes the list as its own, and deletes it.
     public void setOwnTypeParamAsts(const List<ASTType> tps) {
         this.ownTypeParamAsts = tps
     }

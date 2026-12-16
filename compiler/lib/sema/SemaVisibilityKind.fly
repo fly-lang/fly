@@ -6,6 +6,7 @@ namespace fly.compiler.sema
 // DEFAULT is the package-private level applied when no explicit modifier is given.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// Written in order, from the most closed to the most open.
 public enum SemaVisibilityKind {
     PRIVATE,
     PROTECTED,
