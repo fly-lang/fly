@@ -1,0 +1,48 @@
+// fly-lang/fly#519: a bool is no number. `true + true` was false, and `3 + true`
+// stopped in the backend. `&`, `|` and `^` still join two bools; a count is
+// `(int)b`.
+void main() {
+    bool a = true
+    bool b = true
+    int n = 3
+    bool a0 = a + b
+    bool b0 = a + n
+    int c0 = n + b
+    bool a1 = a - b
+    bool b1 = a - n
+    int c1 = n - b
+    bool a2 = a * b
+    bool b2 = a * n
+    int c2 = n * b
+    bool a3 = a / b
+    bool b3 = a / n
+    int c3 = n / b
+    bool a4 = a % b
+    bool b4 = a % n
+    int c4 = n % b
+    bool a5 = a << b
+    bool b5 = a << n
+    int c5 = n << b
+    bool a6 = a >> b
+    bool b6 = a >> n
+    int c6 = n >> b
+    bool b7 = a & n
+    int c7 = n & b
+    bool b8 = a | n
+    int c8 = n | b
+    bool b9 = a ^ n
+    int c9 = n ^ b
+    a += b
+    a -= b
+    a *= b
+    a /= b
+    a %= b
+    a <<= b
+    a >>= b
+    a += 1
+    a &= 1
+    n += b
+    int u0 = -a
+    a++
+    a--
+}

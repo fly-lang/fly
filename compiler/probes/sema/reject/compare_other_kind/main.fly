@@ -1,0 +1,30 @@
+// fly-lang/fly#519: an object compares with an object or with `null`, a string
+// with a string: next to a value of another kind they stopped in the backend.
+class Node {
+    int at = 0
+}
+
+enum Color {
+    RED
+}
+
+void main() {
+    Node a = new Node()
+    string s = "a"
+    long n = 1
+    pointer p = 4096
+    double d = 1.0
+    Color e = Color.RED
+    bool c0 = a == n
+    bool c1 = n != a
+    bool c2 = a == p
+    bool c3 = p < a
+    bool c4 = a >= d
+    bool c5 = a == s
+    bool c6 = s < a
+    bool c7 = a == e
+    bool c8 = a == 0
+    bool c9 = s == n
+    bool c10 = n > s
+    bool c11 = s != e
+}

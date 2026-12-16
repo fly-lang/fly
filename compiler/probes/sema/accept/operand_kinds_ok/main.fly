@@ -1,0 +1,128 @@
+// What the checks of fly-lang/fly#519 must keep allowing: objects compared with
+// objects and `null`, an object where its base or its interface goes, a struct
+// copied and its fields computed with, `+` and the comparisons of strings,
+// pointer arithmetic, numbers and pointers as truth values, array literals of
+// every kind, enums compared, `&`, `|` and `^` on bools, and the same inside a
+// generic class.
+import fly.data.List
+
+interface Named {
+
+    string name()
+}
+
+class Animal : Named {
+
+    public string name() {
+        return "animal"
+    }
+}
+
+class Dog : Animal {
+
+    public string name() {
+        return "dog"
+    }
+}
+
+struct Span {
+    long at = 0
+    int size = 0
+}
+
+enum Color {
+    RED,
+    GREEN
+}
+
+class Keep<T> {
+
+    T[] items
+
+    public Keep(T a, T b) {
+        this.items = {a, b}
+    }
+
+    public T first() {
+        return this.items[0]
+    }
+}
+
+Span longer(const Span s, const long by) {
+    Span r = s
+    r.at += by
+    return r
+}
+
+bool isNone(const Animal a) {
+    return a == null || null == a
+}
+
+void main() {
+    Dog d = new Dog()
+    Animal a = d
+    Named n = d
+    Animal none = null
+    if a != d || n == null || isNone(none) == false || isNone(a) {
+        fail 1, "objects"
+    }
+    Animal[] all = {d, a, null}
+    Named[] named = {d, a}
+    if all[0] != all[1] || all[2] != null || named[1].name() != "dog" {
+        fail 2, "arrays of objects"
+    }
+    Span s = {at = 5, size = 2}
+    Span t = longer(s, 3)
+    Span[] spans = {s, t}
+    if t.at - s.at != 3 || spans[1].at * s.size != 16 || -t.at != -8 {
+        fail 3, "structs"
+    }
+    string w = "a" + "b"
+    w += "c"
+    string[] words = {w, "z"}
+    if w != "abc" || w >= words[1] || !(w < "b") {
+        fail 4, "strings"
+    }
+    pointer p = 4096
+    pointer q = p + 8 * 2
+    p += 16
+    if p != q || !p || (q && s.at) == false {
+        fail 5, "pointers"
+    }
+    byte small = 3
+    long[] ls = {1, small, s.at}
+    double[] ds = {1, 2.5, small}
+    if ls[1] + ls[2] != 8 || ds[0] + ds[2] != 4.0 {
+        fail 6, "arrays of numbers"
+    }
+    Color c = Color.GREEN
+    Color[] cs = {Color.RED, c}
+    if cs[1] != c || cs[0] == c || c == 0 || c < Color.RED {
+        fail 7, "enums"
+    }
+    bool yes = true
+    bool both = yes & (s.size == 2)
+    both &= !(yes ^ true) | false
+    if both == false || (int)yes + 1 != 2 {
+        fail 9, "bools"
+    }
+    handle {
+        fail 5, "stopped"
+    }
+    if (error & yes) == false || !error || (error && small) == false {
+        fail 10, "error as a truth value"
+    }
+    Keep<Dog> kd = new Keep<Dog>(d, null)
+    Keep<long> kl = new Keep<long>(4, 5)
+    Keep<Span> ks = new Keep<Span>(t, s)
+    List<Animal> list = new List<Animal>()
+    list.add(d)
+    if kd.first() != d || kl.first() * 2 != 8 || ks.first().at != 8 || list.get(0) != a {
+        fail 8, "generics"
+    }
+    delete list
+    delete ks
+    delete kl
+    delete kd
+    delete d
+}

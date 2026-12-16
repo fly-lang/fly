@@ -1,0 +1,5 @@
+main.fly:21:5: error: no function or method named 'takeLong' matches this call
+main.fly:22:5: error: no function or method named 'takePointer' matches this call
+main.fly:23:5: error: no function or method named 'takeDouble' matches this call
+main.fly:24:5: error: no function or method named 'takeIt' matches this call
+main.fly:25:5: error: no function or method named 'takeIt' matches this call

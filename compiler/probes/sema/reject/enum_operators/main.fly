@@ -1,0 +1,64 @@
+// fly-lang/fly#519: an enum value is one of the names of its enum, so nothing is
+// computed with it: `Color.BLUE + Color.BLUE` was no color. It is compared.
+enum Color {
+    RED,
+    GREEN,
+    BLUE
+}
+
+void main() {
+    Color c = Color.BLUE
+    Color d = Color.BLUE
+    int n = 1
+    Color a0 = c + d
+    Color b0 = c + 1
+    int c0 = n + d
+    Color a1 = c - d
+    Color b1 = c - 1
+    int c1 = n - d
+    Color a2 = c * d
+    Color b2 = c * 1
+    int c2 = n * d
+    Color a3 = c / d
+    Color b3 = c / 1
+    int c3 = n / d
+    Color a4 = c % d
+    Color b4 = c % 1
+    int c4 = n % d
+    Color a5 = c << d
+    Color b5 = c << 1
+    int c5 = n << d
+    Color a6 = c >> d
+    Color b6 = c >> 1
+    int c6 = n >> d
+    Color a7 = c & d
+    Color b7 = c & 1
+    int c7 = n & d
+    Color a8 = c | d
+    Color b8 = c | 1
+    int c8 = n | d
+    Color a9 = c ^ d
+    Color b9 = c ^ 1
+    int c9 = n ^ d
+    bool a10 = c && d
+    bool b10 = c && 1
+    bool c10 = n && d
+    bool a11 = c || d
+    bool b11 = c || 1
+    bool c11 = n || d
+    c += 1
+    c -= 1
+    c *= 1
+    c /= 1
+    c %= 1
+    c <<= 1
+    c >>= 1
+    c &= 1
+    c |= 1
+    c ^= 1
+    n += d
+    int u0 = -c
+    bool u1 = !c
+    c++
+    c--
+}

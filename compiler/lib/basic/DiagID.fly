@@ -246,7 +246,9 @@ public enum DiagID {
     err_sema_wipe_placement,
     err_sema_main_nofail,
     // fly-lang/fly#433: where `wait` may be written
-    err_sema_wait_placement
+    err_sema_wait_placement,
+    // fly-lang/fly#519: `-x`, `x++`, `!x` on a value that is no number
+    err_sema_operand_type
 }
 
 // getDiagClass — the class of a diagnostic id.
@@ -788,6 +790,9 @@ public string getDescription(const DiagID id) {
     }
     if id == DiagID.err_sema_bound_not_type {
         return "a constraint is an interface or a class, not '%0'"
+    }
+    if id == DiagID.err_sema_operand_type {
+        return "this operator cannot be applied to an operand of type '%0'"
     }
     if id == DiagID.err_sema_type_param_operator {
         return "no operator applies to the type parameter '%0': call a method its constraint declares"

@@ -155,6 +155,18 @@ public class ResolverExpr {
                 return
             }
         }
+        // an operand of a kind the operator does not compute with (a struct or an
+        // object where it needs a number): one error, at the operator
+        if left != null && right != null &&
+                checkOperandKinds(r, node, left, right) == false {
+            if node.isArith() {
+                b.setType(null)
+            } elsif node.isCompoundAssign() == false {
+                b.setType(SemaBuiltin.getBoolType())
+            }
+            r.setCurrentExpr(b)
+            return
+        }
         if node.isCompare() && left != null && right != null {
             checkSignCompare(r, node.getOpLocation(), DiagID.err_sema_sign_compare, left.getType(), right.getType(),
                     lLit, lNeg, rLit, rNeg)
@@ -193,20 +205,6 @@ public class ResolverExpr {
                                         checkSignCompare(r, node.getOpLocation(), DiagID.err_sema_sign_mix, lt, rtp,
                                                 lLit, lNeg, rLit, rNeg)
                                     }
-                                }
-                            }
-                            // A string combines only with a string (`a + b` is
-                            // concatenation). `"a" + 1` used to resolve as a
-                            // string-typed binary and reach codegen with one
-                            // operand that is not a string at all.
-                            bool lStr = lt.isString()
-                            bool rStr = rtp.isString()
-                            if lStr != rStr {
-                                bool anyGeneric = lt.getKind() == SemaKind.TYPE_PARAM ||
-                                        rtp.getKind() == SemaKind.TYPE_PARAM
-                                if anyGeneric == false {
-                                    r.diagStr2(node.getOpLocation(), DiagID.err_sema_types_operation, lt.getName(),
-                                            rtp.getName())
                                 }
                             }
                         }
@@ -284,18 +282,6 @@ public class ResolverExpr {
                         ResolverExpr.diagConstWrite(r, node.getOpLocation(), cn, left)
                     }
                 }
-                // `s += t` appends (CodeGenExprOps.compoundAssign), as `s = s + t`;
-                // no other compound operator applies to a string.
-                if node.isCompoundAssign() && left != null && right != null {
-                    SemaType clt = left.getType()
-                    SemaType crt = right.getType()
-                    if clt != null && crt != null && clt.isString() {
-                        if bk != ASTBinaryKind.OP_BINARY_ASSIGN_ADD {
-                            r.diagStr2(node.getOpLocation(), DiagID.err_sema_types_operation, clt.getName(),
-                                    crt.getName())
-                        }
-                    }
-                }
             }
         }
         checkConstArith(r, node, b, left, right)
@@ -319,6 +305,20 @@ public class ResolverExpr {
             SemaTypeParam utp = typeParamOperand(inner.getType(), null)
             if utp != null {
                 r.diagStr(node.getLoc(), DiagID.err_sema_type_param_operator, utp.getName())
+                r.setCurrentExpr(u)
+                return
+            }
+        }
+        // `!` takes a truth value or a number, `-`, `++` and `--` a number only
+        // (fly-lang/fly#519)
+        if inner != null {
+            SemaType ut = inner.getType()
+            bool negates = uk == ASTUnaryKind.OP_UNARY_NOT_LOG
+            if ut != null && ut.isNumber() == false && (negates && isTruthValue(ut)) == false {
+                r.diagStr(node.getLoc(), DiagID.err_sema_operand_type, ut.getName())
+                if negates == false {
+                    u.setType(null)
+                }
                 r.setCurrentExpr(u)
                 return
             }
@@ -992,8 +992,12 @@ public class ResolverExpr {
             SemaExpr ev = r.getCurrentExpr()
             if ev != null {
                 vals.add(ev)
+                SemaType et = ev.getType()
                 if elemT == null {
-                    elemT = ev.getType()
+                    elemT = et
+                } elsif expectedEl != null || elemT.isNumber() {
+                    // `long[] n = {aStruct}` stored an address (fly-lang/fly#519)
+                    checkAssignTypes(r, ae.getLoc(), elemT, et)
                 }
             }
             i = i + 1
@@ -1073,10 +1077,10 @@ public SemaType promoteNumberTypes(const SemaType left, const SemaType right) {
 // class is the target or derives from it, fly-lang/fly#267) and for an enum the
 // same enum. Constant narrowing and array element equality are checked
 // elsewhere or not yet. Used by the binary-assign resolution (a `return` is one),
-// the decl-initializer, field-initializer and struct-literal checks. A null
-// side is skipped — an unresolved expr (already diagnosed), or a null/unset
-// literal, which carries no type — as are generic type variables (substituted
-// at monomorphization).
+// the decl-initializer, field-initializer, struct-literal and array-literal
+// checks. A null side is skipped — an unresolved expr (already diagnosed), or a
+// null/unset literal, which carries no type — as are generic type variables
+// (substituted at monomorphization).
 public void checkAssignTypes(const Resolver r, const SourceLocation loc, const SemaType lhs, const SemaType rhs) {
     if lhs == null {
         return
@@ -1094,15 +1098,15 @@ public void checkAssignTypes(const Resolver r, const SourceLocation loc, const S
     }
     bool ok = true
     if lhs.isNumber() {
-        // class handles are pointer-sized: class → long/pointer stays legal
-        ok = rhs.isNumber() || rhs.isClass()
+        // an object or a struct is no number: what is stored for it is an
+        // address (fly-lang/fly#519)
+        ok = rhs.isNumber()
     } elsif lhs.isString() {
         ok = rhs.isString()
     } elsif lhs.isArray() {
         ok = rhs.isArray()
     } elsif lhs.isClass() {
-        // integer → class is legal (class handles are pointer-sized slots)
-        ok = rhs.isClass() || rhs.isInteger()
+        ok = rhs.isClass()
         // a class value goes only where its class, or a base or an interface of
         // it, is expected (fly-lang/fly#267): the kind alone let any
         // class into any class variable
@@ -1904,6 +1908,99 @@ public void checkStructCompare(const Resolver r, const SourceLocation loc, const
     if st != null {
         r.diagStr(loc, DiagID.err_sema_struct_compare, st.getName())
     }
+}
+
+// isTruthValue — a bool, or the `error` of a handle, which reads as one.
+public bool isTruthValue(const SemaType t) {
+    return t.isBool() || t.isError()
+}
+
+// isBitwise — `&`, `|`, `^` and their compound forms.
+public bool isBitwise(const ASTBinaryKind k) {
+    return k == ASTBinaryKind.OP_BINARY_ARITH_AND || k == ASTBinaryKind.OP_BINARY_ARITH_OR ||
+            k == ASTBinaryKind.OP_BINARY_ARITH_XOR || k == ASTBinaryKind.OP_BINARY_ASSIGN_AND ||
+            k == ASTBinaryKind.OP_BINARY_ASSIGN_OR || k == ASTBinaryKind.OP_BINARY_ASSIGN_XOR
+}
+
+// operandKindsFit — do two operands have a kind the operator of `node` computes
+// with? A null type is the `null` literal: it is judged by the other side.
+public bool operandKindsFit(const ASTBinary node, const SemaType lt, const SemaType rt) {
+    ASTBinaryKind k = node.getBinaryKind()
+    if node.isCompare() {
+        // an object with an object, a string with a string; structs, arrays and
+        // bools have checks of their own
+        if lt == null || rt == null || isStructType(lt) || isStructType(rt) || lt.isArray() || rt.isArray() ||
+                lt.isBool() || rt.isBool() {
+            return true
+        }
+        return lt.isClass() == rt.isClass() && lt.isString() == rt.isString()
+    }
+    if k == ASTBinaryKind.OP_BINARY_LOGIC_AND || k == ASTBinaryKind.OP_BINARY_LOGIC_OR {
+        bool leftOk = lt == null || lt.isNumber() || isTruthValue(lt)
+        bool rightOk = rt == null || rt.isNumber() || isTruthValue(rt)
+        return leftOk && rightOk
+    }
+    // the value of `n += x` goes into a number: checkAssignTypes refuses any other
+    if node.isCompoundAssign() && lt != null && lt.isNumber() {
+        return true
+    }
+    if lt != null && rt != null {
+        bool adds = k == ASTBinaryKind.OP_BINARY_ARITH_ADD || k == ASTBinaryKind.OP_BINARY_ASSIGN_ADD
+        if adds && lt.isString() && rt.isString() {
+            return true
+        }
+    }
+    if isBitwise(k) {
+        bool leftTruth = lt == null || isTruthValue(lt)
+        bool rightTruth = rt == null || isTruthValue(rt)
+        if leftTruth && rightTruth {
+            return true
+        }
+    }
+    bool leftNum = lt == null || lt.isNumber()
+    bool rightNum = rt == null || rt.isNumber()
+    return leftNum && rightNum
+}
+
+// checkOperandKinds — the operands of an operator other than `=` are of a kind
+// it computes with (fly-lang/fly#519): `b - a` on two structs, `n && obj` and
+// `3 + true` used to reach the backend, or to read the address of the value.
+// False, and reported, when they are not. Arithmetic and shifts take numbers,
+// `&`, `|` and `^` two numbers or two bools, `&&` and `||` bools and numbers;
+// `+` and `+=` also take two strings. An enum is compared, never computed with.
+// The operators on function values have a check of their own.
+public bool checkOperandKinds(const Resolver r, const ASTBinary node, const SemaExpr left, const SemaExpr right) {
+    if node.getBinaryKind() == ASTBinaryKind.OP_BINARY_ASSIGN {
+        return true
+    }
+    SemaType lt = left.getType()
+    SemaType rt = right.getType()
+    // an operand without a type is `null`, or has had its error
+    if lt == null && left.isNullLiteral() == false {
+        return true
+    }
+    if rt == null && right.isNullLiteral() == false {
+        return true
+    }
+    if lt != null && lt.isFunction() {
+        return true
+    }
+    if rt != null && rt.isFunction() {
+        return true
+    }
+    if operandKindsFit(node, lt, rt) {
+        return true
+    }
+    string ln = "null"
+    if lt != null {
+        ln = typeLabel(lt, lt)
+    }
+    string rn = "null"
+    if rt != null {
+        rn = typeLabel(rt, rt)
+    }
+    r.diagStr2(node.getOpLocation(), DiagID.err_sema_types_operation, ln, rn)
+    return false
 }
 
 // checkBoolCompare — a bool compares with a bool only: `t == 1` and `a < b > c`
