@@ -21,7 +21,8 @@ import fly.runtime
 // leaves no container hashed under a foreign key.
 //
 // Assert codes: 1xx int keys spaced by 1024, 2xx consecutive int keys,
-// 3xx short string keys, 4xx Set, 5xx seeds that broke the one-round hash.
+// 3xx short string keys, 4xx Set, 5xx seeds that broke the one-round hash,
+// 6xx the buckets a search visits after many removals (fly-lang/fly#515).
 // ─────────────────────────────────────────────────────────────────────────────
 
 suite HashSeedSuite {
@@ -83,6 +84,92 @@ suite HashSeedSuite {
         delete s
         runtime.hash_set_seed(old)
         return most
+    }
+
+    // mapChurn — the most buckets a search for a missing key visits in a Map of `live`
+    // keys, after `pairs` other keys were put and removed, and the buckets there
+    // are. The tombstones of the removed keys once filled the whole table.
+    pointer, pointer mapChurn(const ulong seed, const int live, const int pairs) {
+        ulong old = 0
+        runtime.hash_seed(old)
+        runtime.hash_set_seed(seed)
+        Map<int, int> m = new Map<int, int>()
+        for i in 1..live {
+            m.put(i, i)
+        }
+        for i in 1..pairs {
+            m.put(live + i, i)
+            m.remove(live + i)
+        }
+        bool whole = (int)m.size() == live
+        for i in 1..live {
+            bool found = false
+            int v = 0
+            found, v = m.find(i)
+            if found == false || v != i {
+                whole = false
+            }
+        }
+        pointer most = m.table.longestMiss()
+        pointer cap = m.table.cap
+        delete m
+        runtime.hash_set_seed(old)
+        assert.assertTrue(whole, 600)
+        return most, cap
+    }
+
+    // setChurn — mapChurn of a Set.
+    pointer, pointer setChurn(const ulong seed, const int live, const int pairs) {
+        ulong old = 0
+        runtime.hash_seed(old)
+        runtime.hash_set_seed(seed)
+        Set<int> s = new Set<int>()
+        for i in 1..live {
+            s.add(i)
+        }
+        for i in 1..pairs {
+            s.add(live + i)
+            s.remove(live + i)
+        }
+        bool whole = (int)s.size() == live
+        pointer most = s.table.longestMiss()
+        pointer cap = s.table.cap
+        delete s
+        runtime.hash_set_seed(old)
+        assert.assertTrue(whole, 601)
+        return most, cap
+    }
+
+    // With three quarters of the buckets not empty, the longest run of them in a table
+    // of 16384 is about 250 for a random hash; all the buckets were, before.
+    void churnTest() {
+        case "a missing key is found missing soon after 200,000 removals": {
+            pointer most = 0
+            pointer cap = 0
+            most, cap = this.mapChurn(88172645463325252, 10000, 200001)
+            assert.assertTrue(most < 2048, 602)
+            assert.assertTrue(cap <= 32768, 603)
+            most, cap = this.setChurn(88172645463325252, 10000, 200001)
+            assert.assertTrue(most < 2048, 604)
+            assert.assertTrue(cap <= 32768, 605)
+        }
+        case "a table of few keys stays small, however many come and go": {
+            pointer most = 0
+            pointer cap = 0
+            most, cap = this.mapChurn(88172645463325252, 3, 100000)
+            assert.assertTrue(most < 8, 606)
+            assert.assertTrue(cap <= 8, 607)
+            most, cap = this.setChurn(88172645463325252, 5, 100000)
+            assert.assertTrue(most < 16, 608)
+            assert.assertTrue(cap <= 16, 609)
+        }
+        case "a table emptied by removals": {
+            pointer most = 0
+            pointer cap = 0
+            most, cap = this.mapChurn(88172645463325252, 0, 5000)
+            assert.assertTrue(most < 8, 610)
+            assert.assertTrue(cap == 8, 611)
+        }
     }
 
     void spreadTest() {

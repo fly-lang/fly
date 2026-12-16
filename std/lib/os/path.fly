@@ -341,9 +341,21 @@ public string dirname(const string rawPath) {
     return res
 }
 
+// isParent — is `..` the component of `path` from byte `start` to its end, `size`.
+private bool isParent(const string path, const int start, const int size) {
+    if size - start != 2 {
+        return false
+    }
+    byte b0 = 0
+    byte b1 = 0
+    llvm.strByteAt(path, start, b0)
+    llvm.strByteAt(path, start + 1, b1)
+    return b0 == 46 && b1 == 46
+}
+
 // The extension of the last component, with its dot: `".fly"`, and `".gz"` for
 // `"a.tar.gz"`. `""` when there is none. A dot that starts the name marks a hidden file, not an
-// extension: `ext(".bashrc")` is `""`.
+// extension: `ext(".bashrc")` is `""`. `..` is a name of its own: `ext("..")` is `""`.
 public string ext(const string rawPath) {
     string path = slashed(rawPath)
     string res = ""
@@ -366,7 +378,7 @@ public string ext(const string rawPath) {
     }
     // A dot that STARTS the basename (".bashrc") marks a hidden file, not an
     // extension — the documented rule, and what stem() already assumed.
-    if last_dot <= last_slash + 1 {
+    if last_dot <= last_slash + 1 || isParent(path, last_slash + 1, size) {
         return res
     }
     int len = size - last_dot
@@ -384,7 +396,7 @@ public string ext(const string rawPath) {
 }
 
 // The last component without its extension: `"foo"` for `"/a/b/foo.fly"`, `"a.tar"` for
-// `"a.tar.gz"`, `".bashrc"` for `".bashrc"`.
+// `"a.tar.gz"`, `".bashrc"` for `".bashrc"`, `".."` for `".."`.
 public string stem(const string rawPath) {
     string path = slashed(rawPath)
     string res = ""
@@ -407,7 +419,7 @@ public string stem(const string rawPath) {
     }
     int start = last_slash + 1
     int end_pos = 0
-    if last_dot > start {
+    if last_dot > start && isParent(path, start, size) == false {
         end_pos = last_dot
     } else {
         end_pos = size

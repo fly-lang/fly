@@ -1,4 +1,4 @@
-warning: 910513 objects not deleted (24912392 B)
+warning: 910513 objects not deleted (24984392 B)
   Person x211501, 3384016 B
   Link x200001, 4800024 B
   fly.data.List<Link> x200001, 4800024 B
@@ -23,9 +23,9 @@ warning: 910513 objects not deleted (24912392 B)
   fly.data.RawList<(int)()> x3000, 120000 B
   fly.data.RawList<Pair> x3000, 120000 B
   fly.data.RawList<fly.data.List<Person>> x3000, 120000 B
-  fly.data.RawTable<Person, bool> x3000, 216000 B
-  fly.data.RawTable<Person, int> x3000, 216000 B
-  fly.data.RawTable<string, Person> x3000, 216000 B
+  fly.data.RawTable<Person, bool> x3000, 240000 B
+  fly.data.RawTable<Person, int> x3000, 240000 B
+  fly.data.RawTable<string, Person> x3000, 240000 B
   fly.data.Set<Person> x3000, 72000 B
   fly.data.Stack<Person> x3000, 72000 B
   fly.data.Tree<Person, int> x3000, 168000 B

@@ -13,6 +13,7 @@ import fly.os.fs.FsError
 import fly.os.fs
 import fly.os.env
 import fly.str
+import fly.data.List
 import fly.mem
 import fly.assert
 import fly.llvm
@@ -692,6 +693,40 @@ suite OsIoSuite {
             assert.assertTrue(error.code == FsError.OTHER, 911)
             delete sink
             delete fr
+        }
+        case "a BufReader deleted without close gives its buffer back (fly-lang/fly#518)": {
+            // A buffer that is never released keeps its address: 4096 of them are at
+            // 4096 places; a released one comes back soon. The reader inside is not closed, and reads on.
+            string p = "fly_io_bufdel.txt"
+            fs.writeBytes(p, "abc", 420)
+            File file = fs.open(p)
+            Reader r = io.fileReader(file)
+            List<pointer> seen = new List<pointer>()
+            bool again = false
+            for i in 1..4096 {
+                if again {
+                    break
+                }
+                BufReader br = io.readerNew(r, 65536)
+                pointer at = br.bufAt()
+                for old in seen {
+                    if old == at {
+                        again = true
+                    }
+                }
+                seen.add(at)
+                delete br
+            }
+            delete seen
+            string rest = ""
+            bool more = false
+            more, rest = io.readLine(r)
+            delete r
+            delete file
+            fs.del(p)
+            assert.assertTrue(again, 913)
+            assert.assertTrue(more, 914)
+            assert.assertStr(rest, "abc", 915)
         }
         case "a failing Reader fails bufReadLine": {
             FailReader fr = new FailReader()

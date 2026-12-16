@@ -12,7 +12,7 @@ import fly.data.Hashable
 // Every branch is reached:
 //
 //   put()     stride-init; first-alloc (keys == 0 → cap 8); the REHASH block
-//             (count*4 >= cap*3) which re-probes live entries into a fresh table
+//             (used*4 >= cap*3) which re-probes live entries into a fresh table
 //             and drops tombstones; update-in-place of an existing key (old value
 //             freed); insert into a flag-0 slot; insert that REUSES the first
 //             tombstone seen on the probe chain (hasTs); linear probing past

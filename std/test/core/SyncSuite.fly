@@ -863,6 +863,34 @@ suite SyncSuite {
             assert.assertTrue(s.tryAcquire(), 904)
             delete s
         }
+        case "tryAcquire never refuses while there are permits (fly-lang/fly#518)": {
+            // four threads take and give back one permit of a hundred: there are
+            // always 96 free, whatever the others do at the same moment
+            sync.Semaphore s = new sync.Semaphore(100)
+            sync.AtomicInt refused = new sync.AtomicInt(0)
+            sync.Group g = new sync.Group()
+            int k = 0
+            while k < 4 {
+                g.spawn(() {
+                    int n = 0
+                    while n < 50000 {
+                        if s.tryAcquire() {
+                            s.release()
+                        } else {
+                            refused.add(1)
+                        }
+                        n = n + 1
+                    }
+                })
+                k = k + 1
+            }
+            g.wait()
+            int no = refused.get()
+            delete g
+            delete refused
+            delete s
+            assert.assertEqI(no, 0, 905)
+        }
         case "at most as many bodies at once as permits": {
             sync.Semaphore s = new sync.Semaphore(3)
             sync.AtomicInt inside = new sync.AtomicInt(0)

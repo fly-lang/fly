@@ -247,7 +247,7 @@ public enum JsonKind {
 // the tree and live as long as it does; `delete` of one of them takes it out of its parent.
 //
 // **Numbers** keep the text they were written with, their literal. `asNumber` reads it as a
-// `double`, `asInt` and `asLong` read its integral part, `asString` gives it as it is.
+// `double`, `asInt` and `asLong` read its whole part, `asString` gives it as it is.
 //
 // **Members** keep the order in which they were added.
 public class JsonValue {
@@ -326,9 +326,10 @@ public class JsonValue {
         return str.toDouble(this.text)
     }
 
-    // The integral part of the number: its literal up to the fraction or the exponent, which are
-    // ignored, so `-2.9` gives -2 and `1e3` gives 1. A value that is not a number fails with
-    // `JsonError.WRONG_KIND`, an integral part beyond an `int` with `StrError.OUT_OF_RANGE`.
+    // The whole part of the number: what follows the point is left out, so `-2.9` gives -2, `1e3`
+    // gives 1000 and `25e-1` gives 2. It is exact, with every digit of the literal. A value that is
+    // not a number fails with `JsonError.WRONG_KIND`, a whole part beyond an `int` with
+    // `StrError.OUT_OF_RANGE`.
     public int asInt() {
         return str.toInt(this.integral())
     }
@@ -338,24 +339,97 @@ public class JsonValue {
         return str.toLong(this.integral())
     }
 
-    // integral — the literal of a number up to its fraction or exponent.
+    // integral — the whole part of the number, as a text of digits for str.toInt
+    // and str.toLong. Without an exponent it is the literal up to its fraction.
     private string integral() {
         if this.what != JsonKind.NUMBER {
             fail JsonError.WRONG_KIND, "JSON: the value is not a number"
         }
         int n = str.len(this.text)
-        int i = 0
+        int from = 0
         if n > 0 && str.byteAt(this.text, 0) == 45 {
-            i = 1
+            from = 1
         }
-        while i < n {
+        int dot = n                 // the end of the digits before the point
+        int exp = n                 // the end of the digits, before the exponent
+        int i = from
+        while i < exp {
             int c = str.byteAt(this.text, i) & 255
-            if c < 48 || c > 57 {
-                n = i
+            if c == 46 {
+                dot = i
+            } elsif c < 48 || c > 57 {
+                exp = i
             }
             i = i + 1
         }
-        return str.substring(this.text, 0, n)
+        if dot > exp {
+            dot = exp
+        }
+        if exp < n {
+            return this.shifted(from, dot, exp)
+        }
+        return str.substring(this.text, 0, dot)
+    }
+
+    // shifted — integral() of a number with an exponent: its digits, with the point
+    // moved by the exponent. They are never read as a `double`, which would lose
+    // those past 2^53 (fly-lang/fly#516).
+    private string shifted(const int from, const int dot, const int exp) {
+        string digits = str.substring(this.text, from, dot)
+        if dot < exp {
+            digits = str.concat(digits, str.substring(this.text, dot + 1, exp))
+        }
+        int n = str.len(digits)
+        int zeros = 0
+        while zeros < n && str.byteAt(digits, zeros) == 48 {
+            zeros = zeros + 1
+        }
+        // how many digits the whole part has, the zeros in front left out
+        long whole = (long)(dot - from) - zeros + this.exponent(exp + 1)
+        if zeros == n || whole <= 0 {
+            return "0"
+        }
+        string sign = ""
+        if from == 1 {
+            sign = "-"
+        }
+        if whole > 19 {
+            // more digits than any `long`, maybe a billion of them: these twenty are
+            // out of range as well
+            return str.concat(sign, str.repeat("9", 20))
+        }
+        int count = (int)whole
+        int have = n - zeros
+        if count <= have {
+            return str.concat(sign, str.substring(digits, zeros, zeros + count))
+        }
+        return str.concat(sign, str.concat(str.substring(digits, zeros, n), str.repeat("0", count - have)))
+    }
+
+    // exponent — the exponent written from byte `at` of the literal to its end. One
+    // past ten billion, more than a text has digits, stays there.
+    private long exponent(const int at) {
+        int n = str.len(this.text)
+        int i = at
+        bool neg = false
+        if i < n {
+            int c = str.byteAt(this.text, i) & 255
+            neg = c == 45
+            if neg || c == 43 {
+                i = i + 1
+            }
+        }
+        long v = 0
+        while i < n {
+            if v < 10000000000 {
+                v = v * 10 + (str.byteAt(this.text, i) & 255) - 48
+            }
+            i = i + 1
+        }
+        if neg {
+            return 0 - v
+        }
+        return v
     }
 
     // The number of elements of an array; 0 for a value of another kind, an object included (see

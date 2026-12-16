@@ -409,7 +409,7 @@ public void proc_abort(const int code) {
 
 // ── Filesystem ────────────────────────────────────────────────────────────────
 // POSIX O_* → UCRT _open flags. O_RDONLY=0/WRONLY=1/RDWR=2; CREAT 64→0x100,
-// TRUNC 512→0x200, APPEND 1024→0x8.
+// EXCL 128→0x400, TRUNC 512→0x200, APPEND 1024→0x8.
 private void winOpenFlags(const int flags, int out) {
     int wf = 0
     int rw = flags & 3
@@ -423,6 +423,10 @@ private void winOpenFlags(const int flags, int out) {
     int cCreat = flags & 64
     if cCreat != 0 {
         wf = wf | 256
+    }
+    int cExcl = flags & 128
+    if cExcl != 0 {
+        wf = wf | 1024
     }
     int cTrunc = flags & 512
     if cTrunc != 0 {
@@ -595,12 +599,30 @@ private void winAttrs(const pointer path, const pointer info, int out) {
 
 // winFind — the entry `path` names, as FindFirstFile reports it (it does not
 // follow a symbolic link), into `ffd` (WIN32_FIND_DATAW, 592 bytes): 1 when it is
-// there, 0 otherwise.
+// there, 0 otherwise. FindFirstFile refuses a path that ends with a separator
+// (`d/`, `C:\`), which names a directory, or the directory a link leads to:
+// GetFileAttributesEx reads that one, into the same first 36 bytes.
 private void winFind(const pointer path, const pointer ffd, int out) {
     pointer w = 0
     winWidePath(path, w)
     if w == 0 {
         out = 0
+        return
+    }
+    int tail = 0
+    winEndsWithSeparator(path, tail)
+    if tail != 0 {
+        int ok = 0
+        fly.runtime.GetFileAttributesExW(w, 0, ffd, ok)
+        freeKeep(w)
+        if ok == 0 {
+            out = 0
+            return
+        }
+        int attr = 0
+        llvm.ptrReadInt(ffd, 0, attr)
+        llvm.ptrPokeInt(ffd, 0, attr & (0 - 1025))                 // the link is followed: no REPARSE_POINT
+        out = 1
         return
     }
     pointer h = 0
@@ -615,6 +637,39 @@ private void winFind(const pointer path, const pointer ffd, int out) {
     int rc = 0
     fly.runtime.FindClose(h, rc)
     out = 1
+}
+
+// winEndsWithSeparator — 1 when the last byte of `path` is `/` or `\`, else 0.
+private void winEndsWithSeparator(const pointer path, int out) {
+    out = 0
+    ulong len = 0
+    fly.runtime.strlen(path, len)
+    if len == 0 {
+        return
+    }
+    byte last = 0
+    llvm.ptrByteAt(path, (pointer)(len - 1), last)
+    if last == 47 || last == 92 {
+        out = 1
+    }
+}
+
+// winIsLink — 1 when the WIN32_FIND_DATAW at `ffd` is of a symbolic link or of a
+// junction: a reparse point (attribute 0x400) whose tag (dwReserved0@36) has the
+// bit of those that stand for another name, 0x20000000. The other reparse points
+// (a directory of OneDrive, a compressed file) are what they seem.
+private void winIsLink(const pointer ffd, int out) {
+    out = 0
+    int attr = 0
+    llvm.ptrReadInt(ffd, 0, attr)
+    if (attr & 1024) == 0 {
+        return
+    }
+    int tag = 0
+    llvm.ptrReadInt(ffd, 36, tag)
+    if (tag & 536870912) != 0 {
+        out = 1
+    }
 }
 
 // winCreateFile — CreateFileW on `path`; INVALID_HANDLE_VALUE (-1) on failure.
@@ -650,6 +705,18 @@ public void fs_open(const pointer path, const int flags, const int mode, int out
     fly.runtime._wopen(w, wf, mode, fd)
     if fd < 0 {
         crtFailed()
+        if (flags & 192) == 192 {
+            // O_CREAT and O_EXCL: the name of a directory is taken as that of a
+            // file is, where Windows says "access denied"
+            int why = 0
+            fly.runtime.GetLastError(why)
+            int mode0 = 0
+            fs_mode(path, mode0)
+            if mode0 >= 0 {
+                why = 80                                           // ERROR_FILE_EXISTS
+            }
+            fly.runtime.SetLastError(why)
+        }
     }
     freeKeep(w)
     out = fd
@@ -813,11 +880,12 @@ public void fs_lmode(const pointer path, int out) {
     } else {
         int attr = 0
         llvm.ptrReadInt(ffd, 0, attr)
-        int isrep = attr & 1024
+        int islink = 0
+        winIsLink(ffd, islink)
         int isdir = attr & 16
-        if isrep != 0 {
+        if islink != 0 {
             out = 41453
-        } else {                  // reparse → S_IFLNK 0120755
+        } else {                  // link → S_IFLNK 0120755
             if isdir != 0 {
                 out = 16877
             } else {
@@ -935,6 +1003,9 @@ public void fs_unlink(const pointer path, int out) {
         int why = 0
         fly.runtime.GetLastError(why)
         winUnlinkReadOnly(path, w, ok)
+        if ok == 0 {
+            winUnlinkDirLink(path, w, ok)
+        }
         fly.runtime.SetLastError(why)
     }
     freeKeep(w)
@@ -943,6 +1014,31 @@ public void fs_unlink(const pointer path, int out) {
     } else {
         out = 0
     }
+}
+// winUnlinkDirLink — `path` (wide `w`) is a link to a directory, a junction or a
+// symbolic link: remove the link, as unlink does on Linux and macOS, and leave
+// the directory it leads to; 1 when it is gone. DeleteFile takes only links to
+// files (fly-lang/fly#514).
+private void winUnlinkDirLink(const pointer path, const pointer w, int out) {
+    out = 0
+    pointer ffd = 0
+    fly.runtime.malloc(592, ffd)
+    if ffd == 0 {
+        fly.runtime.mem_oom()
+    }
+    int there = 0
+    winFind(path, ffd, there)
+    int islink = 0
+    int attr = 0
+    if there != 0 {
+        winIsLink(ffd, islink)
+        llvm.ptrReadInt(ffd, 0, attr)
+    }
+    fly.runtime.free(ffd)
+    if islink == 0 || (attr & 16) == 0 {
+        return
+    }
+    fly.runtime.RemoveDirectoryW(w, out)
 }
 // winUnlinkReadOnly — `path` (wide `w`) is read-only: clear the flag and delete
 // it; 1 when it is gone. A file that was not read-only is left as it was.
@@ -1176,6 +1272,11 @@ public void dir_read(const pointer ctx, const pointer buf, const ulong size, int
                 if isdir != 0 { // DT_DIR
                     dt = 4
                 }
+                int islink = 0
+                winIsLink(ctx + 16, islink)
+                if islink != 0 { // DT_LNK: a junction has the directory's attribute too
+                    dt = 10
+                }
                 llvm.ptrPokeByte(rec, 18, dt)      // d_type
                 if name_len > 0 {
                     int conv = 0
@@ -1278,6 +1379,8 @@ public void time_mono_ns(long out) {
     fly.runtime.free(cnt)
     fly.runtime.free(freq)
 }
+// time_sleep — Sleep takes 32 bits of milliseconds: a wait past 2^31 - 1 of them is
+// the caller's to cut in parts, as fly.os.time.sleep does (fly-lang/fly#517).
 public void time_sleep(const long sec, const long nsec) {
     long ms = sec * 1000 + nsec / 1000000
     if ms < 0 {
@@ -1410,7 +1513,20 @@ public void env_getcwd(const pointer buf, const ulong cap, int out) {
     winNarrowInto(w, buf, cap, out)
     freeKeep(w)
 }
-// env_get — the value of `key`, -1 when it is not set, empty, or does not fit.
+// winEnvNothing — the answer of env_get when the system gave no characters: 0 and
+// an empty `buf` for a variable that is set to nothing (no error), -1 for one
+// that is not set.
+private void winEnvNothing(const pointer buf, const ulong size, int out) {
+    int why = 0
+    fly.runtime.GetLastError(why)
+    if why != 0 || size == 0 {
+        out = 0 - 1
+        return
+    }
+    llvm.ptrPokeByte(buf, 0, 0)
+    out = 0
+}
+// env_get — the value of `key`, -1 when it is not set or does not fit.
 public void env_get(const pointer key, const pointer buf, const ulong size, int out) {
     pointer wk = 0
     winWide(key, wk)
@@ -1419,10 +1535,11 @@ public void env_get(const pointer key, const pointer buf, const ulong size, int 
         return
     }
     int need = 0
+    fly.runtime.SetLastError(0)
     fly.runtime.GetEnvironmentVariableW(wk, 0, 0, need)             // units, NUL included
     if need <= 0 {
         freeKeep(wk)
-        out = 0 - 1
+        winEnvNothing(buf, size, out)
         return
     }
     pointer w = 0
@@ -1431,9 +1548,15 @@ public void env_get(const pointer key, const pointer buf, const ulong size, int 
         fly.runtime.mem_oom()
     }
     int r = 0
+    fly.runtime.SetLastError(0)
     fly.runtime.GetEnvironmentVariableW(wk, w, need, r)
     freeKeep(wk)
-    if r <= 0 || r >= need {
+    if r == 0 {
+        freeKeep(w)
+        winEnvNothing(buf, size, out)
+        return
+    }
+    if r < 0 || r >= need {
         freeKeep(w)
         out = 0 - 1
         return

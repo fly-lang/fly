@@ -57,9 +57,7 @@ public enum SyncError {
     // a value that cannot be: a negative capacity, a negative count
     BAD_ARGUMENT = 3,
     // the body of a thread failed, and its own failure could not be carried over
-    THREAD_FAILED = 4,
-    // the system does not have what was asked for
-    NOT_SUPPORTED = 5
+    THREAD_FAILED = 4
 }
 
 // ── internal helpers ──────────────────────────────────────────────────────────
@@ -825,13 +823,16 @@ public class Semaphore {
         runtime.futex_wake(this.permits, 1, woken)
     }
 
-    // Take a permit if there is one, without waiting. `false` means that there was none, or
-    // that another thread changed the count at the same moment.
+    // Take a permit if there is one, without waiting. `false` means that there was none.
     public bool tryAcquire() {
         int v = fly.sync.atomicLoad(this.permits)
-        if v > 0 {
+        while v > 0 {
             int old = fly.sync.atomicCas(this.permits, v, v - 1)
-            return old == v
+            if old == v {
+                return true
+            }
+            // another thread took or gave one meanwhile: what it left counts
+            v = old
         }
         return false
     }

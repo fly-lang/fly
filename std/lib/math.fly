@@ -808,9 +808,8 @@ public double factorialF(const int n) {
 // How many ways there are to choose `k` things out of `n`, in any order: `comb(5, 2)` is `10`.
 // `0` when `k` is negative or above `n`.
 //
-// The program stops with an integer overflow when a step of the calculation does not fit a
-// `long`. A step may be up to `k` times the result, so this can happen to a result that would
-// fit: `comb(61, 30)` works, `comb(62, 31)` stops.
+// A result that does not fit a `long` stops the program with an integer overflow; one that fits
+// is always given. The largest `n` for which every `k` fits is 66.
 public long comb(const long n, const long k) {
     long nv = n
     long kv = k
@@ -826,7 +825,13 @@ public long comb(const long n, const long k) {
     long r = 1
     long i = 0
     while i < kv {
-        r = r * (nv - i) / (i + 1)
+        // r * (nv - i) is a multiple of i + 1, but it may not fit where the quotient
+        // does. Once r has given what it shares with i + 1, the rest divides nv - i:
+        // every step is the number of ways to choose i + 1 things, never above the
+        // result (fly-lang/fly#518).
+        long d = i + 1
+        long g = fly.math.gcd(r, d)
+        r = r / g * ((nv - i) / (d / g))
         i = i + 1
     }
     return r

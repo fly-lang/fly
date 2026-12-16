@@ -492,6 +492,27 @@ suite MathSuite {
             assert.assertEqL(math.comb(5, 6), 0, 830)               // k > n
             assert.assertEqL(math.comb(5, 0 - 1), 0, 831)           // k < 0
         }
+        case "comb gives every result that fits a long (fly-lang/fly#518)": {
+            assert.assertEqL(math.comb(62, 31), 465428353255261088, 851)
+            assert.assertEqL(math.comb(66, 33), 7219428434016265740, 852)
+            assert.assertEqL(math.comb(4294967296, 2), 9223372034707292160, 853)
+            assert.assertEqL(math.comb(4294967296, 4294967294), 9223372034707292160, 854)
+            assert.assertEqL(math.comb(9223372036854775807, 1), 9223372036854775807, 855)
+            // Pascal's rule on every row that fits whole
+            long bad = 0 - 1
+            for n in 1..66 {
+                for k in 1..n {
+                    if k < n && math.comb(n, k) != math.comb(n - 1, k - 1) + math.comb(n - 1, k) {
+                        bad = n * 100 + k
+                    }
+                }
+            }
+            assert.assertEqL(bad, 0 - 1, 856)
+        }
+        case "comb stops when its result does not fit": {
+            long r = math.comb(67, 33)
+            assert.assertEqL(r, 0, 857)
+        } expect fail 134, "integer overflow in '*'"
         case "perm": {
             assert.assertEqL(math.perm(5, 2), 20, 832)
             assert.assertEqL(math.perm(5, 0), 1, 833)

@@ -180,25 +180,30 @@ public void assertEmpty(const string s, const int code) {
     }
 }
 
-// Check that two `double` differ by at most `1e-9`. The message does not give the values.
-public void assertApprox(const double got, const double exp, const int code) {
+// within — do `got` and `exp` differ by at most `eps`? The question is whether they
+// are near, not whether they are far: with a NaN both answers are false, and a NaN
+// is near nothing. `==` is for the infinities, whose difference is a NaN.
+private bool within(const double got, const double exp, const double eps) {
     double diff = got - exp
     if diff < 0.0 {
         diff = 0.0 - diff
     }
-    double eps = 0.000000001
-    if diff > eps {
+    return got == exp || diff <= eps
+}
+
+// Check that two `double` differ by at most `1e-9`. The message does not give the values. An
+// infinity is equal to itself; NaN fails against everything, NaN too: to expect one, write
+// `assertTrue(math.isNaN(x), code)`.
+public void assertApprox(const double got, const double exp, const int code) {
+    if within(got, exp, 0.000000001) == false {
         fail code, "assertApprox: values differ beyond 1e-9"
     }
 }
 
-// Check that two `double` differ by at most `eps`. The message does not give the values.
+// Check that two `double` differ by at most `eps`. The message does not give the values. The
+// infinities and NaN are as in `assertApprox`.
 public void assertApproxEps(const double got, const double exp, const double eps, const int code) {
-    double diff = got - exp
-    if diff < 0.0 {
-        diff = 0.0 - diff
-    }
-    if diff > eps {
+    if within(got, exp, eps) == false {
         fail code, "assertApproxEps: values differ beyond epsilon"
     }
 }

@@ -258,6 +258,23 @@ private string pathJoin(const string base, const string comp) {
     return res
 }
 
+// windowsHost — is the host Windows? There `\` separates the parts of a path as
+// `/` does (fly.os.path tells it the same way).
+private bool windowsHost() {
+    pointer buf = 0
+    runtime.mem_alloc(16, buf)
+    int len = 0
+    runtime.env_osname(buf, 16, len)
+    bool win = false
+    if len == 7 {
+        byte b = 0
+        llvm.ptrByteAt(buf, 0, b)
+        win = b == 119                     // 'w'indows
+    }
+    runtime.mem_free(buf, 0)
+    return win
+}
+
 // lastError — the system's code of the call that just failed. Read before
 // anything else is called.
 private int lastError() {
@@ -279,6 +296,15 @@ private int modeOf(const string path) {
     pointer cpath = strToCstr(path)
     int fmode = 0
     runtime.fs_mode(cpath, fmode)
+    cstrFree(cpath)
+    return fmode
+}
+
+// linkModeOf — modeOf, of the link itself when `path` is one.
+private int linkModeOf(const string path) {
+    pointer cpath = strToCstr(path)
+    int fmode = 0
+    runtime.fs_lmode(cpath, fmode)
     cstrFree(cpath)
     return fmode
 }
@@ -495,8 +521,7 @@ public File create(const string path) {
 // | `O_TRUNC` | 512 | empty the file |
 // | `O_APPEND` | 1024 | every write goes to the end |
 //
-// Windows and macOS know these flags only, and **Windows ignores `O_EXCL`**: there an existing
-// file is opened. Fails as `open` and `create` do, and on Linux and macOS with
+// Windows and macOS know these flags only. Fails as `open` and `create` do, and with
 // `FsError.ALREADY_EXISTS` when `O_EXCL` finds the name taken.
 //
 // ```fly
@@ -582,8 +607,8 @@ public Stat stat(const string path) {
 }
 
 // Like `stat`, but a symbolic link is not followed: the answer is about the link itself. On
-// Windows a junction counts as a link, and a `path` that ends with `/` fails with
-// `FsError.OTHER`.
+// Windows a junction counts as a link. A `path` that ends with `/` names a directory: that of
+// the link, when it is one, and a file fails with `FsError.NOT_A_DIRECTORY`.
 public Stat lstat(const string path) {
     Stat res = new Stat()
     pointer cpath = strToCstr(path)
@@ -742,8 +767,8 @@ public void dirCreate(const string path, const int perm) {
 // `path` is not a directory at the end: with `FsError.NOT_A_DIRECTORY` or `ALREADY_EXISTS` when
 // a file has one of the names, with `ACCESS_DENIED` when a directory cannot be created.
 //
-// Only `/` separates the parents it creates, on Windows too: with `a\b` the directory `a` must
-// exist. `path.normalize` writes a path with `/`.
+// On Windows `\` separates the parents as `/` does. On Linux and macOS it is a character of a
+// name, so `a\b` is one directory.
 public void dirCreateAll(const string path, const int perm) {
     int plen = 0
     llvm.strSize(path, plen)
@@ -766,13 +791,14 @@ public void dirCreateAll(const string path, const int perm) {
     // refused though it exists (a drive, a directory that cannot be written)
     int ret = 0
     int code = 0
+    bool win = windowsHost()
     for i in 1..plen {
         byte b = 0
         if i < plen {
             llvm.ptrByteAt(buf, i, b)
         }
         bool at_bound = false
-        if b == 47 {
+        if b == 47 || (win && b == 92) {
             at_bound = true
         }
         if i == plen {
@@ -812,11 +838,39 @@ public void dirDelete(const string path) {
 // `FsError.ACCESS_DENIED`; what was removed before it stays removed. A file fails with
 // `NOT_A_DIRECTORY`.
 //
-// **Links.** On Linux and macOS a symbolic link in the directory is removed and what it leads to
-// stays. On Windows a junction or a link to a directory is entered: **the contents of the
-// directory it leads to are removed too**. When `path` itself is a link to a directory, that
-// directory is emptied on every system.
+// **Links are never followed**: a symbolic link, or a junction of Windows, is removed and what it
+// leads to stays as it is. So it is for the links in the directory, and for `path` itself when it
+// is one, with or without a final `/`.
 public void dirDeleteAll(const string path) {
+    string bare = withoutFinalSeparators(path)
+    if (linkModeOf(bare) / 4096) % 16 == 10 {
+        del(bare)
+        return
+    }
+    deleteTree(path)
+}
+
+// withoutFinalSeparators — `p` up to its last component: `a/b//` is `a/b`. A root
+// (`/`, `C:/`) stays as it is.
+private string withoutFinalSeparators(const string p) {
+    int n = str.len(p)
+    bool win = windowsHost()
+    int end = n
+    while end > 1 {
+        int b = str.byteAt(p, end - 1) & 255
+        if b != 47 && (win == false || b != 92) {
+            break
+        }
+        end = end - 1
+    }
+    if end == n || (win && str.byteAt(p, end - 1) == 58) {
+        return p
+    }
+    return str.substring(p, 0, end)
+}
+
+// deleteTree — dirDeleteAll of a directory that is not a link.
+private void deleteTree(const string path) {
     pointer cpath = strToCstr(path)
     pointer dh = 0
     runtime.dir_open(cpath, dh)
@@ -851,7 +905,9 @@ public void dirDeleteAll(const string path) {
     cstrFree(cpath)
 }
 
-// deleteEntries — every entry of the directory `path`, open as `dh`, is removed.
+// deleteEntries — every entry of the directory `path`, open as `dh`, is removed. The
+// kind of an entry is its own: a link to a directory is not a directory, and is
+// removed as a link (fly-lang/fly#514).
 private void deleteEntries(const string path, const pointer dh, const pointer dbuf, const int bufsize) {
     bool done = false
     while done == false {
@@ -936,7 +992,7 @@ private void deleteEntries(const string path, const pointer dh, const pointer db
                         llvm.strMake(ep_buf, ep_total, entry_path)
 
                         if dtype == 4 {
-                            dirDeleteAll(entry_path)
+                            deleteTree(entry_path)
                         } else {
                             del(entry_path)
                         }
@@ -1132,8 +1188,7 @@ public string symlinkRead(const string path) {
 //
 // Up to 10 000 names are tried. Fails with `FsError.ALREADY_EXISTS` when every one is taken, and
 // at once with the system's reason when the file cannot be created: `NOT_FOUND` for a missing
-// directory, `ACCESS_DENIED` without the permission. On Windows a name that is taken is not
-// noticed, and the file that has it is opened.
+// directory, `ACCESS_DENIED` without the permission.
 //
 // ```fly
 // import fly.os.fs
@@ -1147,7 +1202,7 @@ public string symlinkRead(const string path) {
 // ```
 public string, File tempFile(const string dir, const string pattern) {
     // The name is `pattern` and the monotonic clock in nanoseconds, plus the number of the attempt.
-    // O_EXCL (193 = O_WRONLY | O_CREAT | O_EXCL) avoids races on Linux and macOS.
+    // O_EXCL (193 = O_WRONLY | O_CREAT | O_EXCL): a name somebody has is never opened.
     long base_ns = 0
     runtime.time_mono_ns(base_ns)
 
@@ -1237,8 +1292,7 @@ public string, File tempFile(const string dir, const string pattern) {
 
 // Create a directory in `dir` with a name of its own that starts with `pattern`, and return its
 // path. Only its owner can use it (`0700`) on Linux and macOS. The directory stays until
-// `dirDeleteAll` removes it. Up to 10 000 names are tried, and it fails as `tempFile` does; a
-// name that is taken is noticed on Windows too.
+// `dirDeleteAll` removes it. Up to 10 000 names are tried, and it fails as `tempFile` does.
 public string tempDir(const string dir, const string pattern) {
     string res = ""
     long base_ns = 0

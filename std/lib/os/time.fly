@@ -365,14 +365,26 @@ public Time monotonic() {
 // Stop this thread for the duration `d`; one of 0 or less returns at once. On Windows the
 // duration is cut to whole milliseconds.
 public void sleep(const Duration d) {
-    long ns = d.nsec
-    if ns <= 0 {
-        return
-    }
+    long left = d.nsec
     long ns_per_sec = 1000000000
-    long sec = ns / ns_per_sec
-    long rem = ns - sec * ns_per_sec
-    runtime.time_sleep(sec, rem)
+    while left > 0 {
+        long ns = sleepPart(left)
+        long sec = ns / ns_per_sec
+        long rem = ns - sec * ns_per_sec
+        runtime.time_sleep(sec, rem)
+        left = left - ns
+    }
+}
+
+// sleepPart — how much of `left` nanoseconds one call of the system waits: at most
+// 2^31 - 1 milliseconds. Windows takes 32 bits of them, and waited the lower half
+// of a longer time: 2^32 ms were no wait at all (fly-lang/fly#517).
+private long sleepPart(const long left) {
+    long most = 2147483647000000
+    if left > most {
+        return most
+    }
+    return left
 }
 
 // The time passed from `t`, given by `now`, to now. It uses the system's clock, which can be

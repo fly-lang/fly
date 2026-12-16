@@ -1,0 +1,80 @@
+import fly.assert
+
+// ─────────────────────────────────────────────────────────────────────────────
+// AssertSuite — fly.assert (std/lib/assert.fly) where an assertion could pass on a
+// wrong value: the comparisons of double with NaN and with the infinities
+// (fly-lang/fly#518). The other suites drive the rest of the module.
+//
+// Every assertion under test has the code 9; its own check follows the handle.
+//
+// Assert codes: 1xx assertApprox, 2xx assertApproxEps.
+// ─────────────────────────────────────────────────────────────────────────────
+
+suite AssertSuite {
+
+    void approxTest() {
+        case "assertApprox takes what is near and refuses what is not": {
+            assert.assertApprox(0.1 + 0.2, 0.3, 101)
+            assert.assertApprox(0.0 - 1.0, 0.0 - 1.0, 102)
+            handle {
+                assert.assertApprox(1.0, 1.001, 9)
+            }
+            assert.assertEqI(error.code, 9, 103)
+            handle {
+                assert.assertApprox(1.001, 1.0, 9)
+            }
+            assert.assertEqI(error.code, 9, 104)
+        }
+        case "NaN against a number fails, on either side": {
+            double zero = 0.0
+            double nan = zero / zero
+            handle {
+                assert.assertApprox(nan, 1.0, 9)
+            }
+            assert.assertEqI(error.code, 9, 105)
+            handle {
+                assert.assertApprox(1.0, nan, 9)
+            }
+            assert.assertEqI(error.code, 9, 106)
+            handle {
+                assert.assertApproxEps(nan, 1.0, 0.5, 9)
+            }
+            assert.assertEqI(error.code, 9, 201)
+            handle {
+                assert.assertApproxEps(1.0, nan, 0.5, 9)
+            }
+            assert.assertEqI(error.code, 9, 202)
+            handle {
+                assert.assertApproxEps(1.0, 2.0, nan, 9)
+            }
+            assert.assertEqI(error.code, 9, 203)
+        }
+        case "NaN fails against NaN too": {
+            double zero = 0.0
+            double nan = zero / zero
+            handle {
+                assert.assertApprox(nan, nan, 9)
+            }
+            assert.assertEqI(error.code, 9, 110)
+            handle {
+                assert.assertApproxEps(nan, nan, 0.5, 9)
+            }
+            assert.assertEqI(error.code, 9, 206)
+        }
+        case "an infinity is equal to itself alone": {
+            double zero = 0.0
+            double inf = 1.0 / zero
+            assert.assertApprox(inf, inf, 107)
+            assert.assertApprox(0.0 - inf, 0.0 - inf, 108)
+            assert.assertApproxEps(inf, inf, 0.5, 204)
+            handle {
+                assert.assertApprox(inf, 0.0 - inf, 9)
+            }
+            assert.assertEqI(error.code, 9, 109)
+            handle {
+                assert.assertApproxEps(1.0, inf, 0.5, 9)
+            }
+            assert.assertEqI(error.code, 9, 205)
+        }
+    }
+}

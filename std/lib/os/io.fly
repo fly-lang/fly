@@ -201,8 +201,8 @@ class StdWriter : Writer {
 // system once per bufferful. `readerNew` makes it, and the functions of the module use it:
 // `bufRead`, `bufReadLine`, `peek`, `fill`, `bufAvailable`, `bufClose`.
 //
-// `close` or `bufClose` releases the buffer: call one before `delete`, which does not do it. The
-// reader inside is not deleted.
+// `close` or `bufClose` releases the buffer and closes the reader inside. `delete` without them
+// releases the buffer and leaves the reader inside open; it never deletes it.
 //
 // ```fly
 // import fly.os.fs
@@ -334,6 +334,15 @@ public class BufReader : Reader {
             this.pos = 0
         }
         this.inner.close()
+    }
+
+    // delete() — the buffer goes with a BufReader that nobody closed. The reader
+    // inside is not touched: it is the caller's, and may be gone already.
+    delete() {
+        if this.buf_ptr != 0 {
+            runtime.mem_free(this.buf_ptr, this.buf_cap)
+            this.buf_ptr = 0
+        }
     }
 }
 

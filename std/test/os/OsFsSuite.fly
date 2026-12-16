@@ -4,6 +4,7 @@ import fly.os.fs.File
 import fly.os.fs.FsError
 import fly.os.env
 import fly.os.path
+import fly.os.proc
 import fly.os.time
 import fly.os.time.Duration
 import fly.str
@@ -49,6 +50,20 @@ int byteOfFile(const string s, const int i) {
 // temp dirs, 8xx open Files and seeking, 9xx binary I/O. The failures of
 // errorTest take the upper half of the block of their function (250…, 350…).
 // ─────────────────────────────────────────────────────────────────────────────
+
+// linkDir — `link` leads to the directory `target`, both one component below the
+// current directory or deeper, written with `/`: a junction on Windows, where it
+// needs no permission, a symbolic link elsewhere. `up` is the way from the
+// directory of the link back to the current one.
+private void linkDir(const string target, const string link, const string up) {
+    if str.equals(env.osname(), "windows") {
+        string back = str.replace(link, "/", "\\")
+        string to = str.replace(target, "/", "\\")
+        proc.capture("cmd", {"/c", "mklink", "/J", back, to})
+        return
+    }
+    fs.symlinkCreate(str.concat(up, target), link)
+}
 
 suite OsFsSuite {
 
@@ -297,6 +312,82 @@ suite OsFsSuite {
             fs.dirDeleteAll(dir)
             assert.assertFalse(fs.exists(dir), 509)
         }
+        case "dirCreateAll takes the separators of the system (fly-lang/fly#517)": {
+            string top = "fly_fs_back"
+            fs.dirDeleteAll(top)
+            fs.dirCreate(top, 493)
+            fs.dirCreateAll("fly_fs_back/a\\b\\c", 493)
+            bool deep = fs.isDir("fly_fs_back/a/b/c")
+            bool one = fs.isDir("fly_fs_back/a\\b\\c")
+            fs.dirDeleteAll(top)
+            assert.assertTrue(one, 523)
+            // elsewhere `\` is a character of the name: one directory
+            assert.assertTrue(deep == str.equals(env.osname(), "windows"), 524)
+        }
+        case "dirDeleteAll removes a link in the tree, not what it leads to (fly-lang/fly#514)": {
+            string top = "fly_fs_links"
+            fs.dirDeleteAll(top)
+            fs.dirCreateAll("fly_fs_links/outside/deep", 493)
+            fs.writeStr("fly_fs_links/outside/keep.txt", "kept", 420)
+            fs.writeStr("fly_fs_links/outside/deep/keep.txt", "kept", 420)
+            fs.dirCreateAll("fly_fs_links/tree/sub", 493)
+            fs.writeStr("fly_fs_links/tree/a.txt", "a", 420)
+            linkDir("fly_fs_links/outside", "fly_fs_links/tree/link", "../../")
+            linkDir("fly_fs_links/outside", "fly_fs_links/tree/sub/link", "../../../")
+            bool made = path.isSym("fly_fs_links/tree/link") && path.isSym("fly_fs_links/tree/sub/link")
+            bool through = fs.isFile("fly_fs_links/tree/sub/link/deep/keep.txt")
+            fs.dirDeleteAll("fly_fs_links/tree")
+            bool gone = fs.exists("fly_fs_links/tree") == false
+            bool kept = fs.isFile("fly_fs_links/outside/keep.txt")
+            bool keptDeep = fs.isFile("fly_fs_links/outside/deep/keep.txt")
+            fs.dirDeleteAll(top)
+            assert.assertTrue(made, 525)
+            assert.assertTrue(through, 526)
+            assert.assertTrue(gone, 527)
+            assert.assertTrue(kept, 528)
+            assert.assertTrue(keptDeep, 529)
+        }
+        case "dirDeleteAll of a link removes the link alone (fly-lang/fly#514)": {
+            string top = "fly_fs_toplink"
+            fs.dirDeleteAll(top)
+            fs.dirCreateAll("fly_fs_toplink/outside", 493)
+            fs.writeStr("fly_fs_toplink/outside/keep.txt", "kept", 420)
+            linkDir("fly_fs_toplink/outside", "fly_fs_toplink/link", "../")
+            bool made = path.isSym("fly_fs_toplink/link")
+            fs.dirDeleteAll("fly_fs_toplink/link")
+            bool gone = path.isSym("fly_fs_toplink/link") == false
+            // a final separator does not change what is meant
+            linkDir("fly_fs_toplink/outside", "fly_fs_toplink/link", "../")
+            bool madeAgain = path.isSym("fly_fs_toplink/link")
+            fs.dirDeleteAll("fly_fs_toplink/link//")
+            bool goneAgain = path.isSym("fly_fs_toplink/link") == false
+            bool kept = fs.isFile("fly_fs_toplink/outside/keep.txt")
+            // a directory written with it is still removed
+            fs.dirDeleteAll("fly_fs_toplink/outside/")
+            bool outside = fs.exists("fly_fs_toplink/outside")
+            fs.dirDeleteAll(top)
+            assert.assertTrue(made, 533)
+            assert.assertTrue(gone, 534)
+            assert.assertTrue(madeAgain, 535)
+            assert.assertTrue(goneAgain, 536)
+            assert.assertTrue(kept, 537)
+            assert.assertFalse(outside, 538)
+        }
+        case "del of a link to a directory removes the link": {
+            string top = "fly_fs_dellink"
+            fs.dirDeleteAll(top)
+            fs.dirCreateAll("fly_fs_dellink/outside", 493)
+            fs.writeStr("fly_fs_dellink/outside/keep.txt", "kept", 420)
+            linkDir("fly_fs_dellink/outside", "fly_fs_dellink/link", "../")
+            bool made = path.isSym("fly_fs_dellink/link")
+            fs.del("fly_fs_dellink/link")
+            bool gone = path.isSym("fly_fs_dellink/link") == false
+            bool kept = fs.isFile("fly_fs_dellink/outside/keep.txt")
+            fs.dirDeleteAll(top)
+            assert.assertTrue(made, 530)
+            assert.assertTrue(gone, 531)
+            assert.assertTrue(kept, 532)
+        }
         case "dirDeleteAll removes a tree holding read-only files": {
             string dir = "fly_fs_rotree"
             fs.dirCreateAll("fly_fs_rotree/objects/pack", 493)
@@ -408,6 +499,33 @@ suite OsFsSuite {
             assert.assertEqL((long)a.size, (long)b.size, 604)
             assert.assertEqL((long)a.size, 4, 605)
             fs.del(f)
+        }
+        case "lstat of a path that ends with a separator (fly-lang/fly#517)": {
+            string top = "fly_fs_lslash"
+            fs.dirDeleteAll(top)
+            fs.dirCreateAll("fly_fs_lslash/d", 493)
+            fs.writeStr("fly_fs_lslash/f", "x", 420)
+            linkDir("fly_fs_lslash/d", "fly_fs_lslash/link", "../")
+            int dir = fs.lstat("fly_fs_lslash/d/").is_dir
+            int root = fs.lstat("/").is_dir
+            int link = fs.lstat("fly_fs_lslash/link").is_symlink
+            // with the separator it is the directory the link leads to
+            int through = fs.lstat("fly_fs_lslash/link/").is_dir
+            handle {
+                fs.lstat("fly_fs_lslash/f/")
+            }
+            bool file = error.code == FsError.NOT_A_DIRECTORY
+            handle {
+                fs.lstat("fly_fs_lslash/absent/")
+            }
+            bool absent = error.code == FsError.NOT_FOUND
+            fs.dirDeleteAll(top)
+            assert.assertEqI(dir, 1, 612)
+            assert.assertEqI(root, 1, 613)
+            assert.assertEqI(link, 1, 614)
+            assert.assertEqI(through, 1, 615)
+            assert.assertTrue(file, 616)
+            assert.assertTrue(absent, 617)
         }
         case "stat fills mtime for a fresh file": {
             string f = "fly_fs_mtime.txt"
@@ -585,6 +703,36 @@ suite OsFsSuite {
             }
             assert.assertTrue(error.code == FsError.NOT_FOUND, 809)
             assert.assertFalse(fs.exists("fly_fs_no_handle.txt"), 810)
+        }
+        case "O_EXCL takes only a name nobody has (fly-lang/fly#517)": {
+            string f = "fly_fs_excl.txt"
+            fs.dirDeleteAll("fly_fs_excl_dir")
+            fs.dirCreate("fly_fs_excl_dir", 493)
+            fs.writeStr(f, "precious", 420)
+            handle {
+                fs.openOpts(f, 193, 420)                       // O_WRONLY | O_CREAT | O_EXCL
+            }
+            bool taken = error.code == FsError.ALREADY_EXISTS
+            handle {
+                fs.openOpts(f, 705, 420)                       // O_TRUNC too: nothing is emptied
+            }
+            bool takenTrunc = error.code == FsError.ALREADY_EXISTS
+            handle {
+                fs.openOpts("fly_fs_excl_dir", 193, 420)
+            }
+            bool takenDir = error.code == FsError.ALREADY_EXISTS
+            string kept = fs.readStr(f)
+            fs.del(f)
+            File h = fs.openOpts(f, 193, 420)
+            delete h
+            bool made = fs.isFile(f)
+            fs.del(f)
+            fs.dirDelete("fly_fs_excl_dir")
+            assert.assertTrue(taken, 813)
+            assert.assertTrue(takenTrunc, 814)
+            assert.assertTrue(takenDir, 815)
+            assert.assertStr(kept, "precious", 816)
+            assert.assertTrue(made, 817)
         }
         case "sync of an open File": {
             string f = "fly_fs_sync.txt"
