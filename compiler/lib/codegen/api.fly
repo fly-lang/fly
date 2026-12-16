@@ -2178,6 +2178,15 @@ public class LLVM {
         delete lib
     }
 
+    // getFirstUse — the first use of `value`, 0 when nothing refers to it.
+    public void getFirstUse(const pointer value, pointer use) {
+        Ptr1Args a = new Ptr1Args()
+        a.a = value
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMGetFirstUse", a, use)
+        delete lib
+    }
+
     // setCondition — the condition of the conditional branch `br` becomes `cond`.
     public void setCondition(const pointer br, const pointer cond) {
         Ptr2Args a = new Ptr2Args()

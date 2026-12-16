@@ -1,0 +1,14 @@
+namespace probe.sorder.quiet
+
+import probe.sorder.trace.Trace
+
+// The program imports this namespace for its enum: the library starts whole all the same.
+public enum Mode {
+    ON,
+    OFF
+}
+
+class Hidden {
+
+    static int at = Trace.add("quiet;")
+}

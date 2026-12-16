@@ -1,0 +1,1 @@
+error 11: the vault is closed

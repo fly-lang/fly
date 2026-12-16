@@ -186,13 +186,14 @@ suite WipeTrapSuite {
             WPairBox pb = new WPairBox()
             wStruct(pb)
         } expect fail 134, "a 'WNode' created by a wipe call is stored in an object that outlives the call at compiler/test/traps/WipeTrapSuite.fly:113:5"
-        case "a static initialized for the first time inside a wipe call": {
-            int v = wLazy()
-            v = v + 1
-        } expect fail 134, "a 'WNode' created by a wipe call is stored in a static field"
     }
 
     void allowedTest() {
+        case "a static used for the first time inside a wipe call was made before main": {
+            if wLazy() != 1 || WLazy.first.v != 1 {
+                fail 2, "the object of a static field, after a wipe call that read it"
+            }
+        }
         case "what a wipe call may do": {
             List<int> stats = new List<int>()
             WBox outer = new WBox()

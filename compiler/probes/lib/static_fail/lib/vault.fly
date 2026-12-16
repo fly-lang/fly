@@ -1,0 +1,11 @@
+namespace probe.sfail.vault
+
+// A library whose static initializer fails (fly-lang/fly#529).
+public class Vault {
+
+    public static int key = Vault.open()
+
+    static int open() {
+        fail 11, "the vault is closed"
+    }
+}

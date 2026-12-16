@@ -1,0 +1,33 @@
+namespace probe.statics.atlas
+
+import probe.statics.ledger.Ledger
+import probe.statics.shop.Shop
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Atlas — the module of StaticInitSuite whose path is the first of all
+// (fly-lang/fly#529): it needs Shop and Ledger, through a function, the constructor
+// of an object and one of its fields, so it runs after both.
+// ─────────────────────────────────────────────────────────────────────────────
+
+class Page {
+
+    int shop = Shop.id
+    int number
+
+    Page() {
+        Ledger.add("atlas")
+        this.number = Ledger.count()
+    }
+}
+
+public class Atlas {
+
+    public static int page = firstPage()
+}
+
+int firstPage() {
+    Page p = new Page()
+    int n = p.number * 10 + p.shop
+    delete p
+    return n
+}

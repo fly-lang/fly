@@ -429,6 +429,12 @@ public class Frontend {
             HeaderGen.neededTypes(entryMods, needed)
         }
         cgm.setOpenWorld(openWorld, needed)      // cgm owns `needed` now
+        // a program calls its start routine itself; any other output needs a name for it,
+        // the one its header says, also when another command writes that header
+        if fo.getCreateHeader() || fo.getBackendAction() != 3 {
+            cgm.getStatics().setStartName(this.startName(entryMods, path.stem(path.basename(fo.getOutputFile()))))
+        }
+        this.startImported(mods, cgm.getStatics())
         cgm.generate(reg)
         bool ok = false
         cgm.verify(ok)
@@ -490,7 +496,8 @@ public class Frontend {
                     while hj < entryMods.size() {
                         if str.equals(hpaths.get(hj), hp) {
                             HeaderGen.dropLegacy(entryMods.get(hj), fo.getOutDir(), hp)
-                            texts.add(HeaderGen.headerText(entryMods.get(hj), hp, diags, needed))
+                            string text = HeaderGen.headerText(entryMods.get(hj), hp, diags, needed)
+                            texts.add(HeaderGen.markStart(text, cgm.getStatics().startSymbol()))
                         }
                         hj = hj + 1
                     }
@@ -646,6 +653,61 @@ public class Frontend {
             }
             di = di + 1
         }
+    }
+
+    // startName — the symbol of the routine that starts library `lib`, made of
+    // `mods` (CodeGenStatics, fly-lang/fly#529): with one of its namespaces, the first by
+    // name, as two libraries may have the same file name.
+    string startName(const List<ASTModule> mods, const string lib) {
+        string first = ""
+        for m in mods {
+            ASTNameSpace ns = m.getNameSpace()
+            if ns != null {
+                string n = this.joinNames(ns.getNames())
+                if str.isEmpty(first) || str.compare(n, first) < 0 {
+                    first = n
+                }
+            }
+        }
+        return "staticinit.{lib}.{first}"
+    }
+
+    // startImported — the libraries the sources among `mods` import, or whose
+    // namespace they extend, are started even when no code uses them. `import a.b.C`
+    // names a namespace or something of `a.b`.
+    void startImported(const List<ASTModule> mods, const CodeGenStatics statics) {
+        for h in mods {
+            ASTNameSpace hns = h.getNameSpace()
+            if h.isHeader() == false || hns == null || str.isEmpty(h.getStartSymbol()) {
+                continue
+            }
+            string name = this.joinNames(hns.getNames())
+            for m in mods {
+                if m.isHeader() == false && this.importsNs(m, name) {
+                    statics.addLibrary(h.getStartSymbol())
+                    break
+                }
+            }
+        }
+    }
+
+    // importsNs — does source `m` import the namespace `name` or a name of it, or is it of that
+    // namespace itself?
+    bool importsNs(const ASTModule m, const string name) {
+        ASTNameSpace own = m.getNameSpace()
+        if own != null && str.equals(this.joinNames(own.getNames()), name) {
+            return true
+        }
+        for imp in m.getImports() {
+            string ns = this.joinNames(imp.getNames())
+            if str.equals(ns, name) {
+                return true
+            }
+            if imp.isWildcard() == false && str.equals(this.dropLastSegment(ns), name) {
+                return true
+            }
+        }
+        return false
     }
 
     // topLevelNames — the names of the functions, classes and enums `mods` declare
@@ -826,6 +888,7 @@ public class Frontend {
                             // the file tag its name does not give (fly-lang/fly#403);
                             // a cache hit keeps the one set here
                             parsed.setFileTag(HeaderGen.fileMark(text))
+                            parsed.setStartSymbol(HeaderGen.partStart(text))
                             fresh.add(parsed)
                             if hp.isSuccess() {
                                 parts.add(parsed)

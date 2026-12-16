@@ -1,0 +1,13 @@
+namespace probe.sorder.base
+
+// The same with two dynamic libraries: this one is used by the other and by the program.
+public class Base {
+
+    public static int starts = 0
+    public static int first = Base.load()
+
+    static int load() {
+        starts = starts + 1
+        return 20
+    }
+}

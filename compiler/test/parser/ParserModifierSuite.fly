@@ -68,7 +68,7 @@ suite ParserModifierSuite {
         }
         // fly-lang/fly#501: `keeps`, which the compiler writes in a header
         case "keeps is read in a header, alone or after blank lines, and nowhere else": {
-            Parser p = new Parser("// fly-abi 4\nint f() nofail keeps\nint g() keeps\nvoid keeps()\n")
+            Parser p = new Parser("// fly-abi 5\nint f() nofail keeps\nint g() keeps\nvoid keeps()\n")
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 163)
             List<ASTNode> nodes = m.getNodes()
@@ -78,7 +78,7 @@ suite ParserModifierSuite {
             assert.assertFalse(nodes.get(1).asFunction().isNofail(), 167)
             assert.assertFalse(nodes.get(2).asFunction().isKeeps(), 168)
             delete p
-            p = new Parser("\n\n\n// fly-abi 4\nint f() keeps\n")
+            p = new Parser("\n\n\n// fly-abi 5\nint f() keeps\n")
             m = p.parseModule("t")
             assert.assertTrue(p.isSuccess() && m.getNodes().get(0).asFunction().isKeeps(), 169)
             delete p

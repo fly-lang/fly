@@ -1,7 +1,6 @@
-// A static initializer that fails makes the access that started it fail, like a
-// call (fly-lang/fly#256): a handle catches it, the fields initialized before
-// it keep their values and the next access runs it again. Unhandled, it reaches
-// main: `error <code>: <message>` and the exit code.
+// A static initializer that fails ends the program (fly-lang/fly#529): the failure is
+// reported like one of main, with its exit code; main and the initializers after it
+// do not run, and the objects made so far are released.
 namespace probe.heap
 
 import fly.os.io
@@ -9,11 +8,20 @@ import fly.str
 
 public class Gate {
 
-    public static int tries = 0
+    string name
+
+    public Gate(const string name) {
+        this.name = name
+    }
+
+    delete() {
+        io.printLn(str.concat("released ", this.name))
+    }
 }
 
 public class Conf {
 
+    public static Gate gate = new Gate("gate")
     public static string name = Conf.load("name")
     public static int port = Conf.read()
     public static string tail = Conf.load("tail")
@@ -24,29 +32,17 @@ public class Conf {
     }
 
     public static int read() {
-        Gate.tries = Gate.tries + 1
-        if Gate.tries != 2 {
-            fail 7, "no port, try {Gate.tries}"
+        int n = 0
+        handle {
+            fail 3, "handled here"
         }
-        return 8080
+        if error {
+            n = error.code
+        }
+        fail 7, "no port after {n}"
     }
 }
 
 void main() {
-    handle {
-        io.printLn(Conf.tail)
-    }
-    if error {
-        io.printLn("first access failed")
-    }
-    io.printLn("{Conf.port}")
-    io.printLn(Conf.tail)
-    Gate.tries = 2
-    io.printLn("{Later.v}")
     io.printLn("not reached")
-}
-
-public class Later {
-
-    public static int v = Conf.read()
 }

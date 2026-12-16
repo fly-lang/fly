@@ -15,7 +15,7 @@ import fly.data.List
 // buffer afterwards, as TempValuesSuite does.
 //
 // Assert codes: 1xx reads, 2xx writes, 3xx calls, 4xx no first value, 5xx inside
-// the class, 6xx counts, 7xx a generic class, 8xx a failing initializer, 9xx an
+// the class, 6xx counts, 7xx a generic class, 9xx an
 // array with a size and no first value (it was born empty).
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -125,19 +125,6 @@ class SsBox<T> {
     }
 }
 
-class SsFlaky {
-    public static bool ready = false
-    public static SsPoint at = SsFlaky.make()
-
-    public static SsPoint make() {
-        if ready == false {
-            fail 9, "not ready"
-        }
-        SsPoint p = {x = 10, y = 11}
-        return p
-    }
-}
-
 class SsCell {
     int v
 
@@ -188,19 +175,8 @@ class SsRow<T> {
     }
 }
 
-class SsBadSize {
-    static int[ssBad()] xs
-}
-
 int ssSize() {
     return 4
-}
-
-int ssBad() {
-    if SsFlaky.ready == false {
-        fail 12, "no size yet"
-    }
-    return 1
 }
 
 int ssLen(const string[] a) {
@@ -384,23 +360,6 @@ suite StaticStructSuite {
             assert.assertEqI(a.markX() + b.markX(), 18, 702)
             delete a
             delete b
-        }
-
-        case "a failing initializer": {
-            int v = 0
-            handle {
-                v = SsFlaky.at.x
-            }
-            assert.assertTrue(error.code == 9, 801)
-            handle {
-                v = SsBadSize.xs[0]
-            }
-            assert.assertTrue(error.code == 12, 804)
-            SsFlaky.ready = true
-            assert.assertEqI(SsFlaky.at.y, 11, 802)
-            assert.assertEqI(v, 0, 803)
-            SsBadSize.xs[0] = 3
-            assert.assertEqI(SsBadSize.xs[0], 3, 805)
         }
 
         case "an array with a size is born full": {

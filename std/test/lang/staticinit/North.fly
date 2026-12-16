@@ -1,0 +1,10 @@
+namespace probe.statics.north
+
+import probe.statics.south.South
+
+// North and probe.statics.south.South need each other (StaticInitSuite): the files go
+// in alphabetical order, and this one finds South.b at zero.
+public class North {
+
+    public static int a = South.b + 1
+}

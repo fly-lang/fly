@@ -1,6 +1,8 @@
 held by nothing
 made by an initializer
 main done
+made by an initializer
+its part
 struct member
 nested struct member
 whole struct
@@ -8,5 +10,3 @@ bare struct
 lent struct
 stored by the code
 held by nothing
-made by an initializer
-its part

@@ -21,6 +21,9 @@ import fly.data.List
 //   lib/       compiled with --lib -> object + .fly.h; lib_<x>/ when there are
 //              several, each in a directory of its own with its own -L
 //              (fly-lang/fly#287);
+//              lib/uses-libs.txt, when present (in dyn/ too): it is built with
+//              the -L of the libraries before it, by name, the dynamic ones
+//              first (fly-lang/fly#529);
 //              lib/header-expect.txt, when present: fragments its .fly.h must hold
 //              (`!fragment`: must not), fly-lang/fly#317;
 //              lib/headers-only.txt, when present: the archive is dropped and
@@ -33,6 +36,8 @@ import fly.data.List
 //              distinct code, so a mismatch names the clause that broke;
 //              prog/expect-stderr.txt, when present, a fragment its run must
 //              print on stderr (fly-lang/fly#290: the end-of-main report);
+//              prog/expect-exit.txt, when present, the exit code of its run, 0
+//              otherwise (fly-lang/fly#529: a library that fails to start);
 //   reject_<x>/  a program that must NOT compile against the same libraries,
 //              and expect.txt with a fragment of its diagnostic (fly-lang/fly#292);
 //   suite/     built with --test against them; its cases must pass.
@@ -140,6 +145,15 @@ string dynName(const string stem) {
     return str.concat(stem, ".so")
 }
 
+// addUsedLibs — the options of the libraries built so far, for the one in `srcDir` when it uses them.
+void addUsedLibs(const string srcDir, const List<string> libArgs, List<string> args) {
+    if fs.exists(path.join(srcDir, "uses-libs.txt")) {
+        for a in libArgs {
+            args.add(a)
+        }
+    }
+}
+
 // buildLibs — every library of the probe, each added to `libArgs` as a -L.
 // Returns "" or what went wrong.
 string buildLibs(const string fly, const string src, const string dir, const string stem, const string stdLib,
@@ -169,6 +183,7 @@ string buildLibs(const string fly, const string src, const string dir, const str
                 args.add(dir)
                 args.add("--src-dir")
                 args.add(path.join(src, sub))
+                addUsedLibs(path.join(src, sub), libArgs, args)
                 args.add("-L")
                 args.add(stdLib)
                 code, out, err = run(fly, args, dir, sub)
@@ -192,6 +207,7 @@ string buildLibs(const string fly, const string src, const string dir, const str
                 args.add(libDir)
                 args.add("--src-dir")
                 args.add(path.join(src, sub))
+                addUsedLibs(path.join(src, sub), libArgs, args)
                 code, out, err = run(fly, args, dir, sub)
                 string bare = path.join(libDir, libStem)
                 string archive = str.concat(bare, ".a")
@@ -287,9 +303,13 @@ string libProbe(const string fly, const string stdLib, const string src, const s
             string err = ""
             code, out, err = run(exe, none, dir, "run")
             delete none
-            if code != 0 {
-                why = str.concat("exit {code}",
-                        " - the two sides of the library boundary disagree")
+            string wantCode = "0"
+            string expectExit = path.join(path.join(src, "prog"), "expect-exit.txt")
+            if fs.exists(expectExit) {
+                wantCode = str.trim(readText(expectExit))
+            }
+            if str.equals("{code}", wantCode) == false {
+                why = "exit {code}, expected {wantCode} - the two sides of the library boundary disagree"
                 show(str.concat(out, err), 8)
             } else {
                 // prog/expect-stderr.txt: a fragment the run must print on stderr

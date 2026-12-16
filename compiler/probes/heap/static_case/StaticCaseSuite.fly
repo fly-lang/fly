@@ -1,7 +1,7 @@
 import fly.assert
 
-// What a static field holds is not a case's leak (fly-lang/fly#256): the case
-// whose first use runs an initializer, or that stores an object in a static
+// What a static field holds is not a case's leak (fly-lang/fly#256): the one
+// an initializer made before the first suite, or that a case stores in a static
 // field, gets no warning; one that takes the object out of the field without
 // deleting it does, like the case that leaks a local.
 
@@ -23,7 +23,7 @@ class Shelf {
 suite StaticCaseSuite {
 
     void heldTest() {
-        case "the first use builds the object": {
+        case "the initializer built the object": {
             assert.assertEqI(Shelf.top.v, 1, 1)
         }
         case "the code stores one": {

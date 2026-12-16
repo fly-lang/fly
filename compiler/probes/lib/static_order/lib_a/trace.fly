@@ -1,0 +1,15 @@
+namespace probe.sorder.trace
+
+import fly.str
+
+// The libraries of the probe (fly-lang/fly#529) write here as they start. This one has
+// nothing to start itself: its field starts at a constant.
+public class Trace {
+
+    public static string log = ""
+
+    public static int add(const string what) {
+        log = str.concat(log, what)
+        return str.len(log)
+    }
+}

@@ -100,6 +100,7 @@ public class CodeGenModule {
     int escDepth
     // what gives values back while another is lent (fly-lang/fly#501)
     CodeGenEffects effects
+    CodeGenStatics statics         // what runs before `main` (fly-lang/fly#529)
     int escLow
     // fly-lang/fly#364: another compilation may extend the classes of this one
     // (a library, a header); the non-public types its headers declare all the
@@ -154,6 +155,7 @@ public class CodeGenModule {
         this.subIdx = new List<int>()
         this.escDepth = 0
         this.effects = new CodeGenEffects()
+        this.statics = new CodeGenStatics()
         this.escLow = 1000000
         this.openWorld = false
         this.exportedTypes = null
@@ -1082,6 +1084,9 @@ public class CodeGenModule {
             }
             cv = cv + 1
         }
+        // what the static fields need before `main`, found before the first routine
+        // that uses one is generated (fly-lang/fly#529)
+        this.statics.collect(tplClasses)
         // 1e) the field-initializer routine of every class and struct defined here
         // that has something to run (fly-lang/fly#243). Emitted before any body,
         // so no debug location is current.
@@ -1092,11 +1097,6 @@ public class CodeGenModule {
                 if fic.getClassKind() != SemaClassKind.INTERFACE {
                     if CodeGenClass.needsFieldInit(fic) {
                         CodeGenClass.emitFieldInitFn(this, fic)
-                    }
-                    // and its static initializers that are not constants
-                    // (fly-lang/fly#256)
-                    if CodeGenClass.hasLazyStatics(fic) {
-                        CodeGenClass.emitStaticInitFns(this, fic)
                     }
                 }
             }
@@ -1110,6 +1110,9 @@ public class CodeGenModule {
             CodeGenClass.emitGenericStatics(this, regClasses.get(gi))
             gi = gi + 1
         }
+        // 1g) the first values of the static fields that are not constants
+        // (fly-lang/fly#529)
+        this.statics.emitFiles(this)
 
         // 2a) free-function bodies. Header-origin functions are external (defined in
         // the linked archive) — declared above (1b) but not defined here. Generic
@@ -1159,6 +1162,11 @@ public class CodeGenModule {
             CodeGenClass.emitGenericStaticMethods(this, tplClasses.get(gb))
             gb = gb + 1
         }
+
+        // what the static fields need before `main`: every body is there, so the
+        // libraries they use and the order of their files are known
+        this.statics.noteUsedLibraries(this, reg)
+        this.statics.define(this)
 
         // Entry-point emission — exactly ONE `@main` per module:
         //   * SUITE(s) present → the implicit test runner (emitTestMain).
@@ -1214,6 +1222,9 @@ public class CodeGenModule {
 
     public CodeGenEffects getEffects() {
         return this.effects
+    }
+    public CodeGenStatics getStatics() {
+        return this.statics
     }
 
     // groupReleases — can a call reaching one of group `g` (addGroup; -2 - a shape of
@@ -2341,6 +2352,9 @@ public class CodeGenModule {
         llvm.buildAlloca(this.builder, i32, "any_failed", anyFailed)
         llvm.buildStore(this.builder, zero, anyFailed)
 
+        // the static fields first; when one fails no suite runs (fly-lang/fly#529)
+        pointer startFailBB = this.emitStartCheck(w, errSlot)
+
         int si = 0
         while si < suites.size() {
             SemaClassType sut = suites.get(si)   // `suite` is a keyword
@@ -2532,6 +2546,16 @@ public class CodeGenModule {
         llvm.buildLoad2(this.builder, i32, anyFailed, "affinal", afFinal)
         pointer r0
         llvm.buildRet(this.builder, afFinal, r0)
+        if startFailBB != 0 {
+            llvm.positionBuilderAtEnd(this.builder, startFailBB)
+            llvm.buildStore(this.builder, nullP, tls)
+            pointer scode
+            llvm.buildLoad2(this.builder, i32, this.errField(errSlot, 0, "startcode"), "startcodev", scode)
+            pointer status = this.failStatus(scode)
+            this.consumeErr(errSlot, 1)
+            pointer r1
+            llvm.buildRet(this.builder, status, r1)
+        }
         delete noArgs
         delete noTys
         delete eiArgs
@@ -2811,13 +2835,24 @@ public class CodeGenModule {
         if nonVoid {
             pointer oty = this.types.lowerType(rt)
             llvm.buildAlloca(this.builder, oty, "mret", outSlot)
+            pointer noValue
+            llvm.constNull(oty, noValue)
+            llvm.buildStore(this.builder, noValue, outSlot)
             callArgs.add(outSlot)
         }
 
+        // the static fields first: when one fails, the program's main does not run
+        // and the failure is treated as one it left (fly-lang/fly#529)
+        pointer ranBB = this.emitStartCheck(w, errSlot)
         pointer fnTy = mainFn.getLlvmFnType()
         pointer fnVal = mainFn.getLlvmFn()
         pointer cv
         this.cg.buildCallN(this.builder, fnTy, fnVal, callArgs, "", cv)
+        if ranBB != 0 {
+            pointer rbr
+            llvm.buildBr(this.builder, ranBB, rbr)
+            llvm.positionBuilderAtEnd(this.builder, ranBB)
+        }
 
         if inTestMode {
             llvm.buildStore(this.builder, nullP, tls)
@@ -2936,6 +2971,34 @@ public class CodeGenModule {
         delete eiArgs
         delete eiParams
         delete mainParams
+    }
+
+    // emitStartCheck — in the entry point `w`, start the static fields
+    // (CodeGenStatics.emitStart) and go on, in a new block, only when nothing
+    // failed. Returns the block a failure goes to, for the caller to place; 0 when
+    // there is nothing to start.
+    pointer emitStartCheck(const pointer w, const pointer errSlot) {
+        if this.statics.isEmpty() {
+            return 0
+        }
+        LLVM llvm = this.cg.getLLVM()
+        this.statics.emitStart(this, errSlot)
+        pointer i32
+        llvm.int32TypeInContext(this.ctx, i32)
+        pointer zero
+        llvm.constInt(i32, 0, true, zero)
+        pointer code
+        llvm.buildLoad2(this.builder, i32, this.errField(errSlot, 0, "scode"), "scodev", code)
+        pointer failed
+        llvm.buildICmp(this.builder, 33, code, zero, "sfailed", failed)     // NE
+        pointer runBB
+        llvm.appendBasicBlockInContext(this.ctx, w, "started", runBB)
+        pointer failBB
+        llvm.appendBasicBlockInContext(this.ctx, w, "ran", failBB)
+        pointer br
+        llvm.buildCondBr(this.builder, failed, failBB, runBB, br)
+        llvm.positionBuilderAtEnd(this.builder, runBB)
+        return failBB
     }
 
     // declareFunction — build the LLVM signature only (void return; hidden error
@@ -6018,6 +6081,7 @@ public class CodeGenModule {
         delete this.dropFns
         delete this.dbg
         delete this.effects
+        delete this.statics
         delete this.chkCallers
         delete this.chkCallees
         delete this.chkBrs

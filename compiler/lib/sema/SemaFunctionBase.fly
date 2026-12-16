@@ -41,6 +41,7 @@ public class SemaFunctionBase : SemaNode {
     // field, an element or a static field holds (CodeGenEffects).
     bool releasing
     bool returnBuilt     // its one return value is built in the caller's slot (NRVO)
+    int startNumber      // its number in CodeGenStatics, 0 none (fly-lang/fly#529)
     // the name in the symbol of a function whose source name is not unique: a
     // lambda's (fly-lang/fly#377), `lambda.N`; "" for the others
     string linkName
@@ -62,6 +63,7 @@ public class SemaFunctionBase : SemaNode {
         this.returnBuilt = false
         this.failsHere = false
         this.releasing = false
+        this.startNumber = 0
         this.linkName = ""
     }
 
@@ -102,6 +104,12 @@ public class SemaFunctionBase : SemaNode {
     }
     public void setBuildsReturn(const bool v) {
         this.returnBuilt = v
+    }
+    public int getStartNumber() {
+        return this.startNumber
+    }
+    public void setStartNumber(const int n) {
+        this.startNumber = n
     }
     public bool isFailsHere() {
         return this.failsHere

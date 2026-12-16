@@ -1,11 +1,10 @@
 namespace probe.statics.ledger
 
-import probe.statics.shop.South
 import fly.data.List
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Ledger — one of the two modules of StaticInitSuite (fly-lang/fly#256): static
-// fields whose initializers are not constants, used from another module.
+// Ledger — one of the modules of StaticInitSuite (fly-lang/fly#529): static fields
+// whose initializers are not constants, used by those of other modules.
 // ─────────────────────────────────────────────────────────────────────────────
 
 public class Ledger {
@@ -26,13 +25,7 @@ public class Ledger {
         return (int)lines.size()
     }
 
-    public static string first() {
-        return lines.get(0)
+    public static string at(const int i) {
+        return lines.get(i)
     }
-}
-
-// North and probe.statics.shop.South need each other: a cycle across two modules.
-public class North {
-
-    public static int a = South.b + 1
 }

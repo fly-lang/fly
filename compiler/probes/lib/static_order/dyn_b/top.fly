@@ -1,0 +1,8 @@
+namespace probe.sorder.top
+
+import probe.sorder.base.Base
+
+public class Top {
+
+    public static int second = Base.first + Base.starts
+}

@@ -37,7 +37,11 @@
 #   fly-lang/fly#288); back from 0.17, whose seed spells them as the tree does
 #   (fly-lang/fly#308). Suspended again on the 0.22 line, whose seed (0.21.0)
 #   lent the values of the parameters that are not `const` (fly-lang/fly#502); back
-#   from 0.23, whose seed has the header ABI of the tree.
+#   from 0.23, whose seed has the header ABI of the tree. On the 0.24 line the
+#   static fields of a library get their values before `main`, where a library of
+#   the 0.23.0 seed waits for the first use (fly-lang/fly#529): its header is
+#   REFUSED, and the probe checks that it is, until the seed is 0.24.0
+#   (seedRefused).
 #
 # STAGE selects the self-host under test (default 2, the compiler that ships).
 # -----------------------------------------------------------------------------
@@ -62,6 +66,8 @@ STDLIB="$(dirname "$(dirname "$FLY")")/lib"
 OUT='.fly/bootstrap/test/abi'
 mkdir -p "$OUT"
 
+# a library of the seed sets its static fields later: see above
+seedRefused=1
 failed=0
 passed=0
 for probe in ci/abi_probes/*/; do
@@ -131,6 +137,17 @@ for probe in ci/abi_probes/*/; do
     # (2) the CALLER side, built by the compiler under test, resolving the
     # imports through those .fly.h and linking those archives.
     exe="$dir/$stem"
+    if [ "$seedSide" -eq 1 ] && [ "$seedRefused" -eq 1 ]; then
+        if ! "$FLY" --src-dir "$probe/prog" -o "$stem" --out-dir "$dir" "$@" -L "$STDLIB" \
+                > "$dir/compile.log" 2>&1 && grep -qF 'was written by an older Fly' "$dir/compile.log"; then
+            echo "  ok    $name (refused: a library of the seed starts in another way)"
+            passed=$((passed + 1))
+        else
+            echo "  FAIL  $name - a library built by the seed was not refused"
+            failed=$((failed + 1))
+        fi
+        continue
+    fi
     if ! "$FLY" --src-dir "$probe/prog" -o "$stem" --out-dir "$dir" "$@" -L "$STDLIB" \
             > "$dir/compile.log" 2>&1 || [ ! -x "$exe" ]; then
         echo "  FAIL  $name (program)"; tail -n 8 "$dir/compile.log"

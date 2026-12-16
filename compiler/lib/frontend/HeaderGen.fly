@@ -705,10 +705,34 @@ public class HeaderGen {
     // markLib — header text `text` with the `// fly-lib <lib>` line before its
     // namespace line; `text` itself when `lib` is "".
     public static string markLib(const string text, const string lib) {
-        if str.isEmpty(lib) {
+        return HeaderGen.markWith(text, HeaderGen.libMarkPrefix(), lib)
+    }
+
+    // startMarkPrefix — the line that names the routine which gives the static
+    // fields of the library their first values (CodeGenStatics, fly-lang/fly#529).
+    public static string startMarkPrefix() {
+        return "// fly-start "
+    }
+
+    // markStart — header text `text` with the `// fly-start <sym>` line; `text`
+    // itself when the library has nothing to start. Every part says it, also one
+    // with no static field: using any of them starts the whole library.
+    public static string markStart(const string text, const string sym) {
+        return HeaderGen.markWith(text, HeaderGen.startMarkPrefix(), sym)
+    }
+
+    // partStart — the start routine a part of a header names, "" when none.
+    public static string partStart(const string part) {
+        return HeaderGen.markOf(part, HeaderGen.startMarkPrefix())
+    }
+
+    // markWith — `text` with the line `prefix``value` before its namespace line;
+    // `text` itself when `value` is "".
+    static string markWith(const string text, const string prefix, const string value) {
+        if str.isEmpty(value) {
             return text
         }
-        string mark = "{HeaderGen.libMarkPrefix()}{lib}\n"
+        string mark = "{prefix}{value}\n"
         bool hasAt = false
         int at = 0
         hasAt, at = str.find(text, "\nnamespace ")
@@ -720,7 +744,12 @@ public class HeaderGen {
 
     // partLib — the library a part of a header is marked with, "" when none.
     public static string partLib(const string part) {
-        string key = str.concat("\n", HeaderGen.libMarkPrefix())
+        return HeaderGen.markOf(part, HeaderGen.libMarkPrefix())
+    }
+
+    // markOf — what the line `prefix`… of a part of a header says, "" when it has none.
+    static string markOf(const string part, const string prefix) {
+        string key = str.concat("\n", prefix)
         bool hasAt = false
         int at = 0
         hasAt, at = str.find(part, key)
@@ -868,8 +897,10 @@ public class HeaderGen {
     // descriptor of its `fail`, no object (fly-lang/fly#444, fly-lang/fly#445).
     // Version 4: a parameter that is not `const` owns the value it is given, and
     // the function releases it when it assigns the parameter (fly-lang/fly#502).
+    // Version 5: a static field has its value before `main`, and a program that uses the
+    // library calls its start routine for it (startMark, fly-lang/fly#529).
     public static string abiMark() {
-        return "// fly-abi 4"
+        return "// fly-abi 5"
     }
 
     // olderAbi — is the header text `src` written before abiMark? One with an
@@ -1785,19 +1816,10 @@ public class HeaderGen {
                         // the type calls the archive's fieldinit routine
                         // (fly-lang/fly#243). An archive whose header says nothing
                         // (one built by an older release) is never called.
-                        // A static field is marked only when its initializer
-                        // is not a constant: the archive's staticinit routine
-                        // runs on the first use of such a field
-                        // (fly-lang/fly#256); a constant one is the value the
-                        // archive's variable starts at. One of a struct type
-                        // declared without a value is marked too when the
-                        // struct's members have one, and an array with a size
-                        // (fly-lang/fly#503).
-                        if HeaderGen.hasModifier(v.getModifiers(), ASTModifierKind.MOD_STATIC) {
-                            if v.isLazyInit() {
-                                h = str.concat(h, " = 0  // set by the archive's static initializer")
-                            }
-                        } elsif v.getExpr() != null {
+                        // A static field has no mark: its library gives it its value
+                        // before `main` (startMark, fly-lang/fly#529).
+                        bool isStatic = HeaderGen.hasModifier(v.getModifiers(), ASTModifierKind.MOD_STATIC)
+                        if isStatic == false && v.getExpr() != null {
                             h = str.concat(h, " = 0  // set by the archive's field initializer")
                         }
                         h = str.concat(h, lf)

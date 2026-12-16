@@ -1,0 +1,150 @@
+namespace fly.compiler.sema
+
+import fly.compiler.sema.*
+import fly.data.List
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SemaReadyValue — whether the first value of a static field is made of constants
+// only (fly-lang/fly#529): such a value is stored before any static initializer
+// runs, as in C++, so no initializer can find the field without it.
+//
+// Ready: what SemaConstFold folds, a brace literal of ready values, a function or
+// a lambda used as a value, an array with a constant size whose elements take no
+// constructor, and a struct whose members all start at ready values. Everything
+// else may run code of the program, and waits for its turn.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// Use `isFieldReady`; a constant is not asked for, it is the variable's own initial value.
+public class SemaReadyValue : SemaConstFold {
+
+    bool ready      // the last node folded to nothing, and is ready all the same
+
+    public SemaReadyValue() {
+        super()
+        this.ready = false
+    }
+
+    // isFieldReady — the value static field `a` starts with, its initializer's or its type's.
+    public bool isFieldReady(const SemaClassAttribute a) {
+        if a.isBornFull() {
+            return this.isSizedReady(a.getType().asArray())
+        }
+        return this.isReady(a.getInitExpr())
+    }
+
+    // isReady — is the value of `e` made without running code of the program?
+    public bool isReady(const SemaExpr e) {
+        this.ready = false
+        SemaConstValue v = this.fold(e)
+        if v != null {
+            return true
+        }
+        return this.ready
+    }
+
+    // isSizedReady — an array built from its sizes, `T[2][3]`.
+    bool isSizedReady(const SemaArrayType at) {
+        if at.getSizeExpr() == null {
+            return true
+        }
+        if this.fold(at.getSizeExpr()) == null {
+            return false
+        }
+        SemaType et = at.getElementType()
+        if et == null {
+            return false
+        }
+        SemaArrayType inner = et.asArray()
+        if inner != null {
+            return this.isSizedReady(inner)
+        }
+        SemaClassType c = et.asClass()
+        if c == null {
+            return true
+        }
+        return c.getClassKind() == SemaClassKind.STRUCT && this.isStructReady(c, null)
+    }
+
+    // isStructReady — a struct `sc` whose members start at the values it declares, those named in
+    // `given` aside. The members of a library's struct are set by the library, which has started
+    // already when the program's values are stored.
+    bool isStructReady(const SemaClassType sc, const List<string> given) {
+        for b in sc.getBaseClasses() {
+            if this.isStructReady(b, given) == false {
+                return false
+            }
+        }
+        for a in sc.getAttributeList() {
+            if a.isStatic() || SemaReadyValue.isNamed(given, a.getName()) {
+                continue
+            }
+            if a.getInitExpr() != null {
+                if this.isReady(a.getInitExpr()) == false {
+                    return false
+                }
+                continue
+            }
+            SemaType t = a.getType()
+            if t == null || a.isHeaderInit() {
+                continue
+            }
+            SemaArrayType at = t.asArray()
+            if at != null && this.isSizedReady(at) == false {
+                return false
+            }
+            SemaClassType ms = t.asClass()
+            if ms != null && ms.getClassKind() == SemaClassKind.STRUCT {
+                if this.isStructReady(ms, null) == false {
+                    return false
+                }
+            }
+        }
+        return true
+    }
+
+    // isNamed — is `name` in `names`, which may be null?
+    static bool isNamed(const List<string> names, const string name) {
+        if names == null {
+            return false
+        }
+        for n in names {
+            if str.equals(n, name) {
+                return true
+            }
+        }
+        return false
+    }
+
+    public void visit(const SemaArrayValue node) {
+        bool all = true
+        for v in node.getValues() {
+            if all {
+                all = this.isReady(v)
+            }
+        }
+        this.result = null
+        this.ready = all
+    }
+
+    public void visit(const SemaStructValue node) {
+        bool all = true
+        for v in node.getExprs() {
+            if all {
+                all = this.isReady(v)
+            }
+        }
+        if all {
+            SemaType t = node.getType()
+            all = t != null && t.asClass() != null && this.isStructReady(t.asClass(), node.getNames())
+        }
+        this.result = null
+        this.ready = all
+    }
+
+    // It captures nothing: a static initializer has no locals.
+    public void visit(const SemaFuncRef node) {
+        this.result = null
+        this.ready = node.getFunction() != null
+    }
+}

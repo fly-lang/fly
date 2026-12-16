@@ -1,0 +1,22 @@
+import fly.assert
+
+// A static initializer that fails ends a test program before its first suite
+// (fly-lang/fly#529): the failure is reported, and no case runs.
+
+class Broken {
+
+    static int n = Broken.read()
+
+    static int read() {
+        fail 9, "nothing to read"
+    }
+}
+
+suite StaticSuiteFailSuite {
+
+    void readTest() {
+        case "never run": {
+            assert.assertEqI(Broken.n, 0, 1)
+        }
+    }
+}

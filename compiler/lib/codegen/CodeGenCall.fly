@@ -76,6 +76,7 @@ public class CodeGenCall {
             SemaFunctionType fft = ft.asFunctionType()
             if fft != null {
                 cgm.noteFuncValue(fn, fft)
+                cgm.getStatics().call(cge.getFailNode(), fn)
             }
         }
         // a lambda that captures: a new environment, a value nobody else

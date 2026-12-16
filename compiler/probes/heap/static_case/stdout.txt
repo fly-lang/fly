@@ -1,6 +1,6 @@
 suite StaticCaseSuite
   heldTest
-    the first use builds the object ... ok
+    the initializer built the object ... ok
     the code stores one ... ok
     dropped from the field without a delete ... ok
     a local nobody deletes ... ok

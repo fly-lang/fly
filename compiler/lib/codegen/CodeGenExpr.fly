@@ -80,8 +80,6 @@ public class CodeGenExpr : SemaVisitor {
     string traceName       // --trace-calls: this function's pretty name; "" = not traced
     pointer traceAt        // --trace-calls: the slot of the position a failure leaves from
     pointer extraArg       // one more argument for the call being emitted (CodeGenTrace.logCall)
-    string staticInitOf    // the class whose lazy static initializers are being emitted, or ""
-    int staticInitAt       // the ordinal of the one being emitted
                            // (set by CodeGenTrace.emitEnter, read by the exit hooks)
     pointer returnSlotArg  // NRVO: the hidden return param's slot (ptr to the caller's cell)
     pointer nrvoCell       // NRVO: the bound local's own pointer cell (holds the caller's storage)
@@ -137,8 +135,6 @@ public class CodeGenExpr : SemaVisitor {
         this.traceName = ""
         this.traceAt = 0
         this.extraArg = 0
-        this.staticInitOf = ""
-        this.staticInitAt = 0
         this.nn = new NullFacts()
         this.movedVar = null
         this.lastArray = null
@@ -322,22 +318,6 @@ public class CodeGenExpr : SemaVisitor {
 
     public NullFacts getNull() {
         return this.nn
-    }
-
-    // The body of a class's lazy static initializers (CodeGenClass.
-    // emitStaticInitFns): the class (its struct name, "" elsewhere) and the
-    // ordinal of the initializer being emitted.
-    public string getStaticInitOf() {
-        return this.staticInitOf
-    }
-    public void setStaticInitOf(const string name) {
-        this.staticInitOf = name
-    }
-    public int getStaticInitAt() {
-        return this.staticInitAt
-    }
-    public void setStaticInitAt(const int at) {
-        this.staticInitAt = at
     }
     public string getTraceName() {
         return this.traceName

@@ -130,18 +130,6 @@ class LentMade {
     }
 }
 
-// LentLate — the first read of `names` runs start(), which writes another static field
-class LentLate {
-    static string[] names = LentLate.start()
-
-    static string[] start() {
-        LentBox.last = lentNew(72)
-        string _a = lentNew(73)
-        string[] r = {"late"}
-        return r
-    }
-}
-
 class LentSub : LentBox {
     public LentSub(const string s) {
         super(s)
@@ -656,13 +644,6 @@ suite LentValuesSuite {
             assert.assertEqL(lentCount(s), 4, 621)
             LentBox.kept = lentRec("x")
             assert.assertEqL(lentCount(s), 3, 622)
-        }
-
-        case "changed by the initializer of another static field": {
-            LentBox.last = s
-            assert.assertStr(LentBox.last + LentLate.names[0], s + "late", 651)
-            assert.assertStr(LentBox.last, lentNew(72), 652)
-            assert.assertEqL(lentCount(s), 1, 653)
         }
 
         case "by several results": {

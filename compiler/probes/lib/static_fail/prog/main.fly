@@ -1,0 +1,8 @@
+// The failure of the library ends the program before `main`, with its code.
+import probe.sfail.vault.Vault
+
+void main() {
+    if Vault.key == 0 {
+        fail 1, "main ran"
+    }
+}

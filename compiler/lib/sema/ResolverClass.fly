@@ -1049,9 +1049,8 @@ public class ResolverClass {
         // A HEADER field's `= 0` only says that the archive's routine sets it
         // (HeaderGen): never resolved, as the real initializer stays out of sight.
         // A generic class travels whole in its header, its static fields with
-        // their real initializers: resolved like source, so a constant one is
-        // known to be constant and only one that is not runs the archive's
-        // static initializer (fly-lang/fly#366). A static field of an instance
+        // their real initializers: resolved like source, so the value of a constant
+        // one is known here too (fly-lang/fly#366). A static field of an instance
         // is the generic's (CodeGenClass.staticOwner): its initializer is
         // resolved for its constant only, and never run.
         ASTExpr ie = node.getExpr()
@@ -1072,7 +1071,7 @@ public class ResolverClass {
                 checkBornFull(r, node.getNameLoc(), t)
             }
         }
-        if ie == null && attr.isStatic() && (cls.isFromHeader() == false || genericStatic) {
+        if ie == null && attr.isStatic() && cls.isFromHeader() == false {
             if r.isDeferringInits() {
                 r.addPendingStatic(attr)
             } else {
@@ -1088,10 +1087,9 @@ public class ResolverClass {
     // staticDefaultInit — the first value of a static field declared without one,
     // where its type gives one, as for a local or a field of an object
     // (fly-lang/fly#503): an array with a size (`int[2] a`) is born full, a struct
-    // takes the initializers of its members (`int size = 7`). It is set on the
-    // first use of the field, like any value that is not a constant. Any other
-    // variable starts at zero. A library header marks the field (HeaderGen): the
-    // archive's routine sets it.
+    // takes the initializers of its members (`int size = 7`). It is set before
+    // `main`, like any value that is not a constant (CodeGenStatics). Any other
+    // variable starts at zero. The field of a library is set by the library.
     public static void staticDefaultInit(const SemaClassAttribute attr) {
         SemaClassType cls = attr.getClass()
         SemaType t = attr.getType()
@@ -1102,7 +1100,6 @@ public class ResolverClass {
         SemaArrayType at = t.asArray()
         if at != null && at.getSizeExpr() != null {
             attr.setBornFull(true)
-            node.setLazyInit(true)
             return
         }
         SemaClassType sc = ResolverClass.structType(t)
@@ -1114,7 +1111,6 @@ public class ResolverClass {
         }
         ASTStructValue none = ASTBuilder.CreateStructValue(node.getNameLoc())
         attr.setInitExpr(SemaBuilder.CreateStructValue(none, sc))
-        node.setLazyInit(true)
     }
 
     // structType — the struct `t` names, or null for every other type.
@@ -1220,8 +1216,7 @@ public class ResolverClass {
     // fly-lang/fly#243), so it may read `this` and the fields declared before
     // it: `this` is put in a scope of its own around it. A STATIC field's that
     // folds to a constant (SemaConstFold) is the initial value of its global;
-    // any other runs on the first use of such a field of the class, in
-    // declaration order (CodeGenClass.emitStaticInitFns, fly-lang/fly#256).
+    // any other runs before `main` (CodeGenStatics, fly-lang/fly#529).
     // Both are checked like a declaration's initializer.
     public static void resolveInit(const Resolver r, const SemaClassAttribute attr) {
         attr.setInitPending(false)
@@ -1264,8 +1259,6 @@ public class ResolverClass {
                     attr.setConstInit(cv)
                 } elsif cf.isOverflowed() {
                     r.diagStr(ie.getLoc(), DiagID.err_sema_static_init_overflow, node.getName())
-                } else {
-                    node.setLazyInit(true)
                 }
                 delete cf
             }

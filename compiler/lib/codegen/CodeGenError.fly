@@ -269,6 +269,7 @@ public class CodeGenError {
     // The call is recorded for CodeGenEffects too, as in propagateGroup.
     public static void propagateCall(const CodeGenExpr cge, const SemaFunctionBase callee) {
         cge.getCgm().getEffects().call(cge.getFailNode(), callee, 0 - 1)
+        cge.getCgm().getStatics().call(cge.getFailNode(), callee)
         if callee != null {
             if callee.isNofail() {
                 return
