@@ -137,8 +137,19 @@ ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 # 0.15.2 → release/0.16.X → 0.16.0 → release/0.17.X → 0.17.0 →
 # release/0.18.X → 0.18.0 → release/0.19.X → 0.19.0 → release/0.20.X →
 # 0.20.0 → release/0.21.X → 0.21.0 → release/0.22.X → 0.22.0 → this branch.
-# What the tree may use is bounded by what 0.22.0 can compile.
-FLY_VERSION="${FLY_VERSION:-0.22.0}"
+# What the tree could use was bounded by what 0.22.0 could compile.
+#
+# From release/0.24.X the seed is the 0.23.0 self-host release: a program it builds
+# releases an object before everything it holds, its manifests know `release`, and its
+# `fly build` reads packages from the local registry. The header ABI is 4, the tree's;
+# LLVM 22.1.8 and the layout are those of 0.22.0.
+# Chain from scratch: 0.13.19 → release/0.14.X → 0.14.9 → release/0.15.X →
+# 0.15.2 → release/0.16.X → 0.16.0 → release/0.17.X → 0.17.0 →
+# release/0.18.X → 0.18.0 → release/0.19.X → 0.19.0 → release/0.20.X →
+# 0.20.0 → release/0.21.X → 0.21.0 → release/0.22.X → 0.22.0 →
+# release/0.23.X → 0.23.0 → this branch.
+# What the tree may use is bounded by what 0.23.0 can compile.
+FLY_VERSION="${FLY_VERSION:-0.23.0}"
 
 BUILD_DIR="$ROOT/.fly/bootstrap"
 STAGE0_DIR="$BUILD_DIR/stage0"
@@ -322,6 +333,9 @@ fi
 #   0.22.0   fly-0.22.0-{linux-x86_64,macos-arm64}.tar.gz, the self-host release of
 #            2026-12-14 (tag v0.22.0, release/0.22.X 77db29f57, main 8a6800011):
 #            the seed of release/0.23.X (SHA256SUMS of the release)
+#   0.23.0   fly-0.23.0-{linux-x86_64,macos-arm64}.tar.gz, the self-host release of
+#            2026-12-16 (tag v0.23.0, release/0.23.X 1fc525c0d, main a8b227e68):
+#            the seed of release/0.24.X (SHA256SUMS of the release)
 seed_sha256() {
     case "$1/$2" in
         0.13.18/linux-x86_64) echo "f328c4d081de52140e3e704c6f73d71792f21b34b7039be8dc4470b7fb1bbf50" ;;
@@ -345,6 +359,8 @@ seed_sha256() {
         0.21.0/macos-arm64)   echo "c0a8f52f45f861f4f9137ba2313a9d41e9cc0e5e4dc3a3f047e82f08f17d4e39" ;;
         0.22.0/linux-x86_64)  echo "817d108776a6a2a871674e2cac630a1e133890708587cfd8934ea9fd5e653a30" ;;
         0.22.0/macos-arm64)   echo "cac8c38ae140832e4b81bee74c8131328d7c07acfc5fd915902a5188d5f7434d" ;;
+        0.23.0/linux-x86_64)  echo "e24739037a8e0f9679cc35a8f06a9994b6280cd3564b55171e0092cfe1963304" ;;
+        0.23.0/macos-arm64)   echo "c23e79461897924a710b360a5be8b9d09034a23ce9e4ed1e5e88884d41e9b8ae" ;;
         *)                    echo "" ;;
     esac
 }
