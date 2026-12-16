@@ -1,0 +1,76 @@
+import fly.data.List
+import probe.sinks
+
+// The class here, the interface and the calls in the library.
+class Mine : sinks.Sink<List<int>>, sinks.Sink<string>, sinks.Sink<int> {
+
+    public Mine() {
+    }
+
+    public int put(const int v) {
+        return v + 20
+    }
+
+    public int put(const string v) {
+        return 8
+    }
+
+    public int put(const List<int> v) {
+        return v.get(0) + 30
+    }
+}
+
+// A class of the library extended here.
+class More : sinks.Both {
+
+    public More() {
+    }
+
+    public int put(const string v) {
+        return 9
+    }
+}
+
+// The calls here, of an object the library may have made the class of.
+int hereInt(const sinks.Sink<int> x) {
+    return x.put(3)
+}
+
+int hereString(const sinks.Sink<string> x) {
+    return x.put("a")
+}
+
+void check(const int got, const int want, const int code) {
+    if got != want {
+        fail code, "{got}, not {want}"
+    }
+}
+
+void main() {
+    sinks.Both b = new sinks.Both()
+    Mine m = new Mine()
+    More e = new More()
+    handle {
+        check(sinks.viaInt(b), 3, 1)
+        check(sinks.viaString(b), 7, 2)
+        check(hereInt(b), 3, 3)
+        check(hereString(b), 7, 4)
+        check(sinks.viaInt(m), 23, 5)
+        check(sinks.viaString(m), 8, 6)
+        check(sinks.viaList(m), 34, 7)
+        check(hereInt(m), 23, 8)
+        check(hereString(m), 8, 9)
+        check(sinks.viaInt(e), 3, 10)
+        check(sinks.viaString(e), 9, 11)
+        check(hereString(e), 9, 12)
+    }
+    bool failed = error
+    int code = error.code
+    string message = error.message
+    delete b
+    delete m
+    delete e
+    if failed {
+        fail code, message
+    }
+}

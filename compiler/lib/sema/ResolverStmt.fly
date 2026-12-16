@@ -196,6 +196,7 @@ public class ResolverStmt {
             // the initializer must be assignable to the declared type: its
             // kind (checkAssignTypes) and its numeric range (checkNarrowing)
             if init != null {
+                checkNullValue(r, ie.getLoc(), slv.getType(), init)
                 checkAssignTypes(r, ie.getLoc(), slv.getType(), init.getType())
                 checkNarrowing(r, ie.getLoc(), slv.getType(), init)
                 ResolverStmt.foldConstLocal(slv, init)
@@ -604,6 +605,9 @@ public class ResolverStmt {
         }
         SemaType ct = cExpr.getType()
         if ct == null {
+            if cExpr.isNullLiteral() {
+                r.diagStr2(ce.getLoc(), DiagID.err_sema_case_type, "null", st.getName())
+            }
             return
         }
         if ct.isError() {

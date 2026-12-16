@@ -196,7 +196,8 @@ public class SemaStructValue : SemaValue {
     }
 }
 
-// `null`. Its type is null: it fits any class and any function type.
+// `null`. Its type is null: it fits any class and any function type. Where it stands for
+// the address 0 of a `pointer` it has that type.
 public class SemaNullValue : SemaValue {
     public SemaNullValue(const ASTNullValue ast, const SemaType type) {
         super(ast, type)

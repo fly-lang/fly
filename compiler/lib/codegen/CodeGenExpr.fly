@@ -1276,10 +1276,16 @@ public class CodeGenExpr : SemaVisitor {
         this.llvm.constRealOfString(ty, node.getValue(), c)
         node.setLlvmValue(c)
     }
-    // Always a null `ptr`, whatever type it is used as.
+    // A null `ptr`, or the address 0 where it stands for a `pointer`, which is a number
+    // and the one type a `null` is given (nullFits in ResolverExpr.fly).
     public void visit(const SemaNullValue node) {
-        pointer ty = this.ptrType()
         pointer c
+        if node.getType() != null {
+            this.llvm.constInt(this.lowerType(node.getType()), 0, false, c)
+            node.setLlvmValue(c)
+            return
+        }
+        pointer ty = this.ptrType()
         this.llvm.constPointerNull(ty, c)
         node.setLlvmValue(c)
     }

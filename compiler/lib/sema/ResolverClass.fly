@@ -193,7 +193,10 @@ public class ResolverClass {
 
     // checkAbstractMethods — a concrete class must provide a concrete implementation
     // for every abstract method declared in its base chain (interfaces + abstract
-    // classes). Emits err_sema_abstract_not_implemented per missing method.
+    // classes): a method with that name and those parameters. One with the name
+    // alone left an empty entry in the method table, which a call through the
+    // interface then read (fly-lang/fly#527). Emits
+    // err_sema_abstract_not_implemented per missing method.
     public static void checkAbstractMethods(const Resolver r, const SemaClassType cls) {
         if cls.isAbstract() {
             return
@@ -202,7 +205,7 @@ public class ResolverClass {
             return
         }
 
-        List<string> required = new List<string>()
+        List<SemaClassMethod> required = new List<SemaClassMethod>()
         List<SemaClassType> bases = cls.getBaseClasses()
         int i = 0
         while i < bases.size() {
@@ -216,13 +219,30 @@ public class ResolverClass {
         string cn = cls.getName()
         int j = 0
         while j < required.size() {
-            string name = required.get(j)
-            if ResolverClass.hasConcreteMethod(cls, name) == false {
-                r.diagStr2(loc, DiagID.err_sema_abstract_not_implemented, cn, name)
+            SemaClassMethod m = required.get(j)
+            if ResolverClass.hasConcreteMethod(cls, m.getName(), m.getParamTypes()) == false {
+                r.diagStr2(loc, DiagID.err_sema_abstract_not_implemented, cn, ResolverClass.signatureLabel(m))
             }
             j = j + 1
         }
         delete required
+    }
+
+    // signatureLabel — a method as a diagnostic names it where its parameters tell it
+    // from another of the same name: `put(int, string)`.
+    public static string signatureLabel(const SemaClassMethod m) {
+        string s = "{m.getName()}("
+        List<SemaType> types = m.getParamTypes()
+        int i = 0
+        while i < types.size() {
+            if i > 0 {
+                s += ", "
+            }
+            s += ResolverClass.paramLabel(types.get(i))
+            i = i + 1
+        }
+        s += ")"
+        return s
     }
 
     // checkNofailOverrides — a method that stands for a `nofail` method of a base
@@ -352,9 +372,22 @@ public class ResolverClass {
         return null
     }
 
-    // collectAbstract — gather the names of abstract methods declared anywhere in a
-    // base's chain (depth-first).
-    public static void collectAbstract(const SemaClassType base, const List<string> required) {
+    // paramLabel — the type of a parameter in signatureLabel, an array with its
+    // element: `string[]`. Empty for a type that did not resolve.
+    public static string paramLabel(const SemaType t) {
+        if t == null {
+            return ""
+        }
+        SemaArrayType at = t.asArray()
+        if at != null {
+            return "{ResolverClass.paramLabel(at.getElementType())}[]"
+        }
+        return typeLabel(t, t)
+    }
+
+    // collectAbstract — gather the abstract methods declared anywhere in a base's
+    // chain (depth-first), one for each name and parameters.
+    public static void collectAbstract(const SemaClassType base, const List<SemaClassMethod> required) {
         List<SemaClassType> supers = base.getBaseClasses()
         int i = 0
         while i < supers.size() {
@@ -367,33 +400,39 @@ public class ResolverClass {
         while j < ms.size() {
             SemaClassMethod m = ms.get(j)
             if m.isAbstract() {
-                required.add(m.getName())
+                bool listed = false
+                int k = 0
+                while k < required.size() && listed == false {
+                    SemaClassMethod q = required.get(k)
+                    if str.equals(q.getName(), m.getName()) {
+                        listed = ResolverClass.typesMatch(q.getParamTypes(), m.getParamTypes())
+                    }
+                    k = k + 1
+                }
+                if listed == false {
+                    required.add(m)
+                }
             }
             j = j + 1
         }
     }
 
     // hasConcreteMethod — true if `cls` or any ancestor declares a concrete
-    // (non-abstract, non-constructor) method named `name`.
-    public static bool hasConcreteMethod(const SemaClassType cls, const string name) {
-        List<SemaClassMethod> ms = cls.getMethodList()
-        int i = 0
-        while i < ms.size() {
-            SemaClassMethod m = ms.get(i)
-            if m.isAbstract() == false {
-                if m.isConstructor() == false {
-                    if str.equals(m.getName(), name) {
-                        return true
-                    }
-                }
-            }
-            i = i + 1
+    // (non-abstract, non-constructor) method named `name` with the parameter types
+    // `ptypes`. A `private` one of an ancestor stands for no other method.
+    public static bool hasConcreteMethod(const SemaClassType cls, const string name,
+            const List<SemaType> ptypes) {
+        SemaClassMethod own = ResolverClass.ownMethod(cls, name, ptypes)
+        if own != null && own.isAbstract() == false {
+            return true
         }
         List<SemaClassType> bases = cls.getBaseClasses()
         int j = 0
         while j < bases.size() {
             SemaClassType b = bases.get(j)
-            if ResolverClass.hasConcreteMethod(b, name) {
+            SemaClassMethod m = ResolverClass.ownMethod(b, name, ptypes)
+            bool hidden = m != null && m.getVisibility() == SemaVisibilityKind.PRIVATE
+            if hidden == false && ResolverClass.hasConcreteMethod(b, name, ptypes) {
                 return true
             }
             j = j + 1
@@ -1250,6 +1289,7 @@ public class ResolverClass {
         }
         attr.setInitExpr(init)
         if init != null {
+            checkNullValue(r, ie.getLoc(), t, init)
             checkAssignTypes(r, ie.getLoc(), t, init.getType())
             checkNarrowing(r, ie.getLoc(), t, init)
             if attr.isStatic() {

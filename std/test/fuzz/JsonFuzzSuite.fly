@@ -47,7 +47,7 @@ private class JsonTally {
 // jsonFails — is the failure one of fly.json, or StrError.OUT_OF_RANGE, which the
 // numbers' accessors may give?
 private bool jsonFails(const int code) {
-    return (code >= JsonError.BAD_LITERAL && code <= JsonError.CYCLE)
+    return (code >= JsonError.BAD_LITERAL.value && code <= JsonError.CYCLE.value)
 }
 
 // walked — every value of the tree, through every accessor; how many values. A wrong

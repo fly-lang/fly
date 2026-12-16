@@ -399,6 +399,12 @@ public class LspNavVisitor : ASTVisitor {
         }
     }
 
+    // An element of an array: the array and the index.
+    public void visit(const ASTArrayAccess node) {
+        node.getBase().accept(this)
+        node.getIndex().accept(this)
+    }
+
     // ── statements ───────────────────────────────────────────────────────────
 
     // Each statement, in order.

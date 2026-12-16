@@ -10,7 +10,7 @@ import fly.str
 // ─────────────────────────────────────────────────────────────────────────────
 // ResolverDefault — the default values of parameters (fly-lang/fly#486).
 //
-// A default value is a constant (SemaConstFold, the rule of a `case` label),
+// A default value is a constant (SemaConstFold, the rule of a `case` label) or `{}`,
 // checked where it is written, whether or not a call leaves the argument out,
 // and every parameter after one with a default value has one too. What a call
 // passes, and what a library's header writes, is the value itself and not the
@@ -119,6 +119,7 @@ public class ResolverDefault {
         r.setExpectedType(null)
         SemaExpr e = r.getCurrentExpr()
         if e != null {
+            checkNullValue(r, de.getLoc(), t, e)
             checkAssignTypes(r, de.getLoc(), t, e.getType())
             checkNarrowing(r, de.getLoc(), t, e)
         }
@@ -133,6 +134,12 @@ public class ResolverDefault {
             p.setBadDefault(true)
             return
         }
+        // `{}`, the empty array, which is written again at each call (fly-lang/fly#526)
+        ASTArrayValue av = de.asArrayValue()
+        if av != null && av.getValues().size() == 0 {
+            p.setDefaultValue(de, "\{\}")
+            return
+        }
         SemaConstFold fold = new SemaConstFold()
         fold.setRunTimeShifts(true)
         SemaConstValue v = fold.fold(e)
@@ -143,7 +150,7 @@ public class ResolverDefault {
             return
         }
         p.setBadDefault(true)
-        string allowed = "a literal, 'null', an enum constant, a 'static const' field or an operation on them"
+        string allowed = "a literal, 'null', '\{\}', an enum constant, a 'static const' field or an operation on them"
         string why = "its default value is not a constant ({allowed})"
         if over {
             why = "its default value is out of range"

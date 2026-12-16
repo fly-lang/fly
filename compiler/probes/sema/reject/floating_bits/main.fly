@@ -1,0 +1,20 @@
+// fly-lang/fly#526: a `float` or a `double` has no bits to compute with: `&`, `|`, `^`
+// and the shifts stopped in the backend.
+void main() {
+    double d = 1.5
+    float f = 2.5
+    int i = 3
+    double a = d & 3
+    double b = d | d
+    double c = f ^ i
+    double e = d << 1
+    double g = d >> 1
+    int h = i << d
+    d &= 3
+    d |= 3
+    f ^= 3
+    d <<= 1
+    d >>= 1
+    i &= d
+    i <<= d
+}

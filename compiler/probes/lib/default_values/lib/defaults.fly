@@ -53,11 +53,24 @@ public Mode mode(const Mode m = Limits.PICKED) {
     return m
 }
 
-public int length(const string[] xs = null, const Box b = null) {
-    if b == null {
-        return 1
+public int length(const string[] xs = {}, const Box b = null) {
+    int n = 0
+    for x in xs {
+        n = n + 10
     }
-    return 0
+    if b == null {
+        n = n + 1
+    }
+    return n
+}
+
+// The element type of `{}` is the one of the instance.
+public int count<T>(const T first, const T[] more = {}) {
+    int n = 1
+    for x in more {
+        n++
+    }
+    return n
 }
 
 public T pick<T>(const T a, const int times = Limits.RETRIES, const Mode m = Limits.PICKED) {

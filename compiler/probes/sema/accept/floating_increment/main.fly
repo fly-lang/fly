@@ -1,0 +1,42 @@
+// fly-lang/fly#526: `++` and `--` on a `float` or a `double` add and take away 1, as
+// `d += 1` does. They stopped in the backend.
+class Meter {
+    public double at = 0.25
+
+    public Meter() {
+    }
+}
+
+void main() {
+    double d = 1.5
+    d++
+    ++d
+    if d != 3.5 || d++ != 3.5 || ++d != 5.5 {
+        fail 1, "double ++"
+    }
+    d--
+    --d
+    if d != 3.5 || d-- != 3.5 || --d != 1.5 {
+        fail 2, "double --"
+    }
+    float f = 0.5
+    f--
+    if f != -0.5 || ++f != 0.5 {
+        fail 3, "float"
+    }
+    double[] ds = {1.5, 2.5}
+    ds[1]++
+    Meter m = new Meter()
+    m.at--
+    double at = m.at
+    delete m
+    if ds[0] != 1.5 || ds[1] != 3.5 || at != -0.75 {
+        fail 4, "an element and a field"
+    }
+    for double x = 0.5; x < 3; x++ {
+        d = x
+    }
+    if d != 2.5 {
+        fail 5, "a for"
+    }
+}

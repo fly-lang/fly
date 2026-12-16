@@ -1,0 +1,39 @@
+namespace probe.sinks
+
+// fly-lang/fly#527: one generic interface with two type arguments in one class, the interface, a
+// class and the calls in the library.
+import fly.data.List
+
+public interface Sink<T> {
+    int put(const T v)
+}
+
+public class Both : Sink<int>, Sink<string> {
+
+    public Both() {
+    }
+
+    public int put(const int v) {
+        return v
+    }
+
+    public int put(const string v) {
+        return 7
+    }
+}
+
+public int viaInt(const Sink<int> x) {
+    return x.put(3)
+}
+
+public int viaString(const Sink<string> x) {
+    return x.put("a")
+}
+
+public int viaList(const Sink<List<int>> x) {
+    List<int> l = new List<int>()
+    l.add(4)
+    int n = x.put(l)
+    delete l
+    return n
+}

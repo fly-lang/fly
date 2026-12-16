@@ -687,13 +687,15 @@ public bool typesMatchBool(const List<SemaType> p, const List<SemaType> a) {
     return true
 }
 
-// argFitsBool — one parameter/argument pair under typesMatchBool.
+// argFitsBool — one parameter/argument pair under typesMatchBool. A `pointer`
+// parameter takes `null`, its address 0 (fly-lang/fly#526), only here: a function
+// with an object in that place is chosen first.
 public bool argFitsBool(const SemaType pt, const SemaType at) {
     if matchClassOrEqual(pt, at) {
         return true
     }
     if at == null {
-        return false
+        return isPointerType(pt)
     }
     if at.isNumber() == false {
         return false

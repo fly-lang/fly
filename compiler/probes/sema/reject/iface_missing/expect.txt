@@ -1,1 +1,1 @@
-must implement inherited abstract method 'm'
+must implement inherited abstract method 'm()'

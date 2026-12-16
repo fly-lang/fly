@@ -1,0 +1,16 @@
+import probe.sinks
+
+class Half : sinks.Sink<int>, sinks.Sink<string> {
+
+    public Half() {
+    }
+
+    public int put(const int v) {
+        return v
+    }
+}
+
+void main() {
+    Half h = new Half()
+    delete h
+}

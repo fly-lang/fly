@@ -159,6 +159,14 @@ public class ResolverExpr {
                 return
             }
         }
+        // a `null` compared with a pointer is its address 0 (fly-lang/fly#526)
+        if node.isCompare() && left != null && right != null {
+            if isPointerType(left.getType()) {
+                nullFits(right, left.getType())
+            } elsif isPointerType(right.getType()) {
+                nullFits(left, right.getType())
+            }
+        }
         // an operand of a kind the operator does not compute with (a struct or an
         // object where it needs a number): one error, at the operator
         if left != null && right != null &&
@@ -258,6 +266,7 @@ public class ResolverExpr {
                 // Assignment compatibility: the assignee's type must accept the RHS
                 if left != null {
                     if right != null {
+                        checkNullValue(r, node.getOpLocation(), left.getType(), right)
                         checkAssignTypes(r, node.getOpLocation(), left.getType(), right.getType())
                         // narrowing applies to a plain `=`; a compound `a += b`
                         // computes in the assignee's own type by definition
@@ -316,7 +325,12 @@ public class ResolverExpr {
             }
         }
         // `!` takes a truth value or a number, `-`, `++` and `--` a number only
-        // (fly-lang/fly#519)
+        // (fly-lang/fly#519); none of them takes `null` (fly-lang/fly#526)
+        if inner != null && inner.isNullLiteral() {
+            r.diagStr(node.getLoc(), DiagID.err_sema_operand_type, "null")
+            r.setCurrentExpr(u)
+            return
+        }
         if inner != null {
             SemaType ut = inner.getType()
             bool negates = uk == ASTUnaryKind.OP_UNARY_NOT_LOG
@@ -518,6 +532,7 @@ public class ResolverExpr {
         ResolverFunctionValue.bindArms(r, trueE, te.getLoc(), falseE, fe.getLoc())
         SemaTernary t = SemaBuilder.CreateTernary(node, cond, trueE, falseE)
         if trueE != null && falseE != null {
+            checkTernaryNull(r, node.getLoc(), trueE, falseE)
             checkTernaryTypes(r, node.getLoc(), trueE.getType(), falseE.getType(), tLit, tNeg, fLit, fNeg)
         }
         r.setCurrentExpr(t)
@@ -538,6 +553,9 @@ public class ResolverExpr {
         ASTType tt = node.getToType()
         tt.accept(r)
         SemaType toType = r.getCurrentType()
+        if nullFits(from, toType) == false {
+            r.diagStr2(node.getLoc(), DiagID.err_sema_invalid_cast, "null", typeLabel(toType, toType))
+        }
         checkCastTypes(r, node.getLoc(), from.getType(), toType)
         SemaCast c = SemaBuilder.CreateCast(node, from, toType)
         r.setCurrentExpr(c)
@@ -1008,6 +1026,7 @@ public class ResolverExpr {
                     elemT = et
                 } elsif expectedEl != null || elemT.isNumber() {
                     // `long[] n = {aStruct}` stored an address (fly-lang/fly#519)
+                    checkNullValue(r, ae.getLoc(), elemT, ev)
                     checkAssignTypes(r, ae.getLoc(), elemT, et)
                 }
             }
@@ -1063,6 +1082,7 @@ public class ResolverExpr {
                 r.setExpectedType(saved)
                 SemaExpr se = r.getCurrentExpr()
                 if se != null {
+                    checkNullValue(r, fe.getLoc(), a.getType(), se)
                     checkAssignTypes(r, fe.getLoc(), a.getType(), se.getType())
                     checkNarrowing(r, fe.getLoc(), a.getType(), se)
                     sv.addField(nm, se)
@@ -1132,10 +1152,8 @@ public void checkAssignTypes(const Resolver r, const SourceLocation loc, const S
         // else true (fly-lang/fly#199); a string, an array or an object does not
         ok = rhs.isBool() || rhs.isNumber()
     } elsif lhs.isEnum() {
-        ok = rhs.isEnum() || rhs.isInteger()
-        if ok && rhs.isEnum() {
-            ok = lhs.isEquals(rhs)
-        }
+        // an enum only, its own: a number is no constant of it (fly-lang/fly#526)
+        ok = rhs.isEnum() && lhs.isEquals(rhs)
     } elsif lhs.isFunction() {
         // a function value of the same shape; a `nofail` one fits a type that
         // may fail, never the reverse (fly-lang/fly#376)
@@ -1154,6 +1172,35 @@ public void checkAssignTypes(const Resolver r, const SourceLocation loc, const S
     }
     if ok == false {
         r.diagStr2(loc, DiagID.err_sema_type_mismatch, typeLabel(rhs, lhs), typeLabel(lhs, rhs))
+    }
+}
+
+// isPointerType — is `t` the `pointer` type, the number that holds an address?
+public bool isPointerType(const SemaType t) {
+    return t != null && t.isInteger() && str.equals(t.getName(), "pointer")
+}
+
+// nullFits — can `e` go where a `t` goes, if it is the `null` literal? `null` is no
+// object, no function, and the address 0 of a `pointer`, whose type it then takes;
+// every other type has a value of its own for "nothing" (fly-lang/fly#526: stored as
+// an address it went past the end of an `int`, and a string was read through it).
+// True for an expression that is not `null`.
+public bool nullFits(const SemaExpr e, const SemaType t) {
+    if e == null || t == null || e.isNullLiteral() == false {
+        return true
+    }
+    if isPointerType(t) {
+        e.setType(t)
+        return true
+    }
+    return t.isFunction() || (t.isClass() && isStructType(t) == false)
+}
+
+// checkNullValue — `null` stored in a variable, a field, an element or a parameter
+// of type `lhs`: an error where nullFits says no.
+public void checkNullValue(const Resolver r, const SourceLocation loc, const SemaType lhs, const SemaExpr value) {
+    if nullFits(value, lhs) == false {
+        r.diagStr2(loc, DiagID.err_sema_type_mismatch, "null", typeLabel(lhs, lhs))
     }
 }
 
@@ -1501,6 +1548,10 @@ public void checkCastTypes(const Resolver r, const SourceLocation loc, const Sem
 // takes its real type at monomorphization.
 public void checkCondition(const Resolver r, const SourceLocation loc, const SemaExpr cond) {
     if cond == null {
+        return
+    }
+    if cond.isNullLiteral() {
+        r.diagStr(loc, DiagID.err_sema_condition_not_bool, "null")
         return
     }
     SemaType t = cond.getType()
@@ -1855,6 +1906,23 @@ public void checkSignCompare(const Resolver r, const SourceLocation loc, const D
     r.diagStr2(loc, id, st.getName(), ut.getName())
 }
 
+// checkTernaryNull — a `null` branch of `c ? a : b` goes with what `null` goes into
+// (nullFits); two of them have no type to give.
+public void checkTernaryNull(const Resolver r, const SourceLocation loc, const SemaExpr a, const SemaExpr b) {
+    if a.isNullLiteral() && b.isNullLiteral() {
+        r.diagStr2(loc, DiagID.err_sema_ternary_types, "null", "null")
+        return
+    }
+    SemaType at = a.getType()
+    SemaType bt = b.getType()
+    if nullFits(a, bt) == false {
+        r.diagStr2(loc, DiagID.err_sema_ternary_types, "null", typeLabel(bt, bt))
+    }
+    if nullFits(b, at) == false {
+        r.diagStr2(loc, DiagID.err_sema_ternary_types, typeLabel(at, at), "null")
+    }
+}
+
 // checkTernaryTypes — the two branches of `c ? a : b` need a common type
 // (fly-lang/fly#338): two numbers (the wider one, SemaBuilder.CreateTernary; a
 // signed and an unsigned of one width only as arithmetic allows them), two
@@ -1934,44 +2002,70 @@ public bool isBitwise(const ASTBinaryKind k) {
             k == ASTBinaryKind.OP_BINARY_ASSIGN_OR || k == ASTBinaryKind.OP_BINARY_ASSIGN_XOR
 }
 
+// isErrorCode — is `e` the `error.code` of a handle?
+public bool isErrorCode(const SemaExpr e) {
+    SemaError failure = e.asError()
+    return failure != null && failure.isCode()
+}
+
+// isBitOperator — an operator on the bits of an integer: `&`, `|`, `^`, the shifts
+// and their compound forms.
+public bool isBitOperator(const ASTBinaryKind k) {
+    return isBitwise(k) || isShift(k) || k == ASTBinaryKind.OP_BINARY_ASSIGN_SHIFT_L ||
+            k == ASTBinaryKind.OP_BINARY_ASSIGN_SHIFT_R
+}
+
+// isFloating — a `float` or a `double`.
+public bool isFloating(const SemaType t) {
+    return t != null && t.isNumber() && t.isInteger() == false
+}
+
 // operandKindsFit — do two operands have a kind the operator of `node` computes
-// with? A null type is the `null` literal: it is judged by the other side.
+// with? A null type is the `null` literal, which is compared with an object and
+// computes nothing (next to a `pointer` it has its type, nullFits); a floating value
+// has no bits to compute with.
 public bool operandKindsFit(const ASTBinary node, const SemaType lt, const SemaType rt) {
     ASTBinaryKind k = node.getBinaryKind()
+    if lt == null || rt == null {
+        if node.isCompare() == false {
+            return false
+        }
+        // `null == null`, or a struct, which has a check of its own
+        return (lt == null || lt.isClass()) && (rt == null || rt.isClass())
+    }
+    if isBitOperator(k) && (isFloating(lt) || isFloating(rt)) {
+        return false
+    }
     if node.isCompare() {
         // an object with an object, a string with a string; structs, arrays and
         // bools have checks of their own
-        if lt == null || rt == null || isStructType(lt) || isStructType(rt) || lt.isArray() || rt.isArray() ||
+        if isStructType(lt) || isStructType(rt) || lt.isArray() || rt.isArray() ||
                 lt.isBool() || rt.isBool() {
             return true
+        }
+        // an enum with itself only, its number is `.value` (fly-lang/fly#526)
+        if (lt.isEnum() || rt.isEnum()) && lt.isEquals(rt) == false {
+            return false
         }
         return lt.isClass() == rt.isClass() && lt.isString() == rt.isString()
     }
     if k == ASTBinaryKind.OP_BINARY_LOGIC_AND || k == ASTBinaryKind.OP_BINARY_LOGIC_OR {
-        bool leftOk = lt == null || lt.isNumber() || isTruthValue(lt)
-        bool rightOk = rt == null || rt.isNumber() || isTruthValue(rt)
+        bool leftOk = lt.isNumber() || isTruthValue(lt)
+        bool rightOk = rt.isNumber() || isTruthValue(rt)
         return leftOk && rightOk
     }
     // the value of `n += x` goes into a number: checkAssignTypes refuses any other
-    if node.isCompoundAssign() && lt != null && lt.isNumber() {
+    if node.isCompoundAssign() && lt.isNumber() {
         return true
     }
-    if lt != null && rt != null {
-        bool adds = k == ASTBinaryKind.OP_BINARY_ARITH_ADD || k == ASTBinaryKind.OP_BINARY_ASSIGN_ADD
-        if adds && lt.isString() && rt.isString() {
-            return true
-        }
+    bool adds = k == ASTBinaryKind.OP_BINARY_ARITH_ADD || k == ASTBinaryKind.OP_BINARY_ASSIGN_ADD
+    if adds && lt.isString() && rt.isString() {
+        return true
     }
-    if isBitwise(k) {
-        bool leftTruth = lt == null || isTruthValue(lt)
-        bool rightTruth = rt == null || isTruthValue(rt)
-        if leftTruth && rightTruth {
-            return true
-        }
+    if isBitwise(k) && isTruthValue(lt) && isTruthValue(rt) {
+        return true
     }
-    bool leftNum = lt == null || lt.isNumber()
-    bool rightNum = rt == null || rt.isNumber()
-    return leftNum && rightNum
+    return lt.isNumber() && rt.isNumber()
 }
 
 // checkOperandKinds — the operands of an operator other than `=` are of a kind
@@ -1998,6 +2092,11 @@ public bool checkOperandKinds(const Resolver r, const ASTBinary node, const Sema
         return true
     }
     if rt != null && rt.isFunction() {
+        return true
+    }
+    // `error.code` is compared with a constant of any enum (fly-lang/fly#444)
+    if node.isCompare() && ((isErrorCode(left) && rt != null && rt.isEnum()) ||
+            (isErrorCode(right) && lt != null && lt.isEnum())) {
         return true
     }
     if operandKindsFit(node, lt, rt) {

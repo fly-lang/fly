@@ -1,0 +1,5 @@
+error: class 'Half' must implement inherited abstract method 'f(string, int[])'
+error: class 'Wider' must implement inherited abstract method 'f(int)'
+error: class 'Derived' must implement inherited abstract method 'g(int)'
+error: class 'OneSink' must implement inherited abstract method 'put(string)'
+error: class 'Private' must implement inherited abstract method 'f(int)'

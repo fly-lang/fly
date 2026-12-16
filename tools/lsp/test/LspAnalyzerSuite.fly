@@ -2069,6 +2069,26 @@ void main() \{
         return there
     }
 
+    void arrayAccessTest() {
+        case "a name in an element of an array, as the array and as the index": {
+            string s = "void main() \{\n    int[] marks = \{1, 2\}\n    int at = 1\n"
+            s = str.concat(s, "    marks[at - 1] = marks[at]\n\}\n")
+            fs.dirCreateAll("lsp_suite_fx_element", 493)
+            fs.writeStr("lsp_suite_fx_element/main.fly", s, 420)
+            LspAnalyzer a = new LspAnalyzer()
+            lsp.dropDiags(a.compileFile("lsp_suite_fx_element/main.fly"))
+            fs.dirDeleteAll("lsp_suite_fx_element")
+            assert.assertTrue(goesTo(a, 4, 6, 2, 11), 2117)       // marks[at - 1] =
+            assert.assertTrue(goesTo(a, 4, 11, 3, 9), 2118)
+            assert.assertTrue(goesTo(a, 4, 22, 2, 11), 2119)      // = marks[at]
+            assert.assertTrue(goesTo(a, 4, 27, 3, 9), 2120)
+            List<LspUse> uses = a.collectUses("at")
+            assert.assertEqI((int)uses.size(), 3, 2121)
+            lsp.dropUses(uses)
+            delete a
+        }
+    }
+
     void valuesTest() {
         case "a name inside an array or a struct value, also nested": {
             LspAnalyzer a = valuesCompiled()

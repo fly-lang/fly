@@ -836,6 +836,7 @@ public class ResolverCall {
                 SemaParam p = params.get(i)
                 ASTArg a = astArgs.get(i)
                 ASTNode ae = a.getExpr()
+                checkNullValue(r, ae.getLoc(), p.getType(), ax)
                 if p.isConstant() || ax.isVarExpr() == false {
                     // a const parameter, or any value that is not a variable: an input
                     checkNarrowing(r, ae.getLoc(), p.getType(), ax)
@@ -1827,8 +1828,13 @@ public class ResolverCall {
             if dv == null {
                 go = false
             } else {
+                // `{}` takes its element type from the parameter
+                SemaType savedExp = r.getExpectedType()
+                r.setExpectedType(fn.getParams().get(i).getType())
                 dv.accept(r)
+                r.setExpectedType(savedExp)
                 SemaExpr dx = r.getCurrentExpr()
+                nullFits(dx, fn.getParams().get(i).getType())
                 if dx == null {
                     go = false
                 } else {

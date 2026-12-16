@@ -1,0 +1,92 @@
+// fly-lang/fly#527: one generic interface with two type arguments in one class: a call
+// through the second found the table of the first.
+import fly.data.List
+import fly.os.io
+
+interface Sink<T> {
+    int put(const T v)
+}
+
+interface Wide<T> : Sink<T> {
+    int twice(const T v)
+}
+
+class C : Sink<int>, Sink<string> {
+    public C() {
+    }
+    public int put(const int v) {
+        return v
+    }
+    public int put(const string v) {
+        return 7
+    }
+}
+
+class D : Wide<List<int>>, Wide<List<string>>, Sink<int> {
+    public D() {
+    }
+    public int put(const List<int> v) {
+        return 10
+    }
+    public int twice(const List<int> v) {
+        return 20
+    }
+    public int put(const List<string> v) {
+        return 30
+    }
+    public int twice(const List<string> v) {
+        return 40
+    }
+    public int put(const int v) {
+        return 50
+    }
+}
+
+class Pair<T> : Sink<T>, Sink<bool> {
+    public Pair() {
+    }
+    public int put(const T v) {
+        return 60
+    }
+    public int put(const bool v) {
+        return 70
+    }
+}
+
+int useA(const Sink<int> x) {
+    return x.put(3)
+}
+
+int useB(const Sink<string> x) {
+    return x.put("a")
+}
+
+int useC(const Sink<bool> x) {
+    return x.put(true)
+}
+
+int useInts(const Wide<List<int>> x, const List<int> l) {
+    const Sink<List<int>> up = x
+    return x.twice(l) + up.put(l)
+}
+
+int useStrings(const Wide<List<string>> x, const List<string> l) {
+    const Sink<List<string>> up = x
+    return x.twice(l) + up.put(l)
+}
+
+void main() {
+    C c = new C()
+    io.printLn("{useA(c)} {useB(c)}")
+    delete c
+    D d = new D()
+    List<int> ints = new List<int>()
+    List<string> strings = new List<string>()
+    io.printLn("{useA(d)} {useInts(d, ints)} {useStrings(d, strings)}")
+    delete ints
+    delete strings
+    delete d
+    Pair<string> p = new Pair<string>()
+    io.printLn("{useB(p)} {useC(p)}")
+    delete p
+}

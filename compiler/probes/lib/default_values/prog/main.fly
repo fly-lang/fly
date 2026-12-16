@@ -28,8 +28,12 @@ void main() {
     if defaults.mode() != Mode.SAFE || defaults.mode(Mode.FAST) != Mode.FAST {
         fail 8, "an enum constant"
     }
-    if defaults.length() != 1 {
-        fail 9, "null"
+    string[] two = {"a", "b"}
+    if defaults.length() != 1 || defaults.length(two) != 21 {
+        fail 9, "an empty array and null"
+    }
+    if defaults.count(3) != 1 || defaults.count("a", two) != 3 {
+        fail 15, "an empty array of a type parameter"
     }
     if defaults.pick(7) != 7 || str.equals(defaults.pick("g"), "g") == false {
         fail 10, "a generic function"

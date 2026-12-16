@@ -97,7 +97,7 @@ void main() {
     }
     Color c = Color.GREEN
     Color[] cs = {Color.RED, c}
-    if cs[1] != c || cs[0] == c || c == 0 || c < Color.RED {
+    if cs[1] != c || cs[0] == c || c.value == 0 || c < Color.RED {
         fail 7, "enums"
     }
     bool yes = true

@@ -1255,11 +1255,13 @@ public class CodeGenClass {
     }
 
     // ifaceId — an interface's identity in every itable directory: an FNV-1a-style
-    // 64-bit hash of its namespace-qualified name. A hash rather than the address
-    // of a global, so it is the same in every object and every DLL without any
-    // linker cooperation. Never 0: (0, null) terminates a directory.
+    // 64-bit hash of its namespace-qualified name, type arguments included: a class
+    // may implement `Sink<int>` and `Sink<string>`, two interfaces with a table each
+    // (fly-lang/fly#527). A hash rather than the address of a global, so it is the same
+    // in every object and every DLL without any linker cooperation. Never 0: (0, null)
+    // terminates a directory.
     public static long ifaceId(const SemaClassType iface) {
-        string key = "{SemaBuilder.classSymbolNs(iface)}.{iface.getName()}"
+        string key = SemaBuilder.typeSymbolName(iface)
         long h = 1469598103934665603
         int n = str.len(key)
         int i = 0

@@ -75,6 +75,10 @@ public class Probe : SemaVisitor {
     public void visit(const SemaClassInstance node) { }
     public void visit(const SemaClassAttribute node) { }
     public void visit(const SemaError node) { }
+    public void visit(const SemaArrayAccess node) { }
+    public void visit(const SemaValueOp node) { }
+    public void visit(const SemaFuncRef node) { }
+    public void visit(const SemaInterp node) { }
 }
 
 suite CodeGenVisitorSuite {
