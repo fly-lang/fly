@@ -1,0 +1,39 @@
+namespace fly.runtime
+
+// ─────────────────────────────────────────────────────────────────────────────
+// file_map — a file as memory shared by the processes that map it, for the marks of
+// `--coverage` (coverage_base.fly). Windows.
+// ─────────────────────────────────────────────────────────────────────────────
+
+public void CreateFileMappingW(const pointer file, const pointer sa, const int protect, const int sizeHigh,
+        const int sizeLow, const pointer name, pointer out) {}
+public void MapViewOfFile(const pointer mapping, const int access, const int offHigh, const int offLow,
+        const ulong size, pointer out) {}
+
+// The first `size` bytes of the file `file`, to read and to write, or 0 when it cannot be opened or
+// is shorter. Never unmapped: it goes with the process, and the file keeps what was written.
+public void file_map(const pointer file, const long size, pointer out) {
+    out = 0
+    pointer w = 0
+    winWidePath(file, w)
+    if w == 0 {
+        return
+    }
+    pointer h = 0
+    // GENERIC_READ|GENERIC_WRITE, shared with everyone, OPEN_EXISTING
+    fly.runtime.CreateFileW(w, 0 - 1073741824, 7, 0, 3, 128, 0, h)
+    fly.runtime.free(w)
+    if (long)h == 0 - 1 {
+        return
+    }
+    pointer m = 0
+    fly.runtime.CreateFileMappingW(h, 0, 4, 0, 0, 0, m)                  // PAGE_READWRITE
+    if m != 0 {
+        // FILE_MAP_WRITE, which reads too; it fails when the file is shorter
+        fly.runtime.MapViewOfFile(m, 2, 0, 0, (ulong)size, out)
+        int c = 0
+        fly.runtime.CloseHandle(m, c)
+    }
+    int r = 0
+    fly.runtime.CloseHandle(h, r)
+}

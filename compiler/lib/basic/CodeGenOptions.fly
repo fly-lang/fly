@@ -38,6 +38,11 @@ public class CodeGenOptions {
     // traceCalls (--trace-calls) — instrument every user function/method with
     // fly.log enter/exit hooks at codegen time (see codegen/CodeGenTrace.fly).
     bool traceCalls
+    // coverage (--coverage) — the code marks each statement and function it runs
+    // in the file of the module below coverageData (fly-lang/fly#223,
+    // codegen/CodeGenCoverage.fly)
+    bool coverage
+    string coverageData
     // errorTrace (on unless --no-error-trace) — a failure knows where it was raised
     // and the calls it went through (fly-lang/fly#446, codegen/CodeGenFailInfo.fly).
     bool errorTrace
@@ -106,6 +111,8 @@ public class CodeGenOptions {
         this.staticPie = false
         this.debugSymbols = false
         this.traceCalls = false
+        this.coverage = false
+        this.coverageData = ""
         this.errorTrace = true
         this.enableTls = false
         this.cfGuard = true
@@ -199,6 +206,17 @@ public class CodeGenOptions {
     }
     public void setTraceCalls(const bool b) {
         this.traceCalls = b
+    }
+    public bool getCoverage() {
+        return this.coverage
+    }
+    public string getCoverageData() {
+        return this.coverageData
+    }
+    // setCoverage — mark what runs, in the files of the directory `data`.
+    public void setCoverage(const string data) {
+        this.coverage = true
+        this.coverageData = data
     }
     public bool getEnableTls() {
         return this.enableTls

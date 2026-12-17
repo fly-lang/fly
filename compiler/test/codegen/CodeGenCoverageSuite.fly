@@ -1,0 +1,132 @@
+namespace fly.compiler.codegen.test.coverage
+
+import fly.assert
+import fly.compiler.ast.*
+import fly.compiler.basic.*
+import fly.compiler.basic.quiet
+import fly.compiler.codegen.*
+import fly.compiler.frontend.HeaderGen
+import fly.compiler.parser.*
+import fly.compiler.sema.*
+import fly.data.List
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// CodeGenCoverageSuite — the marks of `--coverage` (fly-lang/fly#223): what
+// CoverageMap counts and where it says it is, the code CodeGenCoverage adds, and that
+// there is none of it without the option. What a whole project reports is in
+// driver/test/CoverageSuite.fly.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// mapOf — the lines of the map of `src`, read as the source `t.fly` or, `header`, as a header; the
+// first line of the file, its marks and the directory of the source left out.
+string mapOf(const string src, const bool header) {
+    Parser p = new Parser(src)
+    ASTModule m = p.parseModule("t.fly")
+    m.setHeader(header)
+    CoverageMap map = new CoverageMap()
+    map.addModule(m)
+    string text = map.content()
+    string res = str.substring(text, 64 + map.size(), str.len(text))
+    delete map
+    delete p
+    string here = CoverageMap.fileLine("t.fly", src)
+    return str.replace(res, "file {here}\n", "")
+}
+
+// irOf — the code of `src`, built with the marks or without.
+string irOf(const string src, const bool coverage) {
+    Parser p = new Parser(src)
+    ASTModule m = p.parseModule("t")
+    assert.assertTrue(p.isSuccess(), 91)
+    DiagnosticsEngine diags = p.getDiags()
+    List<ASTModule> mods = new List<ASTModule>()
+    mods.add(m)
+    SemaContext ctx = new SemaContext(diags)
+    List<SemaModule> res = ctx.Resolve(mods, false)
+    assert.assertFalse(diags.hasErrorOccurred(), 92)
+    CodeGenModule cgm = new CodeGenModule("t")
+    if coverage {
+        CoverageMap map = new CoverageMap()
+        map.addModule(m)
+        cgm.setCoverage(new CodeGenCoverage(map, "/nowhere/t.cov"))
+    }
+    cgm.generate(ctx.getReg())
+    bool ok = false
+    assert.assertStr(cgm.verifyMsg(ok), "", 93)
+    cgm.emitIR("/tmp/cg/cover.ll")
+    string ir = quiet.readStr("/tmp/cg/cover.ll")
+    delete cgm
+    delete ctx
+    delete mods
+    delete p
+    return ir
+}
+
+suite CodeGenCoverageSuite {
+
+    void mapTest() {
+        case "functions, statements and each elsif; not test blocks, nor the parts of a for": {
+            string src = "namespace app\n\nint f(const int n) \{\n"
+            src += "    if n == 0 \{\n        return 0\n    \} elsif n == 1 \{\n        return 1\n    \}\n"
+            src += "    for int i = 0; i < n; i++ \{\n        n2(i)\n    \}\n"
+            src += "    test \{\n        n2(5)\n    \}\n"
+            src += "    return 2\n\}\n\nvoid n2(const int x) \{\n\}\n"
+            string want = "f 3 5 app.f\ns 4 5\ns 5 9\ns 6 20\ns 7 9\ns 9 5\ns 10 9\ns 15 5\nf 18 6 app.n2\n"
+            assert.assertStr(mapOf(src, false), want, 101)
+        }
+        case "the methods of a class, its destructor, and the statements of a lambda": {
+            string src = "class A \{\n    A() \{\n        int x = 1\n    \}\n"
+            src += "    delete() \{\n        int y = 1\n    \}\n\}\n"
+            src += "void g() \{\n    (void)() h = () \{\n        int z = 1\n    \}\n\}\n"
+            string want = "f 2 5 A.A\ns 3 9\nf 5 5 A.delete\ns 6 9\nf 9 6 g\ns 10 5\ns 11 9\n"
+            assert.assertStr(mapOf(src, false), want, 102)
+        }
+        case "a file with a suite, and fly.runtime, have no marks": {
+            assert.assertStr(mapOf("int f() \{\n    return 1\n\}\nsuite S \{\n\}\n", false), "", 103)
+            assert.assertStr(mapOf("namespace fly.runtime\nint f() \{\n    return 1\n\}\n", false), "", 104)
+        }
+        case "a template in a header is where its source says": {
+            string tpl = "T same<T>(const T v) \{\n    return v\n\}\n"
+            assert.assertStr(mapOf("namespace app\n\n{tpl}", true), "", 105)
+            string head = "namespace app\n\n// fly-cov 41 89abcdef /src/app.fly\n{tpl}"
+            string want = "file 89abcdef /src/app.fly\nf 41 3 app.same\ns 42 5\n"
+            assert.assertStr(mapOf(head, true), want, 106)
+        }
+    }
+
+    void headerTest() {
+        case "the text of a template says its line only in a build with --coverage": {
+            string src = "namespace app\n\nint one() \{\n    return 1\n\}\n\n"
+            src += "// The same value.\npublic T same<T>(const T v) \{\n    return v\n\}\n"
+            Parser p = new Parser(src)
+            ASTModule m = p.parseModule("t.fly")
+            ASTNode nd = m.getNodes().get(1)
+            string plain = HeaderGen.sliceDecl(src, nd, "\n")
+            HeaderGen.coverFile = "t.fly"
+            string marked = HeaderGen.sliceDecl(src, nd, "\n")
+            HeaderGen.coverFile = ""
+            delete p
+            assert.assertFalse(str.contains(plain, "fly-cov"), 201)
+            string line = "// fly-cov 7 {CoverageMap.fileLine("t.fly", src)}\n"
+            assert.assertStr(marked, "{line}{plain}", 202)
+        }
+    }
+
+    void codeTest() {
+        case "a mark for each statement and function, and nothing without the option": {
+            string src = "int f(const int n) \{\n    if n > 0 \{\n        return 1\n    \}\n    return 2\n\}\n"
+            src += "void main() \{\n    int x = f(1)\n\}\n"
+            string ir = irOf(src, true)
+            // f, its if and two returns; main and its declaration
+            for i in 0..5 {
+                assert.assertTrue(str.contains(ir, ", i64 {i}\n  store i8 1, ptr %cov.mark"), 301)
+            }
+            assert.assertFalse(str.contains(ir, ", i64 6\n  store i8 1, ptr %cov.mark"), 305)
+            assert.assertEqI(str.count(ir, "call void @fly.cov.open()"), 2, 302)
+            assert.assertEqI(str.count(ir, "call ptr @coverage_base("), 1, 303)
+            string plain = irOf(src, false)
+            assert.assertFalse(str.contains(plain, "cov"), 304)
+        }
+    }
+}

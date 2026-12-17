@@ -1,0 +1,436 @@
+namespace fly.compiler.codegen
+
+import fly.compiler.ast.*
+import fly.compiler.basic.SourceLocation
+import fly.compiler.basic.SourceManager
+import fly.data.List
+import fly.hash
+import fly.os.fs
+import fly.os.path
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// CoverageMap — what `--coverage` counts in a module (fly-lang/fly#223): every
+// function with a body and every statement of one, each with a number, its MARK.
+// CodeGenCoverage makes the code write the mark; the map, written next to the marks
+// in the module's file, says where each of them is in the sources.
+//
+// Counted: what the sources hold, compiled or not, so a function nothing uses and a
+// template with no instance show as never run. All the instances of a template have the
+// marks of its text. Left out: a file that declares a suite, the `test { }` blocks, the
+// `fly.runtime` namespace, which writes the marks itself, and the first and last part of a
+// `for`, which are on its line.
+//
+// A template of a library is compiled from the text in its header. A library built with
+// `--coverage` says there where each text comes from (`// fly-cov`, HeaderGen.sliceDecl);
+// the templates of the others are left out.
+//
+// The file of a module:
+//   fly-cov 1 <id> <marks>        64 bytes with the final newline (coverage_base.fly)
+//   one byte for each mark        0, or 1 once it has run
+//   file <crc32> <path>           the source of the lines below, up to the next `file`
+//   f <line> <column> <name>      the mark of a function
+//   s <line> <column>             the mark of a statement
+// ─────────────────────────────────────────────────────────────────────────────
+
+// The marks of one compilation: `addModule` for each module, before its code is generated, then
+// `write`.
+public class CoverageMap : ASTVisitor {
+
+    List<string> lines          // the text of the map
+    int count
+    // the module being read
+    SourceManager source
+    string prefix               // `ns.` or `ns.Class.`, before the names of its functions
+    bool header
+    string current              // the `file` line in force
+    string ownFile              // the one of a source module
+    // of a header: the lines of its `// fly-cov`, and what each says
+    List<int> sliceAt
+    List<int> sliceLine
+    List<string> sliceFile
+
+    public CoverageMap() {
+        this.lines = new List<string>()
+        this.count = 0
+        this.source = null
+        this.prefix = ""
+        this.header = false
+        this.current = ""
+        this.ownFile = ""
+        this.sliceAt = new List<int>()
+        this.sliceLine = new List<int>()
+        this.sliceFile = new List<string>()
+    }
+
+    delete() {
+        delete this.lines
+        delete this.sliceAt
+        delete this.sliceLine
+        delete this.sliceFile
+    }
+
+    // How many marks there are.
+    public int size() {
+        return this.count
+    }
+
+    // fileIn — the file of the output `output` in the directory `data`: its name, and a number from
+    // its whole path, so that two outputs of one name have each its own.
+    public static string fileIn(const string data, const string output) {
+        string whole = CoverageMap.slashed(path.absolute(output))
+        return path.join(data, "{path.basename(whole)}-{hash.crc32Hex(whole)}.cov")
+    }
+
+    // slashed — a path with `/` on every system.
+    public static string slashed(const string p) {
+        return str.replace(p, "\\", "/")
+    }
+
+    // fileLine — the `file` line of the source `file`, whose text is `text`.
+    public static string fileLine(const string file, const string text) {
+        return "{hash.crc32Hex(text)} {CoverageMap.slashed(path.absolute(file))}"
+    }
+
+    // Numbers the functions and the statements of `m`, a source or a header.
+    public void addModule(const ASTModule m) {
+        string ns = ""
+        if m.getNameSpace() != null {
+            for n in m.getNameSpace().getNames() {
+                ns += "{n.getName()}."
+            }
+        }
+        if str.equals(ns, "fly.runtime.") {
+            return
+        }
+        for nd in m.getNodes() {
+            ASTClass c = nd.asClass()
+            if c != null && c.getClassKind() == ASTClassKind.SUITE {
+                return
+            }
+        }
+        this.source = null
+        this.header = m.isHeader()
+        this.current = ""
+        this.ownFile = ""
+        for nd in m.getNodes() {
+            this.prefix = ns
+            if this.source == null && this.begin(m, nd) == false {
+                return
+            }
+            nd.accept(this)
+        }
+    }
+
+    // begin — the text the module was read from, known from its first declaration. False when it
+    // has nothing to count: a header with no `// fly-cov`.
+    bool begin(const ASTModule m, const ASTNode first) {
+        // the name: what starts at the first byte of a file has no valid place
+        SourceLocation loc = first.getNameLoc()
+        if loc == null || loc.isInvalid() || loc.getSourceManager() == null {
+            return true
+        }
+        this.source = loc.getSourceManager()
+        string text = this.source.getBufferData()
+        if this.header == false {
+            this.ownFile = CoverageMap.fileLine(m.getName(), text)
+            return true
+        }
+        this.sliceAt.clear()
+        this.sliceLine.clear()
+        this.sliceFile.clear()
+        if str.contains(text, "// fly-cov ") == false {
+            return false
+        }
+        // `// fly-cov <line> <crc32> <path>`, above each text taken from a source
+        List<string> all = str.split(text, "\n")
+        int i = 0
+        for l in all {
+            i = i + 1
+            string t = str.trim(l)
+            if str.startsWith(t, "// fly-cov ") {
+                string rest = str.substring(t, 11, str.len(t))
+                bool has = false
+                int sp = 0
+                has, sp = str.find(rest, " ")
+                if has {
+                    this.sliceAt.add(i)
+                    this.sliceLine.add(str.toInt(str.substring(rest, 0, sp)))
+                    this.sliceFile.add(str.substring(rest, sp + 1, str.len(rest)))
+                }
+            }
+        }
+        delete all
+        return true
+    }
+
+    // mark — gives `node` the next mark, at `loc`; `name` for a function, "" for a statement. A node
+    // whose place in a source is not known gets none. Returns whether it has one.
+    bool mark(const ASTNode node, const SourceLocation loc, const string name) {
+        node.setCoverMark(0)
+        if this.source == null || loc == null || loc.isInvalid() {
+            return false
+        }
+        int line = this.source.getLineNumber(loc)
+        string file = this.ownFile
+        if this.header {
+            int k = (int)this.sliceAt.size() - 1
+            while k >= 0 && this.sliceAt.get(k) >= line {
+                k = k - 1
+            }
+            if k < 0 {
+                return false
+            }
+            file = this.sliceFile.get(k)
+            line = this.sliceLine.get(k) + line - this.sliceAt.get(k) - 1
+        }
+        if str.equals(file, this.current) == false {
+            this.lines.add("file {file}\n")
+            this.current = file
+        }
+        int col = this.source.getColumnNumber(loc)
+        if str.isEmpty(name) {
+            this.lines.add("s {line} {col}\n")
+        } else {
+            this.lines.add("f {line} {col} {name}\n")
+        }
+        this.count = this.count + 1
+        node.setCoverMark(this.count)
+        return true
+    }
+
+    // function — the mark of `f` and those of its body.
+    void function(const ASTFunction f) {
+        ASTBlockStmt b = f.getBody()
+        if b == null {
+            return
+        }
+        string name = f.getName()
+        if str.startsWith(name, "-") {
+            name = "delete"             // a destructor: the parser names it after its class
+        }
+        if this.mark(f, f.getNameLoc(), "{this.prefix}{name}") {
+            b.accept(this)
+        }
+    }
+
+    // id — 16 characters that depend on the whole map: what the code and the file must agree on.
+    string id(const string text) {
+        return str.substring(hash.sha256Hex(text), 0, 16)
+    }
+
+    public string id() {
+        string text = str.join(this.lines, "")
+        return this.id(text)
+    }
+
+    // The whole file: the marks, none set, and what they stand for.
+    public string content() {
+        string text = str.join(this.lines, "")
+        string head = str.padRight("fly-cov 1 {this.id(text)} {this.count}", 63, " ")
+        return "{head}\n{str.repeat("\0", this.count)}{text}"
+    }
+
+    // Writes the map at `file`, with no mark set. A file already there for the same map is left as it
+    // is, with its marks. Fails when it cannot be written.
+    public void write(const string file) {
+        string all = this.content()
+        if fs.exists(file) {
+            if str.startsWith(fs.readBytes(file), str.substring(all, 0, 64)) {
+                return
+            }
+            // a program that runs keeps the file it has mapped
+            fs.del(file)
+        }
+        fs.dirCreateAll(path.dirname(file), 493)
+        fs.writeBytes(file, all, 420)
+    }
+
+    // ── declarations ─────────────────────────────────────────────────────────
+
+    public void visit(const ASTFunction node) {
+        this.function(node)
+    }
+    public void visit(const ASTMethod node) {
+        this.function(node)
+    }
+
+    // Its methods, and the first values of its fields for the lambdas in them.
+    public void visit(const ASTClass node) {
+        string outer = this.prefix
+        this.prefix = "{outer}{node.getName()}."
+        for m in node.getNodes() {
+            m.accept(this)
+        }
+        this.prefix = outer
+    }
+    public void visit(const ASTAttribute node) {
+        this.expr(node.getExpr())
+    }
+
+    // ── statements ───────────────────────────────────────────────────────────
+
+    // Each statement gets its mark here: a block inside a block has none of its own, and what a
+    // `test { }` holds is not counted.
+    public void visit(const ASTBlockStmt node) {
+        for s in node.getContent() {
+            ASTStmtKind k = s.getStmtKind()
+            if k != ASTStmtKind.STMT_TEST {
+                if k != ASTStmtKind.STMT_BLOCK {
+                    this.mark(s, s.getLoc(), "")
+                }
+                s.accept(this)
+            }
+        }
+    }
+
+    // stmt / expr — go down to `s` or `e`, which may be missing.
+    void stmt(const ASTStmt s) {
+        if s != null {
+            s.accept(this)
+        }
+    }
+    void expr(const ASTExpr e) {
+        if e != null {
+            e.accept(this)
+        }
+    }
+
+    // An `elsif` is reached only when what comes before it is false: it has a mark, on its block.
+    public void visit(const ASTIfStmt node) {
+        this.expr(node.getExpr())
+        this.stmt(node.getStmt())
+        for r in node.getElsif() {
+            ASTStmt s = r.getStmt()
+            if s != null {
+                this.mark(s, s.getLoc(), "")
+            }
+            r.accept(this)
+        }
+        this.stmt(node.getElse())
+    }
+    public void visit(const ASTRuleStmt node) {
+        this.expr(node.getExpr())
+        this.stmt(node.getStmt())
+    }
+    public void visit(const ASTSwitchStmt node) {
+        this.expr(node.getExpr())
+        for c in node.getCases() {
+            this.stmt(c.getStmt())
+        }
+        this.stmt(node.getDefault())
+    }
+    public void visit(const ASTCaseStmt node) {
+        this.stmt(node.getStmt())
+    }
+    public void visit(const ASTLoopStmt node) {
+        this.expr(node.getExpr())
+        this.stmt(node.getLoop())
+    }
+    public void visit(const ASTLoopInStmt node) {
+        this.expr(node.getList())
+        this.expr(node.getRangeEnd())
+        this.stmt(node.getStmt())
+    }
+    public void visit(const ASTHandleStmt node) {
+        this.stmt(node.getHandle())
+    }
+    public void visit(const ASTTestStmt node) { }
+    public void visit(const ASTExprStmt node) {
+        this.expr(node.getExpr())
+    }
+    public void visit(const ASTDeclStmt node) {
+        this.expr(node.getExpr())
+    }
+    public void visit(const ASTDeleteStmt node) {
+        this.expr(node.getExpr())
+    }
+    public void visit(const ASTFailStmt node) {
+        this.expr(node.getFirstExpr())
+        this.expr(node.getSecondExpr())
+        this.expr(node.getThirdExpr())
+    }
+    public void visit(const ASTReturnStmt node) {
+        for e in node.getExprs() {
+            this.expr(e)
+        }
+    }
+    public void visit(const ASTBreakStmt node) { }
+    public void visit(const ASTContinueStmt node) { }
+
+    // ── expressions: only to find the lambdas ────────────────────────────────
+
+    // A lambda is part of the function that holds it: its statements are counted, it is not.
+    public void visit(const ASTLambda node) {
+        ASTFunction f = node.getFunction()
+        if f.getBody() != null {
+            f.setCoverMark(0 - 1)
+            f.getBody().accept(this)
+        }
+    }
+    public void visit(const ASTMember node) {
+        this.expr(node.getParent())
+    }
+    public void visit(const ASTCall node) {
+        this.expr(node.getParent())
+        for a in node.getArgs() {
+            if a.getExpr() != null {
+                a.getExpr().accept(this)
+            }
+        }
+    }
+    public void visit(const ASTUnary node) {
+        this.expr(node.getExpr())
+    }
+    public void visit(const ASTBinary node) {
+        this.expr(node.getLeftExpr())
+        this.expr(node.getRightExpr())
+    }
+    public void visit(const ASTTernary node) {
+        this.expr(node.getConditionExpr())
+        this.expr(node.getTrueExpr())
+        this.expr(node.getFalseExpr())
+    }
+    public void visit(const ASTCast node) {
+        this.expr(node.getExpr())
+    }
+    public void visit(const ASTArrayAccess node) {
+        this.expr(node.getBase())
+        this.expr(node.getIndex())
+    }
+    public void visit(const ASTInterp node) {
+        for e in node.getExprs() {
+            this.expr(e)
+        }
+    }
+    public void visit(const ASTArrayValue node) {
+        for e in node.getValues() {
+            this.expr(e)
+        }
+    }
+    public void visit(const ASTStructValue node) {
+        for e in node.getExprs() {
+            this.expr(e)
+        }
+    }
+
+    // ── nothing to count ─────────────────────────────────────────────────────
+
+    public void visit(const ASTModule node) { }
+    public void visit(const ASTNameSpace node) { }
+    public void visit(const ASTImport node) { }
+    public void visit(const ASTEnum node) { }
+    public void visit(const ASTEnumEntry node) { }
+    public void visit(const ASTLocalVar node) { }
+    public void visit(const ASTParam node) { }
+    public void visit(const ASTBuiltinType node) { }
+    public void visit(const ASTNamedType node) { }
+    public void visit(const ASTArrayType node) { }
+    public void visit(const ASTFunctionType node) { }
+    public void visit(const ASTTypeParam node) { }
+    public void visit(const ASTIdentifier node) { }
+    public void visit(const ASTBoolValue node) { }
+    public void visit(const ASTNumberValue node) { }
+    public void visit(const ASTStringValue node) { }
+    public void visit(const ASTNullValue node) { }
+}

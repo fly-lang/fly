@@ -1,0 +1,503 @@
+namespace fly.driver
+
+import fly.compiler.ast.ASTModule
+import fly.compiler.basic.quiet
+import fly.compiler.codegen.CoverageMap
+import fly.compiler.parser.Parser
+import fly.data.List
+import fly.data.Map
+import fly.os.env
+import fly.os.fs
+import fly.os.fs.DirEntry
+import fly.os.io
+import fly.os.path
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// CoverageReport — what `--coverage` shows (fly-lang/fly#223): which lines and
+// functions of the sources have run, from the files the code built with it marked
+// (CoverageMap says what is in them).
+//
+// A statement may be in several files: each suite is a program of its own, and the
+// instances of a template are compiled where they are used. It has run when any of them
+// marked it. A line has run when every statement that starts on it has, so a `return`
+// after an `if` on one line is not hidden by it. A source that has changed since the code
+// was built is left out: its lines are no longer where the marks say.
+//
+// `lcov.info` is the format of the `lcov` tools, which editors and web services read.
+// Fly does not count how many times a line runs: there a line that ran has a 1.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// CoveredFile — one source: its statements and its functions, each with its place, as
+// line * 65536 + column, and whether it has run.
+class CoveredFile {
+
+    string path         // absolute
+    string shown        // from the project directory
+    Map<long, bool> statements
+    Map<long, bool> functions
+    Map<long, string> names
+
+    public CoveredFile(const string path, const string shown) {
+        this.path = path
+        this.shown = shown
+        this.statements = new Map<long, bool>()
+        this.functions = new Map<long, bool>()
+        this.names = new Map<long, string>()
+    }
+
+    delete() {
+        delete this.statements
+        delete this.functions
+        delete this.names
+    }
+
+    // lines — the lines with a statement, in order, into `at`, and for each whether it has run.
+    void lines(const List<int> at, const List<bool> ran) {
+        List<long> keys = this.statements.keys()
+        keys.sort()
+        int last = 0
+        for k in keys {
+            int line = (int)(k / 65536)
+            bool hit = this.statements.get(k)
+            if line != last {
+                at.add(line)
+                ran.add(hit)
+                last = line
+            } elsif hit == false {
+                ran.set(ran.size() - 1, false)
+            }
+        }
+        delete keys
+    }
+
+    // functionsRun — how many of its functions have run.
+    int functionsRun() {
+        int n = 0
+        for e in this.functions {
+            if e.value {
+                n = n + 1
+            }
+        }
+        return n
+    }
+}
+
+// The report on a set of files: `add` the marks of a directory, then `publish` it.
+public class CoverageReport {
+
+    string root                     // the project directory, with `/` and a final one
+    List<string> only               // the sources to report, absolute; none for all those below root
+    List<string> dirs               // the directories to report, absolute; none for all
+    Map<string, int> index          // a `file` line to its place in `files`, -1 for a source left out
+    List<CoveredFile> files
+    List<string> changed            // the sources that changed after the build
+
+    // A report on the sources below the current directory.
+    public CoverageReport() {
+        this.root = "{CoverageMap.slashed(env.cwdGet())}/"
+        this.only = new List<string>()
+        this.dirs = new List<string>()
+        this.index = new Map<string, int>()
+        this.files = new List<CoveredFile>()
+        this.changed = new List<string>()
+    }
+
+    delete() {
+        for f in this.files {
+            delete f
+        }
+        delete this.files
+        delete this.only
+        delete this.dirs
+        delete this.index
+        delete this.changed
+    }
+
+    // Reports the sources below `dir` alone, and below any other directory named this way.
+    public void addDir(const string dir) {
+        this.dirs.add("{CoverageMap.slashed(path.absolute(dir))}/")
+    }
+
+    // Reports `file` even when no code of it was built, and none but the files named this way.
+    public void addSource(const string file) {
+        string whole = CoverageMap.slashed(path.absolute(file))
+        if this.only.has(whole) == false {
+            this.only.add(whole)
+        }
+    }
+
+    // below — is the path `p` under `dir`, which ends with `/`? Windows does not tell `A` from `a`.
+    static bool below(const string p, const string dir) {
+        if str.equals(env.osname(), "windows") {
+            return str.startsWith(str.toLower(p), str.toLower(dir))
+        }
+        return str.startsWith(p, dir)
+    }
+
+    // wanted — is the source `p` one of those to report? Never one below a directory whose name
+    // starts with a dot, where a build writes the sources it makes.
+    bool wanted(const string p) {
+        if CoverageReport.below(p, this.root) == false {
+            return false
+        }
+        if str.contains(str.substring(p, str.len(this.root) - 1, str.len(p)), "/.") {
+            return false
+        }
+        if this.only.size() > 0 && this.only.has(p) == false {
+            return false
+        }
+        if this.dirs.size() == 0 {
+            return true
+        }
+        for d in this.dirs {
+            if CoverageReport.below(p, d) {
+                return true
+            }
+        }
+        return false
+    }
+
+    // fileAt — the source a `file` line names, `<crc32> <path>`; null when it is left out.
+    CoveredFile fileAt(const string what) {
+        bool known = false
+        int at = 0
+        known, at = this.index.find(what)
+        if known == false {
+            at = 0 - 1
+            string p = str.substring(what, 9, str.len(what))
+            if this.wanted(p) && fs.exists(p) {
+                if str.equals(CoverageMap.fileLine(p, quiet.readStr(p)), what) {
+                    at = (int)this.files.size()
+                    string shown = str.substring(p, str.len(this.root), str.len(p))
+                    this.files.add(new CoveredFile(p, shown))
+                } elsif this.changed.has(p) == false {
+                    this.changed.add(p)
+                }
+            }
+            this.index.put(what, at)
+        }
+        if at < 0 {
+            return null
+        }
+        return this.files.get(at)
+    }
+
+    // Adds the marks of every file of the directory `data`. Fails when one cannot be read.
+    public void add(const string data) {
+        for s in this.only {
+            this.addUnbuilt(s)
+        }
+        List<string> found = CoverageReport.dataFiles(data)
+        for f in found {
+            this.addText(fs.readBytes(f))
+        }
+        delete found
+    }
+
+    // addUnbuilt — the statements of the source `file` as ones that have not run: what no suite
+    // reaches is in no program, and it still counts.
+    void addUnbuilt(const string file) {
+        string text = quiet.readStr(file)
+        Parser p = new Parser(text)
+        ASTModule m = p.parseModule(file)
+        if p.isSuccess() {
+            CoverageMap map = new CoverageMap()
+            map.addModule(m)
+            this.addText(map.content())
+            delete map
+        }
+        delete p
+    }
+
+    // dataFiles — the files with marks in the directory `data`. The caller deletes the list.
+    static List<string> dataFiles(const string data) {
+        List<string> found = new List<string>()
+        List<DirEntry> all = quiet.dirRead(data)
+        if all != null {
+            for e in all {
+                if str.endsWith(e.name, ".cov") {
+                    found.add(path.join(data, e.name))
+                }
+            }
+            delete all
+        }
+        return found
+    }
+
+    // isData — is `text` the content of a file with marks?
+    static bool isData(const string text) {
+        return str.startsWith(text, "fly-cov 1 ") && str.len(text) >= 64
+    }
+
+    // markCount — how many marks a file with the content `text` has.
+    static int markCount(const string text) {
+        return str.toInt(str.trim(str.substring(text, 27, 63)))
+    }
+
+    // Adds the marks of one file, `text` its whole content. Nothing for a file of another kind.
+    public void addText(const string text) {
+        if CoverageReport.isData(text) == false {
+            return
+        }
+        int count = CoverageReport.markCount(text)
+        int n = str.len(text)
+        int at = 64 + count
+        int k = 0
+        CoveredFile file = null
+        while at < n {
+            bool has = false
+            int end = 0
+            has, end = str.findFrom(text, "\n", at)
+            if has == false {
+                return
+            }
+            if str.byteAt(text, at + 1) == 105 {
+                // `file`, the only one with an `i` there
+                file = this.fileAt(str.substring(text, at + 5, end))
+            } else {
+                if file != null && k < count {
+                    this.addMark(file, str.substring(text, at, end), str.byteAt(text, 64 + k) != 0)
+                }
+                k = k + 1
+            }
+            at = end + 1
+        }
+    }
+
+    // addMark — a line of the map, `s <line> <column>` or `f <line> <column> <name>`.
+    void addMark(const CoveredFile file, const string line, const bool ran) {
+        int n = str.len(line)
+        int at = 2
+        long place = 0
+        for part in 0..1 {
+            long v = 0
+            while at < n && str.byteAt(line, at) != 32 {
+                v = v * 10 + (long)str.byteAt(line, at) - 48
+                at = at + 1
+            }
+            at = at + 1
+            place = place * 65536 + v
+        }
+        Map<long, bool> into = file.statements
+        if str.byteAt(line, 0) == 102 {
+            into = file.functions
+            file.names.put(place, str.substring(line, at, n))
+        }
+        bool had = false
+        bool before = false
+        had, before = into.find(place)
+        if had == false || (ran && before == false) {
+            into.put(place, ran)
+        }
+    }
+
+    // Sets every mark of the directory `data` back to not run. Fails when a file cannot be read or
+    // written.
+    public static void reset(const string data) {
+        List<string> found = CoverageReport.dataFiles(data)
+        for f in found {
+            string text = fs.readBytes(f)
+            if CoverageReport.isData(text) {
+                int count = CoverageReport.markCount(text)
+                string head = str.substring(text, 0, 64)
+                string rest = str.substring(text, 64 + count, str.len(text))
+                fs.writeBytes(f, "{head}{str.repeat("\0", count)}{rest}", 420)
+            }
+        }
+        delete found
+    }
+
+    // sorted — the files in the order of their paths. The caller deletes the list, not the files.
+    List<CoveredFile> sorted() {
+        List<CoveredFile> all = new List<CoveredFile>()
+        for f in this.files {
+            if f.statements.size() > 0 || f.functions.size() > 0 {
+                all.add(f)
+            }
+        }
+        all.sort((const CoveredFile a, const CoveredFile b) {
+            return str.compare(a.shown, b.shown)
+        })
+        return all
+    }
+
+    // share — `<ran>/<all> <percent>%`, cut to one decimal and never rounded up: 100% is all of them.
+    static string share(const int ran, const int all) {
+        if all == 0 {
+            return "0/0"
+        }
+        long tenths = (long)ran * 1000 / (long)all
+        return "{ran}/{all} {tenths / 10}.{tenths % 10}%"
+    }
+
+    // missing — the lines that have not run, `5, 12-15`: lines that follow one another among those
+    // with a statement make one range. At most `most` ranges, then how many are left.
+    static string missing(const List<int> at, const List<bool> ran, const int most) {
+        string text = ""
+        int shown = 0
+        int left = 0
+        int n = (int)at.size()
+        int i = 0
+        while i < n {
+            if ran.get(i) {
+                i = i + 1
+            } else {
+                int first = i
+                while i < n && ran.get(i) == false {
+                    i = i + 1
+                }
+                if shown == most {
+                    left = left + 1
+                } else {
+                    if shown > 0 {
+                        text += ", "
+                    }
+                    text += "{at.get(first)}"
+                    if i - 1 > first {
+                        text += "-{at.get(i - 1)}"
+                    }
+                    shown = shown + 1
+                }
+            }
+        }
+        if left > 0 {
+            text += ", and {left} more"
+        }
+        return text
+    }
+
+    // ranCount — how many of `ran` are true.
+    static int ranCount(const List<bool> ran) {
+        int n = 0
+        for r in ran {
+            if r {
+                n = n + 1
+            }
+        }
+        return n
+    }
+
+    // The report as text: a line for each source and one for all of them.
+    public string text() {
+        string res = "coverage\n"
+        for c in this.changed {
+            res += "  left out, it changed after the build: {c}\n"
+        }
+        List<CoveredFile> all = this.sorted()
+        if all.size() == 0 {
+            delete all
+            return "{res}  nothing to report: no source of the project was built with --coverage\n"
+        }
+        // a row for each file and the last one for the total: name, lines, functions, what is missing
+        List<string> names = new List<string>()
+        List<string> shares = new List<string>()
+        List<string> ends = new List<string>()
+        int lines = 0
+        int linesRun = 0
+        int functions = 0
+        int functionsRun = 0
+        for f in all {
+            List<int> at = new List<int>()
+            List<bool> ran = new List<bool>()
+            f.lines(at, ran)
+            int count = (int)at.size()
+            int hit = CoverageReport.ranCount(ran)
+            int known = (int)f.functions.size()
+            string end = "functions {CoverageReport.share(f.functionsRun(), known)}"
+            if hit < count {
+                end += "   not run: {CoverageReport.missing(at, ran, 10)}"
+            }
+            names.add(f.shown)
+            shares.add("lines {CoverageReport.share(hit, count)}")
+            ends.add(end)
+            lines = lines + count
+            linesRun = linesRun + hit
+            functions = functions + known
+            functionsRun = functionsRun + f.functionsRun()
+            delete at
+            delete ran
+        }
+        names.add("total")
+        shares.add("lines {CoverageReport.share(linesRun, lines)}")
+        ends.add("functions {CoverageReport.share(functionsRun, functions)}")
+        int nameWide = CoverageReport.widest(names)
+        int shareWide = CoverageReport.widest(shares)
+        int i = 0
+        while i < names.size() {
+            res += "  {str.padRight(names.get(i), nameWide, " ")}   "
+            res += "{str.padRight(shares.get(i), shareWide, " ")}   {ends.get(i)}\n"
+            i = i + 1
+        }
+        delete ends
+        delete shares
+        delete names
+        delete all
+        return res
+    }
+
+    // widest — the length of the longest of `xs`.
+    static int widest(const List<string> xs) {
+        int wide = 0
+        for x in xs {
+            if str.len(x) > wide {
+                wide = str.len(x)
+            }
+        }
+        return wide
+    }
+
+    // lcovOf — the part of `f` in an lcov file.
+    static string lcovOf(const CoveredFile f) {
+        string heads = ""
+        string counts = ""
+        List<long> places = f.functions.keys()
+        places.sort()
+        List<string> seen = new List<string>()
+        for p in places {
+            // a name comes once: the other overloads of a function get their line
+            string name = f.names.get(p)
+            if seen.has(name) {
+                name = "{name}@{p / 65536}"
+            }
+            seen.add(name)
+            heads += "FN:{p / 65536},{name}\n"
+            counts += "FNDA:{(int)f.functions.get(p)},{name}\n"
+        }
+        string text = "TN:\nSF:{f.shown}\n{heads}{counts}"
+        text += "FNF:{(int)places.size()}\nFNH:{f.functionsRun()}\n"
+        List<int> at = new List<int>()
+        List<bool> ran = new List<bool>()
+        f.lines(at, ran)
+        int i = 0
+        while i < at.size() {
+            text += "DA:{at.get(i)},{(int)ran.get(i)}\n"
+            i = i + 1
+        }
+        text += "LF:{(int)at.size()}\nLH:{CoverageReport.ranCount(ran)}\nend_of_record\n"
+        delete at
+        delete ran
+        delete seen
+        delete places
+        return text
+    }
+
+    // The report in the format of lcov.
+    public string lcov() {
+        string text = ""
+        List<CoveredFile> all = this.sorted()
+        for f in all {
+            text += CoverageReport.lcovOf(f)
+        }
+        delete all
+        return text
+    }
+
+    // Prints the report and writes it at `file` in the format of lcov. Fails when it cannot.
+    public void publish(const string file) {
+        io.print(this.text())
+        fs.dirCreateAll(path.dirname(path.absolute(file)), 493)
+        fs.writeStr(file, this.lcov(), 420)
+        io.printLn("written: {CoverageMap.slashed(file)}")
+    }
+}

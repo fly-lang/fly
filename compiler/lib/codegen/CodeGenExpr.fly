@@ -910,6 +910,9 @@ public class CodeGenExpr : SemaVisitor {
             if dbg != null {
                 dbg.atStmt(s)
             }
+            if this.cgm.getCoverage() != null {
+                this.cgm.getCoverage().hit(this.cgm, s.getAST())
+            }
             pointer mark = this.tempMark()
             s.accept(this)
             // the array or the struct a call returned for this statement to write

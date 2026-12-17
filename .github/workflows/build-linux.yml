@@ -236,3 +236,48 @@ jobs:
             !.fly/bootstrap/stage2/lib/compiler
           if-no-files-found: error
           overwrite: true
+
+  # How much of the standard library and of the compiler the suites run
+  # (fly-lang/fly#223), in the summary of the run and as files (lcov). A job of its
+  # own, so the build above does not wait for it; it needs no stage 2: the compiler of
+  # stage 1 builds the toolchain with --coverage. A low number does not fail it, a
+  # suite that fails does. Not for a release.
+  coverage-linux:
+    if: inputs.debug_symbols == ''       # given only when release.yml calls this workflow
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache fork LLVM (libxml2-off dylib)
+        uses: actions/cache@v4
+        with:
+          path: .fly/bootstrap/llvm
+          key: fly-llvm-22.1.8-linux-x86_64-dylib-v1
+
+      - name: Stage 0 (bootstrap fly + fork LLVM)
+        env:
+          FLY_BUNDLE_LLVM: "1"
+        run: chmod +x ./ci/linux/*.sh && ./ci/linux/stage0.sh
+
+      - name: Stage 1 (bootstrap builds the self-host)
+        env:
+          FLY_BUNDLE_LLVM: "1"
+          FLY_STAGE1_TESTS: "0"
+        run: ./ci/linux/stage1.sh
+
+      - name: Coverage of std and compiler
+        env:
+          STAGE: "1"
+        run: ./ci/linux/test_coverage.sh
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          include-hidden-files: true
+          name: coverage-linux
+          path: |
+            .fly/bootstrap/coverage/test/*.txt
+            .fly/bootstrap/coverage/test/*.info
+          if-no-files-found: warn
+          overwrite: true

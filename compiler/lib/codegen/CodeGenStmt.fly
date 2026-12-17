@@ -591,6 +591,9 @@ public class CodeGenStmt {
             if dbg != null {
                 dbg.atStmt(r.getStmt())
             }
+            if cge.getCgm().getCoverage() != null && r.getStmt() != null {
+                cge.getCgm().getCoverage().hit(cge.getCgm(), r.getStmt().getAST())
+            }
             emitIfChain(cge, r.getExpr(), r.getStmt(), elsifs, idx + 1, elseS, mergeBB)
             // the rest of the chain has met its branches already
             restEnd = nn.save(false)

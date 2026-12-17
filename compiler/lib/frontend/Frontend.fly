@@ -435,6 +435,21 @@ public class Frontend {
             cgm.getStatics().setStartName(this.startName(entryMods, path.stem(path.basename(fo.getOutputFile()))))
         }
         this.startImported(mods, cgm.getStatics())
+        // --coverage: what the code will mark, and the file the marks go to
+        CodeGenOptions covOpts = this.ci.getCodeGenOptions()
+        bool covers = covOpts != null && covOpts.getCoverage()
+        if covers {
+            CoverageMap map = new CoverageMap()
+            for cm in mods {
+                map.addModule(cm)
+            }
+            if map.size() > 0 {
+                string covFile = CoverageMap.fileIn(path.absolute(covOpts.getCoverageData()), fo.getOutputFile())
+                cgm.setCoverage(new CodeGenCoverage(map, covFile))
+            } else {
+                delete map
+            }
+        }
         cgm.generate(reg)
         bool ok = false
         cgm.verify(ok)
@@ -496,7 +511,11 @@ public class Frontend {
                     while hj < entryMods.size() {
                         if str.equals(hpaths.get(hj), hp) {
                             HeaderGen.dropLegacy(entryMods.get(hj), fo.getOutDir(), hp)
+                            if covers {
+                                HeaderGen.coverFile = entryMods.get(hj).getName()
+                            }
                             string text = HeaderGen.headerText(entryMods.get(hj), hp, diags, needed)
+                            HeaderGen.coverFile = ""
                             texts.add(HeaderGen.markStart(text, cgm.getStatics().startSymbol()))
                         }
                         hj = hj + 1
@@ -531,6 +550,23 @@ public class Frontend {
             delete opts
             delete entryMods
             return 0
+        }
+        // the file the marks of --coverage go to
+        if cgm.getCoverage() != null {
+            handle {
+                cgm.getCoverage().writeMap()
+            }
+            if error {
+                io.printErrLn("error: cannot write the coverage data: {error.message}")
+                delete cgm
+                delete ctx
+                delete mods
+                delete entryNs
+                delete diags
+                delete opts
+                delete entryMods
+                return 1
+            }
         }
         // optimize (-O1..-O3) once, before the module is written in any form
         string optErr = cgm.optimize(ti)

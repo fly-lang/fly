@@ -14,6 +14,7 @@ import fly.os.path
 import fly.os.proc.Output
 import fly.compiler.basic.*
 import fly.compiler.basic.strlist
+import fly.compiler.codegen.CoverageMap
 import fly.compiler.parser.declscan
 import fly.driver.workspace
 
@@ -328,6 +329,7 @@ int queuePackage(const BuildQueue q, const string profile, const bool force, con
     b.setWorkspace(workspace.enclosing())
     b.setOutRoot(outDir)
     b.setKeepObjects(keepObjects)
+    b.setCoverage(CoverageOption.on)
     if buildDeps(m, b, prof, false, force) == false {
         return 1
     }
@@ -365,6 +367,7 @@ public int buildPackage(const string profile, const string targetKey, const bool
     b.setWorkspace(workspace.enclosing())
     b.setOutRoot(outDir)
     b.setKeepObjects(keepObjects)
+    b.setCoverage(CoverageOption.on)
     if buildDeps(m, b, prof, false, force) == false {
         delete b
         delete mh
@@ -410,6 +413,44 @@ public int cmdRun(const string profile, const string binKey, const bool force) {
     delete b
     delete mh
     return result
+}
+
+// CoverageOption — whether this run of `fly build` or `fly test` was given --coverage
+// (fly-lang/fly#223).
+public class CoverageOption {
+    public static bool on = false
+}
+
+// coverageSources — what the report of `fly test --coverage` is about: the sources of the
+// targets of `m`, also those no suite reaches. A project with no target reports every source
+// its suites are built with.
+void coverageSources(const Manifest m, const CoverageReport r) {
+    DepBuilder db = new DepBuilder(m, "debug", false)
+    List<string> all = db.packageSources(m, ".", false)
+    for f in all {
+        r.addSource(f)
+    }
+    delete all
+    delete db
+}
+
+// reportCoverage — the report of the suites of the package just run, printed and written as
+// lcov.info. False, with the error printed, when it cannot be made.
+bool reportCoverage(const Manifest m, const Builder b) {
+    CoverageReport r = new CoverageReport()
+    handle {
+        coverageSources(m, r)
+        r.add(b.coverageData())
+        r.publish(b.coverageReport())
+    }
+    bool failed = error
+    string why = error.message
+    delete r
+    if failed {
+        io.printErrLn("error: no coverage report: {why}")
+        return false
+    }
+    return true
 }
 
 // cmdTest — compile each *Suite.fly found under the project with --test and run it.
@@ -487,6 +528,7 @@ public int testPackage(const string profile, const bool force, const string targ
     }
     Builder b = new Builder(m, prof, true)
     b.setForce(force)
+    b.setCoverage(CoverageOption.on)
     b.setWorkspace(workspace.enclosing())
     b.setOutRoot(outDir)
     if b.chooseSuiteTarget(targetKey) == false {
@@ -538,6 +580,19 @@ public int testPackage(const string profile, const bool force, const string targ
         delete mh
         return 0
     }
+    // the marks of the runs before this one go away
+    if CoverageOption.on {
+        handle {
+            CoverageReport.reset(b.coverageData())
+        }
+        if error {
+            io.printErrLn("error: cannot clear the coverage data: {error.message}")
+            delete walker
+            delete b
+            delete mh
+            return 1
+        }
+    }
     int failures = 0
     int start = 0
     int n = str.len(list)
@@ -575,6 +630,9 @@ public int testPackage(const string profile, const bool force, const string targ
                 bool fresh = false
                 if force == false {
                     fresh = b.isUpToDate(fpFile, computed) && exeThere
+                    if CoverageOption.on && fs.exists(CoverageMap.fileIn(b.coverageData(), outp)) == false {
+                        fresh = false
+                    }
                 }
                 bool compiled = true
                 if fresh {
@@ -602,6 +660,9 @@ public int testPackage(const string profile, const bool force, const string targ
             }
             start = i + 1
         }
+    }
+    if CoverageOption.on && reportCoverage(m, b) == false {
+        failures = failures + 1
     }
     if failures == 0 {
         delete walker

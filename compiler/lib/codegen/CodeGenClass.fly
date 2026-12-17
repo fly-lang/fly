@@ -1430,6 +1430,9 @@ public class CodeGenClass {
             ri = ri + 1
         }
         CodeGenTrace.emitEnter(cgm, cge, cls, m)
+        if cgm.getCoverage() != null {
+            cgm.getCoverage().enter(cgm, m.getAST())
+        }
 
         SemaBlockStmt body = m.getBody()
         if body != null {

@@ -12,6 +12,7 @@ import fly.compiler.codegen.CodeGenType
 import fly.compiler.codegen.CodeGenExpr
 import fly.compiler.codegen.CodeGenClass
 import fly.compiler.codegen.CodeGenTrace
+import fly.compiler.codegen.CodeGenCoverage
 import fly.compiler.codegen.CodeGenStmt
 import fly.compiler.codegen.CodeGenClosure
 import fly.compiler.codegen.CodeGenEffects
@@ -62,6 +63,7 @@ public class CodeGenModule {
     // wipe calls (on unless --no-wipe-check, in a program with a `wipe` and in
     // every library)
     bool wipeChecks
+    CodeGenCoverage coverage      // the marks of --coverage (fly-lang/fly#223); null otherwise
     CodeGenDebug dbg              // DWARF line tables (--debug-symbols); null otherwise
     bool machO                    // the target emits Mach-O (set by configureTarget)
     bool windowsTarget            // the target is Windows (set by configureTarget)
@@ -167,6 +169,7 @@ public class CodeGenModule {
         this.fiClasses = new List<SemaClassType>()
         this.fiNodes = new List<SemaFunctionBase>()
         this.dbg = null
+        this.coverage = null
         this.machO = false
         this.windowsTarget = false
         this.name = name
@@ -274,6 +277,13 @@ public class CodeGenModule {
                 }
             }
         }
+    }
+    // setCoverage — the code marks what it runs (--coverage). The module owns `c`.
+    public void setCoverage(const CodeGenCoverage c) {
+        this.coverage = c
+    }
+    public CodeGenCoverage getCoverage() {
+        return this.coverage
     }
     public CodeGenDebug getDebug() {
         return this.dbg
@@ -3155,6 +3165,9 @@ public class CodeGenModule {
         llvm.buildStore(this.builder, leZero, leSlot)
         cge.setLastErrPtr(leSlot)
         CodeGenTrace.emitEnter(this, cge, null, fn)
+        if this.coverage != null {
+            this.coverage.enter(this, fn.getAST())
+        }
         SemaBlockStmt body = fn.getBody()
         if body != null {
             body.accept(cge)
@@ -6080,6 +6093,7 @@ public class CodeGenModule {
         delete this.dropNames
         delete this.dropFns
         delete this.dbg
+        delete this.coverage
         delete this.effects
         delete this.statics
         delete this.chkCallers

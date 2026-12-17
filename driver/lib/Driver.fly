@@ -245,6 +245,9 @@ public class Driver {
         bool debugSymbols = false       // --debug-symbols / --debug
         string debugPrefixMap = ";"     // --debug-prefix-map=OLD=NEW pairs, ";OLD=NEW;"
         bool traceCalls = false         // --trace-calls: fly.log enter/exit instrumentation
+        bool coverage = false           // --coverage: the code marks what it runs
+        string coverDirs = ";"          // --coverage=<dir>, repeatable: the sources to report
+        string coverData = ""           // --coverage-data: the directory of the marks
         bool enableTls = false          // --tls: link the real TLS backend + -lssl
         bool cfGuard = true             // --no-guard-cf turns Control Flow Guard off
         bool gcSections = true          // --no-gc-sections keeps the code nothing reaches
@@ -423,6 +426,20 @@ public class Driver {
                 debugPrefixMap = dpmNew
             } elsif str.equals(a, "--trace-calls") {
                 traceCalls = true
+            } elsif str.equals(a, "--coverage") {
+                coverage = true
+            } elsif str.startsWith(a, "--coverage=") {
+                if path.isDir(this.eqValue(a)) == false {
+                    return this.noSuchDir("--coverage", this.eqValue(a))
+                }
+                coverage = true
+                coverDirs = strlist.segAppend(coverDirs, this.eqValue(a))
+            } elsif str.equals(a, "--coverage-data") {
+                i = i + 1
+                if i >= n {
+                    return this.missingValue(a)
+                }
+                coverData = args.get(i)
             } elsif str.equals(a, "--tls") {
                 // Link the real TLS backend (fly_tls_lib + -lssl -lcrypto) instead
                 // of the no-op stub. Opt-in on purpose: `-lssl` needs the
@@ -848,6 +865,12 @@ public class Driver {
         cgo.setDebugSymbols(debugSymbols)
         cgo.setDebugPrefixMap(debugPrefixMap)
         cgo.setTraceCalls(traceCalls)
+        if str.isEmpty(coverData) {
+            coverData = this.applyOutDir(outDir, "coverage")
+        }
+        if coverage {
+            cgo.setCoverage(coverData)
+        }
         cgo.setEnableTls(enableTls)
         cgo.setCfGuard(cfGuard)
         cgo.setCet(cet)
@@ -1060,7 +1083,11 @@ public class Driver {
                     delete fo
                     delete topts
                     delete cgo
-                    return this.runSuiteBinary(finalPath)
+                    int suiteCode = this.runSuiteBinary(finalPath)
+                    if coverage && this.reportCoverage(coverDirs, srcDirs, coverData) == false && suiteCode == 0 {
+                        suiteCode = 1
+                    }
+                    return suiteCode
                 }
             }
             delete fe
@@ -1489,6 +1516,35 @@ public class Driver {
         return quiet.run(exe)
     }
 
+    // reportCoverage — what `--suite --coverage` shows after the run: the sources below the
+    // directories `dirs` of `--coverage=<dir>`, or below the source directories, with the marks of
+    // every file of `data`, also those of the programs and libraries built before into the same
+    // directory. False, with the error printed, when it cannot be made.
+    bool reportCoverage(const string dirs, const string srcDirs, const string data) {
+        CoverageReport r = new CoverageReport()
+        string from = dirs
+        if strlist.segCount(from) == 0 {
+            from = srcDirs
+        }
+        int i = 0
+        while i < strlist.segCount(from) {
+            r.addDir(strlist.segAt(from, i))
+            i = i + 1
+        }
+        handle {
+            r.add(data)
+            r.publish(path.join(data, "lcov.info"))
+        }
+        bool failed = error
+        string why = error.message
+        delete r
+        if failed {
+            io.printErrLn("error: no coverage report: {why}")
+            return false
+        }
+        return true
+    }
+
     // linkExecutable — construct a ToolChain from the CompilerInstance and link
     // `objFile` into the FrontendOptions output (ToolChain.BuildOutput).
     // Cleans up the intermediate object.
@@ -1819,6 +1875,9 @@ public class Driver {
         io.printErrLn("  --debug         verbose logging (+ --debug-symbols)")
         io.printErrLn("  --debug-symbols emit DWARF: source lines, parameters and local variables")
         io.printErrLn("  --debug-prefix-map=OLD=NEW  write NEW for the directory prefix OLD (DWARF, trap positions)")
+        io.printErrLn("  --coverage[=<dir>]  mark the lines and functions that run; with --suite, report them")
+        io.printErrLn("                  (the sources below <dir>, repeatable) and write lcov.info with the marks")
+        io.printErrLn("  --coverage-data <dir>  the directory of the marks (default: coverage, in --out-dir)")
         io.printErrLn("  --trace-calls   log every call, its values and what it returns via fly.log (at FLY_LOG_LEVEL=trace)")
         io.printErrLn("  --no-guard-cf   build without Control Flow Guard (Windows; on by default)")
         io.printErrLn("  --no-cet        build without Intel CET: IBT and shadow stack (x86-64 Linux; on by default)")
@@ -1891,14 +1950,14 @@ public class Driver {
         }
         if str.equals(cmd, "build") {
             return str.concat("fly build [--release | --profile <name>] [--target <key>] [--force] [--out-dir <dir>]",
-                    " [--keep-objects] [-j <n> | --jobs <n>] [--refresh] [--update]")
+                    " [--keep-objects] [--coverage] [-j <n> | --jobs <n>] [--refresh] [--update]")
         }
         if str.equals(cmd, "run") {
             return "fly run [--release | --profile <name>] [--bin <key>] [--force] [--refresh] [--update]"
         }
         if str.equals(cmd, "test") {
             return str.concat("fly test [--release | --profile <name>] [--target <key>] [--force] [--out-dir <dir>]",
-                    " [--refresh] [--update]")
+                    " [--coverage] [--refresh] [--update]")
         }
         if str.equals(cmd, "clean") {
             return "fly clean [--release | --profile <name>]"
@@ -2190,12 +2249,12 @@ public class Driver {
         if str.equals(cmd, "init") {
             pr = this.parsePackageArgs(args, n, cmd, ";--name;--version;", ";", 0)
         } elsif str.equals(cmd, "build") {
-            string buildFlags = ";--release;--force;--keep-objects;--refresh;--update;"
+            string buildFlags = ";--release;--force;--keep-objects;--coverage;--refresh;--update;"
             pr = this.parsePackageArgs(args, n, cmd, ";--profile;--target;--out-dir;--jobs;-j;", buildFlags, 0)
         } elsif str.equals(cmd, "run") {
             pr = this.parsePackageArgs(args, n, cmd, ";--profile;--bin;", ";--release;--force;--refresh;--update;", 0)
         } elsif str.equals(cmd, "test") {
-            string testFlags = ";--release;--force;--refresh;--update;"
+            string testFlags = ";--release;--force;--coverage;--refresh;--update;"
             pr = this.parsePackageArgs(args, n, cmd, ";--profile;--target;--out-dir;", testFlags, 0)
         } elsif str.equals(cmd, "clean") {
             pr = this.parsePackageArgs(args, n, cmd, profOpts, ";--release;", 0)
@@ -2235,6 +2294,7 @@ public class Driver {
         // what the command line says about the dependencies (fly-lang/fly#494)
         commands.DepOptions.refresh = this.pkgFlag("--refresh")
         commands.DepOptions.update = this.pkgFlag("--update")
+        commands.CoverageOption.on = this.pkgFlag("--coverage")
         if str.equals(cmd, "build") {
             int jobs = this.buildJobs()
             if jobs < 0 {

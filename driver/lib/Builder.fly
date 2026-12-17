@@ -45,6 +45,7 @@ public class Builder {
     string wsRoot           // the workspace the package belongs to (absolute), "" when none
     Target suiteTarget      // the target whose settings the suites of `fly test` are compiled with
     BuildJob job            // the job being prepared or finished (BuildQueue), null when building alone
+    bool coverage           // --coverage: every compile marks what runs (fly-lang/fly#223)
     bool ownsManifest       // delete deletes the manifest too
 
     public Builder(const Manifest m, const string prof, const bool testMode) {
@@ -63,6 +64,7 @@ public class Builder {
         this.wsRoot = ""
         this.suiteTarget = null
         this.job = null
+        this.coverage = false
         this.ownsManifest = false
     }
 
@@ -181,6 +183,39 @@ public class Builder {
         this.wsRoot = dir
     }
 
+    // setCoverage — build with `--coverage`, in directories of its own: what a plain
+    // build wrote is never replaced.
+    public void setCoverage(const bool c) {
+        this.coverage = c
+    }
+
+    // coverageRoot — ABSOLUTE: where the builds with --coverage write, .fly/coverage of the
+    // package or of its workspace, or <out-dir>/coverage.
+    public string coverageRoot() {
+        if str.isEmpty(this.outRoot) == false {
+            return path.join(path.absolute(this.outRoot), "coverage")
+        }
+        string rel = path.join(".fly", "coverage")
+        if str.isEmpty(this.wsRoot) == false {
+            return path.absolute(path.join(this.wsRoot, rel))
+        }
+        return path.absolute(rel)
+    }
+
+    // coverageData — the directory of the files the code marks.
+    public string coverageData() {
+        return path.join(this.coverageRoot(), "data")
+    }
+
+    // coverageReport — the file the report of `fly test --coverage` is written to: one for each
+    // package, also in a workspace.
+    public string coverageReport() {
+        if str.isEmpty(this.outRoot) == false {
+            return path.join(this.outDir(), "lcov.info")
+        }
+        return path.join(path.join(".fly", "coverage"), "lcov.info")
+    }
+
     public void setKeepObjects(const bool k) {
         this.keepObjects = k
     }
@@ -229,7 +264,11 @@ public class Builder {
         if str.isEmpty(this.outRoot) == false {
             return path.join(path.join(path.absolute(this.outRoot), "test"), this.manifest.getName())
         }
-        return path.absolute(path.join(".fly", "test"))
+        string rel = ".fly"
+        if this.coverage {
+            rel = path.join(rel, "coverage")
+        }
+        return path.absolute(path.join(rel, "test"))
     }
 
     // buildOut — ABSOLUTE: the output directory of the package's builds, which
@@ -239,7 +278,11 @@ public class Builder {
         if str.isEmpty(this.outRoot) == false {
             return path.absolute(this.outRoot)
         }
-        string rel = path.join(".fly", this.profile)
+        string rel = ".fly"
+        if this.coverage {
+            rel = path.join(rel, "coverage")
+        }
+        rel = path.join(rel, this.profile)
         if str.isEmpty(this.wsRoot) == false {
             return path.absolute(path.join(this.wsRoot, rel))
         }
@@ -287,6 +330,9 @@ public class Builder {
         }
         if bp.getTraceCalls() {
             f = str.concat(f, " --trace-calls")
+        }
+        if this.coverage {
+            f = str.concat(f, " --coverage")
         }
         if str.isEmpty(bp.getDebugPrefixMap()) == false {
             f += " --debug-prefix-map={bp.getDebugPrefixMap()}"
@@ -414,6 +460,11 @@ public class Builder {
         }
         if bp.getTraceCalls() {
             h.add("--trace-calls")
+        }
+        if this.coverage {
+            h.add("--coverage")
+            h.add("--coverage-data")
+            h.add(this.coverageData())
         }
         List<string> pairs = this.prefixMapPairs(bp.getDebugPrefixMap())
         int pk = 0

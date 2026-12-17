@@ -3,6 +3,7 @@ namespace fly.compiler.frontend
 import fly.compiler.basic.quiet
 import fly.compiler.ast.*
 import fly.compiler.basic.*
+import fly.compiler.codegen.CoverageMap
 import fly.compiler.sema.SemaBuilder
 import fly.compiler.basic.charinfo
 import fly.data.List
@@ -35,6 +36,10 @@ import fly.str
 
 // The writer of headers. It has no state: its functions are static.
 public class HeaderGen {
+
+    // the source file of the header being written, as its `// fly-cov` lines name it, or "" in a
+    // build without `--coverage` (fly-lang/fly#223)
+    static string coverFile = ""
 
     public HeaderGen() { }
 
@@ -1207,7 +1212,22 @@ public class HeaderGen {
         } else { // +1: take the closing brace
             text = HeaderGen.sliceDefaults(src, nd, start, e + 1)
         }
+        if str.isEmpty(HeaderGen.coverFile) == false {
+            text = "{HeaderGen.coverLine(src, b, start)}{lf}{text}"
+        }
         return str.concat(text, str.concat(lf, lf))
+    }
+
+    // coverLine — `// fly-cov <line> <crc32> <path>`, the line that says where the text below comes
+    // from, for the marks a program makes when it compiles it (CoverageMap). The text starts at
+    // `start`, or at `b` when that is negative.
+    static string coverLine(const string src, const int b, const int start) {
+        int from = start
+        if from < 0 {
+            from = b
+        }
+        int line = str.count(str.substring(src, 0, from), "\n") + 1
+        return "// fly-cov {line} {CoverageMap.fileLine(HeaderGen.coverFile, src)}"
     }
 
     // sliceDefaults — src[from, to), the text of the declaration `nd`, with the
