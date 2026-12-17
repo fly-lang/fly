@@ -579,6 +579,24 @@ public class ResolverFunctionValue {
         return r.getCurrentExpr()
     }
 
+    // staticCallee — `Cls.name(args)` where `Cls` has no static method `name`
+    // that takes the arguments but a static field of a function type: the field
+    // read, as `Cls.name` (fly-lang/fly#530). Null when there is no such field.
+    public static SemaExpr staticCallee(const Resolver r, const ASTCall node, const SemaClassType cls) {
+        SemaClassAttribute fa = ResolverFunctionValue.fieldOf(cls, node.getName())
+        if fa == null || fa.isStatic() == false {
+            return null
+        }
+        SemaType ft = fa.getType()
+        if ft == null || ft.isFunction() == false {
+            return null
+        }
+        ASTExpr recv = node.getParent()
+        ASTMember m = ASTBuilder.CreateMember(node.getLoc(), node.getName(), recv)
+        m.accept(r)
+        return r.getCurrentExpr()
+    }
+
     // fieldOf — the instance or static field `name` of `cls` or a base of it.
     public static SemaClassAttribute fieldOf(const SemaClassType cls, const string name) {
         SemaClassType c = cls

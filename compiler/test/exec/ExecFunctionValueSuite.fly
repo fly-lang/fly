@@ -10,7 +10,8 @@ import fly.data.Comparable
 // holds no function (2993).
 //
 // Assert codes: 1xx named values, 2xx choice by type, 3xx failures and
-// nofail, 4xx fields and containers, 5xx several returns and strings.
+// nofail, 4xx fields and containers, 5xx several returns and strings, 6xx
+// static fields called through their class (fly-lang/fly#530).
 // ─────────────────────────────────────────────────────────────────────────────
 
 int fvDouble(const int x) {
@@ -134,6 +135,24 @@ public class FvSorter<T> {
 
 bool fvLessI(const int a, const int b) {
     return a < b
+}
+
+// static fields holding a function, called through the class (fly-lang/fly#530)
+public class FvStatics {
+    static (string)(const string) hello = fvGreet
+    static (int)(const int) op = fvDouble
+
+    // a static method of the field's name: it answers the calls it fits
+    static string hello(const int n) {
+        return "method"
+    }
+}
+
+public class FvStaticsSub : FvStatics {
+}
+
+public class FvGenStatics<T> {
+    static (int)(const int) op = fvSquare
 }
 
 suite ExecFunctionValueSuite {
@@ -294,6 +313,29 @@ suite ExecFunctionValueSuite {
             assert.assertEqI(s.min(4, 2), 2, 431)
             assert.assertEqI(s.min(1, 5), 1, 432)
             delete s
+        }
+    }
+
+    void staticTest() {
+        case "a static field called through its class": {
+            assert.assertStr(FvStatics.hello("Fly"), "hello Fly", 601)
+            assert.assertEqI(FvStatics.op(21), 42, 602)
+        }
+        case "a static field assigned again, then called": {
+            FvStatics.op = fvSquare
+            assert.assertEqI(FvStatics.op(5), 25, 611)
+            FvStatics.op = fvDouble
+            assert.assertEqI(FvStatics.op(5), 10, 612)
+        }
+        case "a static method of the same name, and the field": {
+            assert.assertStr(FvStatics.hello(3), "method", 621)
+            assert.assertStr(FvStatics.hello("x"), "hello x", 622)
+        }
+        case "a static field of a base, through the derived class": {
+            assert.assertEqI(FvStaticsSub.op(4), 8, 631)
+        }
+        case "a static field of a generic class": {
+            assert.assertEqI(FvGenStatics.op(6), 36, 641)
         }
     }
 

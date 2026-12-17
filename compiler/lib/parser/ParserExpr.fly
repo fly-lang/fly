@@ -481,6 +481,16 @@ public class ParserExpr {
         if p.curIsPunct("(") && p.lambdaAhead() {
             return ParserExpr.parseLambda(p)
         }
+        // `(s) {`: a lambda whose parameters have no type, refused here, once,
+        // and read as a lambda with none (fly-lang/fly#530)
+        if p.curIsPunct("(") && p.untypedLambdaAhead() {
+            p.reportErrAt(p.nxtLoc(), DiagID.err_parser_lambda_param_type, p.untypedName)
+            while p.curIsPunct(")") == false {
+                p.bump()
+            }
+            p.bump()
+            return ParserExpr.lambdaBody(p, loc, new List<ASTParam>())
+        }
         if p.curIsPunct("(") {
             p.bump()
             // C-style cast to a builtin type: `(int)x` — unambiguous because a builtin
@@ -532,9 +542,19 @@ public class ParserExpr {
     public static ASTExpr parseLambda(const Parser p) {
         SourceLocation loc = p.curLoc()
         List<ASTParam> params = p.parseParams()
+        return ParserExpr.lambdaBody(p, loc, params)
+    }
+
+    // lambdaBody — the body of a lambda at `loc` whose parameters were read:
+    // its returns and locals are its own, and a control header around it ends
+    // at its `{`, not inside it.
+    public static ASTExpr lambdaBody(const Parser p, const SourceLocation loc, const List<ASTParam> params) {
         List<ASTReturnStmt> outerReturns = p.takeBodyReturns()
         List<string> outerLocals = p.takeBodyLocals()
+        bool outerHeader = p.inHeader
+        p.inHeader = false
         ASTBlockStmt body = p.parseBlock()
+        p.inHeader = outerHeader
         ASTFunction fn = new ASTFunction(loc, new List<ASTModifier>(), "lambda", params, ASTFunctionKind.F_FUNCTION)
         ASTBuilder.CreateBody(fn, body)
         fn.setEndLoc(body.getEndLoc())

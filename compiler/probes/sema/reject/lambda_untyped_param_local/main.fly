@@ -1,0 +1,7 @@
+void main() {
+    (int)(const int, const int) add = (a, b) {
+        return a + b
+    }
+    int n = add(1, 2)
+    n = n + 1
+}

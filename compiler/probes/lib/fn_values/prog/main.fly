@@ -60,6 +60,15 @@ void main() {
         fail 9
     }
     delete o
+    // a static field of the library's class, called through the class
+    // (fly-lang/fly#530)
+    if ops.Op.step(4) != 5 {
+        fail 14
+    }
+    ops.Op.step = square
+    if ops.Op.step(4) != 16 {
+        fail 15
+    }
     // a value of a shape the header names: its failure comes back
     (int)(const long) k = low
     if k(7) != 7 {

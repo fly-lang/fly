@@ -51,6 +51,10 @@ public class Op {
 
     public (int)(const int) run
 
+    // a static field holding a function, called through the class from the
+    // program (fly-lang/fly#530)
+    public static (int)(const int) step = inc
+
     public Op(const (int)(const int) run) {
         this.run = run
     }

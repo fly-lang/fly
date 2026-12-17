@@ -175,6 +175,9 @@ public class Parser {
     int exprOps
     bool rangeOk             // the expression about to be parsed may be followed by `..`:
                              // the first bound of a for-in range (fly-lang/fly#396)
+    bool inHeader            // a control header is being parsed: a `{` after an
+                             // expression there opens the body (fly-lang/fly#530)
+    string untypedName       // untypedLambdaAhead: the first parameter's name
 
     // Reads the first two tokens, and makes the pool of the file the active one until `parseModule`
     // ends.
@@ -611,6 +614,59 @@ public class Parser {
         }
         this.probeRestore()
         return isLambda
+    }
+
+    // untypedLambdaAhead — cur is '(' where a value is read: `(a, b) {`, names
+    // only, is a lambda whose parameters have no type (fly-lang/fly#530), not an
+    // expression in parentheses followed by a block. Never in a control header,
+    // where `if x == (y) {` is a condition and its body. The first name is kept
+    // in untypedName.
+    public bool untypedLambdaAhead() {
+        if this.inHeader {
+            return false
+        }
+        this.probeFirst = true
+        Token t = this.lambdaTok()
+        bool isLambda = false
+        bool go = true
+        bool first = true
+        while go {
+            while t.kind == TokenKind.KEYWORD && this.lx.tokenText(t) == "const" {
+                t = this.lambdaTok()
+            }
+            if t.kind != TokenKind.IDENT {
+                go = false
+            } else {
+                if first {
+                    this.untypedName = this.lx.tokenText(t)
+                    first = false
+                }
+                t = this.lambdaTok()
+                if this.tokIs(t, ",") {
+                    t = this.lambdaTok()
+                } else {
+                    if this.tokIs(t, ")") {
+                        t = this.lambdaTok()
+                        isLambda = this.tokIs(t, "\{")
+                    }
+                    go = false
+                }
+            }
+        }
+        this.probeRestore()
+        return isLambda
+    }
+
+    // nxtLoc — where the token after the current one begins.
+    public SourceLocation nxtLoc() {
+        return slGetFileLocIn(this.nxt.offset(), this.sm)
+    }
+
+    // beginHeader — a control header begins: a `(` that wraps it all is an
+    // error, and a `{` after an expression in it opens the body.
+    public void beginHeader() {
+        this.inHeader = true
+        this.reportWrappedCond()
     }
 
     // lambdaTok — the next token of the lambdaAhead probe: nxt first, then the
@@ -2324,7 +2380,7 @@ public class Parser {
         this.expectKw("for")
         // A wrapped header — `for (x in l) {` or `for (init; cond; post) {` — is rejected:
         // Fly for-headers are paren-less, like the other control structures.
-        this.reportWrappedCond()
+        this.beginHeader()
         // for-in: `ident in expr { body }`
         if this.curIsIdent() && this.nxtIsKw("in") {
             this.checkDeclName()
@@ -2340,6 +2396,7 @@ public class Parser {
                 last = this.parseExpr()
             }
             this.rangeOk = false
+            this.inHeader = false
             ASTBlockStmt inBody = this.parseBlock()
             ASTLoopInStmt li = new ASTLoopInStmt(loc, item, lst, inBody)
             li.setRangeEnd(last)
@@ -2386,6 +2443,7 @@ public class Parser {
             }
         }
         this.transferStmts(postBlock, s, false)
+        this.inHeader = false
         ASTBlockStmt body = this.parseBlockOrStmt()
         s.setLoop(body)
         block.addContent(s)
@@ -2414,8 +2472,9 @@ public class Parser {
         SourceLocation loc = this.curLoc()
         this.expectKw("switch")
         ASTSwitchStmt s = new ASTSwitchStmt(loc)
-        this.reportWrappedCond()
+        this.beginHeader()
         ASTExpr disc = this.parseExpr()
+        this.inHeader = false
         s.setExpr(disc)
         // the layout record of the switch's braces (see caseBodies): not in the tree
         ASTBlockStmt layout = null
@@ -2714,8 +2773,9 @@ public class Parser {
         SourceLocation loc = this.curLoc()
         this.expectKw("if")
         ASTIfStmt s = new ASTIfStmt(loc)
-        this.reportWrappedCond()
+        this.beginHeader()
         ASTExpr cond = this.parseExpr()
+        this.inHeader = false
         s.setExpr(cond)
         ASTBlockStmt body = this.parseBlockOrStmt()
         s.setStmt(body)
@@ -2726,8 +2786,9 @@ public class Parser {
                 SourceLocation eloc = this.curLoc()
                 this.bump()
                 ASTRuleStmt er = new ASTRuleStmt(eloc, ASTStmtKind.STMT_IF)
-                this.reportWrappedCond()
+                this.beginHeader()
                 ASTExpr ec = this.parseExpr()
+                this.inHeader = false
                 er.setExpr(ec)
                 ASTBlockStmt eb = this.parseBlockOrStmt()
                 er.setStmt(eb)
@@ -2750,13 +2811,14 @@ public class Parser {
         SourceLocation loc = this.curLoc()
         this.expectKw("while")
         ASTLoopStmt s = new ASTLoopStmt(loc)
-        this.reportWrappedCond()
+        this.beginHeader()
         // `while true` never falls through: record it here, where the literal is
         // still in hand, for the every-path-returns rule.
         if this.curIsKw("true") {
             s.setEndlessCond(true)
         }
         ASTExpr cond = this.parseExpr()
+        this.inHeader = false
         s.setExpr(cond)
         ASTBlockStmt body = this.parseBlockOrStmt()
         s.setLoop(body)

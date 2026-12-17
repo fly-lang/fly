@@ -247,7 +247,9 @@ public enum DiagID {
     // fly-lang/fly#433: where `wait` may be written
     err_sema_wait_placement,
     // fly-lang/fly#519: `-x`, `x++`, `!x` on a value that is no number
-    err_sema_operand_type
+    err_sema_operand_type,
+    // fly-lang/fly#530: `(s) \{`, a lambda parameter without its type
+    err_parser_lambda_param_type
 }
 
 // getDiagClass — the class of a diagnostic id.
@@ -522,6 +524,9 @@ public string getDescription(const DiagID id) {
     }
     if id == DiagID.err_parser_import_wildcard_alias {
         return "wildcard import ('.*') cannot be combined with 'as' alias"
+    }
+    if id == DiagID.err_parser_lambda_param_type {
+        return "the lambda parameter '%0' has no type: write it as a function's parameter, '(const int %0) \{'"
     }
     if id == DiagID.err_parser_paren_wrapped_cond {
         return "conditions are paren-less in Fly: drop the parentheses wrapping the whole condition (write 'if x > 0 \{', not 'if (x > 0) \{')"

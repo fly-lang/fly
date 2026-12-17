@@ -308,6 +308,15 @@ public class ResolverCall {
             Symbol ssym = ResolverCall.lookupMethodInHierarchy(r.getReg(), staticCls, node.getName(), argTypes)
             if ssym == null || ResolverCall.hasTypeArgs(node) {
                 sema = ResolverCall.genericMethodOr(r, node, staticCls, argTypes)
+                // no static method of that name: a static field holding a
+                // function value, as for an object (fly-lang/fly#530)
+                if sema == null && ResolverCall.hasTypeArgs(node) == false {
+                    SemaExpr scal = ResolverFunctionValue.staticCallee(r, node, staticCls)
+                    if scal != null {
+                        sema = ResolverFunctionValue.valueCall(r, node, scal, argTypes)
+                        valueCalled = true
+                    }
+                }
             } else {
                 checkCallAccess(r, node, ssym)
                 sema = ResolverCall.makeCall(node, ssym)
