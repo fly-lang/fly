@@ -354,3 +354,76 @@ jobs:
           fi
           gh workflow run benchmarks.yml -R fly-lang/benchmarks -f version="$VERSION"
           echo "Started the benchmarks of Fly $VERSION: https://github.com/fly-lang/benchmarks/actions"
+
+  # The release on flylang.org (fly-lang/fly#531): its docs frozen, the pages of its standard
+  # library, the tables of its benchmarks, its install page and its installer, all made by
+  # scripts/publish-release.sh of fly-lang/web and pushed to the main of fly-lang/web, whose
+  # deploy publishes them. It waits for the benchmarks, which run on their own (a few minutes).
+  # When a piece is missing it fails and pushes nothing: "Re-run failed jobs" once the piece is
+  # there, or follow "Adding a release" in the README of fly-lang/web. Run again on the same
+  # release, it pushes nothing.
+  site:
+    needs: [release, installed, benchmarks]
+    if: ${{ !cancelled() && needs.release.result == 'success' && needs.installed.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      attestations: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.release.outputs.version }}
+      # A fine-grained token with Contents: read and write on fly-lang/web only: the token of
+      # this workflow cannot push to another repository.
+      SITE_TOKEN: ${{ secrets.SITE_TOKEN }}
+    steps:
+      - name: The token for fly-lang/web
+        run: |
+          if [ -z "$SITE_TOKEN" ]; then
+            echo "::error::SITE_TOKEN is not set: publish Fly $VERSION on the site by hand (README of fly-lang/web, \"Adding a release\")"
+            exit 1
+          fi
+
+      # The sources of the release: the tag v<version> is this commit.
+      - uses: actions/checkout@v4
+        with:
+          path: fly
+
+      - uses: actions/checkout@v4
+        with:
+          repository: fly-lang/web
+          token: ${{ secrets.SITE_TOKEN }}
+          path: web
+
+      - name: Install Fly
+        run: |
+          echo "FLYLANG_HOME=$RUNNER_TEMP/flylang" >> "$GITHUB_ENV"
+          gh release download "v$VERSION" -R fly-lang/fly -p install.sh -D installer
+          FLYLANG_HOME="$RUNNER_TEMP/flylang" sh installer/install.sh --version "$VERSION" --no-modify-path
+
+      - name: Install Zola
+        run: |
+          # The version of the deploy of fly-lang/web.
+          ZOLA_VERSION="0.23.6"
+          curl -fsSL "https://github.com/getzola/zola/releases/download/v${ZOLA_VERSION}/zola-v${ZOLA_VERSION}-x86_64-unknown-linux-gnu.tar.gz" \
+            | tar xz
+          sudo mv zola /usr/local/bin/
+
+      - name: The site of the release
+        run: bash web/scripts/publish-release.sh --wait 60 "$VERSION" fly "$FLYLANG_HOME/versions/$VERSION/bin/fly"
+
+      - name: Push it
+        working-directory: web
+        run: |
+          git add -A
+          if git diff --cached --quiet; then
+            echo "flylang.org has Fly $VERSION already: nothing to push"
+            exit 0
+          fi
+          git diff --cached --stat
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -q -m "Release $VERSION: docs, standard library pages, benchmarks, install page" \
+              -m "Published by the release workflow of fly-lang/fly: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          # Someone may have pushed to fly-lang/web meanwhile.
+          git push origin HEAD:main || { git pull --rebase origin main && git push origin HEAD:main; }
+          echo "Pushed: the deploy of fly-lang/web publishes Fly $VERSION, https://github.com/fly-lang/web/actions"
