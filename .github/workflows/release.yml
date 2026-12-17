@@ -330,3 +330,27 @@ jobs:
           Step 'versions'
           Step 'uninstall --all'
           if (Test-Path "$HOME\.flylang\current") { throw 'fly uninstall --all left current' }
+
+  # The benchmarks of the published version: fly-lang/benchmarks measures it against the
+  # release before, C++, Java and Python on the systems of its matrix and commits the
+  # tables to its results/<version>/. They inform: this job never fails the release.
+  benchmarks:
+    needs: release
+    if: ${{ !cancelled() && needs.release.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    continue-on-error: true
+    env:
+      # A fine-grained token with Actions: write on fly-lang/benchmarks only: the token of
+      # this workflow cannot start a workflow in another repository.
+      GH_TOKEN: ${{ secrets.BENCHMARKS_TOKEN }}
+      VERSION: ${{ needs.release.outputs.version }}
+    steps:
+      - name: Start the benchmarks of the release
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::warning::BENCHMARKS_TOKEN is not set: start the Benchmarks workflow of fly-lang/benchmarks by hand, version $VERSION"
+            exit 0
+          fi
+          gh workflow run benchmarks.yml -R fly-lang/benchmarks -f version="$VERSION"
+          echo "Started the benchmarks of Fly $VERSION: https://github.com/fly-lang/benchmarks/actions"
