@@ -5,27 +5,25 @@ import fly.compiler.basic.*
 import fly.compiler.target.*
 
 // ─────────────────────────────────────────────────────────────────────────────
-// CompilerInstance — the central holder of compiler state: Diags + FileManager +
-// SourceManager + FrontendOptions + CodeGenOptions + TargetOptions.
+// CompilerInstance — the central holder of compiler state: FileManager + SourceManager
+// + FrontendOptions + CodeGenOptions + TargetOptions.
 //
 // The SourceManager is buffer-based (constructed with {filename, text}), so
 // createSourceManager takes the main input's name + text (set by the Frontend
 // once the entry file is read); until then getSourceManager() is null.
 // ─────────────────────────────────────────────────────────────────────────────
 
-// What one compilation shares. It owns the two managers it creates; the engine and the options
-// belong to the caller, and the engine may be null (the `Frontend` makes its own).
+// What one compilation shares. It owns the two managers it creates; the options belong to
+// the caller.
 public class CompilerInstance {
-    DiagnosticsEngine diags
     FileManager fileMgr
     SourceManager sourceMgr
     FrontendOptions frontendOpts
     CodeGenOptions codeGenOpts
     TargetOptions targetOpts
 
-    public CompilerInstance(const DiagnosticsEngine diags, const FrontendOptions frontendOpts,
-                            const CodeGenOptions codeGenOpts, const TargetOptions targetOpts) {
-        this.diags = diags
+    public CompilerInstance(const FrontendOptions frontendOpts, const CodeGenOptions codeGenOpts,
+                            const TargetOptions targetOpts) {
         this.frontendOpts = frontendOpts
         this.codeGenOpts = codeGenOpts
         this.targetOpts = targetOpts
@@ -46,9 +44,6 @@ public class CompilerInstance {
         this.sourceMgr = new SourceManager(fileName, buffer)
     }
 
-    public DiagnosticsEngine getDiagnostics() {
-        return this.diags
-    }
     public FileManager getFileManager() {
         return this.fileMgr
     }

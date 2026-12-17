@@ -55,8 +55,6 @@ public class TargetInfo {
     int boolWidth
     int intWidth
     int longWidth
-    int longLongWidth
-    int floatWidth
     int doubleWidth
     // --target-cpu ("" = generic) and --mcmodel as LLVM's LLVMCodeModel value
     // (0 = the target's default): what the TargetMachine is built with
@@ -74,8 +72,6 @@ public class TargetInfo {
         this.boolWidth = 0
         this.intWidth = 0
         this.longWidth = 0
-        this.longLongWidth = 0
-        this.floatWidth = 0
         this.doubleWidth = 0
         this.cpu = ""
         this.codeModel = 0
@@ -116,12 +112,6 @@ public class TargetInfo {
     public int getLongWidth() {
         return this.longWidth
     }
-    public int getLongLongWidth() {
-        return this.longLongWidth
-    }
-    public int getFloatWidth() {
-        return this.floatWidth
-    }
     public int getDoubleWidth() {
         return this.doubleWidth
     }
@@ -144,8 +134,6 @@ public class TargetInfo {
         this.intWidth = intWidth
         this.longWidth = longWidth
         this.boolWidth = 8
-        this.longLongWidth = 64
-        this.floatWidth = 32
         this.doubleWidth = 64
     }
 }

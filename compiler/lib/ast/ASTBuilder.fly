@@ -20,20 +20,9 @@ public class ASTBuilder {
 
     public ASTBuilder() { }
 
-    // ── Module / namespace / import / comment / name ─────────────────────────
+    // ── Module / namespace / import / name ───────────────────────────────────
     public static ASTModule CreateModule(const SourceLocation loc, const string name) {
         return new ASTModule(loc, name)
-    }
-    // A module read from a `.fly.h`: declarations only, defined in another library.
-    public static ASTModule CreateHeader(const SourceLocation loc, const string name) {
-        ASTModule m = new ASTModule(loc, name)
-        m.setHeader(true)
-        return m
-    }
-    public static ASTComment CreateComment(const ASTModule module, const SourceLocation loc, const string content) {
-        ASTComment comment = new ASTComment(loc, content)
-        module.addNode(comment)
-        return comment
     }
     public static ASTName CreateName(const string name, const SourceLocation loc) {
         return new ASTName(loc, name)
@@ -103,8 +92,8 @@ public class ASTBuilder {
         return method
     }
     public static ASTEnum CreateEnum(const ASTModule module, const SourceLocation loc, const string name,
-            const List<ASTModifier> modifiers, const List<ASTType> enumTypes) {
-        ASTEnum e = new ASTEnum(loc, name, modifiers, enumTypes)
+            const List<ASTModifier> modifiers) {
+        ASTEnum e = new ASTEnum(loc, name, modifiers)
         module.addNode(e)
         return e
     }
@@ -177,10 +166,6 @@ public class ASTBuilder {
             const ASTExpr sizeExpr) {
         return new ASTArrayType(loc, elementType, sizeExpr)
     }
-    // A type named by its path, `A.B.C`, without type arguments.
-    public static ASTType CreateType(const SourceLocation loc, const List<ASTName> names) {
-        return new ASTNamedType(loc, names)
-    }
 
     // ── Values ───────────────────────────────────────────────────────────────
     public static ASTNullValue CreateNullValue(const SourceLocation loc) {
@@ -252,12 +237,6 @@ public class ASTBuilder {
         }
         return call
     }
-    // A use of `var` made by the compiler, at the place of its declaration.
-    public static ASTIdentifier CreateIdentifier(const ASTVar var) {
-        ASTIdentifier identifier = new ASTIdentifier(var.getLoc(), var.getName())
-        identifier.setVar(var)
-        return identifier
-    }
     // A name as written. `parent` may be null.
     public static ASTIdentifier CreateIdentifier(const SourceLocation loc, const string name, const ASTExpr parent) {
         ASTIdentifier identifier = new ASTIdentifier(loc, name)
@@ -284,9 +263,9 @@ public class ASTBuilder {
             const ASTExpr leftExpr, const ASTExpr rightExpr) {
         return new ASTBinary(opKind, opLocation, leftExpr, rightExpr)
     }
-    public static ASTTernary CreateTernary(const ASTExpr conditionExpr, const SourceLocation trueOpLocation,
-            const ASTExpr trueExpr, const SourceLocation falseOpLocation, const ASTExpr falseExpr) {
-        return new ASTTernary(conditionExpr, trueOpLocation, trueExpr, falseOpLocation, falseExpr)
+    public static ASTTernary CreateTernary(const ASTExpr conditionExpr, const ASTExpr trueExpr,
+            const ASTExpr falseExpr) {
+        return new ASTTernary(conditionExpr, trueExpr, falseExpr)
     }
 
     // ── Statements ───────────────────────────────────────────────────────────
@@ -313,51 +292,37 @@ public class ASTBuilder {
         parent.addContent(stmt)
         return stmt
     }
-    // Also makes the statement the parent of `blockStmt`, its body.
     public static ASTHandleStmt CreateHandleStmt(const ASTBlockStmt parent, const SourceLocation loc,
             const ASTBlockStmt blockStmt) {
         ASTHandleStmt handleStmt = new ASTHandleStmt(loc)
         parent.addContent(handleStmt)
         handleStmt.setHandle(blockStmt)
-        blockStmt.setParent(handleStmt)
         return handleStmt
     }
-    // Also sets `parent` as the statement's parent.
     public static ASTBreakStmt CreateBreakStmt(const ASTBlockStmt parent, const SourceLocation loc) {
         ASTBreakStmt brk = new ASTBreakStmt(loc)
         parent.addContent(brk)
-        brk.setParent(parent)
         return brk
     }
-    // Also sets `parent` as the statement's parent.
     public static ASTContinueStmt CreateContinueStmt(const ASTBlockStmt parent, const SourceLocation loc) {
         ASTContinueStmt cont = new ASTContinueStmt(loc)
         parent.addContent(cont)
-        cont.setParent(parent)
         return cont
     }
-    // `delete target`. Also sets `parent` as the statement's parent.
+    // `delete target`.
     public static ASTDeleteStmt CreateDeleteStmt(const ASTBlockStmt parent, const SourceLocation loc,
             const ASTExpr target) {
         ASTDeleteStmt del = new ASTDeleteStmt(loc, target)
         parent.addContent(del)
-        del.setParent(parent)
         return del
     }
-    // Makes `body` the function's body, with no parent statement, and returns it.
+    // Makes `body` the function's body, and returns it.
     public static ASTBlockStmt CreateBody(const ASTFunction function, const ASTBlockStmt body) {
-        body.setParent(null)
         function.setBody(body)
         return function.getBody()
     }
     public static ASTBlockStmt CreateBlockStmt(const SourceLocation loc) {
         return new ASTBlockStmt(loc)
-    }
-    // An empty block whose parent is `parent`. It is not added to its content.
-    public static ASTBlockStmt CreateBlockStmtChild(const ASTStmt parent, const SourceLocation loc) {
-        ASTBlockStmt block = new ASTBlockStmt(loc)
-        block.setParent(parent)
-        return block
     }
     // A case of a test suite, added to the block as a statement; the cases of a `switch` go to
     // `ASTSwitchStmt.addCase` instead.
@@ -368,14 +333,5 @@ public class ASTBuilder {
         c.setStmt(body)
         parent.addContent(c)
         return c
-    }
-    // A `test` statement with an empty body already in it.
-    public static ASTTestStmt CreateTestStmt(const ASTBlockStmt parent, const SourceLocation loc) {
-        ASTTestStmt stmt = new ASTTestStmt(loc)
-        ASTBlockStmt body = new ASTBlockStmt(loc)
-        stmt.setBody(body)
-        body.setParent(stmt)
-        parent.addContent(stmt)
-        return stmt
     }
 }

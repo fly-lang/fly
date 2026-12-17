@@ -1116,9 +1116,6 @@ public class Parser {
     public int prevTokenLine() {
         return this.prevLine
     }
-    public int curCol() {
-        return this.sm.getColumnNumber(this.cur.getLoc())
-    }
 
     // curKind / curIs — bridge the pragmatic Lexer's coarse token to the fine-grained
     // TokenKind set, so parse methods can test a precise kind (a given keyword or
@@ -2203,11 +2200,6 @@ public class Parser {
         return ParserClass.parse(this, mods)
     }
 
-    // parseClassMember — a constructor, method, or attribute.
-    public void parseClassMember(const ASTClass c, const string className) {
-        ParserClass.parseMember(this, c, className)
-    }
-
     // ── ParseEnum ─────────────────────────────────────────────────────────────
     // parseEnum — delegated to the ParserEnum companion (ParserEnum.fly).
     public ASTEnum parseEnum(const List<ASTModifier> mods) {
@@ -2956,9 +2948,4 @@ public class Parser {
         }
         return e
     }
-}
-
-// newParser — convenience factory.
-public Parser newParser(const string src) {
-    return new Parser(src)
 }

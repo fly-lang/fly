@@ -33,7 +33,6 @@ public class Builder {
     Manifest manifest
     string profile
     bool isTest
-    string targetTriple
     string flyBinary
     bool force
     string outRoot          // --out-dir: the output directory instead of .fly/<profile>
@@ -53,7 +52,6 @@ public class Builder {
         this.manifest = m
         this.profile = prof
         this.isTest = testMode
-        this.targetTriple = ""
         this.flyBinary = ""
         this.force = false
         this.outRoot = ""
@@ -169,10 +167,6 @@ public class Builder {
         return dirs
     }
 
-    public void setTargetTriple(const string t) {
-        this.targetTriple = t
-    }
-
     public void setForce(const bool f) {
         this.force = f
     }
@@ -220,7 +214,7 @@ public class Builder {
         return "fly"
     }
 
-    // outDir — ABSOLUTE .fly/<profile>[/<triple>] or .fly/test, unless --out-dir
+    // outDir — ABSOLUTE .fly/<profile> or .fly/test, unless --out-dir
     // names another directory. Everything Fly writes for a project goes below
     // `.fly/` (fly-lang/fly#285): one directory to ignore, which the source walk
     // skips like every dot directory. Lock.fly alone stays next to Manifest.fly.
@@ -239,16 +233,13 @@ public class Builder {
     }
 
     // buildOut — ABSOLUTE: the output directory of the package's builds, which
-    // `@out` names: --out-dir, else .fly/<profile>[/<triple>] of the package, or
+    // `@out` names: --out-dir, else .fly/<profile> of the package, or
     // of its workspace (fly-lang/fly#297).
     public string buildOut() {
         if str.isEmpty(this.outRoot) == false {
             return path.absolute(this.outRoot)
         }
         string rel = path.join(".fly", this.profile)
-        if str.isEmpty(this.targetTriple) == false {
-            rel = path.join(rel, this.targetTriple)
-        }
         if str.isEmpty(this.wsRoot) == false {
             return path.absolute(path.join(this.wsRoot, rel))
         }
@@ -443,9 +434,6 @@ public class Builder {
         if str.isEmpty(libDir) == false {
             h.add("--runtime-lib-dir")
             h.add(libDir)
-        }
-        if str.isEmpty(this.targetTriple) == false {
-            h.add(str.concat("--target=", this.targetTriple))
         }
         if str.isEmpty(extra) == false {
             h.add(extra)
@@ -1067,11 +1055,7 @@ public class Builder {
         h = str.concat(h, "compiler ")
         h = str.concat(h, fly.driver.fpCompilerId(this.getFlyBinary()))
         h = str.concat(h, "\n")
-        string tr = this.targetTriple
-        if str.isEmpty(tr) {
-            tr = "-"
-        }
-        h += "triple {tr}"
+        h += "triple -"
         h = str.concat(h, "\n")
         h += "profile {this.profileFlags()}"
         h = str.concat(h, "\n")

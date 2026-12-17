@@ -200,9 +200,6 @@ public class StoringDiagnosticConsumer : DiagnosticConsumer {
     public int errorCount() {
         return this.errors
     }
-    public int warningCount() {
-        return this.warnings
-    }
 
     // delete() — the objects this one owns go with it.
     delete() {
@@ -235,10 +232,6 @@ public class DiagnosticBuilder {
     // The value of the next placeholder of the message: the first call gives `%0`, the second `%1`.
     public DiagnosticBuilder addStr(const string s) {
         this.args.add(s)
-        return this
-    }
-    public DiagnosticBuilder addInt(const int n) {
-        this.args.add("{n}")
         return this
     }
     // The builder does not delete the hint, and the engine does not read it yet.
@@ -340,9 +333,7 @@ public class DiagnosticsEngine {
         int col = esm.getColumnNumber(loc)
         string prefix = "{line}:{col}: "
         string full = "{prefix}{levelName(level)}: {msg}"
-        PresumedLoc pl = esm.getPresumedLoc(loc)
-        string fname = pl.getFilename()
-        delete pl
+        string fname = esm.getFilename()
         // the consumers copy what they keep: the diagnostic goes once they saw it
         Diagnostic diag = new Diagnostic(level, loc, line, col, fname, msg, full, esm)
         this.consumer.handleDiagnostic(diag)
@@ -372,11 +363,5 @@ public class DiagnosticsEngine {
     }
     public int getNumErrors() {
         return this.errorCount
-    }
-    public int getNumWarnings() {
-        return this.warningCount
-    }
-    public DiagnosticConsumer getConsumer() {
-        return this.consumer
     }
 }

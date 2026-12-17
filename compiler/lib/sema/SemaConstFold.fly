@@ -90,15 +90,11 @@ public class SemaConstFold : SemaVisitor {
     SemaConstValue result
     bool overflowed
     bool runTimeShifts  // a shift as the program runs it (fly-lang/fly#200)
-    bool zeroDivisor    // the last overflow was a division by zero
-    bool badShift       // the last overflow was a shift count out of range
 
     public SemaConstFold() {
         this.result = null
         this.overflowed = false
         this.runTimeShifts = false
-        this.zeroDivisor = false
-        this.badShift = false
     }
 
     // setRunTimeShifts — fold `<<` and `>>` as the program runs them: a count
@@ -106,12 +102,6 @@ public class SemaConstFold : SemaVisitor {
     // a shift that loses bits is out of range (a static initializer).
     public void setRunTimeShifts(const bool on) {
         this.runTimeShifts = on
-    }
-    public bool isZeroDivisor() {
-        return this.zeroDivisor
-    }
-    public bool isBadShift() {
-        return this.badShift
     }
 
     // fold — the value of `e`, or null when it is not a constant expression.
@@ -144,8 +134,6 @@ public class SemaConstFold : SemaVisitor {
     // outOfRange — no value, because a checked operation went out of range.
     public void outOfRange() {
         this.overflowed = true
-        this.zeroDivisor = false
-        this.badShift = false
         this.result = null
     }
 
@@ -417,7 +405,6 @@ public class SemaConstFold : SemaVisitor {
         }
         if b < 0 || b >= bits {
             this.outOfRange()
-            this.badShift = true
             return false
         }
         return true
@@ -427,7 +414,6 @@ public class SemaConstFold : SemaVisitor {
     public void divide(const long a, const long b, const SemaType t, const bool rem) {
         if b == 0 {
             this.outOfRange()
-            this.zeroDivisor = true
             return
         }
         long minL = math.wrapSubL(0, 1) << 63
@@ -484,16 +470,10 @@ public class SemaConstFold : SemaVisitor {
     public void visit(const SemaCall node) {
         this.result = null
     }
-    public void visit(const SemaEnumList node) {
-        this.result = null
-    }
     public void visit(const SemaEnumAccessor node) {
         this.result = null
     }
     public void visit(const SemaValueOp node) {
-        this.result = null
-    }
-    public void visit(const SemaComplexValue node) {
         this.result = null
     }
     public void visit(const SemaArrayValue node) {

@@ -22,7 +22,6 @@ public interface ASTVisitor {
     public void visit(const ASTEnum node)
     public void visit(const ASTLocalVar node)
     public void visit(const ASTParam node)
-    public void visit(const ASTComment node)
     public void visit(const ASTBuiltinType node)
     public void visit(const ASTNamedType node)
     public void visit(const ASTArrayType node)

@@ -88,7 +88,6 @@ public class Resolver : ASTVisitor {
     int forInCounter
     // the lambdas named so far: `lambda.N` (fly-lang/fly#377)
     int lambdaCounter
-    SemaError currentErrorHandler
     // the handle whose failure `error.code`, `error.message`, `error.trace` and
     // `fail error` read here: the last one, until the next `handle` or the end of
     // the block that holds it; null when there is none (fly-lang/fly#444)
@@ -369,12 +368,6 @@ public class Resolver : ASTVisitor {
     public void setFailedHandle(const SemaHandleStmt h) {
         this.failedHandle = h
     }
-    public SemaError getCurrentErrorHandler() {
-        return this.currentErrorHandler
-    }
-    public void setCurrentErrorHandler(const SemaError h) {
-        this.currentErrorHandler = h
-    }
 
     // ── accessors for companions ────────────────────────────────────────────
     public bool isInBodies() {
@@ -443,9 +436,6 @@ public class Resolver : ASTVisitor {
     }
     public void setCurrentModule(const SemaModule m) {
         this.currentModule = m
-    }
-    public SemaNameSpace getCurrentNameSpace() {
-        return this.currentNameSpace
     }
     public SemaClassType getCurrentClass() {
         return this.currentClass
@@ -1670,7 +1660,6 @@ public class Resolver : ASTVisitor {
     public void visit(const ASTArrayAccess node) {
         ResolverExpr.arrayAccess(this, node)
     }
-    public void visit(const ASTComment node) { }
 
     public void visit(const ASTLocalVar node) {
         ResolverDecl.localVar(this, node)

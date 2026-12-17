@@ -27,10 +27,6 @@ public class ASTUnary : ASTExpr {
         this.expr = expr
     }
 
-    // The operator is the node's own place, even for `i++`, where it comes after the operand.
-    public SourceLocation getOpLocation() {
-        return this.getLoc()
-    }
     public ASTUnaryKind getOpKind() {
         return this.opKind
     }

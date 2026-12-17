@@ -3,20 +3,16 @@ import fly.compiler.basic.*
 import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
-// SourceLocation — the source position types: FileID, SourceLocation,
-// SourceRange, CharSourceRange and PresumedLoc.
+// SourceLocation — the source position types: FileID, SourceLocation and
+// SourceRange.
 //
 // Conventions of this file:
 //
-//   • Comparisons (==, !=, <, …) are free functions
-//     (slEquals, slNe, slLt, fileIDEquals, …).
 //   • Each class has ONE constructor; the other ways to build a value are free
-//     factory functions (slGetFileLoc, fileIDGetSentinel, srcRangeFromLoc,
-//     csrGetTokenRange, …).
+//     factory functions (slGetFileLoc, fileIDInvalid, srcRangeFromLoc, …).
 //   • Fields are reached through methods.
 //   • The opaque encoding and line/col are `int`: the compiler is int-based
-//     (offsets, Token.start/end, str.substring). The sign only matters for the
-//     macro bit, which a compiler that reads plain buffers never sets.
+//     (offsets, Token.start/end, str.substring). No offset is negative.
 //
 // A SourceLocation is an opaque offset: SourceManager (SourceManager.fly)
 // decodes it to line/column. The Lexer/Parser tag each location they produce
@@ -26,8 +22,7 @@ import fly.str
 // ── FileID ───────────────────────────────────────────────────────────────────
 //
 // An opaque identifier referring to a source file. 0 is "invalid", >0 is this
-// module, <0 is loaded from another module. (A SourceManager serves one buffer:
-// SourceManager.getPresumedLoc always reports the main-file id, 1.)
+// module, <0 is loaded from another module. (A SourceManager serves one buffer.)
 public class FileID {
     int id
 
@@ -38,55 +33,20 @@ public class FileID {
     public bool isValid() {
         return this.id != 0
     }
-    public bool isInvalid() {
-        return this.id == 0
-    }
-
-    public int getHashValue() {
-        return this.id
-    }
-    public int getOpaqueValue() {
-        return this.id
-    }
 }
 
-// Factories: a FileID from its opaque value, the invalid id (0), the sentinel (-1).
+// Factories: a FileID from its opaque value and the invalid id (0).
 public FileID fileIDGet(const int v) {
     return new FileID(v)
 }
 public FileID fileIDInvalid() {
     return new FileID(0)
 }
-public FileID fileIDGetSentinel() {
-    return new FileID(0 - 1)
-}
-
-// Relational helpers on FileID, comparing the opaque values.
-public bool fileIDEquals(const FileID a, const FileID b) {
-    return a.getOpaqueValue() == b.getOpaqueValue()
-}
-public bool fileIDNe(const FileID a, const FileID b) {
-    return a.getOpaqueValue() != b.getOpaqueValue()
-}
-// Orders the opaque values: an id loaded from another module, negative, comes first.
-public bool fileIDLt(const FileID a, const FileID b) {
-    return a.getOpaqueValue() <  b.getOpaqueValue()
-}
-public bool fileIDLe(const FileID a, const FileID b) {
-    return a.getOpaqueValue() <= b.getOpaqueValue()
-}
-public bool fileIDGt(const FileID a, const FileID b) {
-    return b.getOpaqueValue() <  a.getOpaqueValue()
-}
-public bool fileIDGe(const FileID a, const FileID b) {
-    return b.getOpaqueValue() <= a.getOpaqueValue()
-}
 
 // ── SourceLocation ───────────────────────────────────────────────────────────
 //
 // Encodes a location as an opaque offset into the manager's global input view.
-// The top bit (MacroIDBit) flags a macro-expansion location; the rest is the
-// offset. `int` encoding (see the header note).
+// `int` encoding (see the header note).
 public class SourceLocation : Pooled {
     int id
     // The buffer this offset points into. An offset alone is ambiguous as soon
@@ -110,11 +70,6 @@ public class SourceLocation : Pooled {
         this.sm = m
     }
 
-    // Whether this is a place in a file, not in a macro expansion.
-    public bool isFileID() {
-        return (this.id & macroIDBit()) == 0
-    }
-
     // 0 is also the encoding of the first byte of a file: a location there counts as invalid.
     public bool isValid() {
         return this.id != 0
@@ -124,8 +79,7 @@ public class SourceLocation : Pooled {
     }
 
     // Offset into the manager's global input view (low 31 bits).
-    // (The mask is the complement of the macro bit; the parser has no unary ~,
-    // so 0x7FFFFFFF is written out by offsetMask().)
+    // (The mask is written out by offsetMask().)
     public int getOffset() {
         return this.id & offsetMask()
     }
@@ -135,34 +89,19 @@ public class SourceLocation : Pooled {
         return this.id
     }
 
-    // Return a location offset by `delta` from this one.
-    public SourceLocation getLocWithOffset(const int delta) {
-        SourceLocation l = slGetFromRawEncoding(this.id + delta)
-        l.setSourceManager(this.sm)     // same buffer, so same manager
-        return l
-    }
-
     // str — the raw encoding (id) as text. With no SourceManager this is the
-    // bare position id; SourceManager.getPresumedLoc decodes it to line:col.
+    // bare position id; SourceManager decodes it to line:col.
     public string str() {
         return "{this.id}"
     }
 }
 
-// The macro-id flag bit (0x80000000). Built by int arithmetic to land on the
-// INT_MIN bit pattern (the literal 2147483648 would be typed `long`, and the
-// self-host has no module-level constants).
-public int macroIDBit() {
-    return (0 - offsetMask()) - 1
-}
-
-// The offset mask (~MacroIDBit, i.e. 0x7FFFFFFF) — the low 31 bits.
+// The offset mask, 0x7FFFFFFF — the low 31 bits.
 public int offsetMask() {
     return 2147483647
 }
 
-// Factories: a file location, a macro location (macro bit set), a location from
-// its raw encoding and the invalid location (0). The arguments are not checked.
+// Factory: a file location. The offset is not checked.
 public SourceLocation slGetFileLoc(const int offset) {
     return new SourceLocation(offset)
 }
@@ -172,42 +111,6 @@ public SourceLocation slGetFileLocIn(const int offset, const SourceManager m) {
     l.setSourceManager(m)
     return l
 }
-public SourceLocation slGetMacroLoc(const int offset) {
-    return new SourceLocation(macroIDBit() | offset)
-}
-// The encoding alone: the location names no buffer (`getSourceManager` is null).
-public SourceLocation slGetFromRawEncoding(const int enc) {
-    return new SourceLocation(enc)
-}
-public SourceLocation slInvalid() {
-    return new SourceLocation(0)
-}
-
-// Relational helpers, comparing the raw encoding.
-// Ordering is meaningful only for locations in the same FileID.
-public bool slEquals(const SourceLocation a, const SourceLocation b) {
-    return a.getRawEncoding() == b.getRawEncoding()
-}
-public bool slNe(const SourceLocation a, const SourceLocation b) {
-    return a.getRawEncoding() != b.getRawEncoding()
-}
-public bool slLt(const SourceLocation a, const SourceLocation b) {
-    return a.getRawEncoding() <  b.getRawEncoding()
-}
-public bool slGt(const SourceLocation a, const SourceLocation b) {
-    return a.getRawEncoding() >  b.getRawEncoding()
-}
-public bool slLe(const SourceLocation a, const SourceLocation b) {
-    return a.getRawEncoding() <= b.getRawEncoding()
-}
-public bool slGe(const SourceLocation a, const SourceLocation b) {
-    return a.getRawEncoding() >= b.getRawEncoding()
-}
-
-// Whether both ends are valid places in a file. That the file is the same is not checked.
-public bool slIsPairOfFileLocations(const SourceLocation start, const SourceLocation end) {
-    return start.isValid() && start.isFileID() && end.isValid() && end.isFileID()
-}
 
 // ── SourceRange ──────────────────────────────────────────────────────────────
 //
@@ -216,8 +119,8 @@ public class SourceRange {
     SourceLocation b
     SourceLocation e
 
-    // The one constructor: begin+end is the general form; the empty range and
-    // the range of a single location are the factory functions below.
+    // The one constructor: begin+end is the general form; the range of a
+    // single location is a factory function below.
     public SourceRange(const SourceLocation begin, const SourceLocation end) {
         this.b = begin
         this.e = end
@@ -230,162 +133,15 @@ public class SourceRange {
         return this.e
     }
 
-    public void setBegin(const SourceLocation x) {
-        this.b = x
-    }
-    public void setEnd(const SourceLocation x) {
-        this.e = x
-    }
-
     // Both ends are valid. That the end comes after the start is not checked.
     public bool isValid() {
         return this.b.isValid() && this.e.isValid()
     }
-    public bool isInvalid() {
-        return ! this.isValid()
-    }
-
-    // True iff `other` is wholly contained within this range.
-    public bool fullyContains(const SourceRange other) {
-        return slLe(this.b, other.getBegin()) && slGe(this.e, other.getEnd())
-    }
 }
 
-// Factories: the empty range, the range of one location, begin/end; plus equality helpers.
-public SourceRange srcRangeEmpty() {
-    return new SourceRange(slInvalid(), slInvalid())
-}
 public SourceRange srcRangeFromLoc(const SourceLocation loc) {
     return new SourceRange(loc, loc)
 }
 public SourceRange srcRange(const SourceLocation b, const SourceLocation e) {
     return new SourceRange(b, e)
-}
-
-// Compares the two ends by their encoding, not the buffers they are in.
-public bool srcRangeEquals(const SourceRange x, const SourceRange y) {
-    return slEquals(x.getBegin(), y.getBegin()) && slEquals(x.getEnd(), y.getEnd())
-}
-public bool srcRangeNe(const SourceRange x, const SourceRange y) {
-    return ! srcRangeEquals(x, y)
-}
-
-// ── CharSourceRange ──────────────────────────────────────────────────────────
-//
-// A character-granular source range. The underlying range is either a token
-// range (end = start of the last token, size measured later) or a char range
-// (end = last character).
-public class CharSourceRange {
-    SourceRange range
-    bool isTokenRangeFlag
-
-    public CharSourceRange(const SourceRange r, const bool itr) {
-        this.range = r
-        this.isTokenRangeFlag = itr
-    }
-
-    public bool isTokenRange() {
-        return this.isTokenRangeFlag
-    }
-    public bool isCharRange() {
-        return ! this.isTokenRangeFlag
-    }
-
-    public SourceLocation getBegin() {
-        return this.range.getBegin()
-    }
-    public SourceLocation getEnd() {
-        return this.range.getEnd()
-    }
-    public SourceRange getAsRange() {
-        return this.range
-    }
-
-    // Changes the range the object was built with, which others may hold too.
-    public void setBegin(const SourceLocation x) {
-        this.range.setBegin(x)
-    }
-    public void setEnd(const SourceLocation x) {
-        this.range.setEnd(x)
-    }
-    public void setTokenRange(const bool tr) {
-        this.isTokenRangeFlag = tr
-    }
-
-    public bool isValid() {
-        return this.range.isValid()
-    }
-    public bool isInvalid() {
-        return ! this.range.isValid()
-    }
-}
-
-// Factories: a token range / a char range, from a SourceRange or from begin/end.
-public CharSourceRange csrGetTokenRange(const SourceRange r) {
-    return new CharSourceRange(r, true)
-}
-public CharSourceRange csrGetCharRange(const SourceRange r) {
-    return new CharSourceRange(r, false)
-}
-public CharSourceRange csrGetTokenRangeBE(const SourceLocation b, const SourceLocation e) {
-    return csrGetTokenRange(srcRange(b, e))
-}
-public CharSourceRange csrGetCharRangeBE(const SourceLocation b, const SourceLocation e) {
-    return csrGetCharRange(srcRange(b, e))
-}
-
-// ── PresumedLoc ──────────────────────────────────────────────────────────────
-//
-// An unpacked "presumed" location for display: filename + line + column, plus
-// the FileID and #include location. An empty filename "" is the invalid
-// sentinel. Line/col are 1-based.
-public class PresumedLoc {
-    string filename
-    FileID id
-    int line
-    int col
-    SourceLocation includeLoc
-
-    public PresumedLoc(const string fn, const FileID fid, const int ln, const int co, const SourceLocation il) {
-        this.filename = fn
-        this.id = fid
-        this.line = ln
-        this.col = co
-        this.includeLoc = il
-    }
-
-    // delete() — the FileID is the PresumedLoc's own (fly-lang/fly#238).
-    delete() {
-        if this.id != null {
-            delete this.id
-        }
-    }
-
-    public bool isInvalid() {
-        return str.isEmpty(this.filename)
-    }
-    public bool isValid() {
-        return ! str.isEmpty(this.filename)
-    }
-
-    public string getFilename() {
-        return this.filename
-    }
-    public FileID getFileID() {
-        return this.id
-    }
-    public int getLine() {
-        return this.line
-    }
-    public int getColumn() {
-        return this.col
-    }
-    public SourceLocation getIncludeLoc() {
-        return this.includeLoc
-    }
-}
-
-// Factory for the default/invalid PresumedLoc.
-public PresumedLoc presumedLocInvalid() {
-    return new PresumedLoc("", fileIDInvalid(), 0, 0, slInvalid())
 }

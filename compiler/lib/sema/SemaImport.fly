@@ -2,17 +2,15 @@ namespace fly.compiler.sema
 
 import fly.compiler.sema.SemaKind
 import fly.compiler.sema.SemaNode
-import fly.compiler.sema.SymbolTable
 import fly.compiler.ast.ASTImport
 import fly.compiler.ast.ASTName
 import fly.data.List
 
 // SemaImport — an import of a module. The symbols it brings go into the module's scope
-// (Resolver.resolveImports), not here: getSymbols() is null.
+// (Resolver.resolveImports), not here.
 public class SemaImport : SemaNode {
 
     ASTImport importAst
-    SymbolTable symbols
 
     public SemaImport(const ASTImport importAst) {
         super(SemaKind.IMPORT)
@@ -31,11 +29,5 @@ public class SemaImport : SemaNode {
     }
     public bool isWildcard() {
         return this.importAst.isWildcard()
-    }
-    public SymbolTable getSymbols() {
-        return this.symbols
-    }
-    public void setSymbols(const SymbolTable symbols) {
-        this.symbols = symbols
     }
 }

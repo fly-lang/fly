@@ -18,7 +18,6 @@ import fly.compiler.sema.SemaFuncRef
 // The type may be null: for `null`, for a reference still pending and after an error.
 public class SemaExpr : SemaNode {
 
-    SemaExpr child
     SemaExpr parent
     SemaType type
     pointer llvmValue   // CodeGen back-pointer: the LLVM value (null until codegen'd)
@@ -180,18 +179,10 @@ public class SemaExpr : SemaNode {
     public SemaExpr getParent() {
         return this.parent
     }
-    public SemaExpr getChild() {
-        return this.child
-    }
-    public void setChild(const SemaExpr child) {
-        this.child = child
-    }
 
-    // setParent — link this expr under `parent` and make this its child (both
-    // directions are set).
+    // setParent — link this expr under `parent`.
     public void setParent(const SemaExpr parent) {
         this.parent = parent
-        parent.setChild(this)
     }
     // accept — base no-op; concrete leaves override with v.visit(this).
     public void accept(const SemaVisitor v) { }

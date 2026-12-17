@@ -32,13 +32,10 @@ public enum TokenKind {
     unknown,
     eof,
     comment,
-    keyword,
     identifier,
-    raw_identifier,
     numeric_constant,
     char_constant,
     string_literal,
-    header_name,
 
     // punctuators
     l_square,

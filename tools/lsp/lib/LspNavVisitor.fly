@@ -446,99 +446,6 @@ public class LspNavVisitor : ASTVisitor {
         }
     }
 
-    // nameColAfter — the 1-based column of the first occurrence of `name` on
-    // `line` at or after `fromCol`; falls back to fromCol when not found.
-    int nameColAfter(const int line, const int fromCol, const string name) {
-        string src = this.sm.getBufferData()
-        int n = str.len(src)
-        // find the byte offset of the line start
-        int cur = 1
-        int i = 0
-        while cur < line {
-            if i >= n {
-                return fromCol
-            }
-            byte b = str.byteAt(src, i)
-            int c = b
-            c = c & 255
-            if c == 10 {
-                cur = cur + 1
-            }
-            i = i + 1
-        }
-        // slice to the end of the line
-        int lineStart = i
-        int j = i
-        bool go = true
-        while go {
-            if j >= n {
-                go = false
-            } else {
-                byte b2 = str.byteAt(src, j)
-                int c2 = b2
-                c2 = c2 & 255
-                if c2 == 10 {
-                    go = false
-                } else {
-                    j = j + 1
-                }
-            }
-        }
-        string lineText = str.substring(src, lineStart, j)
-        if fromCol < 1 || fromCol > str.len(lineText) {
-            return fromCol
-        }
-        string tail = str.substring(lineText, fromCol - 1, str.len(lineText))
-        // Word-boundary search: `int in = 1` must not match the "in" inside
-        // "int". Advance past non-boundary hits.
-        int nameLen = str.len(name)
-        int tailLen = str.len(tail)
-        int from = 0
-        while from < tailLen {
-            string rest = str.substring(tail, from, tailLen)
-            bool hasRel = false
-            int rel = 0
-            hasRel, rel = str.find(rest, name)
-            if hasRel == false {
-                return fromCol
-            }
-            int at = from + rel
-            bool leftOk = at == 0
-            if leftOk == false {
-                leftOk = this.isBoundary(tail, at - 1)
-            }
-            bool rightOk = at + nameLen >= tailLen
-            if rightOk == false {
-                rightOk = this.isBoundary(tail, at + nameLen)
-            }
-            if leftOk {
-                if rightOk {
-                    return fromCol + at
-                }
-            }
-            from = at + 1
-        }
-        return fromCol
-    }
-
-    // isBoundary — is the byte at i NOT an identifier character?
-    bool isBoundary(const string s, const int i) {
-        byte b = str.byteAt(s, i)
-        int c = b
-        c = c & 255
-        bool ident = c >= 97 && c <= 122
-        if ident == false {
-            ident = c >= 65 && c <= 90
-        }
-        if ident == false {
-            ident = c >= 48 && c <= 57
-        }
-        if ident == false {
-            ident = c == 95
-        }
-        return ident == false
-    }
-
     // namedUseAt — nameUse with an explicit position (already decoded).
     void namedUseAt(const int line, const int col, const string name, const int kindTag) {
         int len = str.len(name)
@@ -812,7 +719,6 @@ public class LspNavVisitor : ASTVisitor {
     }
     public void visit(const ASTLocalVar node) { }
     public void visit(const ASTParam node) { }
-    public void visit(const ASTComment node) { }
     public void visit(const ASTBuiltinType node) { }
     public void visit(const ASTNamedType node) { }
     public void visit(const ASTArrayType node) { }

@@ -617,20 +617,6 @@ public class CodeGenClass {
         delete attrs
     }
 
-    // Whether `cls` must be registered with the heap: one of its own static fields holds an
-    // object. The ones of its bases belong to the bases.
-    public static bool hasObjectStatics(const SemaClassType cls) {
-        List<SemaClassAttribute> own = cls.getAttributeList()
-        int i = 0
-        while i < own.size() {
-            if holdsObject(own.get(i)) {
-                return true
-            }
-            i = i + 1
-        }
-        return false
-    }
-
     // staticRootsFlag — `<ns>.<T>.staticroots.on` (i8, internal): 1 once this
     // object registered the class.
     public static pointer staticRootsFlag(const CodeGenModule cgm, const SemaClassType cls) {
@@ -2502,25 +2488,6 @@ public class CodeGenClass {
         return r
     }
 
-    // The position of the first method called `name`, -1 when there is none. With overloads use
-    // `indexOfMethodSig`.
-    public static int indexOfMethodName(const List<SemaClassMethod> ms, const string name) {
-        int i = 0
-        while i < ms.size() {
-            SemaClassMethod m = ms.get(i)
-            if str.equals(m.getName(), name) {
-                return i
-            }
-            i = i + 1
-        }
-        // -1 sentinel built through an int var: a literal `0 - 1` fold is typed
-        // i8 by the bootstrap and this value feeds vtable slot layout (methodSlot
-        // / vmethods `if slot >= 0`) — a mis-widened 255 would index out of bounds.
-        int notFound = 0
-        notFound = notFound - 1
-        return notFound
-    }
-
     // sameSignature — overload-aware method identity: same name AND same parameter
     // type list, compared by type identity: `f(a.P)` and `f(b.P)`, `f(List<int>)` and
     // `f(List<string>)` are two methods (the synthetic out param is part of the list
@@ -2554,7 +2521,7 @@ public class CodeGenClass {
     }
 
     // indexOfMethodSig — position of the method matching `probe`'s full signature
-    // (same -1 sentinel discipline as indexOfMethodName).
+    // (-1 when there is none).
     public static int indexOfMethodSig(const List<SemaClassMethod> ms, const SemaFunctionBase probe) {
         int i = 0
         while i < ms.size() {

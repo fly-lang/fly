@@ -13,9 +13,7 @@ public enum ASTValueKind {
     VAL_STRING,
     VAL_ARRAY,
     VAL_STRUCT,
-    VAL_NULL,
-    VAL_DEFAULT,
-    VAL_ENUM
+    VAL_NULL
 }
 
 // The base of the literals. `ASTInterp`, a string with interpolations, is not one of them.
@@ -34,23 +32,8 @@ public class ASTValue : ASTExpr {
     public bool isBool() {
         return this.valueKind == ASTValueKind.VAL_BOOL
     }
-    public bool isNumber() {
-        return this.valueKind == ASTValueKind.VAL_NUMBER
-    }
-    public bool isString() {
-        return this.valueKind == ASTValueKind.VAL_STRING
-    }
-    public bool isArray() {
-        return this.valueKind == ASTValueKind.VAL_ARRAY
-    }
-    public bool isStruct() {
-        return this.valueKind == ASTValueKind.VAL_STRUCT
-    }
     public bool isNull() {
         return this.valueKind == ASTValueKind.VAL_NULL
-    }
-    public bool isDefault() {
-        return this.valueKind == ASTValueKind.VAL_DEFAULT
     }
 }
 

@@ -4,26 +4,19 @@ import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
 // DiagnosticOptions — options controlling the diagnostics engine: plain scalar
-// fields (warnings-as-errors, ignore-warnings, pedantic, tab stop, error limit)
-// plus the list of warnings switched off by name.
+// fields (warnings-as-errors, ignore-warnings) plus the list of warnings switched
+// off by name.
 // ─────────────────────────────────────────────────────────────────────────────
 
-// How the engine treats the warnings. The engine reads the three warning settings alone:
-// `pedantic`, the tab stop and the error limit change nothing.
+// How the engine treats the warnings.
 public class DiagnosticOptions {
     bool warningsAsErrors   // -Werror: promote warnings to errors
     bool ignoreWarnings     // -w: suppress all warnings
-    bool pedantic           // -pedantic: enable extension diagnostics
-    int tabStop             // columns per tab when rendering carets
-    int errorLimit          // stop after this many errors (0 = no limit)
     string disabled         // --no-warn=<name> warnings switched off, ";a;b;"
 
     public DiagnosticOptions() {
         this.warningsAsErrors = false
         this.ignoreWarnings = false
-        this.pedantic = false
-        this.tabStop = 8
-        this.errorLimit = 0
         this.disabled = ";"
     }
 
@@ -39,22 +32,6 @@ public class DiagnosticOptions {
     public void setIgnoreWarnings(const bool v) {
         this.ignoreWarnings = v
     }
-    public bool isPedantic() {
-        return this.pedantic
-    }
-    public void setPedantic(const bool v) {
-        this.pedantic = v
-    }
-    public int getTabStop() {
-        return this.tabStop
-    }
-    public void setTabStop(const int v) {
-        this.tabStop = v
-    }
-    // disableWarning — switch off the warning called `name` (see warningName).
-    public void disableWarning(const string name) {
-        this.disabled += "{name};"
-    }
 
     // setDisabledWarnings — the whole ";a;b;" list at once (FrontendOptions carries it).
     public void setDisabledWarnings(const string list) {
@@ -64,12 +41,5 @@ public class DiagnosticOptions {
     // `name` is what `warningName` gives for the warning, as in `--no-warn=<name>`.
     public bool isWarningDisabled(const string name) {
         return str.contains(this.disabled, ";{name};")
-    }
-
-    public int getErrorLimit() {
-        return this.errorLimit
-    }
-    public void setErrorLimit(const int v) {
-        this.errorLimit = v
     }
 }

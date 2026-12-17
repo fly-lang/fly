@@ -4,8 +4,8 @@ import fly.data.List
 import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
-// SourceManager — decodes a SourceLocation (an opaque byte offset) into line,
-// column and a PresumedLoc.
+// SourceManager — decodes a SourceLocation (an opaque byte offset) into line
+// and column.
 //
 // A SourceManager serves ONE buffer, with no macros and no #line. It keeps a
 // line cache: one O(n) scan builds a table of line starts and every query is a
@@ -106,11 +106,6 @@ public class SourceManager : Pooled {
         return this.lineIndexOf(loc.getOffset()) + 1
     }
 
-    // getCharacterByte — byte at the location's offset (256 past the end, as byteAt).
-    public int getCharacterByte(const SourceLocation loc) {
-        return this.byteAt(loc.getOffset())
-    }
-
     // getBufferData — the whole source buffer (single FileID).
     public string getBufferData() {
         return this.buffer
@@ -155,14 +150,6 @@ public class SourceManager : Pooled {
             end = end + 1
         }
         return str.substring(this.buffer, start, end)
-    }
-
-    // getPresumedLoc — filename + decoded line/col for display. FileID is the
-    // single main-file id (1); no #include location in a single-buffer build.
-    public PresumedLoc getPresumedLoc(const SourceLocation loc) {
-        return new PresumedLoc(this.filename, fileIDGet(1),
-                              this.getLineNumber(loc), this.getColumnNumber(loc),
-                              slInvalid())
     }
 
     // delete() — the objects this one owns go with it.

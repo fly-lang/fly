@@ -35,8 +35,6 @@ public class FrontendOptions {
     bool programEntry    // --entry outside test mode: the named file is the only main() of the build
     string defaultNsDirs // ";dir1;dir2;" - where the default namespace is taken from (none = every source dir)
     int backendAction    // BackendAction: 0=LLVM IR 1=object 2=assembly 3=link(exe)
-    bool showVersion     // ShowVersion (--version)
-    bool showHelp        // ShowHelp (--help)
     bool showStats       // ShowStats (--print-stats)
     bool showTimers      // ShowTimers (--ftime-report)
     string statsFile     // StatsFile (--stats-file)
@@ -69,8 +67,6 @@ public class FrontendOptions {
         this.programEntry = false
         this.defaultNsDirs = ";"
         this.backendAction = 3
-        this.showVersion = false
-        this.showHelp = false
         this.showStats = false
         this.showTimers = false
         this.statsFile = ""
@@ -91,9 +87,6 @@ public class FrontendOptions {
     }
     public bool isOutputLib() {
         return this.outputLib
-    }
-    public void setOutputLib(const bool b) {
-        this.outputLib = b
     }
 
     // setImportRules — the package being compiled and the namespaces of the
@@ -196,18 +189,6 @@ public class FrontendOptions {
         this.backendAction = a
     }
 
-    public bool getShowVersion() {
-        return this.showVersion
-    }
-    public void setShowVersion(const bool b) {
-        this.showVersion = b
-    }
-    public bool getShowHelp() {
-        return this.showHelp
-    }
-    public void setShowHelp(const bool b) {
-        this.showHelp = b
-    }
     public bool getShowStats() {
         return this.showStats
     }
@@ -267,9 +248,6 @@ public class FrontendOptions {
     public void addLibDir(const string d) {
         this.libDirs = strlist.segAppend(this.libDirs, d)
     }
-    public string getLibDirs() {
-        return this.libDirs
-    }
     public int libDirCount() {
         return strlist.segCount(this.libDirs)
     }
@@ -280,9 +258,6 @@ public class FrontendOptions {
     // ── SrcDirs (--src-dir) ──
     public void addSrcDir(const string d) {
         this.srcDirs = strlist.segAppend(this.srcDirs, d)
-    }
-    public string getSrcDirs() {
-        return this.srcDirs
     }
     public int srcDirCount() {
         return strlist.segCount(this.srcDirs)

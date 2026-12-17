@@ -9,11 +9,6 @@ namespace fly.compiler.basic.charinfo
 // now calls isWhitespace / isDigit / isIdentifierHead / isIdentifierBody.
 // ─────────────────────────────────────────────────────────────────────────────
 
-// False for 256, the code the lexer reads past the end of the source.
-public bool isASCII(const int c) {
-    return c >= 0 && c <= 127
-}
-
 // ' ', '\t', '\v', '\f'
 public bool isHorizontalWhitespace(const int c) {
     return c == 32 || c == 9 || c == 11 || c == 12

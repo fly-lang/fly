@@ -97,7 +97,6 @@ public class ParserExpr {
             p.bump()
             p.countOp(tloc)
             ASTExpr t = ParserExpr.parse(p)
-            SourceLocation floc = p.curLoc()
             if p.curIsPunct(":") {
                 p.bump()
             } else {
@@ -108,7 +107,7 @@ public class ParserExpr {
             }
             ASTExpr f = ParserExpr.parseTernary(p)
             p.leaveNest()
-            return ASTBuilder.CreateTernary(cond, tloc, t, floc, f)
+            return ASTBuilder.CreateTernary(cond, t, f)
         }
         return cond
     }

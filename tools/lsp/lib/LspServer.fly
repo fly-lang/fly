@@ -555,21 +555,6 @@ public class LspServer {
         }
     }
 
-    // listHas — membership test for a path list (no Set in this std yet).
-    bool listHas(const List<string> xs, const string v) {
-        bool found = false
-        int i = 0
-        while i < xs.size() {
-            if str.equals(xs.get(i), v) {
-                found = true
-                i = (int)xs.size()
-            } else {
-                i = i + 1
-            }
-        }
-        return found
-    }
-
     // publishFor — one publishDiagnostics notification for `path`.
     void publishFor(const string path, const JsonValue arr) {
         JsonValue params = json.newObject()

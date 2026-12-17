@@ -3,40 +3,29 @@ namespace fly.compiler.frontend
 import fly.compiler.frontend.*
 import fly.compiler.basic.*
 import fly.os.io
-import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
 // TextDiagnosticPrinter — a DiagnosticConsumer that renders each diagnostic with
 // TextDiagnostic (caret + source snippet) to stderr via fly.os.io.printErrLn (no
-// color), after an optional prefix, and counts the errors and warnings it printed.
+// color), and counts the errors and warnings it printed.
 // ─────────────────────────────────────────────────────────────────────────────
 
 // The consumer of a compile on the command line: what it is told, the user reads at once.
 public class TextDiagnosticPrinter : DiagnosticConsumer {
     TextDiagnostic td
-    string prefix
     int errors
     int warnings
 
     public TextDiagnosticPrinter() {
         super()
         this.td = new TextDiagnostic()
-        this.prefix = ""
         this.errors = 0
         this.warnings = 0
-    }
-
-    // A text printed before each diagnostic, followed by `: `; "" (the default) for none.
-    public void setPrefix(const string p) {
-        this.prefix = p
     }
 
     // Prints the diagnostic and counts it; a fatal error counts as an error, a note as nothing.
     public void handleDiagnostic(const Diagnostic diag) {
         string text = this.td.render(diag)
-        if str.isEmpty(this.prefix) == false {
-            text = "{this.prefix}: {text}"
-        }
         io.printErrLn(text)
         DiagLevel level = diag.getLevel()
         if level == DiagLevel.Error || level == DiagLevel.Fatal {

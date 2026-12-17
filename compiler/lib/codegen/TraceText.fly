@@ -84,9 +84,4 @@ public class TraceText {
     public string getTail() {
         return this.tail
     }
-
-    // isEmpty — no text and no value.
-    public bool isEmpty() {
-        return this.vals.size() == 0 && str.isEmpty(this.tail)
-    }
 }

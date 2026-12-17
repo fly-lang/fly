@@ -278,14 +278,6 @@ public class CodeGenStmt {
         }
     }
 
-    // emitNullStore — store null into a reference slot: what a move leaves behind.
-    public static void emitNullStore(const CodeGenExpr cge, const pointer slot) {
-        LLVM llvm = cge.getLLVM()
-        pointer nul
-        llvm.constPointerNull(cge.ptrType(), nul)
-        llvm.buildStore(cge.getBuilder(), nul, slot)
-    }
-
     // emitDeleteSlot — the body of `delete`, for the reference stored at `slot`.
     public static void emitDeleteSlot(const CodeGenExpr cge, const SemaClassType cls, const pointer slot) {
         // One `@__fly_drop.<class>` per class holds the body (emitDeleteBody), so a

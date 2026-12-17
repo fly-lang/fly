@@ -6,7 +6,6 @@ import fly.compiler.sema.SemaNode
 import fly.compiler.sema.SemaClassMethod
 import fly.compiler.sema.SemaClassAttribute
 import fly.compiler.sema.SemaClassInstance
-import fly.compiler.sema.SemaComment
 import fly.compiler.sema.SemaTypeParam
 import fly.compiler.sema.SemaModule
 import fly.compiler.sema.SemaVisibilityKind
@@ -57,7 +56,6 @@ public class SemaClassType : SemaType {
     Map<string, SemaClassMethod> constructors
     SemaClassMethod defaultConstructor
     SemaClassMethod destructor    // `delete()` (fly-lang/fly#322), the first one declared; null if none
-    SemaComment comment
     List<SemaTypeParam> typeParams
     Map<string, SemaClassType> specializations
     List<SemaClassType> specializationList   // ordered specializations (Map has no iteration; for codegen)
@@ -131,12 +129,6 @@ public class SemaClassType : SemaType {
     }
     public SymbolTable getSymbols() {
         return this.symbols
-    }
-    public SemaComment getComment() {
-        return this.comment
-    }
-    public void setComment(const SemaComment comment) {
-        this.comment = comment
     }
     public List<SemaNode> getNodes() {
         return this.nodes
@@ -339,9 +331,6 @@ public class SemaClassType : SemaType {
         }
         return this.classKind == SemaClassKind.CLASS || this.classKind == SemaClassKind.INTERFACE
     }
-    public bool isUsed() {
-        return this.usedFlag
-    }
     // needsCode — does codegen emit this class? Everything but an unused lazy spec.
     public bool needsCode() {
         if this.isLazySpec() == false {
@@ -481,13 +470,6 @@ public class SemaClassType : SemaType {
         return r
     }
 
-    // By the name of the class: of several constructors it gives the last one declared.
-    public SemaClassMethod LookupConstructor(const string name) {
-        SemaClassMethod r = null
-        _, r = this.constructors.find(name)
-        return r
-    }
-
     // Inheritance queries (recursive over baseClasses).
     public bool isDerivedOrEquals(const SemaClassType base) {
         bool r = false
@@ -517,25 +499,8 @@ public class SemaClassType : SemaType {
         return r
     }
 
-    // `isDerivedOrEquals` seen from the base: whether `derived` is this class or derives from it.
-    public bool isBaseOrEquals(const SemaClassType derived) {
-        bool r = false
-        if this.isEquals(derived) {
-            r = true
-        } else {
-            List<SemaClassType> db = derived.getBaseClasses()
-            int i = 0
-            while i < db.size() && r == false {
-                SemaClassType b = db.get(i)
-                r = this.isBaseOrEquals(b)
-                i = i + 1
-            }
-        }
-        return r
-    }
-
     // Whether this class is a direct base of `derived`. It does not climb further: for the
-    // whole hierarchy use `isBaseOrEquals`.
+    // whole hierarchy use `derived.isDerived`.
     public bool isBase(const SemaClassType derived) {
         bool r = false
         List<SemaClassType> db = derived.getBaseClasses()

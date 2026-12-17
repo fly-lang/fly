@@ -161,14 +161,6 @@ public bool buildDeps(const Manifest m, const Builder b, const string prof, cons
     return true
 }
 
-// `fly version` as a command; always 0.
-public int cmdVersion() {
-    // Same single source of truth as `fly --version` (the root Manifest.fly, via the
-    // fly.meta.package module `fly build` generates).
-    io.printLn(str.concat("fly ", flyVersion()))
-    return 0
-}
-
 // cmdInit — scaffold Manifest.fly + src/main.fly in the given dir (cwd if name empty).
 public int cmdInit(const string nameArg, const string versionArg) {
     string name = nameArg

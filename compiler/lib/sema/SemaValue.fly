@@ -89,30 +89,6 @@ public class SemaFloatValue : SemaValue {
     }
 }
 
-// A complex literal. Nothing builds one at present: the language has no way to write it.
-public class SemaComplexValue : SemaValue {
-
-    string realPart
-    string imagPart
-
-    public SemaComplexValue(const ASTNumberValue ast, const SemaType type,
-                            const string realPart, const string imagPart) {
-        super(ast, type)
-        this.realPart = realPart
-        this.imagPart = imagPart
-    }
-
-    public string getReal() {
-        return this.realPart
-    }
-    public string getImag() {
-        return this.imagPart
-    }
-    public void accept(const SemaVisitor v) {
-        v.visit(this)
-    }
-}
-
 // A string literal, with its escapes already decoded.
 public class SemaStringValue : SemaValue {
 

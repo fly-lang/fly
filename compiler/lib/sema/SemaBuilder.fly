@@ -20,12 +20,6 @@ public class SemaBuilder {
 
     public SemaBuilder() { }
 
-    public static SemaImport CreateImport(const SemaModule module, const ASTImport ast) {
-        SemaImport imp = new SemaImport(ast)
-        module.addImport(imp)
-        return imp
-    }
-
     // Added to the module's declarations. Its signature is still empty.
     public static SemaFunction CreateFunction(const SemaModule module, const SymbolTable symbols,
             const ASTFunction ast) {
@@ -134,7 +128,6 @@ public class SemaBuilder {
 
         ASTFunction tast = template.getAST()
         SemaFunction spec = new SemaFunction(tast, specScope)
-        spec.setMangledName(key)
         spec.setGenericTemplate(template)
         spec.setAbstractArgs(abstractArgs)
         spec.setNamespaceName(template.getNamespaceName())
@@ -448,7 +441,6 @@ public class SemaBuilder {
         SemaEnumType en = new SemaEnumType(ast, module, symbols)
         SemaBuilderModifiers mods = SemaBuilderModifiers.Build(ast.getModifiers())
         en.setVisibility(mods.getVisibility())
-        en.setConstant(mods.isConstant())
         module.addNode(en)
         return en
     }
@@ -465,29 +457,6 @@ public class SemaBuilder {
         entry.setValue(sz)
         en.addEntry(entry)
         return entry
-    }
-
-    // `E.list()`, typed as an array of the enum.
-    public static SemaEnumList CreateEnumList(const SemaEnumType en) {
-        Map<string, SemaEnumEntry> es = en.getEntries()
-        long size = (long)es.size()
-        SemaArrayType arrayType = SemaBuiltin.CreateArrayType(en, size)
-        return new SemaEnumList(en, arrayType)
-    }
-
-    // `.name`, a string, or `.value`, an int, of the constant `entry` or of the variable `var`:
-    // the other one is null.
-    public static SemaEnumAccessor CreateEnumAccessor(const SemaEnumType en, const SemaEnumEntry entry,
-            const SemaVar var, const bool isName) {
-        SemaType type = SemaBuiltin.getIntType()
-        if isName {
-            type = SemaBuiltin.getStringType()
-        }
-        return new SemaEnumAccessor(en, entry, var, isName, type)
-    }
-
-    public static SemaComment CreateComment(const ASTComment ast) {
-        return new SemaComment(ast)
     }
 
     // Only the variable: the caller registers its symbol and declares it in a block.
@@ -527,11 +496,6 @@ public class SemaBuilder {
     public static SemaArrayAccess CreateArrayAccess(const ASTArrayAccess ast, const SemaExpr base, const SemaExpr index,
             const SemaType elemType) {
         return new SemaArrayAccess(ast, base, index, elemType)
-    }
-
-    // The variable of a `handle`. It has no declaration and no type.
-    public static SemaError CreateErrorHandler() {
-        return new SemaError(null)
     }
 
     // Marks the code it reaches as used: the bodies of the class, and of the method, that
@@ -724,16 +688,6 @@ public class SemaBuilder {
             v = new SemaIntValue(ast, it, raw)
         }
         return v
-    }
-
-    public static SemaIntValue CreateIntValue(const ASTNumberValue ast, const SemaIntType intType) {
-        string raw = ast.getValue()
-        return new SemaIntValue(ast, intType, raw)
-    }
-
-    public static SemaFloatValue CreateFloatValue(const ASTNumberValue ast, const SemaFloatType floatType) {
-        string raw = ast.getValue()
-        return new SemaFloatValue(ast, floatType, raw)
     }
 
     public static SemaStringValue CreateStringValue(const ASTStringValue ast) {

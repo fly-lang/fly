@@ -12,7 +12,6 @@ namespace fly.compiler.sema
 public enum SemaKind {
     NAMESPACE,
     IMPORT,
-    TYPE,
 
     // Types
     TYPE_VOID,
@@ -48,12 +47,8 @@ public enum SemaKind {
 
     // Values
     ENUM_ENTRY,
-    ENUM_LIST,
     ENUM_ACCESSOR,
     VALUE,
-
-    // Types (suite)
-    TYPE_SUITE,
 
     // Statements
     STMT_BLOCK,

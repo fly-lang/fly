@@ -497,12 +497,6 @@ public void fs_readlink(const pointer path, const pointer buf, const ulong size,
     fly.runtime.readlink(path, buf, size, r)
     llvm.longToInt(r, out)
 }
-// Unsupported, as on Windows: libSystem does not export getdirentries64, and its
-// records are not linux_dirent64 anyway. Directories are listed through
-// dir_open/dir_read/dir_close below (opendir/readdir).
-public void fs_getdents(const int fd, const pointer buf, const ulong size, int out) {
-    out = 0 - 1
-}
 
 // ── Directory enumeration (dir_open/dir_read/dir_close) ────────────────────────
 // std/lib/os/fs.fly reads linux_dirent64 records — d_reclen u16 @16, d_type @18,
@@ -1392,12 +1386,6 @@ public void atomic_fetch_add_i32(const pointer addr, const int delta, int out) {
 //   • SOL_SOCKET=65535 and SO_REUSEADDR=4 (Linux: 1 and 2);
 //   • there is no MSG_NOSIGNAL: SIGPIPE is suppressed per socket with SO_NOSIGPIPE
 //     (65535/4130) inside net_open, and an accepted socket inherits it.
-
-// Nothing to do on POSIX; always 0. Exists so a caller can fail early on Windows, where it drives
-// WSAStartup.
-public void net_init(int out) {
-    out = 0
-}
 
 // Close a socket; one below 0 is ignored, and a failure is not reported.
 public void net_close(const long s) {
@@ -2464,16 +2452,6 @@ public void suite_case_begin(const pointer label) {
     wrLit(1, "    ")
     wrCStr(1, label)
     wrLit(1, " ...")
-}
-
-// The end of the line `suite_case_begin` started: ` ok`, or the failure when `code` is not 0.
-public void suite_case_result(const int code, const pointer msg) {
-    if code == 0 {
-        wrLit(1, " ok")
-        wrNl(1)
-        return
-    }
-    wrFail(code, msg)
 }
 
 // A whole line for a step that is not a case (`label`: the setup, for example) and failed.

@@ -9,8 +9,8 @@ import fly.llvm
 //
 // This backend keeps no static state for directories or arguments:
 //   • Directory enumeration — there is no int-fd → 64-bit FindFirstFile HANDLE
-//     table, so the fd protocol is UNSUPPORTED here (fs_getdents returns -1;
-//     fs_open on a directory returns -1 via _wopen). A directory is listed with
+//     table, so the fd protocol is UNSUPPORTED here (fs_open
+//     on a directory returns -1 via _wopen). A directory is listed with
 //     dir_open/dir_read/dir_close, whose state lives in a malloc'd context.
 //     Regular-file I/O and stat are unaffected.
 //   • env_args — recovered statelessly from GetCommandLineW(), split with the
@@ -1273,10 +1273,6 @@ public void fs_symlink(const pointer target, const pointer link, int out) {
 // Not implemented: always -1, with the code ERROR_NOT_SUPPORTED.
 public void fs_readlink(const pointer path, const pointer buf, const ulong size, int out) {
     fly.runtime.SetLastError(50)                       // ERROR_NOT_SUPPORTED: not implemented on Windows
-    out = 0 - 1
-}
-// Directory enumeration is UNSUPPORTED without static dir-fd state (see header).
-public void fs_getdents(const int fd, const pointer buf, const ulong size, int out) {
     out = 0 - 1
 }
 
@@ -2665,23 +2661,6 @@ public void atomic_fetch_add_i32(const pointer addr, const int delta, int out) {
 // TIME_WAIT relief — a different security model — and nothing in scope needs it,
 // so net_reuseaddr is a documented no-op that reports success.
 
-// net_init — run WSAStartup so a caller can fail early. 0 ok, -1 error.
-public void net_init(int out) {
-    pointer wsa = 0
-    fly.runtime.malloc(512, wsa)                    // WSADATA is ~408 bytes; never read
-    if wsa == 0 {
-        fly.runtime.mem_oom()
-    }
-    int rc = 0
-    fly.runtime.WSAStartup(514, wsa, rc)            // MAKEWORD(2,2)
-    freeKeep(wsa)
-    if rc != 0 {
-        out = 0 - 1
-    } else {
-        out = 0
-    }
-}
-
 // Close a socket; one below 0 is ignored, and a failure is not reported.
 public void net_close(const long s) {
     if s < 0 {
@@ -3683,16 +3662,6 @@ public void suite_case_begin(const pointer label) {
     wrLit(1, "    ")
     wrCStr(1, label)
     wrLit(1, " ...")
-}
-
-// The end of the line `suite_case_begin` started: ` ok`, or the failure when `code` is not 0.
-public void suite_case_result(const int code, const pointer msg) {
-    if code == 0 {
-        wrLit(1, " ok")
-        wrNl(1)
-        return
-    }
-    wrFail(code, msg)
 }
 
 // A whole line for a step that is not a case (`label`: the setup, for example) and failed.

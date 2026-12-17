@@ -3,7 +3,6 @@ namespace fly.compiler.sema
 import fly.compiler.sema.SemaKind
 import fly.compiler.sema.SemaFunctionBase
 import fly.compiler.sema.SemaModule
-import fly.compiler.sema.SemaComment
 import fly.compiler.sema.SemaVisibilityKind
 import fly.compiler.sema.SemaTypeParam
 import fly.compiler.sema.SymbolTable
@@ -21,12 +20,10 @@ import fly.data.Map
 public class SemaFunction : SemaFunctionBase {
 
     SemaModule module
-    SemaComment comment
     SemaVisibilityKind visibility
     List<SemaTypeParam> typeParams
     Map<string, SemaFunction> specializations
     SemaFunction genericTemplate
-    string mangledName
     // a specialization made inside a template's body on its abstract T
     // (`slotOrder<T>(v, cmp)` in `order<T>`, fly-lang/fly#420): checked like the
     // template, never emitted
@@ -59,7 +56,6 @@ public class SemaFunction : SemaFunctionBase {
         this.visibility = SemaVisibilityKind.DEFAULT
         this.typeParams = new List<SemaTypeParam>()
         this.specializations = new Map<string, SemaFunction>()
-        this.mangledName = ""
         this.abstractArgs = false
         this.lambda = false
         this.lambdaInTemplate = false
@@ -75,12 +71,6 @@ public class SemaFunction : SemaFunctionBase {
     }
     public void setModule(const SemaModule module) {
         this.module = module
-    }
-    public SemaComment getComment() {
-        return this.comment
-    }
-    public void setComment(const SemaComment comment) {
-        this.comment = comment
     }
     public SemaVisibilityKind getVisibility() {
         return this.visibility
@@ -122,12 +112,6 @@ public class SemaFunction : SemaFunctionBase {
     }
     public Map<string, SemaFunction> getSpecializations() {
         return this.specializations
-    }
-    public string getMangledName() {
-        return this.mangledName
-    }
-    public void setMangledName(const string mangledName) {
-        this.mangledName = mangledName
     }
 
     public bool isLambda() {

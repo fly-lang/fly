@@ -81,14 +81,8 @@ public class ASTFunction : ASTNode {
     public bool isWipe() {
         return this.wipeFlag
     }
-    public void setWipe(const bool v) {
-        this.wipeFlag = v
-    }
     public bool isWait() {
         return this.waitFlag
-    }
-    public void setWait(const bool v) {
-        this.waitFlag = v
     }
     // setSigMods — the modifiers after the parameters, as Parser.parseSigMods
     // reads them: the sum of 1 `nofail`, 2 `wipe`, 4 `wait`, 8 `keeps`.

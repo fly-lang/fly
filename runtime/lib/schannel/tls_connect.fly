@@ -1168,14 +1168,3 @@ public void tls_free(const pointer ctx) {
     }
     fly.runtime.LocalFree(ctx, discard)
 }
-
-// tls_last_error — the backend's last error code for this context, 0 when none.
-public void tls_last_error(const pointer ctx, int out) {
-    if ctx == 0 {
-        out = 0
-        return
-    }
-    int e = 0
-    llvm.ptrReadInt(ctx, 36, e)
-    out = e
-}

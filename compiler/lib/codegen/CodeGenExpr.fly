@@ -1557,7 +1557,6 @@ public class CodeGenExpr : SemaVisitor {
     }
 
     // ── the other nodes ────────────────────────────────────────────────
-    public void visit(const SemaEnumList node) { }
 
     // string literal → a constant %string { ptr, len } over a private global with
     // an immortal count (CodeGenModule.constStr, fly-lang/fly#319).
@@ -1566,7 +1565,6 @@ public class CodeGenExpr : SemaVisitor {
         this.lastStrLit = val
         node.setLlvmValue(this.cgm.constStr(val))
     }
-    public void visit(const SemaComplexValue node) { }
     public void visit(const SemaArrayValue node) {
         CodeGenArray.arrayValue(this, node)
     }

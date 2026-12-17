@@ -52,18 +52,6 @@ public string tmpDir(const string tag) {
     return fs.tempDir(tmpRoot(), tag)
 }
 
-// tmpPath — a fresh temporary file path, `<a new tmpDir>/out`; dropTmpPath
-// removes the file and its directory.
-public string tmpPath(const string tag) {
-    return str.concat(tmpDir(tag), "/out")
-}
-
-// dropTmpPath — remove what tmpPath made: the file, if written, and its
-// directory (fly-lang/fly#419: the directories were left behind).
-public void dropTmpPath(const string p) {
-    fs.dirDeleteAll(str.substring(p, 0, str.len(p) - 4))
-}
-
 // captureArgs — run `prog` with these arguments and return its stdout. The exit code
 // goes to `rcOut`; the output is returned even on a non-zero exit, which is what the
 // callers want (git prints a usable answer and still fails sometimes).
@@ -80,25 +68,6 @@ public string captureArgs(const string prog, const List<string> args, int rcOut)
 // code, or -1 if the program could not be spawned.
 public int runArgs(const string prog, const List<string> args) {
     return quiet.exec(prog, args)
-}
-
-// trimTrailingNewline — drop a single trailing '\n'/'\r\n' (command output tidy).
-public string trimTrailingNewline(const string s) {
-    int n = str.len(s)
-    if n == 0 {
-        return s
-    }
-    byte last = str.byteAt(s, n - 1)
-    if last == 10 {
-        n = n - 1
-        if n > 0 {
-            byte prev = str.byteAt(s, n - 1)
-            if prev == 13 {
-                n = n - 1
-            }
-        }
-    }
-    return str.substring(s, 0, n)
 }
 
 // ── checksum — forwarders to fly.hash ─────────────────────────────────────────
@@ -127,13 +96,4 @@ public string sha256File(const string path) {
         return hash.sha256String("")
     }
     return sum
-}
-
-// verifyChecksum — true if the file hashes to `expected` ("sha256:<hex>"); a missing
-// file does not.
-public bool verifyChecksum(const string path, const string expected) {
-    if fs.exists(path) == false {
-        return false
-    }
-    return hash.sha256Verify(path, expected)
 }

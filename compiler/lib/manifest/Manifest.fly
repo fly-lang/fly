@@ -254,12 +254,6 @@ public class Target {
     public List<string> getRpaths() {
         return this.rpaths
     }
-    public void setPath(const string v) {
-        this.path = v
-    }
-    public void setLib(const string v) {
-        this.lib = v
-    }
 
     public string getKey() {
         return this.key

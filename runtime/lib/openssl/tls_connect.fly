@@ -177,7 +177,7 @@ public void tls_connect(const long sock, const pointer sniHost, const int verify
     out = h
 }
 
-// Bytes written, -1 on error: the code of `SSL_get_error` is then kept for `tls_last_error`.
+// Bytes written, -1 on error: the code of `SSL_get_error` is then left in the context, for a debugger.
 public void tls_send(const pointer ctx, const pointer buf, const int n, long out) {
     if ctx == 0 {
         out = 0 - 1
@@ -275,13 +275,4 @@ public void tls_free(const pointer ctx) {
     llvm.ptrPokeLong(ctx, 0, 0)
     llvm.ptrPokeLong(ctx, 8, 0)
     fly.runtime.CRYPTO_free(ctx, 0, 0)
-}
-
-// The code the last failed operation left in this context, 0 for a null context.
-public void tls_last_error(const pointer ctx, int out) {
-    if ctx == 0 {
-        out = 0
-        return
-    }
-    llvm.ptrReadInt(ctx, 16, out)
 }

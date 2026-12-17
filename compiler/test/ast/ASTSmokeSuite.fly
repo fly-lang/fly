@@ -22,12 +22,12 @@ suite ASTSmokeSuite {
             Pool casePool = openPool()
             SourceLocation loc = slGetFileLoc(0)
             ASTModule m = new ASTModule(loc, "smoke.fly")
-            ASTComment cm = new ASTComment(loc, "hi")
-            m.addNode(cm)
+            ASTClass cls = new ASTClass(ASTClassKind.CLASS, new List<ASTModifier>(), loc, "Hi", new List<ASTType>())
+            m.addNode(cls)
             List<ASTNode> nodes = m.getNodes()
             assert.assertEqI((int)nodes.size(), 1, 4)
-            assert.assertTrue(cm.getKind() == ASTKind.COMMENT, 5)
-            assert.assertStr(cm.getContent(), "hi", 6)
+            assert.assertTrue(cls.getKind() == ASTKind.CLASS, 5)
+            assert.assertStr(cls.getName(), "Hi", 6)
             delete casePool
         }
         case "location accessor": {

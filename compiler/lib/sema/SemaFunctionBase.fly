@@ -5,7 +5,6 @@ import fly.compiler.sema.SemaNode
 import fly.compiler.sema.SemaType
 import fly.compiler.sema.SemaParam
 import fly.compiler.sema.SemaLocalVar
-import fly.compiler.sema.SemaError
 import fly.compiler.sema.SemaBlockStmt
 import fly.compiler.sema.SymbolTable
 import fly.compiler.ast.ASTFunction
@@ -25,8 +24,6 @@ public class SemaFunctionBase : SemaNode {
     ASTFunction funcAst
     string namespaceName
     List<SemaLocalVar> localVars
-    SemaError errorHandler
-    bool fallible
     bool fromHeader          // declared in a preloaded .fly.h (external — no body emitted)
     Symbol declSymbol        // the module-scope FUNCTION symbol (param types filled in the signature phase)
     SemaBlockStmt body
@@ -54,7 +51,6 @@ public class SemaFunctionBase : SemaNode {
         this.paramTypes = new List<SemaType>()
         this.localVars = new List<SemaLocalVar>()
         this.namespaceName = ""
-        this.fallible = false
         this.fromHeader = false
         this.llvmFn = 0
         this.llvmFnType = 0
@@ -201,18 +197,6 @@ public class SemaFunctionBase : SemaNode {
     }
     public void addLocalVar(const SemaLocalVar localVar) {
         this.localVars.add(localVar)
-    }
-    public SemaError getErrorHandler() {
-        return this.errorHandler
-    }
-    public void setErrorHandler(const SemaError errorHandler) {
-        this.errorHandler = errorHandler
-    }
-    public bool isFallible() {
-        return this.fallible
-    }
-    public void setFallible(const bool fallible) {
-        this.fallible = fallible
     }
     public bool isFromHeader() {
         return this.fromHeader

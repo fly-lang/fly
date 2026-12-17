@@ -458,14 +458,6 @@ public void fs_readlink(const pointer path, const pointer buf, const ulong size,
     llvm.longToInt(r, out)
 }
 
-// Entries of the directory open at `fd`, as linux_dirent64 records: bytes written, 0 at the end, -1
-// on failure. Only Linux has it: `dir_read` works everywhere.
-public void fs_getdents(const int fd, const pointer buf, const ulong size, int out) {
-    long r = 0
-    fly.runtime.getdents64(fd, buf, size, r)
-    llvm.longToInt(r, out)
-}
-
 // ── Directory enumeration (dir_open/dir_read/dir_close) ────────────────────────
 // A pointer-handle iterator abstraction so the std `dirRead` is platform-neutral:
 // the handle is an opaque malloc'd context (0 = failure), NOT an int fd — Windows
@@ -1491,12 +1483,6 @@ public void atomic_fetch_add_i32(const pointer addr, const int delta, int out) {
 // every send is not optional: without it a send() to a peer that already closed
 // raises SIGPIPE and KILLS the process, which in a test suite looks like a silent
 // disappearance rather than a failure.
-
-// net_init — nothing to do on POSIX; always 0. Exists so a caller can fail early
-// on Windows, where it drives WSAStartup.
-public void net_init(int out) {
-    out = 0
-}
 
 // Close a socket; one below 0 is ignored, and a failure is not reported.
 public void net_close(const long s) {
@@ -2565,16 +2551,6 @@ public void suite_case_begin(const pointer label) {
     wrLit(1, "    ")
     wrCStr(1, label)
     wrLit(1, " ...")
-}
-
-// The end of the line `suite_case_begin` started: ` ok`, or the failure when `code` is not 0.
-public void suite_case_result(const int code, const pointer msg) {
-    if code == 0 {
-        wrLit(1, " ok")
-        wrNl(1)
-        return
-    }
-    wrFail(code, msg)
 }
 
 // A whole line for a step that is not a case (`label`: the setup, for example) and failed.

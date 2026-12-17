@@ -419,14 +419,12 @@ public class CodeGenEscape : SemaVisitor {
         this.walk(node.getExpr())
     }
     public void visit(const SemaEnumEntry node) { }
-    public void visit(const SemaEnumList node) { }
     public void visit(const SemaEnumAccessor node) { }
 
     // values
     public void visit(const SemaBoolValue node) { }
     public void visit(const SemaIntValue node) { }
     public void visit(const SemaFloatValue node) { }
-    public void visit(const SemaComplexValue node) { }
     public void visit(const SemaStringValue node) { }
     public void visit(const SemaArrayValue node) {
         this.walkExprs(node.getValues())

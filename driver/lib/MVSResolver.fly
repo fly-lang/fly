@@ -19,7 +19,6 @@ import fly.str
 
 // A single dependency constraint seen by the resolver.
 public class Constraint : Pooled {
-    string name
     string requirer
     string reqVer        // the version of the package that asks
     fly.driver.GitDep dep
@@ -27,7 +26,6 @@ public class Constraint : Pooled {
 
     public Constraint(const string n, const string req, const fly.driver.GitDep d, const SemVer sv) {
         super()
-        this.name = n
         this.requirer = req
         this.reqVer = ""
         this.dep = d
@@ -38,9 +36,6 @@ public class Constraint : Pooled {
     }
     public void setReqVer(const string v) {
         this.reqVer = v
-    }
-    public string getName() {
-        return this.name
     }
     public string getRequirer() {
         return this.requirer
@@ -57,16 +52,12 @@ public class Constraint : Pooled {
 public class ResolvedPackage : Pooled {
     string name
     string version
-    string gitUrl
-    int refKind
     string refValue
 
-    public ResolvedPackage(const string n, const string v, const string url, const int rk, const string rv) {
+    public ResolvedPackage(const string n, const string v, const string rv) {
         super()
         this.name = n
         this.version = v
-        this.gitUrl = url
-        this.refKind = rk
         this.refValue = rv
     }
     public string getName() {
@@ -74,12 +65,6 @@ public class ResolvedPackage : Pooled {
     }
     public string getVersion() {
         return this.version
-    }
-    public string getGitUrl() {
-        return this.gitUrl
-    }
-    public int getRefKind() {
-        return this.refKind
     }
     public string getRefValue() {
         return this.refValue
@@ -144,26 +129,16 @@ public class ConstraintGroup : Pooled {
 public class QueueEntry : Pooled {
     string name
     fly.driver.GitDep dep
-    string requirer
-    string reqVer
-    public QueueEntry(const string n, const fly.driver.GitDep d, const string req, const string rv) {
+    public QueueEntry(const string n, const fly.driver.GitDep d) {
         super()
         this.name = n
         this.dep = d
-        this.requirer = req
-        this.reqVer = rv
     }
     public string getName() {
         return this.name
     }
     public fly.driver.GitDep getDep() {
         return this.dep
-    }
-    public string getRequirer() {
-        return this.requirer
-    }
-    public string getReqVer() {
-        return this.reqVer
     }
 }
 
@@ -308,7 +283,7 @@ public class MVSResolver {
         g.add(c)
         if this.isVisited(pkgName) == false {
             this.visited.add(pkgName)
-            this.queue.add(new QueueEntry(pkgName, dep, requirer, reqVer))
+            this.queue.add(new QueueEntry(pkgName, dep))
         }
     }
 
@@ -496,7 +471,7 @@ public class MVSResolver {
                         refValue = ver
                     }
                 }
-                resolved.add(new ResolvedPackage(g.getName(), shown, d.getGitUrl(), d.getRefKind(), refValue))
+                resolved.add(new ResolvedPackage(g.getName(), shown, refValue))
             }
             gi = gi + 1
         }

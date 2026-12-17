@@ -71,8 +71,3 @@ public void tls_free(const pointer ctx) {
         return
     }
 }
-
-// tls_last_error — the backend's last error code for this context, 0 when none.
-public void tls_last_error(const pointer ctx, int out) {
-    out = 0
-}

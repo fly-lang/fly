@@ -35,9 +35,6 @@ public class ASTMember : ASTExpr {
     public List<ASTType> getTypeArgs() {
         return this.typeArgs
     }
-    public void addTypeArg(const ASTType ta) {
-        this.typeArgs.add(ta)
-    }
 
     public void accept(const ASTVisitor v) {
         v.visit(this)

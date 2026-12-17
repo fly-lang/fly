@@ -191,7 +191,7 @@ public class LspRun {
         this.fo = new FrontendOptions("")
         this.cgo = new CodeGenOptions()
         this.topts = new TargetOptions(host.tripleStr())
-        this.ci = new CompilerInstance(this.diags, this.fo, this.cgo, this.topts)
+        this.ci = new CompilerInstance(this.fo, this.cgo, this.topts)
     }
 
     // delete() — the Sema context first (its nodes refer to the trees), then the

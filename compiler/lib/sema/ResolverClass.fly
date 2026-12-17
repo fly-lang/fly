@@ -449,7 +449,6 @@ public class ResolverClass {
         SemaEnumType savedEnum = r.getCurrentEnum()
         SemaFunctionBase savedFn = r.getCurrentFunction()
         SemaBlockStmt savedBlock = r.getCurrentSemaBlock()
-        SemaError savedEH = r.getCurrentErrorHandler()
         SemaModule savedMod = r.getCurrentModule()
 
         ResolverClass.resolveClassType(r, spec)
@@ -459,7 +458,6 @@ public class ResolverClass {
         r.setCurrentEnum(savedEnum)
         r.setCurrentFunctionBase(savedFn)
         r.setCurrentSemaBlock(savedBlock)
-        r.setCurrentErrorHandler(savedEH)
         r.setCurrentModule(savedMod)
     }
 
@@ -860,7 +858,7 @@ public class ResolverClass {
         int i = 0
         while i < own.size() {
             SemaClassAttribute a = own.get(i)
-            if a.isStatic() == false && a.getInherited() == null {
+            if a.isStatic() == false {
                 SemaType t = a.getType()
                 bool sized = true
                 while sized && t != null {
@@ -1209,7 +1207,6 @@ public class ResolverClass {
         SemaEnumType savedEnum = r.getCurrentEnum()
         SemaFunctionBase savedFn = r.getCurrentFunction()
         SemaBlockStmt savedBlock = r.getCurrentSemaBlock()
-        SemaError savedEH = r.getCurrentErrorHandler()
         SemaModule savedMod = r.getCurrentModule()
         SemaExpr savedExpr = r.getCurrentExpr()
         SemaType savedExpected = r.getExpectedType()
@@ -1243,7 +1240,6 @@ public class ResolverClass {
         r.setCurrentEnum(savedEnum)
         r.setCurrentFunctionBase(savedFn)
         r.setCurrentSemaBlock(savedBlock)
-        r.setCurrentErrorHandler(savedEH)
         r.setCurrentModule(savedMod)
         r.setCurrentExpr(savedExpr)
         r.setExpectedType(savedExpected)

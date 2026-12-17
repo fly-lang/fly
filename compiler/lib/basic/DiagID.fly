@@ -26,7 +26,6 @@ public enum DiagClass {
     CLASS_NOTE,
     CLASS_REMARK,
     CLASS_WARNING,
-    CLASS_EXTENSION,
     CLASS_ERROR
 }
 

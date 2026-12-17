@@ -24,24 +24,16 @@ public enum ASTStmtKind {
     STMT_CASE
 }
 
-// The base of every statement. `parent` is null on most: the parser sets it only for some, and
-// nothing in the compiler reads it.
+// The base of every statement.
 public class ASTStmt : ASTNode {
 
     ASTStmtKind stmtKind
-    ASTStmt parent
 
     public ASTStmt(const SourceLocation loc, const ASTStmtKind stmtKind) {
         super(ASTKind.STMT, loc)
         this.stmtKind = stmtKind
     }
 
-    public ASTStmt getParent() {
-        return this.parent
-    }
-    public void setParent(const ASTStmt parent) {
-        this.parent = parent
-    }
     public ASTStmtKind getStmtKind() {
         return this.stmtKind
     }

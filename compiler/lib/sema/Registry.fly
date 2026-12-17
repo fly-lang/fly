@@ -93,9 +93,6 @@ public class Registry {
     public DiagnosticsEngine getDiags() {
         return this.diags
     }
-    public SymbolTable getBuiltinScope() {
-        return this.builtinScope
-    }
     public SymbolTable getGlobalScope() {
         return this.globalScope
     }

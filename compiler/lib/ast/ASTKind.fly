@@ -12,14 +12,11 @@ public enum ASTKind {
     MODULE,
     NAMESPACE,
     IMPORT,
-    COMMENT,
     CLASS,
     ENUM,
     ENUM_ENTRY,
     FUNCTION,
-    PARAM,
     VAR,         // global / local var declaration
-    ATTRIBUTE,   // class field
     MODIFIER,
     TYPE,
     STMT,

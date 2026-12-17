@@ -359,10 +359,6 @@ public class ToolChain {
         }
     }
 
-    public bool BuildLib() {
-        return false
-    }
-
     // ── The shared runtime (fly-lang/fly#290) ─────────────────────────────────
     //
     // A program and the dynamic libraries it links must share ONE runtime: its
@@ -1428,21 +1424,6 @@ public class ToolChain {
                 if fs.exists(p) {
                     return p
                 }
-            }
-            i = i + 1
-        }
-        return ""
-    }
-
-    // The path of the file `name` in the first directory of the ";"-list that has it, "" when none
-    // does. Unlike `GetFilePath`, an empty directory is tried too.
-    public string getCompilerRT(const string name, const string pathList) {
-        int n = strlist.segCount(pathList)
-        int i = 0
-        while i < n {
-            string p = path.join(strlist.segAt(pathList, i), name)
-            if fs.exists(p) {
-                return p
             }
             i = i + 1
         }

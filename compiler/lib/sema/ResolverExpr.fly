@@ -695,10 +695,7 @@ public class ResolverExpr {
                 if accValue {
                     accTy = SemaBuiltin.getIntType()
                 }
-                // var slot stays null: codegen reads NON-entry receivers through
-                // the accessor's parent expr (narrowing to SemaVar would need a
-                // new base virtual — the bootstrap mis-dispatches those)
-                SemaEnumAccessor acc = new SemaEnumAccessor(pen, accEntry, null, accName, accTy)
+                SemaEnumAccessor acc = new SemaEnumAccessor(pen, accEntry, accName, accTy)
                 // non-literal receivers (locals, params, field chains like
                 // `this.kind`) travel as the accessor's parent expr; codegen
                 // gens the parent for the runtime i32 value
@@ -918,7 +915,7 @@ public class ResolverExpr {
         if k == SemaKind.CALL {
             return "the result of a call"
         }
-        if k == SemaKind.VALUE || k == SemaKind.ENUM_ENTRY || k == SemaKind.ENUM_LIST {
+        if k == SemaKind.VALUE || k == SemaKind.ENUM_ENTRY {
             return "a constant"
         }
         return "the result of an expression"
@@ -1531,7 +1528,7 @@ public void checkCastTypes(const Resolver r, const SourceLocation loc, const Sem
     SemaEnumType fromEnum = fromType.asEnum()
     SemaEnumType toEnum = toType.asEnum()
     if fromEnum != null && toEnum != null {
-        if fromEnum.isDerivedOrEquals(toEnum) {
+        if fromEnum.isEquals(toEnum) {
             return
         }
     }

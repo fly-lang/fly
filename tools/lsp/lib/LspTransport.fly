@@ -237,18 +237,6 @@ public class LspTransport {
         io.writeString(this.outW, frameFor(body))
     }
 
-    // sendNode — serialize a fly.json tree, send it, AND FREE IT. Every response
-    // path funnels through here so no caller can leak or double-free a tree.
-    public void sendNode(const JsonValue root) {
-        if root == null {
-            return
-        }
-        JsonValue tree = root
-        string body = tree.write()
-        delete tree
-        this.send(body)
-    }
-
     // sendResult — success response for request `idJson` (the id's own JSON
     // text, spliced back verbatim — number, string or null all round-trip).
     public void sendResult(const string idJson, const JsonValue result) {

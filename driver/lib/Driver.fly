@@ -983,7 +983,7 @@ public class Driver {
             fo.addSrcDir(".")
         }
 
-        CompilerInstance ci = new CompilerInstance(null, fo, cgo, topts)
+        CompilerInstance ci = new CompilerInstance(fo, cgo, topts)
         ci.createFileManager()
         // The SourceManager name is what every diagnostic reports as its file, so
         // it must be the SOURCE PATH, not the module stem: stripping `.fly` here

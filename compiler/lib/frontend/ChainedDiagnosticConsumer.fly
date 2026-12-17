@@ -27,11 +27,4 @@ public class ChainedDiagnosticConsumer : DiagnosticConsumer {
             this.secondary.handleDiagnostic(diag)
         }
     }
-
-    public DiagnosticConsumer getPrimary() {
-        return this.primary
-    }
-    public DiagnosticConsumer getSecondary() {
-        return this.secondary
-    }
 }

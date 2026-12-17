@@ -121,10 +121,6 @@ public class Triple {
     public bool isAArch64() {
         return this.arch == Arch.AARCH64 || this.arch == Arch.AARCH64_BE
     }
-    // 32-bit ARM alone: AArch64 big-endian is `Arch.AARCH64_BE`.
-    public bool isArmBigEndian() {
-        return this.arch == Arch.ARMEB
-    }
     // Object format: ELF unless Darwin (Mach-O) or Windows (COFF). ALL Windows
     // environments (msvc AND gnu/gnullvm) emit PE/COFF, not just -msvc.
     public bool isOSBinFormatELF() {

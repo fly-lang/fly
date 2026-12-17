@@ -29,8 +29,7 @@ public class ParserEnum {
         } else {
             p.reportErr(DiagID.err_parser_identifier_expected)
         }
-        List<ASTType> bases = new List<ASTType>()
-        ASTEnum e = ASTBuilder.CreateEnum(p.getModule(), loc, nm, mods, bases)
+        ASTEnum e = ASTBuilder.CreateEnum(p.getModule(), loc, nm, mods)
         e.setNameLoc(nloc)
         List<ASTModifier> noMods = new List<ASTModifier>()   // an entry keeps no modifier
         p.expectPunct("\{")

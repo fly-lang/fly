@@ -24,11 +24,9 @@ public enum Prec {
     AND,
     EQUALITY,
     RELATIONAL,
-    SPACESHIP,
     SHIFT,
     ADDITIVE,
-    MULTIPLICATIVE,
-    POINTERTOMEMBER
+    MULTIPLICATIVE
 }
 
 // getBinOpPrecedence — precedence of a binary operator given its spelling.

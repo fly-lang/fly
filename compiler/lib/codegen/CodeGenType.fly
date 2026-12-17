@@ -120,7 +120,7 @@ public class CodeGenType {
             // class / error → opaque pointer
             r = this.ptrType()
         }
-        // No caching on t.llvmType: a pointer value-struct field does NOT reliably
+        // No caching on the type: a pointer value-struct field does NOT reliably
         // round-trip here (returns garbage), and LLVM interns scalar types anyway, so
         // recomputing is both correct and cheap.
         return r

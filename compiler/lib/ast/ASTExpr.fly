@@ -31,7 +31,6 @@ public class ASTExpr : ASTNode {
 
     ASTExprKind exprKind
     ASTExpr parent
-    ASTExpr child
 
     public ASTExpr(const SourceLocation loc, const ASTExprKind exprKind) {
         super(ASTKind.EXPR, loc)
@@ -59,13 +58,7 @@ public class ASTExpr : ASTNode {
     public ASTExpr getParent() {
         return this.parent
     }
-    public ASTExpr getChild() {
-        return this.child
-    }
     public void setParent(const ASTExpr parent) {
         this.parent = parent
-    }
-    public void setChild(const ASTExpr child) {
-        this.child = child
     }
 }

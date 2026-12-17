@@ -11,7 +11,6 @@ import fly.data.List
 // condition, is null when `for ;;` leaves it out.
 public class ASTLoopStmt : ASTStmt {
 
-    bool verifyConditionAtEnd
     // The condition is the literal `true` (or absent): such a loop never falls
     // through, which is what lets `while true { … return … }` satisfy the
     // every-path-returns rule. Recorded by the parser, so the analysis needs no
@@ -24,15 +23,11 @@ public class ASTLoopStmt : ASTStmt {
 
     public ASTLoopStmt(const SourceLocation loc) {
         super(loc, ASTStmtKind.STMT_LOOP)
-        this.verifyConditionAtEnd = false
         this.endlessCond = false
         this.init = new List<ASTStmt>()
         this.post = new List<ASTStmt>()
     }
 
-    public bool hasVerifyConditionAtEnd() {
-        return this.verifyConditionAtEnd
-    }
     public bool hasEndlessCond() {
         return this.endlessCond
     }
@@ -62,9 +57,6 @@ public class ASTLoopStmt : ASTStmt {
     }
     public void addPost(const ASTStmt s) {
         this.post.add(s)
-    }
-    public void setVerifyConditionAtEnd(const bool v) {
-        this.verifyConditionAtEnd = v
     }
 
     public void accept(const ASTVisitor v) {

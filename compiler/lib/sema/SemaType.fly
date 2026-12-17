@@ -42,22 +42,14 @@ public enum SemaFloatTypeKind {
 public class SemaType : SemaNode {
 
     string typeName
-    pointer llvmType   // CodeGen back-pointer: the lowered LLVM type (null until codegen'd)
 
     public SemaType(const SemaKind kind, const string typeName) {
         super(kind)
         this.typeName = typeName
-        this.llvmType = 0
     }
 
     public string getName() {
         return this.typeName
-    }
-    public pointer getLlvmType() {
-        return this.llvmType
-    }
-    public void setLlvmType(const pointer t) {
-        this.llvmType = t
     }
 
     // asClass — narrow to SemaClassType without a downcast (Fly has none): the base
@@ -311,9 +303,6 @@ public class SemaArrayType : SemaType {
     }
     public SemaType getElementType() {
         return this.elementType
-    }
-    public void setElementType(const SemaType elementType) {
-        this.elementType = elementType
     }
     public long getSize() {
         return this.size
