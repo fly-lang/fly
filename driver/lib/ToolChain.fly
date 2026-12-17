@@ -192,7 +192,6 @@ public string darwinSdkPath() {
 // caller's.
 public class ToolChain {
 
-    DiagnosticsEngine diags
     Triple t
     CodeGenOptions codeGenOpts
     string sharedRt     // the shared runtime linked instead of the archives ("": the archives)
@@ -200,8 +199,7 @@ public class ToolChain {
     int keys            // macOS: the keys of fly.crypto the program names (namedKeys)
     VersionInfo info    // what a Windows program or library says about itself (the caller's)
 
-    public ToolChain(const DiagnosticsEngine diags, const Triple t, const CodeGenOptions codeGenOpts) {
-        this.diags = diags
+    public ToolChain(const Triple t, const CodeGenOptions codeGenOpts) {
         this.t = t
         this.codeGenOpts = codeGenOpts
         this.sharedRt = ""

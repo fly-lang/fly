@@ -1295,8 +1295,6 @@ public class LspAnalyzer {
 
         t.name = v.foundName
         t.useLine = v.foundLine
-        t.useCol = v.foundCol
-        t.useLen = str.len(v.foundName)
 
         // 2) resolve. A hit WITH a receiver chain (p.getX(), p.x, this.x) is a
         //    MEMBER access: the receiver's static class type decides, through

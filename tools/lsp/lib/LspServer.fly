@@ -54,7 +54,6 @@ public class LspServer {
     List<string> bufTexts        // the editor's text of each open file, by index
     string compiledPath          // which file the analyzer's nav state holds
     uint compiledCrc             // CRC-32 of that file's content at compile time
-    List<string> diagFiles       // files carrying squiggles from the last publish
     List<string> textPaths       // the files whose text this message read…
     List<LspText> texts          // …and that text, to convert columns
 
@@ -69,7 +68,6 @@ public class LspServer {
         this.bufTexts = new List<string>()
         this.compiledPath = ""
         this.compiledCrc = 0
-        this.diagFiles = new List<string>()
         this.textPaths = new List<string>()
         this.texts = new List<LspText>()
     }
@@ -612,8 +610,7 @@ public class LspServer {
         // when that file is itself compiled. Cross-file clearing becomes correct
         // only with a true whole-project check (rust-analyzer clears the previous
         // workspace set exactly because its cargo check IS workspace-wide).
-        delete this.diagFiles
-        this.diagFiles = files
+        delete files
         dropDiags(diags)
         delete diags
     }
@@ -1123,7 +1120,6 @@ public class LspServer {
         delete this.analyzer
         delete this.openFiles
         delete this.bufTexts
-        delete this.diagFiles
         this.dropTexts()
         delete this.textPaths
         delete this.texts

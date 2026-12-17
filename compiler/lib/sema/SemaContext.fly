@@ -25,7 +25,6 @@ import fly.str
 // Keep it as long as anything it resolved is in use: the nodes go with it.
 public class SemaContext {
 
-    DiagnosticsEngine diags
     Registry reg
     Pool pool
     // the library being built ("" for a program): its default-namespace symbols
@@ -36,7 +35,6 @@ public class SemaContext {
     public SemaContext(const DiagnosticsEngine diags) {
         this.pool = new Pool()
         this.pool.activate()
-        this.diags = diags
         this.reg = new Registry(diags)
         this.libName = ""
     }

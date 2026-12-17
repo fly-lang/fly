@@ -1568,7 +1568,7 @@ public class Driver {
             lcgo.addDynLib(strlist.segAt(dynLibs, di))
             di = di + 1
         }
-        ToolChain tc = new ToolChain(null, tr, lcgo)
+        ToolChain tc = new ToolChain(tr, lcgo)
         tc.setVersionInfo(this.versionInfo)
         // Link inputs = the emitted object, followed by any .a/.lib positionals the user
         // passed (e.g. the compiler archive when building the driver). BuildOutput links

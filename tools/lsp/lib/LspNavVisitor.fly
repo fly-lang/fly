@@ -32,15 +32,13 @@ public class LspUse {
     public int line
     public int col
     public int len
-    public bool isCall
     public bool isField       // after a dot, or the name of a field in a struct value
 
-    public LspUse(const string name, const int line, const int col, const int len, const bool isCall) {
+    public LspUse(const string name, const int line, const int col, const int len) {
         this.name = name
         this.line = line
         this.col = col
         this.len = len
-        this.isCall = isCall
         this.isField = false
     }
 }
@@ -52,8 +50,6 @@ public class LspTarget {
     public int kind
     public string name
     public int useLine        // where the cursor hit (the USE site)
-    public int useCol
-    public int useLen
     public SemaFunctionBase fn        // kind 1 (free function OR method)
     public SemaClassType cls          // kind 3
     public string varTypeName         // kind 2: the declared type, for hover
@@ -64,8 +60,6 @@ public class LspTarget {
         this.kind = 0
         this.name = ""
         this.useLine = 0
-        this.useCol = 0
-        this.useLen = 0
         this.fn = null
         this.cls = null
         this.varTypeName = ""
@@ -139,7 +133,6 @@ public class LspNavVisitor : ASTVisitor {
     public int foundKind          // 0 none, 1 identifier, 2 call, 3 member, 4 field of a struct value
     public string foundName
     public int foundLine
-    public int foundCol
     public ASTExpr foundExpr      // the hit node itself — its getParent() is the
                                   // RECEIVER chain, which is what method
                                   // resolution types
@@ -164,7 +157,6 @@ public class LspNavVisitor : ASTVisitor {
         this.foundKind = 0
         this.foundName = ""
         this.foundLine = 0
-        this.foundCol = 0
         this.foundExpr = null
         this.foundStruct = null
         this.uses = new List<LspUse>()
@@ -329,7 +321,7 @@ public class LspNavVisitor : ASTVisitor {
                                 if al.isValid() {
                                     info.args.add(new LspUse("",
                                         this.sm.getLineNumber(al),
-                                        this.sm.getColumnNumber(al), 0, false))
+                                        this.sm.getColumnNumber(al), 0))
                                 }
                             }
                         }
@@ -455,7 +447,6 @@ public class LspNavVisitor : ASTVisitor {
                     this.foundKind = kindTag
                     this.foundName = name
                     this.foundLine = line
-                    this.foundCol = col
                 }
             }
         } elsif this.mode == 2 {
@@ -464,7 +455,7 @@ public class LspNavVisitor : ASTVisitor {
                 take = str.equals(name, this.wantName)
             }
             if take {
-                LspUse u = new LspUse(name, line, col, len, kindTag == 2)
+                LspUse u = new LspUse(name, line, col, len)
                 u.isField = kindTag == 3 || kindTag == 4
                 this.uses.add(u)
             }

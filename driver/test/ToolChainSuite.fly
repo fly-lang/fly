@@ -32,7 +32,7 @@ class TestChain {
     public TestChain(const string triple) {
         this.t = tripleParse(triple)
         this.o = new CodeGenOptions()
-        this.tc = new ToolChain(null, this.t, this.o)
+        this.tc = new ToolChain(this.t, this.o)
     }
 
     delete() {
@@ -119,7 +119,7 @@ suite ToolChainSuite {
         case "getPIE truth table (PIE unless Shared/Static)": {
             CodeGenOptions o1 = new CodeGenOptions()
             Triple tr1 = tripleParse("x86_64-unknown-linux-gnu")
-            ToolChain a = new ToolChain(null, tr1, o1)
+            ToolChain a = new ToolChain(tr1, o1)
             assert.assertTrue(a.getPIE(), 20)                  // default: PIE (fly-lang/fly#320)
             o1.setPie(false)
             assert.assertFalse(a.getPIE(), 21)                 // PIE turned off
@@ -130,7 +130,7 @@ suite ToolChainSuite {
             o2.setPie(true)
             o2.setShared(true)
             Triple tr2 = tripleParse("x86_64-unknown-linux-gnu")
-            ToolChain b = new ToolChain(null, tr2, o2)
+            ToolChain b = new ToolChain(tr2, o2)
             assert.assertFalse(b.getPIE(), 23)                 // shared cancels PIE
             delete tr2
             delete tr1
@@ -155,7 +155,7 @@ suite ToolChainSuite {
             CodeGenOptions o = new CodeGenOptions()
             o.setRuntimeLibDir("/nonexistent-fly-libdir")
             Triple tr3 = tripleParse("x86_64-unknown-linux-gnu")
-            ToolChain tc = new ToolChain(null, tr3, o)
+            ToolChain tc = new ToolChain(tr3, o)
             assert.assertFalse(tc.requireFlyArchives(), 40)
             assert.assertStr(tc.GetStdLibPath(), "", 41)
             assert.assertStr(tc.GetRuntimeLibPath(), "", 42)

@@ -37,7 +37,6 @@ public class CodeGenDebug {
     pointer builder
     pointer module             // for its data layout (field offsets of class structs)
     pointer db
-    pointer cu
     pointer cuFile
     pointer scope              // subprogram of the body being generated; 0 outside one
     List<string> fileNames     // source path → DIFile, linear (a module has few files)
@@ -68,7 +67,6 @@ public class CodeGenDebug {
         this.cuFile = this.fileFor(name)
         pointer u
         llvm.diCreateCompileUnit(d, this.cuFile, "Fly Compiler", u)
-        this.cu = u
 
         // Without these two flags LLVM drops the debug info (version mismatch) or
         // picks its default DWARF version per target; clang sets both the same way.
