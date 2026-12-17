@@ -318,4 +318,14 @@ suite TimeFuzzSuite {
             }
         }
     }
+
+    // fuzzed by `fly test --fuzz` (fly-lang/fly#533): any input read with each pattern
+    void parseFuzz(const string data) {
+        for pattern in TimeWords.patterns {
+            string wrong = dateWrong(data, pattern)
+            if wrong != "" {
+                fail 701, "pattern {pattern}: {wrong}"
+            }
+        }
+    }
 }

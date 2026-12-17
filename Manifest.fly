@@ -78,14 +78,16 @@ class Manifest : fly.meta.Manifest {
                     "runtime/lib/ObjHeapState.fly",
                     "runtime/lib/HashState.fly", "runtime/lib/suite_case_child.fly",
                     "runtime/lib/err_msg_at.fly", "runtime/lib/ErrTraceState.fly",
-                    "runtime/lib/coverage_base.fly", "runtime/lib/posix/file_map.fly" } },
+                    "runtime/lib/coverage_base.fly", "runtime/lib/posix/file_map.fly",
+                    "runtime/lib/fuzz_map.fly" } },
         { name = "runtime-macos", os = "macos", lib = "static", artifact = "fly_runtime_lib", dir = "lib",
           files = { "runtime/lib/macos/runtime.fly", "runtime/lib/posix/proc_spawn.fly",
                     "runtime/lib/zone_table.fly",
                     "runtime/lib/ObjHeapState.fly",
                     "runtime/lib/HashState.fly", "runtime/lib/suite_case_child.fly",
                     "runtime/lib/err_msg_at.fly", "runtime/lib/ErrTraceState.fly",
-                    "runtime/lib/coverage_base.fly", "runtime/lib/posix/file_map.fly" } },
+                    "runtime/lib/coverage_base.fly", "runtime/lib/posix/file_map.fly",
+                    "runtime/lib/fuzz_map.fly" } },
         { name = "runtime-windows", os = "windows", lib = "static", artifact = "fly_runtime_lib", dir = "lib",
           files = { "runtime/lib/windows/runtime.fly", "runtime/lib/windows/ecdsa_load.fly",
                     "runtime/lib/windows/aes_load.fly",
@@ -93,7 +95,8 @@ class Manifest : fly.meta.Manifest {
                     "runtime/lib/ObjHeapState.fly",
                     "runtime/lib/HashState.fly", "runtime/lib/suite_case_child.fly",
                     "runtime/lib/err_msg_at.fly", "runtime/lib/ErrTraceState.fly",
-                    "runtime/lib/coverage_base.fly", "runtime/lib/windows/file_map.fly" } },
+                    "runtime/lib/coverage_base.fly", "runtime/lib/windows/file_map.fly",
+                    "runtime/lib/fuzz_map.fly" } },
         // TLS and the keys of fly.crypto, the things only a library of the
         // system does: one of these archives is linked with the runtime, the stub when
         // the program wants none of them (ToolChain.addTlsArchives). On Windows the

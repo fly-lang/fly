@@ -1,0 +1,988 @@
+// The fuzzer of `fly test --fuzz` (fly-lang/fly#533). A program does not call it: the test
+// runner the compiler writes for a suite calls it, once for each method whose name ends in
+// `Fuzz` and takes one `const string`:
+//
+// ```fly
+// suite HeaderFuzzSuite {
+//     void parseFuzz(const string data) {
+//         handle {
+//             parseHeader(data)
+//         }
+//     }
+// }
+// ```
+//
+// The method gets inputs, one per call. A failure it handles is an answer like another; a
+// failure that leaves it, a run-time error or a crash is a **finding**, and its input is saved
+// in `fuzz/<suite>/<method>/` next to the suite's file.
+//
+// **`fly test`** (a build without `--fuzz`) runs the method once with each saved input: an
+// input that found a defect stays as a test that the defect is gone.
+//
+// **`fly test --fuzz`** (a build with `--fuzz`) fuzzes each method for `FLY_FUZZ_TIME` seconds
+// (60 by default), in a process of its own that the suite's process watches, so that a
+// crash, a run-time error or an input that never ends is seen and its input saved. The
+// fuzzer starts from the inputs kept in `.fly/fuzz/<suite>/<method>/` of the current
+// directory (an empty one the first time) and from the saved ones, changes them, and keeps
+// the inputs that make the code run blocks, or block counts, that no input did before. It
+// also takes the values the code compares the input with (a number, a string `==`, a
+// `str.startsWith`...) and tries them in the input. It stops at the first finding.
+//
+// The variables: `FLY_FUZZ_TIME` the seconds of each method; `FLY_FUZZ_SEED` the start of
+// the random numbers (a number), to run the same inputs again on the same machine.
+// `FLY_FUZZ_TARGET` and `FLY_FUZZ_STATE` are what the suite's process gives the one that
+// fuzzes: not to be set by hand.
+namespace fly.fuzzer
+
+import fly.data.List
+import fly.data.Map
+import fly.data.Set
+import fly.llvm
+import fly.math
+import fly.mem
+import fly.os.env
+import fly.os.fs
+import fly.os.fs.DirEntry
+import fly.os.io
+import fly.os.path
+import fly.os.proc
+import fly.os.proc.Command
+import fly.os.proc.Output
+import fly.os.proc.ProcError
+import fly.runtime
+import fly.str
+
+// The run of one method: replaying the saved inputs, watching the process that fuzzes it,
+// or fuzzing it. One at a time, the runner calls `begin`, then `more` and `input` and `done`
+// for each input, then `end` and `inputs`.
+class FuzzRun {
+    static bool fuzzing = false     // a build with --fuzz
+    static bool child = false       // this process fuzzes the method
+    static bool found = false
+    static string suiteName = ""
+    static string method = ""
+    static string saved = ""        // fuzz/<suite>/<method> next to the suite's file
+    static string kept = ""         // .fly/fuzz/<suite>/<method>
+    static string current = ""      // the input being run
+    static int ran = 0              // inputs run (replay), or 1 (the method was fuzzed)
+    static int failed = 0
+    // replaying
+    static List<string> files
+    static int pos = 0
+    // fuzzing
+    static List<string> corpus
+    static List<string> dict        // texts the code compared the input with
+    static Set<string> known        // dict, to add a text once
+    static List<long> cmpA          // numbers the code compared: one with the other
+    static List<long> cmpB
+    static List<int> cmpSize
+    static int queued = 0           // the corpus is run once as it is before any change
+    static pointer table = 0        // the runtime's counters (fuzz_map)
+    static pointer virgin = 0       // per counter, the buckets of counts seen
+    static pointer buf = 0          // where an input is changed
+    static pointer state = 0        // the file the watching process reads
+    static ulong rnd = 0
+    static long deadline = 0
+    static long runs = 0
+    static int blocks = 0
+    static int keptCount = 0
+}
+
+// The longest input, in bytes.
+private class FuzzLimit {
+    static const int MAX_LEN = 4096
+    // the file the watching process reads: 64 bytes (status, length of the input, runs,
+    // blocks, inputs kept, failure code), then the input
+    static const int STATE_SIZE = 4160
+}
+
+// begin — whether this process runs inputs through `method` of the suite `suiteName`, whose file is
+// in `dir`; `fuzzing` for a build with --fuzz. In the suite's process of such a build it starts
+// the process that fuzzes the method, waits for it, reports, and says no.
+public bool begin(const string suiteName, const string method, const string dir, const bool fuzzing) {
+    FuzzRun.suiteName = suiteName
+    FuzzRun.method = method
+    FuzzRun.fuzzing = fuzzing
+    FuzzRun.child = false
+    FuzzRun.found = false
+    FuzzRun.ran = 0
+    FuzzRun.failed = 0
+    FuzzRun.saved = path.join(path.join(path.join(dir, "fuzz"), suiteName), method)
+    FuzzRun.kept = path.join(path.join(path.join(".fly", "fuzz"), suiteName), method)
+    if fuzzing == false {
+        return replayBegin()
+    }
+    bool set = false
+    string target = ""
+    set, target = env.find("FLY_FUZZ_TARGET")
+    if set == false {
+        watch()
+        return false
+    }
+    if target != "{suiteName}.{method}" {
+        return false
+    }
+    return fuzzBegin()
+}
+
+// more — whether there is another input.
+public bool more() {
+    if FuzzRun.fuzzing == false {
+        return FuzzRun.pos < FuzzRun.files.size()
+    }
+    if FuzzRun.found {
+        return false
+    }
+    if (FuzzRun.runs & 63) == 0 && monoNs() >= FuzzRun.deadline {
+        return false
+    }
+    return true
+}
+
+// input — the next input.
+public string input() {
+    if FuzzRun.fuzzing == false {
+        string name = FuzzRun.files.get(FuzzRun.pos)
+        FuzzRun.pos = FuzzRun.pos + 1
+        FuzzRun.ran = FuzzRun.ran + 1
+        string data = ""
+        handle {
+            data = fs.readBytes(path.join(FuzzRun.saved, name))
+        }
+        FuzzRun.current = name
+        io.print("    {name} ...")
+        return data
+    }
+    string next = ""
+    if FuzzRun.queued < FuzzRun.corpus.size() {
+        next = FuzzRun.corpus.get(FuzzRun.queued)
+        FuzzRun.queued = FuzzRun.queued + 1
+    } else {
+        next = mutate(FuzzRun.corpus.get(below((int)FuzzRun.corpus.size())))
+    }
+    FuzzRun.current = next
+    FuzzRun.runs = FuzzRun.runs + 1
+    showInput(next)
+    // last: what runs from here on counts for the input
+    mem.zero(FuzzRun.table, 65536)
+    mem.writeInt(FuzzRun.table, 65536, 0)
+    mem.writeInt(FuzzRun.table, 77832, 0)
+    return next
+}
+
+// done — the input ended, with the failure `code` (0: none) and its message `msg` (a C string)
+// leaving the method.
+public void done(const int code, const pointer msg) {
+    if FuzzRun.fuzzing == false {
+        if code == 0 {
+            io.printLn(" ok")
+        } else {
+            FuzzRun.failed = FuzzRun.failed + 1
+            io.printLn(" FAIL({code}): {cText(msg)}")
+        }
+        return
+    }
+    if code != 0 {
+        FuzzRun.found = true
+        mem.writeInt(FuzzRun.state, 24, code)
+        mem.writeInt(FuzzRun.state, 0, 2)
+        runtime.err_print(code, msg)
+        return
+    }
+    if newCoverage() {
+        keep(FuzzRun.current)
+        harvest()
+    } elsif (FuzzRun.runs & 31) == 0 {
+        harvest()
+    }
+}
+
+// end — the method is done: how many of its inputs failed.
+public int end() {
+    if FuzzRun.fuzzing == false {
+        delete FuzzRun.files
+        return FuzzRun.failed
+    }
+    if FuzzRun.child == false {
+        return FuzzRun.failed
+    }
+    mem.writeLong(FuzzRun.state, 8, FuzzRun.runs)
+    mem.writeInt(FuzzRun.state, 16, FuzzRun.blocks)
+    mem.writeInt(FuzzRun.state, 20, FuzzRun.keptCount)
+    if FuzzRun.found == false {
+        mem.writeInt(FuzzRun.state, 0, 1)
+    }
+    delete FuzzRun.corpus
+    delete FuzzRun.dict
+    delete FuzzRun.known
+    delete FuzzRun.cmpA
+    delete FuzzRun.cmpB
+    delete FuzzRun.cmpSize
+    mem.free(FuzzRun.virgin, 65536)
+    mem.free(FuzzRun.buf, FuzzLimit.MAX_LEN * 2)
+    if FuzzRun.found {
+        return 1
+    }
+    return 0
+}
+
+// inputs — how many inputs the method ran, as cases of the suite.
+public int inputs() {
+    return FuzzRun.ran
+}
+
+// ── Replaying the saved inputs ───────────────────────────────────────────────
+
+// replayBegin — the saved inputs of the method, in the order of their names.
+private bool replayBegin() {
+    FuzzRun.files = new List<string>()
+    FuzzRun.pos = 0
+    if fs.isDir(FuzzRun.saved) == false {
+        return false
+    }
+    handle {
+        List<DirEntry> all = fs.dirRead(FuzzRun.saved)
+        for e in all {
+            if str.startsWith(e.name, ".") == false {
+                FuzzRun.files.add(e.name)
+            }
+        }
+        delete all
+    }
+    FuzzRun.files.sort()
+    if FuzzRun.files.size() == 0 {
+        return false
+    }
+    io.printLn("  {FuzzRun.method}")
+    return true
+}
+
+// ── The suite's process: watching the one that fuzzes ───────────────────────
+
+// fuzzSeconds — FLY_FUZZ_TIME, else 60.
+private int fuzzSeconds() {
+    bool set = false
+    string v = ""
+    set, v = env.find("FLY_FUZZ_TIME")
+    int s = 60
+    if set {
+        handle {
+            s = str.toInt(str.trim(v))
+        }
+        if error || s <= 0 {
+            s = 60
+        }
+    }
+    return s
+}
+
+// watch — run this program again to fuzz the method, wait for it, report and save a finding.
+private void watch() {
+    FuzzRun.ran = 1
+    int seconds = fuzzSeconds()
+    io.printLn("  {FuzzRun.method}")
+    io.print("    fuzz {seconds} s ...")
+    string stateFile = path.absolute(path.join(FuzzRun.kept, ".state"))
+    handle {
+        fs.dirCreateAll(FuzzRun.kept, 493)
+        fs.writeBytes(stateFile, zeros(FuzzLimit.STATE_SIZE), 420)
+    }
+    if error {
+        FuzzRun.failed = 1
+        io.printLn(" FAIL({error.code}): cannot write in {FuzzRun.kept}: {error.message}")
+        return
+    }
+    Command c = new Command()
+    c.program = env.exePath()
+    c.timeoutMs = (seconds + 30) * 1000
+    c.env = new Map<string, string>()
+    c.env.put("FLY_FUZZ_TARGET", "{FuzzRun.suiteName}.{FuzzRun.method}")
+    c.env.put("FLY_FUZZ_STATE", stateFile)
+    Output o = new Output()
+    bool late = false
+    string why = ""
+    handle {
+        o = proc.capture(c)
+    }
+    if error {
+        if error.code == ProcError.TIMED_OUT {
+            late = true
+        } else {
+            why = error.message
+        }
+    }
+    delete c.env
+    if str.isEmpty(why) == false {
+        FuzzRun.failed = 1
+        io.printLn(" FAIL(1): the program cannot run again: {why}")
+        return
+    }
+    string st = ""
+    handle {
+        st = fs.readBytes(stateFile)
+    }
+    if str.len(st) < 64 {
+        FuzzRun.failed = 1
+        io.printLn(" FAIL(1): the process that fuzzes said nothing (exit code {o.code})")
+        showLines(o.err, 8)
+        return
+    }
+    int status = readInt(st, 0)
+    if late == false && status == 1 && o.code == 0 {
+        io.printLn(" ok: {readLong(st, 8)} runs, {readInt(st, 16)} blocks, {readInt(st, 20)} inputs kept")
+        return
+    }
+    FuzzRun.failed = 1
+    int n = readInt(st, 4)
+    if n < 0 || n > FuzzLimit.MAX_LEN || 64 + n > str.len(st) {
+        n = 0
+    }
+    string data = str.substring(st, 64, 64 + n)
+    string file = save(data)
+    if late {
+        io.printLn(" FOUND: an input that does not end (stopped after {seconds + 30} s)")
+    } elsif status == 2 {
+        io.printLn(" FOUND({readInt(st, 24)}): a failure left the method")
+    } else {
+        io.printLn(" FOUND({o.code}): the process ended")
+    }
+    io.printLn("      input: {file} ({n} bytes) {preview(data)}")
+    showLines(o.err, 8)
+}
+
+// save — `data` in the saved inputs of the method, named by its hash; the path, or why not.
+private string save(const string data) {
+    string file = path.join(FuzzRun.saved, hashName(data))
+    handle {
+        fs.dirCreateAll(FuzzRun.saved, 493)
+        fs.writeBytes(file, data, 420)
+    }
+    if error {
+        return "(not saved: {error.message})"
+    }
+    return file
+}
+
+// showLines — the first `max` lines of `text`, indented under the result.
+private void showLines(const string text, const int max) {
+    int n = str.len(text)
+    int start = 0
+    int lines = 0
+    int i = 0
+    while i <= n && lines < max {
+        if i == n || str.byteAt(text, i) == 10 {
+            string line = str.trim(str.substring(text, start, i))
+            if str.isEmpty(line) == false {
+                io.printLn("      {line}")
+                lines = lines + 1
+            }
+            start = i + 1
+        }
+        i = i + 1
+    }
+}
+
+// preview — the first bytes of `data`: hexadecimal, and as text where they are letters.
+private string preview(const string data) {
+    int n = str.len(data)
+    int k = n
+    if k > 24 {
+        k = 24
+    }
+    string hex = ""
+    string text = ""
+    int i = 0
+    while i < k {
+        int b = (int)str.byteAt(data, i) & 255
+        hex += hexByte(b)
+        hex += " "
+        if b >= 32 && b < 127 && b != 34 && b != 92 {
+            text += str.substring(data, i, i + 1)
+        } else {
+            text += "."
+        }
+        i = i + 1
+    }
+    if k < n {
+        hex += "... "
+        text += "..."
+    }
+    return "{hex}\"{text}\""
+}
+
+// ── The process that fuzzes ──────────────────────────────────────────────────
+
+// fuzzBegin — the corpus, the tables and the file of the state.
+private bool fuzzBegin() {
+    FuzzRun.child = true
+    FuzzRun.runs = 0
+    FuzzRun.blocks = 0
+    FuzzRun.keptCount = 0
+    FuzzRun.queued = 0
+    FuzzRun.corpus = new List<string>()
+    FuzzRun.dict = new List<string>()
+    FuzzRun.known = new Set<string>()
+    FuzzRun.cmpA = new List<long>()
+    FuzzRun.cmpB = new List<long>()
+    FuzzRun.cmpSize = new List<int>()
+    pointer t = 0
+    runtime.fuzz_map(t)
+    FuzzRun.table = t
+    FuzzRun.virgin = mem.alloc(65536)
+    mem.zero(FuzzRun.virgin, 65536)
+    FuzzRun.buf = mem.alloc(FuzzLimit.MAX_LEN * 2)
+    FuzzRun.state = mapState()
+    long now = monoNs()
+    FuzzRun.deadline = now + (long)fuzzSeconds() * 1000000000
+    FuzzRun.rnd = startRandom(now)
+    loadDir(FuzzRun.kept)
+    loadDir(FuzzRun.saved)
+    if FuzzRun.corpus.size() == 0 {
+        FuzzRun.corpus.add("")
+    }
+    return true
+}
+
+// mapState — FLY_FUZZ_STATE mapped, or a block of this process when it cannot be.
+private pointer mapState() {
+    bool set = false
+    string file = ""
+    set, file = env.find("FLY_FUZZ_STATE")
+    pointer p = 0
+    if set {
+        int n = str.len(file)
+        pointer cs = mem.alloc(n + 1)
+        pointer src = 0
+        llvm.strGetPtr(file, src)
+        mem.copy(cs, src, n)
+        mem.writeByte(cs, n, 0)
+        runtime.file_map(cs, (long)FuzzLimit.STATE_SIZE, p)
+        mem.free(cs, n + 1)
+    }
+    if p == 0 {
+        p = mem.alloc(FuzzLimit.STATE_SIZE)
+        mem.zero(p, FuzzLimit.STATE_SIZE)
+    }
+    return p
+}
+
+// startRandom — FLY_FUZZ_SEED, else from the clock. Never 0.
+private ulong startRandom(const long now) {
+    bool set = false
+    string v = ""
+    set, v = env.find("FLY_FUZZ_SEED")
+    ulong r = (ulong)now
+    if set {
+        handle {
+            r = (ulong)str.toLong(str.trim(v))
+        }
+    }
+    r = r ^ 2654435769
+    if r == 0 {
+        r = 1
+    }
+    return r
+}
+
+// loadDir — the files of `dir` into the corpus, cut to the longest input.
+private void loadDir(const string dir) {
+    if fs.isDir(dir) == false {
+        return
+    }
+    handle {
+        List<DirEntry> all = fs.dirRead(dir)
+        List<string> names = new List<string>()
+        for e in all {
+            if str.startsWith(e.name, ".") == false {
+                names.add(e.name)
+            }
+        }
+        delete all
+        names.sort()
+        for name in names {
+            string data = ""
+            handle {
+                data = fs.readBytes(path.join(dir, name))
+            }
+            if str.len(data) > FuzzLimit.MAX_LEN {
+                data = str.substring(data, 0, FuzzLimit.MAX_LEN)
+            }
+            FuzzRun.corpus.add(data)
+        }
+        delete names
+    }
+}
+
+// showInput — the input about to run, where the watching process finds it if this one ends.
+private void showInput(const string s) {
+    int n = str.len(s)
+    pointer src = 0
+    llvm.strGetPtr(s, src)
+    mem.copy(FuzzRun.state + 64, src, n)
+    mem.writeInt(FuzzRun.state, 4, n)
+    mem.writeLong(FuzzRun.state, 8, FuzzRun.runs)
+}
+
+// bucket — the bit of a count: 1, 2, 3, 4-7, 8-15, 16-31, 32-127, 128-255.
+private int bucket(const int c) {
+    if c <= 2 {
+        return c
+    }
+    if c == 3 {
+        return 4
+    }
+    if c <= 7 {
+        return 8
+    }
+    if c <= 15 {
+        return 16
+    }
+    if c <= 31 {
+        return 32
+    }
+    if c <= 127 {
+        return 64
+    }
+    return 128
+}
+
+// newCoverage — whether the input made a counter reach a bucket no input did before.
+private bool newCoverage() {
+    bool fresh = false
+    pointer t = FuzzRun.table
+    int i = 0
+    while i < 65536 {
+        if mem.readLong(t, i) != 0 {
+            int k = 0
+            while k < 8 {
+                int c = (int)mem.readByte(t, i + k) & 255
+                if c != 0 {
+                    int bit = bucket(c)
+                    int seen = (int)mem.readByte(FuzzRun.virgin, i + k) & 255
+                    if (seen & bit) == 0 {
+                        if seen == 0 {
+                            FuzzRun.blocks = FuzzRun.blocks + 1
+                        }
+                        mem.writeByte(FuzzRun.virgin, i + k, (byte)(seen | bit))
+                        fresh = true
+                    }
+                }
+                k = k + 1
+            }
+        }
+        i = i + 8
+    }
+    return fresh
+}
+
+// keep — `s` joins the corpus, and the files of the kept inputs.
+private void keep(const string s) {
+    FuzzRun.corpus.add(s)
+    FuzzRun.keptCount = FuzzRun.keptCount + 1
+    handle {
+        fs.writeBytes(path.join(FuzzRun.kept, hashName(s)), s, 420)
+    }
+}
+
+// harvest — the values the code compared while the input ran.
+private void harvest() {
+    pointer t = FuzzRun.table + 65536
+    int n = mem.readInt(t, 0)
+    if n > 512 {
+        n = 512
+    }
+    int j = 0
+    while j < n {
+        pointer e = t + 8 + j * 24
+        long a = mem.readLong(e, 0)
+        long b = mem.readLong(e, 8)
+        int size = mem.readInt(e, 16)
+        if FuzzRun.cmpA.size() < 4096 {
+            FuzzRun.cmpA.add(a)
+            FuzzRun.cmpB.add(b)
+            FuzzRun.cmpSize.add(size)
+        } else {
+            int at = below(4096)
+            FuzzRun.cmpA.set(at, a)
+            FuzzRun.cmpB.set(at, b)
+            FuzzRun.cmpSize.set(at, size)
+        }
+        j = j + 1
+    }
+    pointer x = FuzzRun.table + 77832
+    int m = mem.readInt(x, 0)
+    if m > 64 {
+        m = 64
+    }
+    j = 0
+    while j < m {
+        pointer e = x + 8 + j * 128
+        string one = textAt(e)
+        string two = textAt(e + 64)
+        bool inOne = str.isEmpty(one) == false && str.contains(FuzzRun.current, one)
+        bool inTwo = str.isEmpty(two) == false && str.contains(FuzzRun.current, two)
+        if inOne && inTwo == false {
+            word(two)
+        } elsif inTwo && inOne == false {
+            word(one)
+        }
+        j = j + 1
+    }
+}
+
+// textAt — the text an entry of the runtime's table holds at `e`: a length, then the bytes.
+private string textAt(const pointer e) {
+    int n = mem.readInt(e, 0)
+    if n <= 0 || n > 60 {
+        return ""
+    }
+    return str.fromBytes(e + 4, n)
+}
+
+// word — `w` joins the texts the inputs are given, once.
+private void word(const string w) {
+    if str.isEmpty(w) || FuzzRun.known.has(w) || FuzzRun.dict.size() >= 1024 {
+        return
+    }
+    FuzzRun.known.add(w)
+    FuzzRun.dict.add(w)
+}
+
+// ── Changing an input ────────────────────────────────────────────────────────
+
+// mutate — `src` changed one to four times.
+private string mutate(const string src) {
+    int len = str.len(src)
+    if len > FuzzLimit.MAX_LEN {
+        len = FuzzLimit.MAX_LEN
+    }
+    pointer p = 0
+    llvm.strGetPtr(src, p)
+    mem.copy(FuzzRun.buf, p, len)
+    int ops = 1 + below(4)
+    while ops > 0 {
+        len = change(len)
+        ops = ops - 1
+    }
+    return str.fromBytes(FuzzRun.buf, len)
+}
+
+// change — one change of the `len` bytes of the buffer; the new length.
+private int change(const int len) {
+    pointer b = FuzzRun.buf
+    int k = below(11)
+    if len == 0 && k < 3 {
+        k = 3
+    }
+    switch k {
+        case 0:
+            int i = below(len)
+            int v = (int)mem.readByte(b, i) & 255
+            mem.writeByte(b, i, (byte)(v ^ (1 << below(8))))
+        case 1:
+            mem.writeByte(b, below(len), (byte)below(256))
+        case 2:
+            mem.writeByte(b, below(len), (byte)interesting())
+        case 3:
+            return insertByte(len, below(len + 1), below(256))
+        case 4:
+            return cut(len)
+        case 5, 6:
+            return useWord(len)
+        case 7, 8:
+            return useNumber(len)
+        case 9:
+            return splice(len)
+        default:
+            return copyInside(len)
+    }
+    return len
+}
+
+// interesting — a byte that ends or turns things: 0, 1, 10, 32, 34, 48, 57, 127, 128, 255.
+private int interesting() {
+    int[] all = {0, 1, 10, 32, 34, 48, 57, 127, 128, 255}
+    return all[below(10)]
+}
+
+// insertByte — `v` at `at`; the new length.
+private int insertByte(const int len, const int at, const int v) {
+    if len >= FuzzLimit.MAX_LEN {
+        return len
+    }
+    pointer b = FuzzRun.buf
+    mem.move(b + at + 1, b + at, len - at)
+    mem.writeByte(b, at, (byte)v)
+    return len + 1
+}
+
+// cut — a few bytes taken out; the new length.
+private int cut(const int len) {
+    if len == 0 {
+        return 0
+    }
+    int at = below(len)
+    int most = len - at
+    if most > 16 {
+        most = 16
+    }
+    int n = 1 + below(most)
+    pointer b = FuzzRun.buf
+    mem.move(b + at, b + at + n, len - at - n)
+    return len - n
+}
+
+// put — the `n` bytes at `src` at `at`, over what is there or moved after them; the new length.
+private int put(const int len, const int at, const pointer src, const int n, const bool over) {
+    pointer b = FuzzRun.buf
+    int k = n
+    if over {
+        if at + k > FuzzLimit.MAX_LEN {
+            k = FuzzLimit.MAX_LEN - at
+        }
+        mem.move(b + at, src, k)
+        if at + k > len {
+            return at + k
+        }
+        return len
+    }
+    if len + k > FuzzLimit.MAX_LEN {
+        k = FuzzLimit.MAX_LEN - len
+    }
+    if k <= 0 {
+        return len
+    }
+    mem.move(b + at + k, b + at, len - at)
+    mem.move(b + at, src, k)
+    return len + k
+}
+
+// useWord — a text the code compared the input with, put somewhere; the new length.
+private int useWord(const int len) {
+    if FuzzRun.dict.size() == 0 {
+        return insertByte(len, below(len + 1), below(256))
+    }
+    string w = FuzzRun.dict.get(below((int)FuzzRun.dict.size()))
+    pointer p = 0
+    llvm.strGetPtr(w, p)
+    int at = 0
+    if below(4) != 0 {
+        at = below(len + 1)
+    }
+    return put(len, at, p, str.len(w), below(2) == 0)
+}
+
+// useNumber — a number the code compared: where the input holds one side, the other side
+// instead, in its bytes (little-endian) or in decimal; or the length, when the code compared
+// it. The new length.
+private int useNumber(const int len) {
+    int n = (int)FuzzRun.cmpA.size()
+    if n == 0 {
+        return insertByte(len, below(len + 1), interesting())
+    }
+    int j = below(n)
+    long a = FuzzRun.cmpA.get(j)
+    long c = FuzzRun.cmpB.get(j)
+    if below(2) == 0 {
+        long t = a
+        a = c
+        c = t
+    }
+    if a == (long)len && c >= 0 && c <= (long)FuzzLimit.MAX_LEN {
+        int want = (int)c
+        int now = len
+        while now < want {
+            mem.writeByte(FuzzRun.buf, now, (byte)below(256))
+            now = now + 1
+        }
+        return want
+    }
+    int size = FuzzRun.cmpSize.get(j)
+    if below(2) == 0 {
+        return replaceDecimal(len, a, c)
+    }
+    return replaceBytes(len, a, c, size)
+}
+
+// replaceBytes — the `size` bytes of `a`, little-endian, found from a random place, become
+// those of `c`.
+private int replaceBytes(const int len, const long a, const long c, const int size) {
+    if size < 1 || size > 8 || len < size {
+        return len
+    }
+    pointer b = FuzzRun.buf
+    int start = below(len - size + 1)
+    int tries = 0
+    while tries <= len - size {
+        int at = (start + tries) % (len - size + 1)
+        bool same = true
+        int k = 0
+        while same && k < size {
+            int want = (int)((a >> (k * 8)) & 255)
+            same = ((int)mem.readByte(b, at + k) & 255) == want
+            k = k + 1
+        }
+        if same {
+            k = 0
+            while k < size {
+                mem.writeByte(b, at + k, (byte)((c >> (k * 8)) & 255))
+                k = k + 1
+            }
+            return len
+        }
+        tries = tries + 1
+    }
+    // not there: the bytes of `c` somewhere
+    pointer tmp = mem.alloc(8)
+    int k = 0
+    while k < size {
+        mem.writeByte(tmp, k, (byte)((c >> (k * 8)) & 255))
+        k = k + 1
+    }
+    int r = put(len, below(len + 1), tmp, size, below(2) == 0)
+    mem.free(tmp, 8)
+    return r
+}
+
+// replaceDecimal — `a` written in decimal in the input becomes `c`; else `c` goes somewhere.
+private int replaceDecimal(const int len, const long a, const long c) {
+    string aDec = "{a}"
+    string cDec = "{c}"
+    string text = str.fromBytes(FuzzRun.buf, len)
+    bool there = false
+    int at = 0
+    there, at = str.find(text, aDec)
+    pointer p = 0
+    llvm.strGetPtr(cDec, p)
+    if there == false {
+        return put(len, below(len + 1), p, str.len(cDec), false)
+    }
+    int an = str.len(aDec)
+    // take `aDec` out, then put `cDec` in its place
+    pointer b = FuzzRun.buf
+    mem.move(b + at, b + at + an, len - at - an)
+    return put(len - an, at, p, str.len(cDec), false)
+}
+
+// splice — a piece of another input of the corpus, put somewhere; the new length.
+private int splice(const int len) {
+    string other = FuzzRun.corpus.get(below((int)FuzzRun.corpus.size()))
+    int on = str.len(other)
+    if on == 0 {
+        return cut(len)
+    }
+    int from = below(on)
+    int n = 1 + below(on - from)
+    pointer p = 0
+    llvm.strGetPtr(other, p)
+    return put(len, below(len + 1), p + from, n, below(2) == 0)
+}
+
+// copyInside — a piece of the input repeated somewhere else in it; the new length.
+private int copyInside(const int len) {
+    if len == 0 {
+        return insertByte(len, 0, below(256))
+    }
+    int from = below(len)
+    int most = len - from
+    if most > 32 {
+        most = 32
+    }
+    int n = 1 + below(most)
+    pointer tmp = mem.alloc(32)
+    mem.copy(tmp, FuzzRun.buf + from, n)
+    int r = put(len, below(len + 1), tmp, n, below(2) == 0)
+    mem.free(tmp, 32)
+    return r
+}
+
+// ── Small things ─────────────────────────────────────────────────────────────
+
+// below — a random number from 0 to `n` - 1 (xorshift); 0 when `n` is not above 0.
+private int below(const int n) {
+    if n <= 0 {
+        return 0
+    }
+    ulong x = FuzzRun.rnd
+    x = x ^ (x << 13)
+    x = x ^ (x >> 7)
+    x = x ^ (x << 17)
+    FuzzRun.rnd = x
+    return (int)(x % (ulong)n)
+}
+
+// monoNs — the monotonic clock, in nanoseconds.
+private long monoNs() {
+    long t = 0
+    runtime.time_mono_ns(t)
+    return t
+}
+
+// zeros — `n` bytes 0.
+private string zeros(const int n) {
+    pointer p = mem.alloc(n)
+    mem.zero(p, n)
+    string s = str.fromBytes(p, n)
+    mem.free(p, n)
+    return s
+}
+
+// readInt / readLong — little-endian numbers in the bytes of `s`.
+private int readInt(const string s, const int at) {
+    int v = 0
+    int k = 3
+    while k >= 0 {
+        v = (v << 8) | ((int)str.byteAt(s, at + k) & 255)
+        k = k - 1
+    }
+    return v
+}
+
+// The 8 bytes at `at`.
+private long readLong(const string s, const int at) {
+    long v = 0
+    int k = 7
+    while k >= 0 {
+        v = (v << 8) | ((long)str.byteAt(s, at + k) & 255)
+        k = k - 1
+    }
+    return v
+}
+
+// hexByte — `b` as two hexadecimal digits.
+private string hexByte(const int b) {
+    string digits = "0123456789abcdef"
+    return str.concat(str.substring(digits, (b >> 4) & 15, ((b >> 4) & 15) + 1),
+            str.substring(digits, b & 15, (b & 15) + 1))
+}
+
+// hashName — 16 hexadecimal digits of a hash (FNV-1a) of `data`: the name of its file.
+private string hashName(const string data) {
+    ulong h = 2166136261
+    int n = str.len(data)
+    int i = 0
+    while i < n {
+        ulong c = (ulong)((int)str.byteAt(data, i) & 255)
+        h = math.wrapMulUL(h ^ c, 1099511628211)
+        i = i + 1
+    }
+    string name = ""
+    int k = 7
+    while k >= 0 {
+        name += hexByte((int)((h >> (k * 8)) & 255))
+        k = k - 1
+    }
+    return name
+}
+
+// cText — the C string at `p`, "" for none.
+private string cText(const pointer p) {
+    if p == 0 {
+        return ""
+    }
+    int n = 0
+    while mem.readByte(p, n) != 0 && n < 4096 {
+        n = n + 1
+    }
+    return str.fromBytes(p, n)
+}

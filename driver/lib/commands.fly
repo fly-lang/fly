@@ -415,6 +415,13 @@ public int cmdRun(const string profile, const string binKey, const bool force) {
     return result
 }
 
+// FuzzOption — whether this run of `fly test` was given --fuzz, and the seconds of
+// --fuzz-time (0: the fuzzer's own default) (fly-lang/fly#533).
+public class FuzzOption {
+    public static bool on = false
+    public static int seconds = 0
+}
+
 // CoverageOption — whether this run of `fly build` or `fly test` was given --coverage
 // (fly-lang/fly#223).
 public class CoverageOption {
@@ -529,6 +536,7 @@ public int testPackage(const string profile, const bool force, const string targ
     Builder b = new Builder(m, prof, true)
     b.setForce(force)
     b.setCoverage(CoverageOption.on)
+    b.setFuzz(FuzzOption.on)
     b.setWorkspace(workspace.enclosing())
     b.setOutRoot(outDir)
     if b.chooseSuiteTarget(targetKey) == false {
@@ -567,7 +575,9 @@ public int testPackage(const string profile, const bool force, const string targ
     int wn = strlist.segCount(all)
     while wi < wn {
         string cand = strlist.segAt(all, wi)
-        if str.endsWith(cand, "Suite.fly") && workspace.insidePackages(cand, skip) == false {
+        // with --fuzz, only the suites that have a fuzz method (a method `…Fuzz(`)
+        if str.endsWith(cand, "Suite.fly") && workspace.insidePackages(cand, skip) == false
+                && (FuzzOption.on == false || hasFuzzMethod(cand)) {
             string acc = str.concat(list, str.concat(cand, nl))
             list = acc
         }
@@ -579,6 +589,10 @@ public int testPackage(const string profile, const bool force, const string targ
         delete b
         delete mh
         return 0
+    }
+    // the seconds each fuzz method is fuzzed, for the suites run below
+    if FuzzOption.on && FuzzOption.seconds > 0 {
+        env.set("FLY_FUZZ_TIME", "{FuzzOption.seconds}")
     }
     // the marks of the runs before this one go away
     if CoverageOption.on {
@@ -675,6 +689,13 @@ public int testPackage(const string profile, const bool force, const string targ
         delete mh
         return 1
     }
+}
+
+// hasFuzzMethod — the source file `file` names a method `…Fuzz(`: a suite with something
+// for `fly test --fuzz` (fly-lang/fly#533). A file that cannot be read is left to the compile.
+public bool hasFuzzMethod(const string file) {
+    string src = quiet.readStr(file)
+    return str.isEmpty(src) || str.contains(src, "Fuzz(")
 }
 
 // declaresNoSuite — the source file reads, and declares no `suite` at top level

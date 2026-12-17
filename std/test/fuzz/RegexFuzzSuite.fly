@@ -335,4 +335,28 @@ suite RegexFuzzSuite {
             delete d
         }
     }
+
+    // fuzzed by `fly test --fuzz` (fly-lang/fly#533): any input as a pattern, then matched
+    void patternFuzz(const string data) {
+        Regex r = null
+        handle {
+            r = new Regex(data)
+        }
+        if error {
+            if error.code != RegexError.BAD_PATTERN && error.code != RegexError.TOO_LARGE {
+                fail 701, "new Regex fails with code {error.code}: {error.message}"
+            }
+            return
+        }
+        handle {
+            r.matches("ab01(\u{E9}")
+            List<Match> all = r.findAll("a b\n-0\xFF1")
+            delete all
+        }
+        bool failed = error
+        delete r
+        if failed {
+            fail 702, "a match fails"
+        }
+    }
 }

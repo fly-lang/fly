@@ -1,0 +1,141 @@
+namespace fly.compiler.codegen.test.fuzz
+
+import fly.assert
+import fly.compiler.ast.*
+import fly.compiler.basic.*
+import fly.compiler.basic.quiet
+import fly.compiler.codegen.*
+import fly.compiler.parser.*
+import fly.compiler.sema.*
+import fly.data.List
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// CodeGenFuzzSuite — what `--fuzz` adds to the code (fly-lang/fly#533): a counter for each
+// block, the values of the comparisons the fuzzer can use, nothing in `main` nor in the
+// fuzzer; and the shape the resolver asks of a fuzz method. A project fuzzed for real is in
+// driver/test/FuzzSuite.fly.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// irOf — the code of `src`, with what --fuzz adds or without.
+string irOf(const string src, const bool fuzz) {
+    Parser p = new Parser(src)
+    ASTModule m = p.parseModule("t")
+    assert.assertTrue(p.isSuccess(), 91)
+    DiagnosticsEngine diags = p.getDiags()
+    List<ASTModule> mods = new List<ASTModule>()
+    mods.add(m)
+    SemaContext ctx = new SemaContext(diags)
+    List<SemaModule> res = ctx.Resolve(mods, false)
+    assert.assertFalse(diags.hasErrorOccurred(), 92)
+    CodeGenModule cgm = new CodeGenModule("t")
+    cgm.generate(ctx.getReg())
+    if fuzz {
+        CodeGenFuzz fz = new CodeGenFuzz(cgm, "t")
+        fz.instrument()
+        delete fz
+    }
+    bool ok = false
+    assert.assertStr(cgm.verifyMsg(ok), "", 93)
+    cgm.emitIR("/tmp/cg/fuzz.ll")
+    string ir = quiet.readStr("/tmp/cg/fuzz.ll")
+    delete cgm
+    delete ctx
+    delete mods
+    delete p
+    return ir
+}
+
+// refused — whether resolving `src` reports an error.
+bool refused(const string src) {
+    Parser p = new Parser(src)
+    ASTModule m = p.parseModule("t")
+    assert.assertTrue(p.isSuccess(), 94)
+    DiagnosticsEngine diags = p.getDiags()
+    List<ASTModule> mods = new List<ASTModule>()
+    mods.add(m)
+    SemaContext ctx = new SemaContext(diags)
+    List<SemaModule> res = ctx.Resolve(mods, true)
+    bool bad = diags.hasErrorOccurred()
+    delete ctx
+    delete mods
+    delete p
+    return bad
+}
+
+// The function of a module: its text from `define` to the closing brace.
+string body(const string ir, const string name) {
+    bool has = false
+    int from = 0
+    has, from = str.find(ir, "define void @{name}(")
+    if has == false {
+        return ""
+    }
+    int to = 0
+    _, to = str.findFrom(ir, "\n\}\n", from)
+    return str.substring(ir, from, to)
+}
+
+suite CodeGenFuzzSuite {
+
+    void codeTest() {
+        case "a counter in each block, and the values of what is compared": {
+            string src = "namespace fly.str\n\n"
+            src += "public bool startsWith(const string s, const string p) \{\n    return s == p\n\}\n\n"
+            src += "public int check(const string data, const int n) \{\n"
+            src += "    if startsWith(data, \"FLY1\") \{\n        return 1\n    \}\n"
+            src += "    if n == 77 \{\n        return 2\n    \}\n"
+            src += "    if n == 0 \{\n        return 3\n    \}\n    return 0\n\}\n"
+            string ir = irOf(src, true)
+            string check = body(ir, "_F7fly.str5check_Ss_i_i")
+            assert.assertTrue(str.contains(ir, "@fly.fuzz.base = linkonce_odr global ptr @fly.fuzz.lost"), 101)
+            assert.assertTrue(str.contains(check, "%fz.slot"), 102)
+            // the strings of startsWith, the bytes of ==, the number 77; not the 0
+            assert.assertEqI(str.count(check, "call void @fuzz_cmp_str("), 1, 103)
+            assert.assertEqI(str.count(ir, "call void @fuzz_cmp_mem("), 1, 104)
+            assert.assertEqI(str.count(check, "call void @fuzz_cmp(i64"), 1, 105)
+            assert.assertTrue(str.contains(check, ", i64 77, i32 4)"), 106)
+        }
+        case "nothing without the option, nothing in main": {
+            string src = "int f(const int n) \{\n    if n == 9 \{\n        return 1\n    \}\n    return 0\n\}\n"
+            src += "void main() \{\n    int x = 4\n    if x == 5 \{\n        x = f(x)\n    \}\n\}\n"
+            string plain = irOf(src, false)
+            assert.assertFalse(str.contains(plain, "fuzz"), 201)
+            string ir = irOf(src, true)
+            assert.assertFalse(str.contains(body(ir, "main"), "fuzz"), 202)
+            assert.assertTrue(str.contains(ir, "call void @fuzz_cmp("), 203)
+        }
+    }
+
+    void namesTest() {
+        case "the functions of fly.str that take two strings first": {
+            assert.assertTrue(CodeGenFuzz.comparesStrings("_F7fly.str10startsWith_Ss_Ss_b"), 301)
+            assert.assertTrue(CodeGenFuzz.comparesStrings("_F7fly.str7indexOf_Ss_Ss_i_i"), 302)
+            assert.assertFalse(CodeGenFuzz.comparesStrings("_F7fly.str3len_Ss_i"), 303)
+            assert.assertFalse(CodeGenFuzz.comparesStrings("_F8fly.json5parse_Ss_C18fly.json.JsonValue"), 304)
+            assert.assertFalse(CodeGenFuzz.comparesStrings("_F7fly.str"), 305)
+        }
+        case "main and the fuzzer are left out; a block's counter is in 0..65535": {
+            assert.assertTrue(CodeGenFuzz.leftOut("main"), 401)
+            assert.assertTrue(CodeGenFuzz.leftOut("_F10fly.fuzzer4more_b"), 402)
+            assert.assertFalse(CodeGenFuzz.leftOut("_F7fly.str3len_Ss_i"), 403)
+            int a = CodeGenFuzz.place("t:f:0")
+            assert.assertTrue(a >= 0 && a < 65536, 404)
+            assert.assertTrue(CodeGenFuzz.place("t:f:1") != a, 405)
+        }
+    }
+
+    void shapeTest() {
+        case "a fuzz method takes one const string and returns nothing": {
+            string good = "suite S \{\n    void parseFuzz(const string data) \{\n    \}\n\}\n"
+            assert.assertFalse(refused(good), 501)
+            assert.assertTrue(refused("suite S \{\n    void parseFuzz(const int n) \{\n    \}\n\}\n"), 502)
+            assert.assertTrue(refused("suite S \{\n    void parseFuzz(string data) \{\n    \}\n\}\n"), 503)
+            assert.assertTrue(refused("suite S \{\n    void parseFuzz() \{\n    \}\n\}\n"), 504)
+            string twice = "suite S \{\n    int parseFuzz(const string data) \{\n        return 1\n    \}\n\}\n"
+            assert.assertTrue(refused(twice), 505)
+            // a class may have such a name: only a suite fuzzes
+            assert.assertFalse(refused("class C \{\n    void parseFuzz(const int n) \{\n    \}\n\}\n"), 506)
+        }
+    }
+}

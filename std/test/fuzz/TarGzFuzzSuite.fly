@@ -363,4 +363,31 @@ suite TarGzFuzzSuite {
             fs.dirDeleteAll(root)
         }
     }
+
+    // fuzzed by `fly test --fuzz` (fly-lang/fly#533): any input as a gzip package, within a
+    // limit, and as a tar archive
+    void readFuzz(const string data) {
+        string out = ""
+        handle {
+            out = targz.gunzipMax(data, 1048576)
+        }
+        if error {
+            bool known = error.code == TarGzError.TRUNCATED || error.code == TarGzError.NOT_GZIP
+                || error.code == TarGzError.UNSUPPORTED || error.code == TarGzError.BAD_BLOCK
+                || error.code == TarGzError.BAD_CODE || error.code == TarGzError.BAD_DISTANCE
+                || error.code == TarGzError.BAD_CHECKSUM || error.code == TarGzError.BAD_SIZE
+                || error.code == TarGzError.BAD_LENGTH || error.code == TarGzError.TOO_LARGE
+            if known == false {
+                fail 701, "gunzipMax fails with code {error.code}: {error.message}"
+            }
+        } elsif str.len(out) > 1048576 {
+            fail 702, "{str.len(out)} bytes, the limit is 1048576"
+        }
+        TarTally seen = new TarTally()
+        string wrong = walkWrong(data, seen)
+        delete seen
+        if wrong != "" {
+            fail 703, wrong
+        }
+    }
 }

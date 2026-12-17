@@ -248,6 +248,7 @@ public class Driver {
         bool coverage = false           // --coverage: the code marks what it runs
         string coverDirs = ";"          // --coverage=<dir>, repeatable: the sources to report
         string coverData = ""           // --coverage-data: the directory of the marks
+        bool fuzz = false               // --fuzz: the code feeds the fuzzer of `fly test --fuzz`
         bool enableTls = false          // --tls: link the real TLS backend + -lssl
         bool cfGuard = true             // --no-guard-cf turns Control Flow Guard off
         bool gcSections = true          // --no-gc-sections keeps the code nothing reaches
@@ -434,6 +435,8 @@ public class Driver {
                 }
                 coverage = true
                 coverDirs = strlist.segAppend(coverDirs, this.eqValue(a))
+            } elsif str.equals(a, "--fuzz") {
+                fuzz = true
             } elsif str.equals(a, "--coverage-data") {
                 i = i + 1
                 if i >= n {
@@ -871,6 +874,7 @@ public class Driver {
         if coverage {
             cgo.setCoverage(coverData)
         }
+        cgo.setFuzz(fuzz)
         cgo.setEnableTls(enableTls)
         cgo.setCfGuard(cfGuard)
         cgo.setCet(cet)
@@ -1878,6 +1882,9 @@ public class Driver {
         io.printErrLn("  --coverage[=<dir>]  mark the lines and functions that run; with --suite, report them")
         io.printErrLn("                  (the sources below <dir>, repeatable) and write lcov.info with the marks")
         io.printErrLn("  --coverage-data <dir>  the directory of the marks (default: coverage, in --out-dir)")
+        io.printErrLn("  --fuzz          count the blocks that run and the values compared, for the fuzzer;")
+        io.printErrLn("                  with --suite, fuzz the suites' *Fuzz methods")
+        io.printErrLn("                  (FLY_FUZZ_TIME seconds each, default 60)")
         io.printErrLn("  --trace-calls   log every call, its values and what it returns via fly.log (at FLY_LOG_LEVEL=trace)")
         io.printErrLn("  --no-guard-cf   build without Control Flow Guard (Windows; on by default)")
         io.printErrLn("  --no-cet        build without Intel CET: IBT and shadow stack (x86-64 Linux; on by default)")
@@ -1957,7 +1964,7 @@ public class Driver {
         }
         if str.equals(cmd, "test") {
             return str.concat("fly test [--release | --profile <name>] [--target <key>] [--force] [--out-dir <dir>]",
-                    " [--coverage] [--refresh] [--update]")
+                    " [--coverage] [--fuzz [--fuzz-time <seconds>]] [--refresh] [--update]")
         }
         if str.equals(cmd, "clean") {
             return "fly clean [--release | --profile <name>]"
@@ -2254,8 +2261,8 @@ public class Driver {
         } elsif str.equals(cmd, "run") {
             pr = this.parsePackageArgs(args, n, cmd, ";--profile;--bin;", ";--release;--force;--refresh;--update;", 0)
         } elsif str.equals(cmd, "test") {
-            string testFlags = ";--release;--force;--coverage;--refresh;--update;"
-            pr = this.parsePackageArgs(args, n, cmd, ";--profile;--target;--out-dir;", testFlags, 0)
+            string testFlags = ";--release;--force;--coverage;--fuzz;--refresh;--update;"
+            pr = this.parsePackageArgs(args, n, cmd, ";--profile;--target;--out-dir;--fuzz-time;", testFlags, 0)
         } elsif str.equals(cmd, "clean") {
             pr = this.parsePackageArgs(args, n, cmd, profOpts, ";--release;", 0)
         } elsif str.equals(cmd, "registry") {
@@ -2295,6 +2302,20 @@ public class Driver {
         commands.DepOptions.refresh = this.pkgFlag("--refresh")
         commands.DepOptions.update = this.pkgFlag("--update")
         commands.CoverageOption.on = this.pkgFlag("--coverage")
+        commands.FuzzOption.on = this.pkgFlag("--fuzz")
+        commands.FuzzOption.seconds = 0
+        string fuzzTime = this.pkgValue("--fuzz-time")
+        if str.isEmpty(fuzzTime) == false {
+            int secs = 0
+            handle {
+                secs = str.toInt(fuzzTime)
+            }
+            if error || secs <= 0 || commands.FuzzOption.on == false {
+                io.printErrLn("error: --fuzz-time takes a number of seconds above 0, with --fuzz: {fuzzTime}")
+                return 1
+            }
+            commands.FuzzOption.seconds = secs
+        }
         if str.equals(cmd, "build") {
             int jobs = this.buildJobs()
             if jobs < 0 {

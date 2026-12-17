@@ -156,4 +156,15 @@ suite CsvFuzzSuite {
             }
         }
     }
+
+    // fuzzed by `fly test --fuzz` (fly-lang/fly#533): any input, with two separators
+    void readFuzz(const string data) {
+        string wrong = csvRound(data, ",")
+        if wrong == "" {
+            wrong = csvRound(data, ";")
+        }
+        if wrong != "" {
+            fail 701, wrong
+        }
+    }
 }

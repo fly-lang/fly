@@ -13,6 +13,7 @@ import fly.compiler.codegen.CodeGenExpr
 import fly.compiler.codegen.CodeGenClass
 import fly.compiler.codegen.CodeGenTrace
 import fly.compiler.codegen.CodeGenCoverage
+import fly.compiler.codegen.CodeGenFuzz
 import fly.compiler.codegen.CodeGenStmt
 import fly.compiler.codegen.CodeGenClosure
 import fly.compiler.codegen.CodeGenEffects
@@ -2348,6 +2349,11 @@ public class CodeGenModule {
         pointer nullP
         llvm.constPointerNull(pty, nullP)
 
+        // --fuzz: the blocks count in the runtime's table (fly-lang/fly#533)
+        if this.codeGenOpts != null && this.codeGenOpts.getFuzz() {
+            CodeGenFuzz.emitStart(this)
+        }
+
         // TLS gate: non-null sentinel while the tests run
         pointer tls = this.getTestCtxPtr()
         pointer sentinel = this.testCtxSentinel()
@@ -2373,6 +2379,9 @@ public class CodeGenModule {
             SemaClassMethod setupM = null
             SemaClassMethod teardownM = null
             List<SemaClassMethod> testMs = new List<SemaClassMethod>()
+            // the fuzz methods (fly-lang/fly#533): a build with --fuzz runs them alone
+            List<SemaClassMethod> fuzzMs = new List<SemaClassMethod>()
+            bool fuzzing = this.codeGenOpts != null && this.codeGenOpts.getFuzz()
             // --test <Method>: run only the named test-method. Matches the bare
             // name or the name+"Test" form, so `--test foo` selects `fooTest`.
             // Empty = every *Test method.
@@ -2388,13 +2397,17 @@ public class CodeGenModule {
                     setupM = m
                 } elsif str.equals(nm, "teardown") {
                     teardownM = m
-                } elsif str.endsWith(nm, "Test") {
+                } elsif str.endsWith(nm, "Test") && fuzzing == false {
                     if str.isEmpty(tf) {
                         testMs.add(m)
                     } elsif str.equals(nm, tf) {
                         testMs.add(m)
                     } elsif str.equals(nm, str.concat(tf, "Test")) {
                         testMs.add(m)
+                    }
+                } elsif CodeGenFuzz.isTarget(nm) {
+                    if str.isEmpty(tf) || str.equals(nm, tf) || str.equals(nm, str.concat(tf, "Fuzz")) {
+                        fuzzMs.add(m)
                     }
                 }
                 mi = mi + 1
@@ -2505,6 +2518,27 @@ public class CodeGenModule {
                 delete mArgs
             }
 
+            // the fuzz methods, in the suite's own process only (not in a case's)
+            int fi = 0
+            while fi < fuzzMs.size() {
+                SemaClassMethod fm = fuzzMs.get(fi)
+                pointer fuzzRunBB
+                llvm.appendBasicBlockInContext(this.ctx, w, str.concat("fuzz.run.", fm.getName()), fuzzRunBB)
+                pointer fuzzNextBB
+                llvm.appendBasicBlockInContext(this.ctx, w, str.concat("fuzz.next.", fm.getName()), fuzzNextBB)
+                pointer fuzzSel = this.caseSelects(onlyV, 0, 0)
+                pointer fsbr
+                llvm.buildCondBr(this.builder, fuzzSel, fuzzRunBB, fuzzNextBB, fsbr)
+                llvm.positionBuilderAtEnd(this.builder, fuzzRunBB)
+                // the fuzzer prints the method's line, when it has something under it
+                CodeGenFuzz.emitTarget(this, w, errSlot, suiteThis, fm, suiteName, CodeGenFuzz.suiteDir(sut),
+                    failedG, totalG)
+                pointer fnbr
+                llvm.buildBr(this.builder, fuzzNextBB, fnbr)
+                llvm.positionBuilderAtEnd(this.builder, fuzzNextBB)
+                fi = fi + 1
+            }
+
             pointer tbr
             llvm.buildBr(this.builder, teardownBB, tbr)
             llvm.positionBuilderAtEnd(this.builder, teardownBB)
@@ -2547,6 +2581,7 @@ public class CodeGenModule {
             delete beginArgs
             delete nameTy
             delete testMs
+            delete fuzzMs
         }
 
         // clear the TLS gate, then exit 1 if any case failed, 0 otherwise (the
@@ -5896,6 +5931,13 @@ public class CodeGenModule {
     public string optimize(const TargetInfo ti) {
         if this.codeGenOpts == null {
             return ""
+        }
+        // --fuzz: the counters and the calls of the fuzzer, before LLVM optimizes them
+        // with the rest (fly-lang/fly#533)
+        if this.codeGenOpts.getFuzz() {
+            CodeGenFuzz fz = new CodeGenFuzz(this, this.name)
+            fz.instrument()
+            delete fz
         }
         this.addStackProbes(ti)
         this.addControlFlowGuard()

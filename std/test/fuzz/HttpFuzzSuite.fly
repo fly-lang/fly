@@ -275,4 +275,23 @@ suite HttpFuzzSuite {
             fuzzShare(answered, rounds, 20, 303)
         }
     }
+
+    // fuzzed by `fly test --fuzz` (fly-lang/fly#533): any input as a URL, and against a base
+    void urlFuzz(const string data) {
+        handle {
+            http.urlScheme(data)
+            http.urlHost(data)
+            http.urlPath(data)
+            int port = http.urlPort(data)
+            if port < 0 || port > 65535 {
+                fail 701, "port {port}"
+            }
+            http.resolveUrl("http://example.com/a/b?c", data)
+        }
+        if error {
+            if error.code != HttpError.BAD_URL {
+                fail 702, "fails with code {error.code}: {error.message}"
+            }
+        }
+    }
 }

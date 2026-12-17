@@ -46,6 +46,7 @@ public class Builder {
     Target suiteTarget      // the target whose settings the suites of `fly test` are compiled with
     BuildJob job            // the job being prepared or finished (BuildQueue), null when building alone
     bool coverage           // --coverage: every compile marks what runs (fly-lang/fly#223)
+    bool fuzz               // fly test --fuzz: the suites are built for the fuzzer (fly-lang/fly#533)
     bool ownsManifest       // delete deletes the manifest too
 
     public Builder(const Manifest m, const string prof, const bool testMode) {
@@ -65,6 +66,7 @@ public class Builder {
         this.suiteTarget = null
         this.job = null
         this.coverage = false
+        this.fuzz = false
         this.ownsManifest = false
     }
 
@@ -189,6 +191,11 @@ public class Builder {
         this.coverage = c
     }
 
+    // setFuzz — build the suites with `--fuzz`, in directories of their own (.fly/fuzz-build).
+    public void setFuzz(const bool f) {
+        this.fuzz = f
+    }
+
     // coverageRoot — ABSOLUTE: where the builds with --coverage write, .fly/coverage of the
     // package or of its workspace, or <out-dir>/coverage.
     public string coverageRoot() {
@@ -268,6 +275,9 @@ public class Builder {
         if this.coverage {
             rel = path.join(rel, "coverage")
         }
+        if this.fuzz {
+            rel = path.join(".fly", "fuzz-build")
+        }
         return path.absolute(path.join(rel, "test"))
     }
 
@@ -333,6 +343,9 @@ public class Builder {
         }
         if this.coverage {
             f = str.concat(f, " --coverage")
+        }
+        if this.fuzz {
+            f = str.concat(f, " --fuzz")
         }
         if str.isEmpty(bp.getDebugPrefixMap()) == false {
             f += " --debug-prefix-map={bp.getDebugPrefixMap()}"
@@ -465,6 +478,9 @@ public class Builder {
             h.add("--coverage")
             h.add("--coverage-data")
             h.add(this.coverageData())
+        }
+        if this.fuzz {
+            h.add("--fuzz")
         }
         List<string> pairs = this.prefixMapPairs(bp.getDebugPrefixMap())
         int pk = 0

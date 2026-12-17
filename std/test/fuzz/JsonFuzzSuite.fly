@@ -243,4 +243,12 @@ suite JsonFuzzSuite {
             }
         }
     }
+
+    // fuzzed by `fly test --fuzz` (fly-lang/fly#533): the promise of damagedTest, for any input
+    void parseFuzz(const string data) {
+        string wrong = readBack(data, 701)
+        if wrong != "" {
+            fail 702, wrong
+        }
+    }
 }

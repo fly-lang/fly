@@ -1,0 +1,154 @@
+namespace fly.driver.test.fuzz
+
+import fly.assert
+import fly.data.List
+import fly.os.env
+import fly.os.fs
+import fly.os.fs.DirEntry
+import fly.os.path
+import fly.os.proc
+import fly.os.proc.Command
+import fly.os.proc.Output
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// FuzzSuite — `fly test --fuzz` (fly-lang/fly#533) on a project with a defect put there on
+// purpose: behind the magic `FLY1` and one byte, a division by zero. A byte changed at
+// random reaches it one time in 2^40; the fuzzer takes `FLY1` from the comparison and finds
+// the byte from the counts of the blocks. Then `fly test` runs the saved input again: it
+// fails while the defect is there, and passes once it is gone.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// tempRoot — a directory of its own below the system's temporary one, empty.
+private string tempRoot(const string name) {
+    string tmp = ""
+    _, tmp = env.find("TMPDIR")
+    if str.isEmpty(tmp) {
+        _, tmp = env.find("TEMP")
+    }
+    if str.isEmpty(tmp) {
+        tmp = "/tmp"
+    }
+    string dir = path.join(tmp, name)
+    fs.dirDeleteAll(dir)
+    fs.dirCreateAll(dir, 493)
+    return dir
+}
+
+// flyDir — the directory of the most recent fly the bootstrap built under `repo`.
+private string flyDir(const string repo) {
+    string[] stages = {"stage2", "stage2/bin", "stage1", "stage1/bin"}
+    for s in stages {
+        string d = "{repo}/.fly/bootstrap/{s}"
+        if fs.exists("{d}/fly") || fs.exists("{d}/fly.exe") {
+            return d
+        }
+    }
+    return "{repo}/.fly/bootstrap/stage0/bin"
+}
+
+// header — the source of the parser, with the defect or without.
+private string header(const bool defect) {
+    string guard = ""
+    if defect == false {
+        guard = "            if n == 222 \{\n                return 0\n            \}\n"
+    }
+    string src = "namespace probe\n\nimport fly.str\n\n"
+    src += "public int parseHeader(const string data) \{\n"
+    src += "    if str.startsWith(data, \"FLY1\") && str.len(data) > 4 \{\n"
+    src += "        int n = (int)str.byteAt(data, 4) & 255\n"
+    src += "        if n > 200 \{\n{guard}            return 1000 / (n - 222)\n        \}\n"
+    src += "        return n\n    \}\n    return 0\n\}\n"
+    return src
+}
+
+// flyTest — `fly test` with `args` in the project `dir`, run by the fly of `bin`: its exit code
+// and what it wrote. Its report stays out of this suite's.
+private int, string flyTest(const string bin, const string dir, const List<string> args) {
+    Command c = new Command()
+    c.program = path.join(bin, "fly")
+    if str.equals(env.osname(), "windows") {
+        c.program = path.join(bin, "fly.exe")
+    }
+    c.args = args
+    c.cwd = dir
+    Output o = proc.capture(c)
+    return o.code, "{o.out}{o.err}"
+}
+
+// saved — the names of the files in `dir`, "" when it does not exist.
+private string saved(const string dir) {
+    if fs.isDir(dir) == false {
+        return ""
+    }
+    string names = ""
+    List<DirEntry> all = fs.dirRead(dir)
+    for e in all {
+        names += "{e.name} "
+    }
+    delete all
+    return names
+}
+
+suite FuzzSuite {
+
+    void fuzzTest() {
+        case "the defect behind FLY1 is found, saved, run again by fly test, and passes once fixed": {
+            string repo = env.cwdGet()
+            env.set("FLYLANG_BIN", flyDir(repo))
+            string dir = tempRoot("fly_fuzz_project")
+            fs.dirCreateAll(path.join(dir, "src"), 493)
+            fs.dirCreateAll(path.join(dir, "test"), 493)
+            fs.writeStr(path.join(dir, "Manifest.fly"), """import fly.meta.*
+
+class Manifest : fly.meta.Manifest {
+    string name = "probe"
+    string version = "1.0.0"
+}
+""", 420)
+            fs.writeStr(path.join(dir, "src/probe.fly"), header(true), 420)
+            fs.writeStr(path.join(dir, "test/HeaderSuite.fly"), """import probe
+
+suite HeaderSuite {
+
+    void parseFuzz(const string data) {
+        probe.parseHeader(data)
+    }
+}
+""", 420)
+            string bin = flyDir(repo)
+            List<string> fuzz = new List<string>()
+            fuzz.add("test")
+            fuzz.add("--fuzz")
+            fuzz.add("--fuzz-time")
+            fuzz.add("30")
+            List<string> plain = new List<string>()
+            plain.add("test")
+            int fuzzed = 0
+            string said = ""
+            fuzzed, said = flyTest(bin, dir, fuzz)
+            string found = saved(path.join(dir, "test/fuzz/HeaderSuite/parseFuzz"))
+            string kept = saved(path.join(dir, ".fly/fuzz/HeaderSuite/parseFuzz"))
+            int replayed = 0
+            string again = ""
+            replayed, again = flyTest(bin, dir, plain)
+            fs.writeStr(path.join(dir, "src/probe.fly"), header(false), 420)
+            int fixed = 0
+            string after = ""
+            fixed, after = flyTest(bin, dir, plain)
+            delete fuzz
+            delete plain
+            fs.dirDeleteAll(dir)
+            env.del("FLYLANG_BIN")
+
+            assert.assertTrue(str.contains(said, "FOUND(134)"), 106)
+            assert.assertTrue(str.contains(said, "division by zero"), 107)
+            assert.assertEqI(fuzzed, 1, 101)                       // a finding fails the run
+            assert.assertEqI(str.count(found, " "), 1, 102)        // one input saved
+            assert.assertTrue(str.contains(kept, " "), 103)        // inputs kept for the next run
+            assert.assertEqI(replayed, 1, 104)                     // the saved input still fails
+            assert.assertEqI(fixed, 0, 105)                        // and passes once fixed
+            assert.assertTrue(str.contains(after, " ... ok"), 108)
+        }
+    }
+}

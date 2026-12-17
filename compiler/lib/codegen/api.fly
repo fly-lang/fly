@@ -2910,6 +2910,111 @@ public class LLVM {
         return r
     }
 
+    // ── Walking the code (CodeGenFuzz, fly-lang/fly#533) ─────────────────────
+
+    // getFirstBasicBlock — the first block of `fn`, 0 when it has none.
+    public void getFirstBasicBlock(const pointer fn, pointer out) {
+        Ptr1Args a = new Ptr1Args()
+        a.a = fn
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMGetFirstBasicBlock", a, out)
+        delete lib
+    }
+
+    // getNextBasicBlock — the block after `bb` in its function, 0 after the last.
+    public void getNextBasicBlock(const pointer bb, pointer out) {
+        Ptr1Args a = new Ptr1Args()
+        a.a = bb
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMGetNextBasicBlock", a, out)
+        delete lib
+    }
+
+    // getNextInstruction — the instruction after `instr` in its block, 0 after the last.
+    public void getNextInstruction(const pointer instr, pointer out) {
+        Ptr1Args a = new Ptr1Args()
+        a.a = instr
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMGetNextInstruction", a, out)
+        delete lib
+    }
+
+    // instructionOpcode — the LLVMOpcode of `instr`: 26 alloca, 42 icmp, 44 phi, 45 call.
+    public int instructionOpcode(const pointer instr) {
+        Ptr1Args a = new Ptr1Args()
+        a.a = instr
+        pointer op
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMGetInstructionOpcode", a, op)
+        int r = (int)op
+        delete lib
+        return r
+    }
+
+    // getOperand — operand `idx` of `val` (for a call, argument `idx`).
+    public void getOperand(const pointer val, const int idx, pointer out) {
+        PtrIntArgs a = new PtrIntArgs()
+        a.a = val
+        a.n = idx
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMGetOperand", a, out)
+        delete lib
+    }
+
+    // numArgOperands — how many arguments the call `call` passes.
+    public int numArgOperands(const pointer call) {
+        Ptr1Args a = new Ptr1Args()
+        a.a = call
+        pointer n
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMGetNumArgOperands", a, n)
+        int r = (int)n
+        delete lib
+        return r
+    }
+
+    // getCalledValue — what the call `call` calls: a function, or a value for an indirect call.
+    public void getCalledValue(const pointer call, pointer out) {
+        Ptr1Args a = new Ptr1Args()
+        a.a = call
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMGetCalledValue", a, out)
+        delete lib
+    }
+
+    // constIntValue — the value of the integer constant `val`, its bits zero-extended
+    // (LLVMConstIntGetZExtValue).
+    public long constIntValue(const pointer val) {
+        Ptr1Args a = new Ptr1Args()
+        a.a = val
+        pointer z
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMConstIntGetZExtValue", a, z)
+        delete lib
+        long r = (long)z
+        return r
+    }
+
+    // valueName — the name of `val` ("" when it has none), copied.
+    public string valueName(const pointer val) {
+        pointer lenAt = mem.alloc(8)
+        mem.writeLong(lenAt, 0, 0)
+        Ptr2Args a = new Ptr2Args()
+        a.a = val
+        a.b = lenAt
+        pointer np = 0
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMGetValueName2", a, np)
+        delete lib
+        long n = mem.readLong(lenAt, 0)
+        mem.free(lenAt, 8)
+        if np == 0 || n <= 0 {
+            return ""
+        }
+        string name = str.fromBytes(np, (int)n)
+        return name
+    }
+
     // setAlignment — the alignment in bytes of a load or store (LLVMSetAlignment).
     public void setAlignment(const pointer val, const int bytes) {
         PtrIntArgs a = new PtrIntArgs()
