@@ -217,8 +217,8 @@ public Thread spawn(const (void)() body) {
     return fly.sync.spawn(body, 0)
 }
 
-// The same with a stack of `stack` bytes, rounded up to a multiple of 64 KiB; 0 reserves 8
-// MiB.
+// The same with a stack of `stack` bytes, rounded up to a multiple of 64 KiB and to the
+// system's least (128 KiB on Linux aarch64); 0 reserves 8 MiB.
 public Thread spawn(const (void)() body, const ulong stack) {
     pointer entry = 0
     runtime.thread_entry(entry)
@@ -668,8 +668,8 @@ public class Group {
         this.threads.add(t)
     }
 
-    // The same with a stack of `stack` bytes, rounded up to a multiple of 64 KiB; 0 reserves
-    // 8 MiB.
+    // The same with a stack of `stack` bytes, rounded up to a multiple of 64 KiB and to the
+    // system's least (128 KiB on Linux aarch64); 0 reserves 8 MiB.
     public void spawn(const (void)() body, const ulong stack) {
         Thread t = fly.sync.spawn(body, stack)
         this.threads.add(t)

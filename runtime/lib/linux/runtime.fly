@@ -46,6 +46,7 @@ public void dlsym(const pointer lib, const pointer name, pointer out) {}
 public void setenv(const pointer name, const pointer val, const int overwrite, int out) {}
 public void unsetenv(const pointer name, int out) {}
 public void uname(const pointer buf, int out) {}
+public void sysconf(const int name, long out) {}
 public void exit(const int code) {}
 public void _exit(const int code) {}            // a forked child that failed to exec: no atexit handlers
 public void mmap(const pointer addr, const ulong len, const int prot, const int flags, const int fd, const long off,
@@ -1394,7 +1395,9 @@ public void proc_symbol(const pointer name, pointer out) {
     fly.runtime.dlsym(0, name, out)
 }
 // thread_spawn → pthread_create with a stack of stackSize bytes reserved (a
-// multiple of the page size, at least PTHREAD_STACK_MIN: fly.sync rounds it);
+// multiple of the page size: fly.sync rounds it), and at least the system's
+// minimum, which depends on the processor: 16 KiB on x86-64, 128 KiB on AArch64
+// (sysconf(_SC_THREAD_STACK_MIN), 75 in glibc);
 // returns the pthread_t handle (truncated to int) on success, -1 on failure.
 // The thread is detached: fly.sync.join waits on the state word the thread sets.
 public void thread_spawn(const pointer fn, const pointer arg, const ulong stackSize, int out) {
@@ -1410,10 +1413,16 @@ public void thread_spawn(const pointer fn, const pointer arg, const ulong stackS
     if attr == 0 {
         fly.runtime.mem_oom()
     }
+    ulong stack = stackSize
+    long least = 0
+    fly.runtime.sysconf(75, least)
+    if least > 0 && stack < (ulong)least {
+        stack = (ulong)least
+    }
     int rc = 0
     fly.runtime.pthread_attr_init(attr, rc)
     if rc == 0 {
-        fly.runtime.pthread_attr_setstacksize(attr, stackSize, rc)
+        fly.runtime.pthread_attr_setstacksize(attr, stack, rc)
     }
     if rc == 0 {
         // detached (PTHREAD_CREATE_DETACHED = 1): nothing is kept for a
