@@ -12,6 +12,8 @@ set -euo pipefail
 . "$(dirname "$0")/platform.sh"
 
 FLY="${1:?usage: test_cross.sh FLY PLATFORMS OUT TARGET...}"
+# absolute: the builds run in directories of their own
+FLY="$(cd "$(dirname "$FLY")" && pwd)/$(basename "$FLY")"
 PLATFORMS="$(cd "${2:?}" && pwd)"
 mkdir -p "${3:?}"
 OUT="$(cd "$3" && pwd)"

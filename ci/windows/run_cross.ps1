@@ -33,3 +33,5 @@ foreach ($from in $Hosts) {
     }
 }
 if ($fails -ne 0) { exit 1 }
+# the exit code of the last program run is not the result
+exit 0

@@ -77,3 +77,5 @@ try {
     Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
 }
 if ($fails -ne 0) { Write-Host "$fails cross build(s) failed"; exit 1 }
+# the exit code of the last program run is not the result
+exit 0
