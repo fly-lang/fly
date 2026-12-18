@@ -83,6 +83,18 @@ function New-StandIn([string]$Version, [string]$Says = $Version) {
     Write-Sums $dir
     return $dir
 }
+# a stand-in for the release of linux-aarch64 and its system files, for -Platform
+# (fly-lang/fly#537): a runtime archive and a licenses\README are what is checked
+$PREL = (New-Item -ItemType Directory "$OUT\rel-platform").FullName
+$ptree = (New-Item -ItemType Directory "$OUT\tree-platform\lib").FullName
+'not an archive' | Set-Content "$ptree\fly_runtime_lib.a"
+$stree = (New-Item -ItemType Directory "$OUT\tree-sysroot\licenses").FullName
+'stand-in' | Set-Content "$stree\README"
+& "$env:SystemRoot\System32\tar.exe" -czf "$PREL\fly-$V-linux-aarch64.tar.gz" -C "$OUT\tree-platform" lib
+& "$env:SystemRoot\System32\tar.exe" -czf "$PREL\fly-$V-sysroot-linux-aarch64.tar.gz" -C "$OUT\tree-sysroot" licenses
+$plines = Get-ChildItem $PREL -Filter *.tar.gz | ForEach-Object { (Get-FileHash $_).Hash.ToLower() + '  ' + $_.Name }
+[IO.File]::WriteAllText("$PREL\SHA256SUMS", ($plines -join "`n") + "`n")
+
 $REL_NEW = New-StandIn $NEW
 $REL_OLD = New-StandIn $OLD
 $REL_LIAR = New-StandIn '99.2.0' '99.0.0'
@@ -366,6 +378,26 @@ class Manifest : fly.meta.Manifest {
     Assert-Has (Invoke-Script '-From', $REL_NEW) 'Checked the SHA-256 and the attestation', 'rc=0' 'a good attestation'
     $script:Extra = @{}
     Ok 'the attestation: checked when gh is signed in, a failed one stops the install'
+
+    # the release of a Linux platform and its system files, which `fly build
+    # --platform` links (fly-lang/fly#537)
+    Assert-Has (Invoke-Script '-Platform', 'linux-aarch64', '-From', $PREL) '-Platform needs -Version', 'rc=1' '-Platform without a version'
+    Assert-Has (Invoke-Script '-Platform', 'macos-arm64', '-Version', $V, '-From', $PREL) 'built on a Mac', 'rc=1' '-Platform macos-arm64'
+    Assert-Has (Invoke-Script '-Platform', 'win-x64', '-Version', $V, '-From', $PREL) 'builds for linux-x86_64 and linux-aarch64', 'rc=1' `
+        '-Platform win-x64'
+    $pdir = "$FH\platforms\$V\linux-aarch64"
+    $before = Get-Current
+    Assert-Has (Invoke-Script '-Platform', 'linux-aarch64', '-Version', $V, '-From', $PREL) 'for linux-aarch64 is in', 'rc=0' '-Platform'
+    if (-not (Test-Path -LiteralPath "$pdir\lib\fly_runtime_lib.a")) { Fail '-Platform left no lib\fly_runtime_lib.a' }
+    if (-not (Test-Path -LiteralPath "$pdir\sysroot\licenses\README")) { Fail '-Platform left no sysroot\licenses\README' }
+    if ((Get-Current) -ne $before) { Fail '-Platform changed the current version' }
+    Assert-Has (Invoke-Script '-Platform', 'linux-aarch64', '-Version', $V, '-From', $PREL) 'already in', 'rc=0' '-Platform again'
+    Remove-Item -Recurse -Force "$pdir\sysroot"
+    Assert-Has (Invoke-Script '-Platform', 'linux-aarch64', '-Version', $V, '-From', $PREL) 'for linux-aarch64 is in', 'rc=0' `
+        '-Platform without its system files'
+    if (-not (Test-Path -LiteralPath "$pdir\sysroot\licenses\README")) { Fail '-Platform did not bring the system files back' }
+    Assert-NoLeftover '-Platform'
+    Ok '-Platform: a Linux release and its system files into platforms\, checked like an install; current unchanged'
 
     $t = Invoke-Script '-From', $REL_OLD
     Assert-Has $t "Fly $OLD is installed", "Fly $OLD has no ``fly upgrade``", 'rc=0' 'a version before the commands'

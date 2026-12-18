@@ -9,6 +9,10 @@
 #   current               directory junction to one of them
 #   registry\             the local registry: the releases made on this machine and the
 #                         packages `fly` downloads; never touched here
+#   platforms\<version>\<platform>\
+#                         the release archive of a Linux platform, unpacked as it is,
+#                         and in its sysroot\ the system files of the sysroot download:
+#                         what `fly build --platform` links (-Platform)
 #
 # The user's PATH gets <home>\current once: another version only moves the
 # junction. A version in use is never written over: Windows would refuse it. An
@@ -31,6 +35,7 @@
 # runs is the block on the last lines, so a download cut half-way runs nothing.
 param(
     [string]$Version = '',
+    [string]$Platform = '',
     [switch]$NoModifyPath,
     [switch]$Uninstall,
     [string]$From = '',
@@ -44,6 +49,7 @@ param(
 function Install-FlyLang {
     param(
         [string]$Version,
+        [string]$Platform,
         [switch]$NoModifyPath,
         [switch]$Uninstall,
         [string]$From,
@@ -62,7 +68,7 @@ function Install-FlyLang {
     $OldestVersion = '0.17.0'        # the first with today's layout on Windows
     $CommandsVersion = '0.22.0'      # the first with `fly upgrade`, and with attestations
     $Marker = '.flylang-install'     # in every version directory this script made
-    $Platform = 'win-x64'
+    $HostPlatform = 'win-x64'
     $state = @{ Work = '' }
 
     function Say([string]$Text) {
@@ -79,11 +85,16 @@ Installs Fly into %USERPROFILE%\.flylang (FLYLANG_HOME names another directory).
 
 usage: install.ps1 [-Version <version>] [-NoModifyPath]
        install.ps1 -Uninstall [-Version <version>]
+       install.ps1 -Platform <platform> -Version <version>
 
   -Version <version>  install this version, not the latest one; $OldestVersion or later
   -NoModifyPath       leave the user's PATH alone
   -Uninstall          remove Fly and its PATH entry, or only the version given;
                       the local registry stays
+  -Platform <name>    unpack the release of a Linux platform (linux-x86_64,
+                      linux-aarch64) and its system files into
+                      platforms\<version>\<name>, for ``fly build --platform``;
+                      nothing else changes
   -Help               this text
 "@
     }
@@ -214,7 +225,7 @@ usage: install.ps1 [-Version <version>] [-NoModifyPath]
         $sums = Join-Path $state.Work 'SHA256SUMS'
         Get-Source (Join-Source $From 'SHA256SUMS') $sums
         foreach ($line in [IO.File]::ReadAllLines($sums)) {
-            if ($line -match "[ *]fly-([0-9.]+)-$Platform\.zip\s*$") { return $Matches[1] }
+            if ($line -match "[ *]fly-([0-9.]+)-$HostPlatform\.zip\s*$") { return $Matches[1] }
         }
         return ''
     }
@@ -468,7 +479,7 @@ usage: install.ps1 [-Version <version>] [-NoModifyPath]
 
     # $V from the release (or -From) into versions\$V
     function Get-FlyVersion([string]$V) {
-        $archive = "fly-$V-$Platform.zip"
+        $archive = "fly-$V-$HostPlatform.zip"
         $source = $From
         if (-not $source) { $source = "$RepoUrl/releases/download/v$V" }
         $sums = Join-Path $state.Work 'SHA256SUMS'
@@ -496,6 +507,79 @@ usage: install.ps1 [-Version <version>] [-NoModifyPath]
         $versions = Join-Path $Root 'versions'
         [void][IO.Directory]::CreateDirectory($versions)
         Move-Dir $new (Join-Path $versions $V)
+    }
+
+    # One archive of the release (or -From), checked like an install, unpacked by
+    # the tar of Windows into $Dir: a release of Linux, or its system files.
+    function Get-Archive([string]$Source, [string]$Archive, [string]$Sums, [string]$V, [string]$Dir) {
+        $file = Join-Path $state.Work $Archive
+        $at = Join-Source $Source $Archive
+        try { Get-Source $at $file }
+        catch { throw "cannot download ${at}: $($_.Exception.Message)" }
+        Assert-Sum $file $Archive $Sums
+        Assert-Attestation $file $Archive $V
+        [void][IO.Directory]::CreateDirectory($Dir)
+        $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
+        & $tar -xzf $file -C $Dir
+        if ($LASTEXITCODE -ne 0) { throw "cannot unpack $Archive (exit $LASTEXITCODE)" }
+    }
+
+    # The release $V of a Linux platform into platforms\$V\$Platform, and its system
+    # files (the sysroot download) into its sysroot\, for `fly build --platform`
+    # (fly-lang/fly#537). Its programs are for another system: what is checked is
+    # that it holds the runtime to link. Each part is downloaded only when it is not
+    # there.
+    function Get-PlatformRelease([string]$V) {
+        if ('linux-x86_64', 'linux-aarch64' -cnotcontains $Platform) {
+            if ($Platform -ceq 'macos-arm64') {
+                throw 'a program for macos-arm64 is built on a Mac: the SDK of macOS may be used on a Mac only'
+            }
+            throw "Fly on Windows builds for linux-x86_64 and linux-aarch64, not '$Platform'"
+        }
+        $dir = [IO.Path]::Combine($Root, 'platforms', $V, $Platform)
+        $sysroot = Join-Path $dir 'sysroot'
+        $haveRelease = Test-Path -LiteralPath (Join-Path $dir $Marker) -PathType Leaf
+        $haveSysroot = Test-Path -LiteralPath (Join-Path $sysroot $Marker) -PathType Leaf
+        if ($haveRelease -and $haveSysroot) {
+            Say "Fly $V for $Platform is already in $dir."
+            return
+        }
+        if (-not $haveRelease -and (Test-Path -LiteralPath $dir)) {
+            throw "$dir exists and the installer did not make it: move it away first"
+        }
+        if (-not $haveSysroot -and (Test-Path -LiteralPath $sysroot)) {
+            throw "$sysroot exists and the installer did not make it: move it away first"
+        }
+        Start-Work
+        $source = $From
+        if (-not $source) { $source = "$RepoUrl/releases/download/v$V" }
+        $sums = Join-Path $state.Work 'SHA256SUMS'
+        Say "Downloading Fly $V for $Platform ..."
+        $at = Join-Source $source 'SHA256SUMS'
+        try { Get-Source $at $sums }
+        catch { throw "cannot download $at (is $V a release of Fly?): $($_.Exception.Message)" }
+        if (-not $haveRelease) {
+            $archive = "fly-$V-$Platform.tar.gz"
+            $new = Join-Path $state.Work 'new'
+            Get-Archive $source $archive $sums $V $new
+            if (-not (Test-Path -LiteralPath ([IO.Path]::Combine($new, 'lib', 'fly_runtime_lib.a')) -PathType Leaf)) {
+                throw "$archive has no lib/fly_runtime_lib.a: it is not a release of Fly"
+            }
+            [IO.File]::WriteAllText((Join-Path $new $Marker), "$V`n")
+            [void][IO.Directory]::CreateDirectory((Split-Path -Parent $dir))
+            Move-Dir $new $dir
+        }
+        if (-not $haveSysroot) {
+            $archive = "fly-$V-sysroot-$Platform.tar.gz"
+            $new = Join-Path $state.Work 'sysroot'
+            Get-Archive $source $archive $sums $V $new
+            if (-not (Test-Path -LiteralPath ([IO.Path]::Combine($new, 'licenses', 'README')) -PathType Leaf)) {
+                throw "$archive holds no system files of Fly"
+            }
+            [IO.File]::WriteAllText((Join-Path $new $Marker), "$V`n")
+            Move-Dir $new $sysroot
+        }
+        Say "Fly $V for $Platform is in $dir."
     }
 
     # $V installed and current, downloaded only when it is not here
@@ -599,6 +683,10 @@ usage: install.ps1 [-Version <version>] [-NoModifyPath]
     # first out of the way in one step, then deleted (Stop-Work)
     function Remove-Version([string]$V) {
         Move-Dir (Join-Path (Join-Path $Root 'versions') $V) (Join-Path $state.Work "old-$V")
+        # the other platforms unpacked for $V (-Platform), if any
+        $platforms = Join-Path (Join-Path $Root 'platforms') $V
+        if (Test-Path -LiteralPath $platforms) { Move-Dir $platforms (Join-Path $state.Work "platforms-$V") }
+        Remove-Empty (Join-Path $Root 'platforms')
     }
 
     function Uninstall-One {
@@ -652,6 +740,7 @@ usage: install.ps1 [-Version <version>] [-NoModifyPath]
     $Version = $Version -replace '^v', ''
     if ($Version -and -not (Test-Version $Version)) { throw "'$Version' is not a version of Fly, such as $CommandsVersion" }
     if ($Use -and -not $Version) { throw '-Use needs -Version' }
+    if ($Platform -and -not $Version) { throw '-Platform needs -Version' }
     if (-not $From) { $From = [string]$env:FLYLANG_INSTALL_FROM }
     $From = $From.TrimEnd('/', '\')
 
@@ -682,6 +771,7 @@ usage: install.ps1 [-Version <version>] [-NoModifyPath]
         if ($Uninstall) { if ($Version) { Uninstall-One } else { Uninstall-All } }
         elseif ($Use) { Invoke-Use }
         elseif ($List) { Show-List }
+        elseif ($Platform) { Get-PlatformRelease $Version }
         elseif ($Upgrade) { Invoke-Upgrade }
         else { Invoke-Install }
     } finally {
@@ -703,7 +793,7 @@ if ($true) {
         }
         if ($IsFile) { exit 0 }
     } @{
-        Version = $Version; NoModifyPath = $NoModifyPath; Uninstall = $Uninstall; From = $From
+        Version = $Version; Platform = $Platform; NoModifyPath = $NoModifyPath; Uninstall = $Uninstall; From = $From
         Upgrade = $Upgrade; Use = $Use; List = $List; Help = $Help
     } ([bool]$PSCommandPath -and (Split-Path -Leaf $PSCommandPath) -eq 'install.ps1')
 }

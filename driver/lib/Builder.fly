@@ -525,6 +525,12 @@ public class Builder {
                 h.add("--sysroot")
                 h.add(PlatformOption.sysroot)
             }
+            // Windows: the mingw/UCRT files of its release (fly-lang/fly#537)
+            string mingw = path.join(PlatformOption.dir, "mingw")
+            if str.equals(platform.platformOs(PlatformOption.name), "windows") && fs.isDir(mingw) {
+                h.add("--mingw-sysroot")
+                h.add(mingw)
+            }
         }
         if str.isEmpty(extra) == false {
             h.add(extra)
@@ -732,7 +738,7 @@ public class Builder {
             }
             string a = rel
             string r = root
-            if str.equals(this.hostOs(), "windows") {
+            if str.equals(env.osname(), "windows") {
                 a = str.toLower(rel)
                 r = str.toLower(root)
             }
@@ -769,9 +775,11 @@ public class Builder {
 
     // ── named-form targets (0.15.2) ──────────────────────────────────────────
 
-    // hostOs — "linux" | "windows" | "macos", what a target's `os` is matched with.
+    // hostOs — "linux" | "windows" | "macos", what a target's `os` is matched with:
+    // the system this run builds for, the one of --platform (fly-lang/fly#537), else
+    // the machine's own.
     public string hostOs() {
-        return env.osname()
+        return platform.targetOs()
     }
 
     // skipsHost — a target restricted to another OS is not built here.
@@ -1038,7 +1046,7 @@ public class Builder {
             }
         }
         fs.copy(src, dst)
-        if str.equals(this.hostOs(), "windows") == false {
+        if str.equals(env.osname(), "windows") == false {
             uint perm = ss.mode & (uint)4095
             fs.chmod(dst, (int)perm)
         }

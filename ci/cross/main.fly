@@ -1,0 +1,21 @@
+namespace app
+
+import fly.data.List
+import fly.os.env
+import fly.os.io
+
+// The program of the cross builds (fly-lang/fly#537): every host builds it for every
+// other platform, and it runs on its own. It prints the system it runs on and a sum
+// the runtime and the standard library compute.
+void main() {
+    List<int> l = new List<int>()
+    for i in 1..100 {
+        l.add(i)
+    }
+    int sum = 0
+    for v in l {
+        sum = sum + v
+    }
+    delete l
+    io.printLn("cross: {env.osname()} {env.arch()} sum={sum}")
+}

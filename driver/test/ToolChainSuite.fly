@@ -374,13 +374,33 @@ suite ToolChainSuite {
             assert.assertStr(platform.platformTriple("linux-x86_64"), "x86_64-unknown-linux-gnu", 123)
             assert.assertStr(platform.platformTriple("linux-aarch64"), "aarch64-unknown-linux-gnu", 124)
             assert.assertStr(platform.platformTriple("linux-arm64"), "", 125)
-            assert.assertStr(platform.platformTriple("win-x64"), "", 126)
+            assert.assertStr(platform.platformTriple("win-x64"), "x86_64-w64-windows-gnu", 126)
             assert.assertStr(platform.platformOf("linux", "aarch64"), "linux-aarch64", 127)
             assert.assertStr(platform.platformOf("linux", "x86_64"), "linux-x86_64", 128)
             assert.assertStr(platform.platformOf("macos", "arm64"), "macos-arm64", 129)
             assert.assertStr(platform.platformOf("windows", "x86_64"), "win-x64", 130)
             assert.assertStr(platform.linuxTriple("aarch64"), "aarch64-unknown-linux-gnu", 131)
             assert.assertStr(platform.linuxTriple("x86_64"), "x86_64-unknown-linux-gnu", 132)
+        }
+        case "every host builds for Linux and Windows, macOS on a Mac only": {
+            // fly-lang/fly#537
+            assert.assertStr(platform.platformTriple("macos-arm64"), "arm64-apple-macosx13.0.0", 140)
+            assert.assertStr(platform.platformOs("win-x64"), "windows", 141)
+            assert.assertStr(platform.platformOs("macos-arm64"), "macos", 142)
+            assert.assertStr(platform.platformOs("linux-aarch64"), "linux", 143)
+            assert.assertTrue(platform.buildsFor("win-x64", "linux-aarch64"), 144)
+            assert.assertTrue(platform.buildsFor("linux-x86_64", "win-x64"), 145)
+            assert.assertTrue(platform.buildsFor("macos-arm64", "linux-x86_64"), 146)
+            assert.assertTrue(platform.buildsFor("macos-arm64", "macos-arm64"), 147)
+            assert.assertFalse(platform.buildsFor("linux-x86_64", "macos-arm64"), 148)
+            assert.assertFalse(platform.buildsFor("win-x64", "macos-arm64"), 149)
+            assert.assertFalse(platform.buildsFor("win-x64", "linux-arm64"), 150)
+            assert.assertStr(platform.sysrootArchive("linux-aarch64", "0.24.0"),
+                    "fly-0.24.0-sysroot-linux-aarch64.tar.gz", 151)
+            assert.assertStr(platform.sysrootArchive("win-x64", "0.24.0"), "", 152)
+            assert.assertStr(lldFlavor("ld.lld"), "gnu", 153)
+            assert.assertStr(lldFlavor("ld64.lld"), "darwin", 154)
+            assert.assertStr(lldFlavor("ld"), "", 155)
         }
         case "the C library of another processor is looked for under the root": {
             TestChain a64 = new TestChain("aarch64-unknown-linux-gnu")

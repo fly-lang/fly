@@ -418,11 +418,14 @@ public int cmdRun(const string profile, const string binKey, const bool force) {
     return result
 }
 
-// preparePlatform — the platform `fly build` builds for (fly-lang/fly#227), from
-// --platform, --platform-dir and --sysroot, into PlatformOption: the release of
-// that platform is the one in --platform-dir, else the one of this fly's version
-// in platforms/ of the Fly directory, downloaded the first time. The platform
-// of this machine is a plain build. 0, or 1 with the error printed.
+// preparePlatform — the platform `fly build` builds for (fly-lang/fly#227,
+// fly-lang/fly#537), from --platform, --platform-dir and --sysroot, into
+// PlatformOption: the release of that platform is the one in --platform-dir, else
+// the one of this fly's version in platforms/ of the Fly directory, downloaded the
+// first time with the system files of a Linux platform (its sysroot/). The C
+// library of a Linux platform is --sysroot, else that sysroot/, else on a Linux
+// machine the system's cross packages. The platform of this machine is a plain
+// build. 0, or 1 with the error printed.
 public int preparePlatform(const string name, const string dir, const string sysroot) {
     PlatformOption.name = ""
     PlatformOption.dir = ""
@@ -434,16 +437,21 @@ public int preparePlatform(const string name, const string dir, const string sys
         }
         return 0
     }
+    string here = platform.hostPlatform()
     if str.isEmpty(platform.platformTriple(name)) {
-        io.printErrLn("error: unknown platform '{name}': fly builds for {platform.platformNames()}")
+        io.printErrLn("error: unknown platform '{name}': fly builds for {platform.platformNames(here)}")
         return 1
     }
-    string here = platform.hostPlatform()
     if str.equals(name, here) && str.isEmpty(dir) && str.isEmpty(sysroot) {
         return 0
     }
-    if str.startsWith(here, "linux-") == false {
-        io.printErrLn("error: a build for another platform is made on Linux for now, not on {here}")
+    if platform.buildsFor(here, name) == false {
+        io.printErrLn("error: a program for {name} is built on a Mac: the SDK of macOS may be used on a Mac only")
+        return 1
+    }
+    bool linux = str.startsWith(name, "linux-")
+    if str.isEmpty(sysroot) == false && linux == false {
+        io.printErrLn("error: --sysroot names the C library of a Linux platform, not of {name}")
         return 1
     }
     string release = dir
@@ -455,8 +463,11 @@ public int preparePlatform(const string name, const string dir, const string sys
         }
         string version = flyVersion()
         release = path.join(platform.platformsHome(home, version), name)
-        string runtime = path.join(path.join(release, "lib"), "fly_runtime_lib.a")
-        if fs.isFile(runtime) == false {
+        bool fetch = runtimeIn(path.join(release, "lib")) == false
+        if linux && str.isEmpty(sysroot) && fs.isDir(path.join(release, "sysroot")) == false {
+            fetch = true
+        }
+        if fetch {
             if installation.fetchPlatform(name, version) != 0 {
                 io.printErrLn("error: no release of Fly {version} for {name}: name one with --platform-dir <dir>")
                 return 1
@@ -466,12 +477,29 @@ public int preparePlatform(const string name, const string dir, const string sys
         io.printErrLn("error: --platform-dir names no directory: {release}")
         return 1
     }
+    string libc = sysroot
+    if linux && str.isEmpty(libc) {
+        string own = path.join(release, "sysroot")
+        if fs.isDir(own) {
+            libc = own
+        } elsif str.startsWith(here, "linux-") == false {
+            io.printErrLn("error: {release} has no sysroot/ with the C library of {name}")
+            io.printErrLn("name one with --sysroot <dir>")
+            return 1
+        }
+    }
     PlatformOption.name = name
     PlatformOption.dir = path.absolute(release)
-    if str.isEmpty(sysroot) == false {
-        PlatformOption.sysroot = path.absolute(sysroot)
+    if str.isEmpty(libc) == false {
+        PlatformOption.sysroot = path.absolute(libc)
     }
     return 0
+}
+
+// runtimeIn — does the lib/ of a release hold the runtime of Fly, as the archives of
+// Linux and macOS (.a) or of Windows (.lib) name it?
+bool runtimeIn(const string lib) {
+    return fs.isFile(path.join(lib, "fly_runtime_lib.a")) || fs.isFile(path.join(lib, "fly_runtime_lib.lib"))
 }
 
 // FuzzOption — whether this run of `fly test` was given --fuzz, and the seconds of

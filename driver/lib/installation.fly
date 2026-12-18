@@ -89,16 +89,7 @@ public int runScript(const List<string> args) {
     List<string> cmd = new List<string>()
     string prog = "/bin/sh"
     if windows {
-        string system = ""
-        _, system = env.find("SystemRoot")
-        prog = path.join(system, "System32\\WindowsPowerShell\\v1.0\\powershell.exe")
-        // started from PowerShell 7, this variable names its modules, which the
-        // PowerShell of Windows cannot load; without it, it finds its own
-        env.del("PSModulePath")
-        cmd.add("-NoProfile")
-        cmd.add("-ExecutionPolicy")
-        cmd.add("Bypass")
-        cmd.add("-File")
+        prog = windowsPowerShell(cmd)
         cmd.add(path.join(lib, "install.ps1"))
     } else {
         cmd.add(path.join(lib, "install.sh"))
@@ -116,30 +107,56 @@ public int runScript(const List<string> args) {
 }
 
 // fetchPlatform — the release `version` of the platform `name` unpacked into
-// platforms/<version>/<name> of the Fly directory, by the installer's script next to
-// this fly (install.sh --platform: the archive is checked against the release's
-// SHA256SUMS): what `fly build --platform` links (fly-lang/fly#227). Its exit code.
-// Any fly can do it, also one the installer did not install.
+// platforms/<version>/<name> of the Fly directory, and for a Linux platform its
+// system files (the sysroot download) into its sysroot/, by the installer's
+// script next to this fly: install.sh --platform, or install.ps1 -Platform on
+// Windows (each archive is checked against the release's SHA256SUMS). What `fly
+// build --platform` links (fly-lang/fly#227, fly-lang/fly#537). Its exit code. Any
+// fly can do it, also one the installer did not install.
 public int fetchPlatform(const string name, const string version) {
+    bool windows = str.equals(env.osname(), "windows")
     string lib = frontend.installLibDir(env.exePath())
-    string script = path.join(lib, "install.sh")
+    string scriptName = "install.sh"
+    if windows {
+        scriptName = "install.ps1"
+    }
+    string script = path.join(lib, scriptName)
     if str.isEmpty(lib) || fs.isFile(script) == false {
-        io.printErrLn("error: there is no install.sh next to this fly to download Fly {version} for {name}")
+        io.printErrLn("error: there is no {scriptName} next to this fly to download Fly {version} for {name}")
         return 1
     }
     List<string> cmd = new List<string>()
+    string prog = "/bin/sh"
+    if windows {
+        prog = windowsPowerShell(cmd)
+    }
     cmd.add(script)
-    cmd.add("--platform")
+    cmd.add(option("--platform", "-Platform"))
     cmd.add(name)
-    cmd.add("--version")
+    cmd.add(option("--version", "-Version"))
     cmd.add(version)
-    int rc = shell.runArgs("/bin/sh", cmd)
+    int rc = shell.runArgs(prog, cmd)
     delete cmd
     if rc < 0 {
-        io.printErrLn("error: cannot run /bin/sh")
+        io.printErrLn("error: cannot run {prog}")
         return 1
     }
     return rc
+}
+
+// windowsPowerShell — the PowerShell of Windows, with the options that run a script
+// file put in `cmd` (the script's path comes next).
+string windowsPowerShell(const List<string> cmd) {
+    string system = ""
+    _, system = env.find("SystemRoot")
+    // started from PowerShell 7, this variable names its modules, which the
+    // PowerShell of Windows cannot load; without it, it finds its own
+    env.del("PSModulePath")
+    cmd.add("-NoProfile")
+    cmd.add("-ExecutionPolicy")
+    cmd.add("Bypass")
+    cmd.add("-File")
+    return path.join(system, "System32\\WindowsPowerShell\\v1.0\\powershell.exe")
 }
 
 // option — the script's name of an option: `--use` in install.sh, `-Use` in install.ps1.

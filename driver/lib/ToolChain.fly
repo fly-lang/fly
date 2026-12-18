@@ -139,6 +139,21 @@ public string archToCompilerRTSuffix(const Arch a) {
     return ""
 }
 
+// lldFlavor — the `-flavor` of LLD a linker name stands for: gnu (ld.lld, ELF and
+// mingw), darwin (ld64.lld) or link (lld-link); "" for another program.
+public string lldFlavor(const string prog) {
+    if str.equals(prog, "ld.lld") {
+        return "gnu"
+    }
+    if str.equals(prog, "ld64.lld") {
+        return "darwin"
+    }
+    if str.equals(prog, "lld-link") {
+        return "link"
+    }
+    return ""
+}
+
 // darwinArchName — the `-arch` value ld64 expects (Apple spells aarch64 "arm64").
 public string darwinArchName(const Arch a) {
     if a == Arch.X86_64 {
@@ -290,6 +305,26 @@ public class ToolChain {
         if str.isEmpty(p) == false {
             return quiet.exec(p, h) == 0
         }
+        // A release ships LLD under the name its own system links with (macOS:
+        // ld64.lld). An ELF or mingw link there (fly build --platform,
+        // fly-lang/fly#537) runs that same LLD with `-flavor gnu`, which LLD reads
+        // before its name.
+        string sibling = ""
+        string flavor = lldFlavor(prog)
+        if str.equals(flavor, "gnu") {
+            sibling = this.bundledLld()
+        }
+        if str.isEmpty(sibling) == false {
+            List<string> fh = new List<string>()
+            fh.add("-flavor")
+            fh.add(flavor)
+            for a in h {
+                fh.add(a)
+            }
+            bool done = quiet.exec(sibling, fh) == 0
+            delete fh
+            return done
+        }
         int rc = quiet.exec(prog, h)
         if notStarted(rc) {
             rc = quiet.exec(alt, h)
@@ -298,6 +333,29 @@ public class ToolChain {
             io.printErrLn("error: linker not found: {prog} / {alt}")
         }
         return rc == 0
+    }
+
+    // bundledLld — the LLD shipped next to the fly binary under another name than
+    // ld.lld (ld64.lld, lld-link); "" when there is none.
+    string bundledLld() {
+        string exe = env.exePath()
+        if str.isEmpty(exe) {
+            return ""
+        }
+        string dir = path.dirname(exe)
+        List<string> names = new List<string>()
+        names.add("ld64.lld")
+        names.add("lld-link")
+        names.add("lld-link.exe")
+        string found = ""
+        for n in names {
+            string p = path.join(dir, n)
+            if str.isEmpty(found) && fs.exists(p) {
+                found = p
+            }
+        }
+        delete names
+        return found
     }
 
     // runDsymutil — collect a Mach-O program's DWARF into <out>.dSYM: the

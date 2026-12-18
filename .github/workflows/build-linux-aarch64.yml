@@ -166,6 +166,20 @@ jobs:
           FLY_BUNDLE_LLVM: "1"
         run: bash ./ci/linux/repro_check.sh
 
+      # The system files a link for this platform reads, for `fly build --platform`
+      # on another machine (fly-lang/fly#537): the sysroot download of the release.
+      - name: The sysroot download
+        run: |
+          sudo apt-get update -qq
+          bash ./ci/linux/sysroot.sh .fly/bootstrap/sysroot "$(bash ./ci/version.sh)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sysroot-linux-aarch64
+          path: .fly/bootstrap/sysroot/*.tar.gz
+          if-no-files-found: error
+          overwrite: true
+
       - name: Set artifact name
         id: artifact
         run: |

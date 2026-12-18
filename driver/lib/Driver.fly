@@ -1859,8 +1859,8 @@ public class Driver {
         io.printErrLn("  (these three axes are independent; combining them incompatibly is an error)")
         io.printErrLn("  --runtime-lib-dir <dir>  dir holding fly_std_lib.a / fly_runtime_lib.a")
         io.printErrLn("  --mingw-sysroot <dir>  mingw/UCRT sysroot for Windows linking (default: <exe>/mingw)")
-        io.printErrLn("  --sysroot <dir>      the C library of the target machine, for a Linux link on another")
-        io.printErrLn("                       processor (default: /usr/<target>, the layout of the cross packages)")
+        io.printErrLn("  --sysroot <dir>      the C library of the target machine, for a Linux link for another")
+        io.printErrLn("                       platform (default: /usr/<target>, the layout of the cross packages)")
         io.printErrLn("  --llvm-lib-dir <dir>   dir holding LLVM-22.lib for LLVM-C programs (default: <exe>/llvm/lib)")
         io.printErrLn("  -L <dir>             package dir: .fly.h headers resolve imports, its .a/.lib and its dynamic")
         io.printErrLn("                       libraries are linked; an archive wins over a dynamic library of")
@@ -2265,6 +2265,18 @@ public class Driver {
             return commands.cmdRemoved(cmd)
         }
         string profOpts = ";--profile;"
+        // a program for another platform is built, never run here (fly-lang/fly#537)
+        if str.equals(cmd, "run") || str.equals(cmd, "test") {
+            int ai = 2
+            while ai < n {
+                if str.equals(args.get(ai), "--platform") {
+                    io.printErrLn("error: fly {cmd} runs programs on the platform fly runs on: a program for another")
+                    io.printErrLn("platform is built with fly build --platform <platform>, and runs on that platform")
+                    return 1
+                }
+                ai = ai + 1
+            }
+        }
         int pr = 0
         if str.equals(cmd, "init") {
             pr = this.parsePackageArgs(args, n, cmd, ";--name;--version;", ";", 0)

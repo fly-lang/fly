@@ -10,6 +10,8 @@ env:
   LINUX_FILE: linux-x86_64.tar.gz
   LINUX_ARM_FILE: linux-aarch64.tar.gz
   MACOS_FILE: macos-arm64.tar.gz
+  LINUX_SYSROOT_FILE: sysroot-linux-x86_64.tar.gz
+  LINUX_ARM_SYSROOT_FILE: sysroot-linux-aarch64.tar.gz
 
 jobs:
 
@@ -112,6 +114,24 @@ jobs:
           run-id: ${{ needs.find-build.outputs.linux_aarch64_run || github.run_id }}
           github-token: ${{ needs.find-build.outputs.reuse == 'true' && github.token || '' }}
 
+      # The system files of each Linux platform, for `fly build --platform` on
+      # another machine (fly-lang/fly#537): a download of their own.
+      - name: Download the Linux sysroot
+        uses: actions/download-artifact@v4
+        with:
+          name: sysroot-linux-x86_64
+          path: .
+          run-id: ${{ needs.find-build.outputs.linux_run || github.run_id }}
+          github-token: ${{ needs.find-build.outputs.reuse == 'true' && github.token || '' }}
+
+      - name: Download the Linux aarch64 sysroot
+        uses: actions/download-artifact@v4
+        with:
+          name: sysroot-linux-aarch64
+          path: .
+          run-id: ${{ needs.find-build.outputs.linux_aarch64_run || github.run_id }}
+          github-token: ${{ needs.find-build.outputs.reuse == 'true' && github.token || '' }}
+
       - name: Download Windows artifact
         uses: actions/download-artifact@v4
         with:
@@ -179,6 +199,8 @@ jobs:
           [ -f "fly-${{ steps.version.outputs.version }}-${{ env.LINUX_ARM_FILE }}" ] || exit 1
           [ -f "fly-${{ steps.version.outputs.version }}-${{ env.WIN_FILE }}" ] || exit 1
           [ -f "fly-${{ steps.version.outputs.version }}-${{ env.MACOS_FILE }}" ] || exit 1
+          [ -f "fly-${{ steps.version.outputs.version }}-${{ env.LINUX_SYSROOT_FILE }}" ] || exit 1
+          [ -f "fly-${{ steps.version.outputs.version }}-${{ env.LINUX_ARM_SYSROOT_FILE }}" ] || exit 1
 
       # SHA256SUMS ships with the archives, so a release can be verified without
       # trusting the download channel, and the hashes a later bootstrap pins
@@ -190,6 +212,8 @@ jobs:
                     "fly-${{ steps.version.outputs.version }}-${{ env.LINUX_ARM_FILE }}" \
                     "fly-${{ steps.version.outputs.version }}-${{ env.WIN_FILE }}" \
                     "fly-${{ steps.version.outputs.version }}-${{ env.MACOS_FILE }}" \
+                    "fly-${{ steps.version.outputs.version }}-${{ env.LINUX_SYSROOT_FILE }}" \
+                    "fly-${{ steps.version.outputs.version }}-${{ env.LINUX_ARM_SYSROOT_FILE }}" \
                     install.sh install.ps1 > SHA256SUMS
           cat SHA256SUMS
           sha256sum -c SHA256SUMS
@@ -231,7 +255,9 @@ jobs:
           NOTES
           gh release create "v$VERSION" --draft --target "$GITHUB_SHA" --title "Fly $VERSION" --notes-file notes.md \
               "fly-$VERSION-${{ env.LINUX_FILE }}" "fly-$VERSION-${{ env.LINUX_ARM_FILE }}" \
-              "fly-$VERSION-${{ env.WIN_FILE }}" "fly-$VERSION-${{ env.MACOS_FILE }}" install.sh install.ps1 SHA256SUMS
+              "fly-$VERSION-${{ env.WIN_FILE }}" "fly-$VERSION-${{ env.MACOS_FILE }}" \
+              "fly-$VERSION-${{ env.LINUX_SYSROOT_FILE }}" "fly-$VERSION-${{ env.LINUX_ARM_SYSROOT_FILE }}" \
+              install.sh install.ps1 SHA256SUMS
 
       - name: Publish it
         env:
@@ -240,7 +266,9 @@ jobs:
         run: |
           files=$(gh release view "v$VERSION" --json assets --jq '[.assets[] | select(.state == "uploaded") | .name] | sort | join(" ")')
           want=$(printf '%s\n' "fly-$VERSION-${{ env.LINUX_FILE }}" "fly-$VERSION-${{ env.LINUX_ARM_FILE }}" \
-              "fly-$VERSION-${{ env.WIN_FILE }}" "fly-$VERSION-${{ env.MACOS_FILE }}" install.sh install.ps1 SHA256SUMS | LC_ALL=C sort | xargs)
+              "fly-$VERSION-${{ env.WIN_FILE }}" "fly-$VERSION-${{ env.MACOS_FILE }}" \
+              "fly-$VERSION-${{ env.LINUX_SYSROOT_FILE }}" "fly-$VERSION-${{ env.LINUX_ARM_SYSROOT_FILE }}" \
+              install.sh install.ps1 SHA256SUMS | LC_ALL=C sort | xargs)
           got=$(printf '%s\n' $files | LC_ALL=C sort | xargs)
           [ "$got" = "$want" ] || { echo "ERROR: the draft has: $got"; echo "expected: $want"; exit 1; }
           gh release edit "v$VERSION" --draft=false --latest
@@ -279,6 +307,14 @@ jobs:
           grep -q "Checked the SHA-256 and the attestation" install.log
           mkdir hello && cd hello
           bash -lc 'fly --version && fly init --name hello && fly run'
+          # a build for another platform downloads that platform's release and its
+          # system files (fly-lang/fly#537)
+          case "$(uname -s)-$(uname -m)" in
+            Linux-x86_64) other=linux-aarch64 ;;
+            *) other=linux-x86_64 ;;
+          esac
+          bash -lc "fly build --platform $other"
+          find ".fly/$other" -name hello -type f | grep -q .
           bash -lc 'fly versions && fly upgrade && fly uninstall --all'
           [ ! -e "$HOME/.flylang/versions" ]
 
@@ -293,10 +329,14 @@ jobs:
           if (-not $log.Contains('Checked the SHA-256 and the attestation')) { throw 'the attestation was not checked' }
           $env:Path = [Environment]::GetEnvironmentVariable('Path', 'User') + ';' + $env:Path
           mkdir hello | Out-Null; cd hello
-          foreach ($c in '--version', 'init --name hello', 'run', 'versions', 'upgrade', 'uninstall --all') {
+          # 'build --platform': the release of linux-x86_64 and its system files are
+          # downloaded (fly-lang/fly#537)
+          foreach ($c in '--version', 'init --name hello', 'run', 'build --platform linux-x86_64', 'versions', 'upgrade',
+                  'uninstall --all') {
             fly $c.Split(' ')
             if ($LASTEXITCODE -ne 0) { throw "fly $c failed" }
           }
+          if (-not (Get-ChildItem -Recurse -File -Filter hello '.fly\linux-x86_64')) { throw 'no program for linux-x86_64' }
           if (Test-Path "$HOME\.flylang\current") { throw 'fly uninstall --all left current' }
 
       # Who already has Fly gets the new version with fly upgrade, run by the release before.

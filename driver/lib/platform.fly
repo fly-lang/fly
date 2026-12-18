@@ -8,13 +8,20 @@ import fly.str
 // platform — the machines Fly builds for, by the names of the release archives
 // (fly-<version>-<platform>.tar.gz): what `fly build --platform` takes
 // (fly-lang/fly#227). A build for another platform needs that platform's runtime
-// and standard library (the lib/ of its release archive) and the C library of its
-// system; for now the platforms are the two Linux ones, from a Linux machine.
+// and standard library (the lib/ of its release archive) and the files of its
+// system the link reads: for Linux the C library (the sysroot download of the
+// release), for Windows the mingw/ of its release. Every host builds for Linux and
+// Windows; a program for macOS is built on a Mac only, since the SDK of macOS may be
+// used on a Mac only (fly-lang/fly#537).
 // ─────────────────────────────────────────────────────────────────────────────
 
-// The platforms `fly build --platform` builds for, as an error message lists them.
-public string platformNames() {
-    return "linux-x86_64, linux-aarch64"
+// The platforms `fly build --platform` builds for on the machine of the platform
+// `host`, as an error message lists them.
+public string platformNames(const string host) {
+    if str.equals(host, "macos-arm64") {
+        return "linux-x86_64, linux-aarch64, win-x64, macos-arm64"
+    }
+    return "linux-x86_64, linux-aarch64, win-x64"
 }
 
 // linuxTriple — the target triple of Linux on the processor `arch` names, as
@@ -35,6 +42,43 @@ public string platformTriple(const string name) {
     }
     if str.equals(name, "linux-aarch64") {
         return "aarch64-unknown-linux-gnu"
+    }
+    if str.equals(name, "win-x64") {
+        return "x86_64-w64-windows-gnu"
+    }
+    if str.equals(name, "macos-arm64") {
+        return "arm64-apple-macosx13.0.0"
+    }
+    return ""
+}
+
+// platformOs — the system of a platform `--platform` takes, as fly.os.env.osname()
+// and the `os` of a Manifest target spell it: "linux", "windows" or "macos".
+public string platformOs(const string name) {
+    if str.equals(name, "win-x64") {
+        return "windows"
+    }
+    if str.equals(name, "macos-arm64") {
+        return "macos"
+    }
+    return "linux"
+}
+
+// buildsFor — can the machine of the platform `host` build for the platform
+// `name`? Every host builds for Linux and Windows; macOS only on a Mac.
+public bool buildsFor(const string host, const string name) {
+    if str.equals(name, "macos-arm64") {
+        return str.equals(host, "macos-arm64")
+    }
+    return str.isEmpty(platformTriple(name)) == false
+}
+
+// sysrootArchive — the file of the release `version` holding the system files a
+// link for the Linux platform `name` reads (fly-<version>-sysroot-<name>.tar.gz);
+// "" for a platform whose release carries them itself (win-x64: its mingw/).
+public string sysrootArchive(const string name, const string version) {
+    if str.startsWith(name, "linux-") {
+        return "fly-{version}-sysroot-{name}.tar.gz"
     }
     return ""
 }
@@ -64,13 +108,22 @@ public string hostPlatform() {
 public class PlatformOption {
     public static string name = ""      // --platform; "" = the machine fly runs on
     public static string dir = ""       // the release directory of that platform: its lib/ is linked
-    public static string sysroot = ""   // --sysroot: the root of the target's C library
+    public static string sysroot = ""   // the root of the target's C library: --sysroot, else the download
     public PlatformOption() { }
 }
 
 // crossBuild — does this run build for another platform?
 public bool crossBuild() {
     return str.isEmpty(PlatformOption.name) == false
+}
+
+// targetOs — the system this run builds for: the one of --platform, else the
+// machine's own.
+public string targetOs() {
+    if crossBuild() {
+        return platformOs(PlatformOption.name)
+    }
+    return env.osname()
 }
 
 // platformsHome — where the installer unpacks the release of another platform

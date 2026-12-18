@@ -13,7 +13,9 @@
 #                         packages `fly` downloads; never touched here
 #   platforms/<version>/<platform>/
 #                         the release archive of another platform, unpacked as it is:
-#                         its lib/ is what `fly build --platform` links (--platform)
+#                         its lib/ is what `fly build --platform` links (--platform);
+#                         for a Linux platform its sysroot/ holds the system files
+#                         of the sysroot download (fly-<version>-sysroot-<platform>)
 #
 # The PATH gets <home>/current/bin once: another version only moves the link. A
 # version in use is never written over. An archive is unpacked only when its
@@ -74,8 +76,10 @@ usage: install.sh [--version <version>] [--no-modify-path]
   --uninstall          remove Fly and its PATH entry, or only the version given;
                        the local registry stays
   --platform <name>    unpack the release of another platform (linux-x86_64,
-                       linux-aarch64) into platforms/<version>/<name>, for
-                       \`fly build --platform\`; nothing else changes
+                       linux-aarch64, win-x64; macos-arm64 on a Mac) into
+                       platforms/<version>/<name>, with the system files of a
+                       Linux platform, for \`fly build --platform\`; nothing else
+                       changes
   --help               this text
 USAGE
 }
@@ -620,34 +624,79 @@ cmd_upgrade() {
 }
 
 # cmd_platform - the archive of TARGET_PLATFORM for VERSION into
-# platforms/VERSION/TARGET_PLATFORM, checked like an install. Its programs are for
-# another processor: what is checked is that it holds the runtime to link.
+# platforms/VERSION/TARGET_PLATFORM, checked like an install, and for a Linux
+# platform the archive of its system files into its sysroot/ (fly-lang/fly#537).
+# Its programs are for another system: what is checked is that it holds the
+# runtime to link. Each part is downloaded only when it is not there.
 cmd_platform() {
     case "$TARGET_PLATFORM" in
-        linux-x86_64 | linux-aarch64) ;;
-        *) die "Fly builds for linux-x86_64 and linux-aarch64, not '$TARGET_PLATFORM'" ;;
+        linux-x86_64 | linux-aarch64 | win-x64) ;;
+        macos-arm64)
+            [ "$(uname -s)" = "Darwin" ] || die "a program for macos-arm64 is built on a Mac: the SDK of macOS may be used on a Mac only"
+            ;;
+        *) die "Fly builds for linux-x86_64, linux-aarch64 and win-x64 (macos-arm64 on a Mac), not '$TARGET_PLATFORM'" ;;
     esac
     dir="$ROOT/platforms/$VERSION/$TARGET_PLATFORM"
-    if [ -f "$dir/$MARKER" ]; then
+    sysroot=""
+    case "$TARGET_PLATFORM" in
+        linux-*) sysroot="fly-$VERSION-sysroot-$TARGET_PLATFORM.tar.gz" ;;
+    esac
+    if [ -f "$dir/$MARKER" ] && { [ -z "$sysroot" ] || [ -f "$dir/sysroot/$MARKER" ]; }; then
         say "Fly $VERSION for $TARGET_PLATFORM is already in $dir."
         return 0
     fi
-    [ ! -e "$dir" ] || die "$dir exists and the installer did not make it: move it away first"
+    [ -f "$dir/$MARKER" ] || [ ! -e "$dir" ] || die "$dir exists and the installer did not make it: move it away first"
+    [ -z "$sysroot" ] || [ ! -e "$dir/sysroot" ] || [ -f "$dir/sysroot/$MARKER" ] \
+        || die "$dir/sysroot exists and the installer did not make it: move it away first"
     start_work
-    archive="fly-$VERSION-$TARGET_PLATFORM.tar.gz"
     source="${FROM:-$REPO_URL/releases/download/v$VERSION}"
     say "Downloading Fly $VERSION for $TARGET_PLATFORM ..."
     fetch "$source/SHA256SUMS" "$WORK/SHA256SUMS" || die "cannot download $source/SHA256SUMS (is $VERSION a release of Fly?)"
-    fetch "$source/$archive" "$WORK/$archive" progress || die "cannot download $source/$archive"
-    check_sum "$WORK/$archive" "$archive" "$WORK/SHA256SUMS"
-    check_attestation "$WORK/$archive" "$archive" "$VERSION"
-    mkdir "$WORK/new" || die "cannot write in $ROOT"
-    tar -xzf "$WORK/$archive" -C "$WORK/new" || die "cannot unpack $archive"
-    [ -f "$WORK/new/lib/fly_runtime_lib.a" ] || die "$archive has no lib/fly_runtime_lib.a: it is not a release of Fly"
-    say "$VERSION" > "$WORK/new/$MARKER" || die "cannot write in $ROOT"
-    mkdir -p "$ROOT/platforms/$VERSION" || die "cannot write in $ROOT"
-    mv "$WORK/new" "$dir" || die "cannot write in $ROOT/platforms"
+    if [ ! -f "$dir/$MARKER" ]; then
+        case "$TARGET_PLATFORM" in
+            win-x64) archive="fly-$VERSION-$TARGET_PLATFORM.zip" ;;
+            *) archive="fly-$VERSION-$TARGET_PLATFORM.tar.gz" ;;
+        esac
+        fetch "$source/$archive" "$WORK/$archive" progress || die "cannot download $source/$archive"
+        check_sum "$WORK/$archive" "$archive" "$WORK/SHA256SUMS"
+        check_attestation "$WORK/$archive" "$archive" "$VERSION"
+        mkdir "$WORK/new" || die "cannot write in $ROOT"
+        case "$archive" in
+            *.zip) unzip_to "$WORK/$archive" "$WORK/new" ;;
+            *) tar -xzf "$WORK/$archive" -C "$WORK/new" || die "cannot unpack $archive" ;;
+        esac
+        [ -f "$WORK/new/lib/fly_runtime_lib.a" ] || [ -f "$WORK/new/lib/fly_runtime_lib.lib" ] \
+            || die "$archive has no lib/fly_runtime_lib: it is not a release of Fly"
+        say "$VERSION" > "$WORK/new/$MARKER" || die "cannot write in $ROOT"
+        mkdir -p "$ROOT/platforms/$VERSION" || die "cannot write in $ROOT"
+        mv "$WORK/new" "$dir" || die "cannot write in $ROOT/platforms"
+    fi
+    if [ -n "$sysroot" ] && [ ! -f "$dir/sysroot/$MARKER" ]; then
+        fetch "$source/$sysroot" "$WORK/$sysroot" progress || die "cannot download $source/$sysroot"
+        check_sum "$WORK/$sysroot" "$sysroot" "$WORK/SHA256SUMS"
+        check_attestation "$WORK/$sysroot" "$sysroot" "$VERSION"
+        mkdir "$WORK/sysroot" || die "cannot write in $ROOT"
+        tar -xzf "$WORK/$sysroot" -C "$WORK/sysroot" || die "cannot unpack $sysroot"
+        [ -f "$WORK/sysroot/licenses/README" ] || die "$sysroot holds no system files of Fly"
+        say "$VERSION" > "$WORK/sysroot/$MARKER" || die "cannot write in $ROOT"
+        rm -rf "$dir/sysroot"
+        mv "$WORK/sysroot" "$dir/sysroot" || die "cannot write in $dir"
+    fi
     say "Fly $VERSION for $TARGET_PLATFORM is in $dir."
+}
+
+# unzip_to ZIP DIR - the zip archive (the release of Windows) unpacked into DIR:
+# by unzip, or by the tar of macOS and BSD (bsdtar reads zip), or by Python.
+unzip_to() {
+    if has unzip; then
+        unzip -q "$1" -d "$2" || die "cannot unpack $1"
+    elif tar --version 2> /dev/null | grep -q bsdtar; then
+        tar -xf "$1" -C "$2" || die "cannot unpack $1"
+    elif has python3; then
+        python3 -I -m zipfile -e "$1" "$2" || die "cannot unpack $1"
+    else
+        die "unzip is needed to unpack the release of Windows (on Debian and Ubuntu: apt install unzip)"
+    fi
 }
 
 cmd_use() {
