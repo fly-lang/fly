@@ -317,6 +317,20 @@ public void err_fail_at(const pointer slot, const int code, const pointer desc, 
     llvm.ptrPokeLong(slot, 16, (long)desc)
 }
 
+// err_keep — the message of a `fail` in the slot: its own copy of the `n` bytes at
+// `text`, with a NUL after them, freed by who consumes the failure.
+public void err_keep(const pointer slot, const pointer text, const int n) {
+    pointer msg = 0
+    fly.runtime.malloc((ulong)(n + 1), msg)
+    if msg == 0 {
+        fly.runtime.mem_oom()
+    }
+    pointer bytes = n
+    llvm.memcpy(msg, text, bytes)
+    llvm.strPoke(msg, n, 0)
+    llvm.ptrPokeLong(slot, 8, (long)msg)
+}
+
 // ── texts ────────────────────────────────────────────────────────────────────
 // A text under construction, 16 bytes: 0 its bytes   8 length (int)   12 room (int)
 

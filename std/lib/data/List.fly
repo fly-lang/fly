@@ -327,12 +327,15 @@ public class List<T> : Iterable<T> {
 // The iterator of a `List`, from index 0 up. `list.iterator()` gives one, and `for … in` uses it.
 public class ListIterator<T> : Iterator<T> {
     List<T> list
+    // the list's own buffer, which it keeps for its whole life: one step less at each element
+    RawList<T> slots
     pointer at
     pointer seen
 
     // A new iterator at the first element of `list`. It walks the list itself, not a copy.
     public ListIterator(const List<T> list) {
         this.list = list
+        this.slots = list.slots
         this.at = 0
         this.seen = list.mods
     }
@@ -341,17 +344,17 @@ public class ListIterator<T> : Iterator<T> {
     // the list changed since the iterator was made.
     public bool hasNext() {
         this.check()
-        return this.at < this.list.slots.len
+        return this.at < this.slots.len
     }
 
     // The next element; the iterator moves past it. Past the end it fails with `DataError.EMPTY`,
     // and with `RuntimeError.CONTAINER_CHANGED` when the list changed since the iterator was made.
     public T next() {
         this.check()
-        if this.at >= this.list.slots.len {
+        if this.at >= this.slots.len {
             fail DataError.EMPTY, "no more elements"
         }
-        T x = this.list.slots.get(this.at)
+        T x = this.slots.get(this.at)
         this.at = this.at + 1
         return x
     }

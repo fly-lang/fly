@@ -51,13 +51,19 @@ public class CodeGenModule {
     pointer itableFnTy     // its function type
     pointer nullTrapFn     // `@__fly_null_trap`, the null-reference trap; null until first use
     pointer nullTrapFnTy   // its function type
+    pointer inlineAttr     // `alwaysinline`, of the call a runtime entry makes of its body
+    pointer keptAttr       // `captures(none)`: the function keeps no copy of the address (ownSlots)
+    pointer noaliasAttr    // of the slots a caller makes for one call (ownSlots); null until first use
+    pointer coldAttr       // the two attributes of a call made only when something failed
+    pointer freeAttr       // (markCold); null until first use
     pointer trapAtFn       // `@__fly_trap_at`, the trap with a position; null until first use
     pointer trapAtFnTy     // its function type
     Map<string, pointer> failFiles // CodeGenFailInfo.fileInfo: one constant per file
     Map<string, pointer> trapStrs  // the texts and file names of the traps, one global each
-    List<string> dropNames // `@__fly_drop.<class>` helpers built so far (delete bodies), by name
+    List<string> dropNames // `@__fly_delete.<class>` helpers built so far (delete bodies), by name
     List<pointer> dropFns
-    pointer dropFnTyV      // their common type: void (ptr err, ptr slot)
+    pointer dropFnTyV      // the type of `@__fly_deleted.<class>`: void (ptr err, ptr obj)
+    pointer deleteFnTyV     // the type of the `@__fly_delete.<class>` helpers
     pointer destroyFnTyV   // the vtable release entry's type: void (ptr err, ptr obj, i32 mode)
     CodeGenOptions codeGenOpts    // linker flags sink (CLang bridge); null in unit tests
     // fly-lang/fly#431: stores of object references are checked against the
@@ -947,22 +953,11 @@ public class CodeGenModule {
         delete tys
     }
 
-    // objDying — `obj_dying(p)`: the destructors of `p` are about to run, so a
-    // `delete` reaching it again from them is a double delete (fly-lang/fly#334).
-    public void objDying(const pointer p) {
-        List<pointer> tys = new List<pointer>()
-        tys.add(this.types.ptrType())
-        List<pointer> args = new List<pointer>()
-        args.add(p)
-        this.callVoidRt("obj_dying", tys, args)
-        delete args
-        delete tys
-    }
-
-    // objCheck — `obj_check(p)` (i32): 0 the object is live (or not the heap's),
-    // 1 the end-of-main teardown is releasing it already, 2 it is not a live
-    // object (a double delete) or its destructors are running (obj_dying).
-    public pointer objCheck(const pointer p) {
+    // objBegin — `obj_begin(p)` (i32): 0 the object is live (or not the heap's), and
+    // from here its destructors are running, so a `delete` reaching it again from
+    // them is a double delete (fly-lang/fly#334); 1 the end-of-main teardown is
+    // releasing it already; 2 it is not a live object (a double delete).
+    public pointer objBegin(const pointer p) {
         LLVM llvm = this.cg.getLLVM()
         pointer i32Ty
         llvm.int32TypeInContext(this.ctx, i32Ty)
@@ -970,7 +965,7 @@ public class CodeGenModule {
         tys.add(this.types.ptrType())
         List<pointer> args = new List<pointer>()
         args.add(p)
-        pointer result = this.callRt("obj_check", i32Ty, tys, args)
+        pointer result = this.callRt("obj_begin", i32Ty, tys, args)
         delete args
         delete tys
         return result
@@ -1815,6 +1810,45 @@ public class CodeGenModule {
         return g
     }
 
+    // optimized — does LLVM's optimizer run over the module.
+    public bool optimized() {
+        return this.codeGenOpts != null && this.codeGenOpts.getOptLevel() > 0
+    }
+
+    // likelyDirect — does no class generated here put another method in the slot of `fn`
+    // than `fn` itself, below `cls`? Then a virtual call reaches `fn` unless another
+    // compilation overrides it, and the call is made behind a comparison
+    // (CodeGenClass.guardedCall, fly-lang/fly#534). Only in an optimized build: without
+    // the optimizer the comparison is all that is left of it.
+    public bool likelyDirect(const SemaClassType cls, const SemaClassMethod fn, const int slot) {
+        if this.optimized() == false || this.genClasses == null {
+            return false
+        }
+        if fn.isAbstract() || fn.getLlvmFn() == 0 {
+            return false
+        }
+        string key = str.concat(CodeGenClass.structName(cls), "#g{slot}")
+        if this.grpMemo.has(key) {
+            return this.grpMemo.get(key) == 1
+        }
+        this.buildDynClasses()
+        bool only = true
+        int k = 0
+        while k < this.dynClasses.size() && only {
+            if this.dynClasses.get(k).isDerivedOrEquals(cls) {
+                SemaClassMethod m = this.slotMethod(k, fn, slot)
+                only = m != null && m.getLlvmFn() == fn.getLlvmFn()
+            }
+            k = k + 1
+        }
+        int memo = 0
+        if only {
+            memo = 1
+        }
+        this.grpMemo.put(key, memo)
+        return only
+    }
+
     // slotMethod — the method dynamic class number `k` puts in the slot of `fn`:
     // at `slot` when that is the same signature, else found by signature; null
     // when it has none.
@@ -2100,6 +2134,35 @@ public class CodeGenModule {
     // param types are given; args must match. Same flat-name convention as
     // env_init / err_print.
     public void callVoidRt(const string name, const List<pointer> paramTys, const List<pointer> args) {
+        this.voidRt(name, paramTys, args)
+    }
+
+    // callColdRt — as callVoidRt, for a function called only when something failed.
+    public void callColdRt(const string name, const List<pointer> paramTys, const List<pointer> args) {
+        this.markCold(this.voidRt(name, paramTys, args))
+    }
+
+    // markCold — the call `call` is on the way of a failure or of a stop, which a program
+    // almost never takes (fly-lang/fly#535): `cold` keeps its block out of the straight path,
+    // and "call-inline-cost" 0 leaves the call out of what LLVM counts when it decides
+    // whether to inline the function around it. Without it five overflow checks were
+    // enough to keep a function of one line from being inlined in a loop.
+    public void markCold(const pointer call) {
+        LLVM llvm = this.cg.getLLVM()
+        if this.coldAttr == 0 {
+            pointer cold
+            llvm.createEnumAttr(this.ctx, "cold", cold)
+            this.coldAttr = cold
+            pointer free
+            llvm.createStringAttr(this.ctx, "call-inline-cost", "0", free)
+            this.freeAttr = free
+        }
+        llvm.addCallAttr(call, this.coldAttr)
+        llvm.addCallAttr(call, this.freeAttr)
+    }
+
+    // voidRt — the call of callVoidRt.
+    private pointer voidRt(const string name, const List<pointer> paramTys, const List<pointer> args) {
         LLVM llvm = this.cg.getLLVM()
         pointer voidTy
         llvm.voidTypeInContext(this.ctx, voidTy)
@@ -2112,6 +2175,7 @@ public class CodeGenModule {
         }
         pointer cv
         this.cg.buildCallN(this.builder, fnTy, fn, args, "", cv)
+        return cv
     }
 
     // cstr — a private `[N x i8]` constant for a runtime helper's `const char*`.
@@ -2235,7 +2299,7 @@ public class CodeGenModule {
         List<pointer> args = new List<pointer>()
         args.add(dst)
         args.add(src)
-        this.callVoidRt("err_attach", tys, args)
+        this.callColdRt("err_attach", tys, args)
         delete args
         delete tys
     }
@@ -3080,7 +3144,58 @@ public class CodeGenModule {
         pointer f
         llvm.addFunction(this.module, name, fnTy, f)
         fn.setLlvmFn(f)
+        this.ownSlots(f, params, 1)
         delete ptypes
+    }
+
+    // ownSlots — tell LLVM which pointers of the function `f` nothing else reaches while it
+    // runs (`noalias`): the failure slot; the slot of a `const` value, a copy its caller
+    // makes for the call (CodeGenCall.passValue); the slot of what it returns
+    // (CodeGenCall.outSlots). LLVM then knows that a store through any other pointer
+    // changes neither the failure checked a moment ago nor the bound of a loop, and reads
+    // them once (fly-lang/fly#534); and that the function keeps no copy of the address of
+    // the last two (`captures(none)`). Not a variable given to a parameter that is not
+    // `const`, nor an object. `first` is the place of the first of `params`.
+    public void ownSlots(const pointer f, const List<SemaParam> params, const int first) {
+        LLVM llvm = this.cg.getLLVM()
+        if this.noaliasAttr == 0 {
+            pointer made
+            llvm.createEnumAttr(this.ctx, "noalias", made)
+            this.noaliasAttr = made
+            pointer kept
+            llvm.createEnumAttr(this.ctx, "captures", kept)
+            this.keptAttr = kept
+        }
+        llvm.addParamAttr(f, 0, this.noaliasAttr)
+        int i = 0
+        for p in params {
+            if CodeGenModule.ownSlot(p) {
+                llvm.addParamAttr(f, first + i, this.noaliasAttr)
+                llvm.addParamAttr(f, first + i, this.keptAttr)
+            }
+            i = i + 1
+        }
+    }
+
+    // ownSlot — is the slot of parameter `p` made by the caller for the call alone.
+    static bool ownSlot(const SemaParam p) {
+        SemaType t = p.getType()
+        bool copied = p.isConstant() && t != null && t.asClass() == null
+        return copied || p.isSynthetic()
+    }
+
+    // ownArgs — the same on the call `call` of a method found in a table, which has no
+    // declaration to read it from: the method keeps no copy of the address of such a
+    // slot, so LLVM may keep in a register what the slot holds around the call.
+    public void ownArgs(const pointer call, const List<SemaParam> params, const int first) {
+        LLVM llvm = this.cg.getLLVM()
+        int i = 0
+        for p in params {
+            if CodeGenModule.ownSlot(p) && this.keptAttr != 0 {
+                llvm.addArgAttr(call, first + i, this.keptAttr)
+            }
+            i = i + 1
+        }
     }
 
     // genBody — entry block + prologue (each Fly param's storage IS its pointer
@@ -4149,6 +4264,17 @@ public class CodeGenModule {
         pointer implFn = fn.getLlvmFn()
         pointer rv
         this.cg.buildCallN(this.builder, implTy, implFn, callArgs, "", rv)
+        if this.optimized() {
+            // the entry IS the function: with its body inside, the values stay in
+            // registers and the empty failure goes, where a `new` or a `delete` paid
+            // two calls and their slots (fly-lang/fly#534)
+            if this.inlineAttr == 0 {
+                pointer made
+                llvm.createEnumAttr(this.ctx, "alwaysinline", made)
+                this.inlineAttr = made
+            }
+            llvm.addCallAttr(rv, this.inlineAttr)
+        }
 
         if outIdx >= 0 {
             pointer outv
@@ -4364,6 +4490,7 @@ public class CodeGenModule {
         args.add(this.cstr(message))
         pointer cv
         this.cg.buildCallN(this.builder, this.nullTrapFnTy, fn, args, "", cv)
+        this.markCold(cv)
         pointer u
         llvm.buildUnreachable(this.builder, u)
         delete args
@@ -4390,6 +4517,7 @@ public class CodeGenModule {
         args.add(colV)
         pointer cv
         this.cg.buildCallN(this.builder, this.trapAtFnTy, fn, args, "", cv)
+        this.markCold(cv)
         pointer u
         llvm.buildUnreachable(this.builder, u)
         delete args
@@ -4504,7 +4632,7 @@ public class CodeGenModule {
         return fn
     }
 
-    // dropFnTy — the type every `@__fly_drop.<class>` shares: void (ptr err, ptr slot).
+    // dropFnTy — the type of `@__fly_deleted.<class>`: void (ptr err, ptr obj).
     public pointer dropFnTy() {
         if this.dropFnTyV == 0 {
             LLVM llvm = this.cg.getLLVM()
@@ -4521,13 +4649,32 @@ public class CodeGenModule {
         return this.dropFnTyV
     }
 
-    // dropFn — `void @__fly_drop.<ns>.<Class>(ptr err, ptr slot)`: the body of
-    // `delete` for the reference at `slot` (CodeGenStmt.emitDeleteBody). One per
+    // deleteFnTy — the type every `@__fly_delete.<class>` shares: i1 (ptr err, ptr slot).
+    public pointer deleteFnTy() {
+        if this.deleteFnTyV == 0 {
+            LLVM llvm = this.cg.getLLVM()
+            pointer i1Ty
+            llvm.int1TypeInContext(this.ctx, i1Ty)
+            List<pointer> ps = new List<pointer>()
+            ps.add(this.types.ptrType())
+            ps.add(this.types.ptrType())
+            pointer fty
+            this.cg.functionTypeN(i1Ty, ps, false, fty)
+            this.deleteFnTyV = fty
+            delete ps
+        }
+        return this.deleteFnTyV
+    }
+
+    // deleteFn — `i1 @__fly_delete.<ns>.<Class>(ptr err, ptr slot)`: the body of
+    // `delete` for the reference at `slot` (CodeGenStmt.emitDeleteBody), true when the
+    // object was deleted already. One per
     // class and module, WeakODR + COMDAT like `@__fly_itable`. Registered
     // BEFORE its body is built, so a class owning a field of its own type calls
-    // itself instead of expanding forever.
-    public pointer dropFn(const SemaClassType cls) {
-        return this.classFn("__fly_drop.", cls)
+    // itself instead of expanding forever. (Up to 0.23.0 it was `@__fly_drop.`, which
+    // returned nothing: another name, since the linker keeps one body per name.)
+    public pointer deleteFn(const SemaClassType cls) {
+        return this.classFn("__fly_delete.", cls)
     }
 
     // destroyFnTy — the type of every vtable release entry:
@@ -5017,7 +5164,7 @@ public class CodeGenModule {
     }
 
     // classHelperQual — `<ns>.<Class>` in the names of the per-class helpers
-    // (`@__fly_drop.`, `@__fly_destroy.`). The class part is the
+    // (`@__fly_delete.`, `@__fly_destroy.`). The class part is the
     // one the vtable and the methods use (CodeGenClass.className): a generic
     // specialization carries its type arguments (`Pair_intstring`). With the bare
     // name every specialization shared the helpers of the first one built, so
@@ -5039,7 +5186,7 @@ public class CodeGenModule {
             i = i + 1
         }
         LLVM llvm = this.cg.getLLVM()
-        pointer fty = this.dropFnTy()
+        pointer fty = this.deleteFnTy()
         pointer fn
         llvm.getNamedFunction(this.module, name, fn)
         if fn == 0 {
@@ -5069,8 +5216,6 @@ public class CodeGenModule {
         pointer slotP
         llvm.getParam(fn, 1, slotP)
         CodeGenStmt.emitDeleteBody(dcg, cls, slotP)
-        pointer rv
-        llvm.buildRetVoid(b, rv)
         if callerBB != 0 {
             llvm.positionBuilderAtEnd(b, callerBB)
         }
@@ -5482,10 +5627,34 @@ public class CodeGenModule {
         llvm.constInt(i64Ty, 2, false, two64)
         pointer brV
 
-        // entry: dir = vt[0]; k = 0
+        // entry: dir = vt[0]; k = 0. The first pair is looked at on its own: most
+        // classes have one interface, and where the class is known LLVM then
+        // answers the whole call, which it cannot do through a loop (fly-lang/fly#534)
+        pointer firstBB
+        llvm.appendBasicBlockInContext(this.ctx, fn, "first", firstBB)
+        pointer scanBB
+        llvm.appendBasicBlockInContext(this.ctx, fn, "scan", scanBB)
         llvm.positionBuilderAtEnd(b, entryBB)
         pointer dir
         llvm.buildLoad2(b, ptrTy, vt, "dir", dir)
+        pointer key0
+        llvm.buildLoad2(b, ptrTy, dir, "key0", key0)
+        pointer key0i
+        llvm.buildPtrToInt(b, key0, i64Ty, "key0i", key0i)
+        pointer hit0
+        llvm.buildICmp(b, 32, key0i, want, "hit0", hit0)
+        llvm.buildCondBr(b, hit0, firstBB, scanBB, brV)
+        llvm.positionBuilderAtEnd(b, firstBB)
+        List<pointer> oneIdx = new List<pointer>()
+        oneIdx.add(one64)
+        pointer tab0p
+        this.cg.buildGEP2N(b, ptrTy, dir, oneIdx, "tab0p", tab0p)
+        pointer tab0
+        llvm.buildLoad2(b, ptrTy, tab0p, "tab0", tab0)
+        pointer ret0
+        llvm.buildRet(b, tab0, ret0)
+        delete oneIdx
+        llvm.positionBuilderAtEnd(b, scanBB)
         pointer kAddr
         llvm.buildAlloca(b, i64Ty, "k", kAddr)
         llvm.buildStore(b, zero64, kAddr)
@@ -5608,7 +5777,7 @@ public class CodeGenModule {
         llvm.positionBuilderAtEnd(this.builder, oomBB)
         List<pointer> tys = new List<pointer>()
         List<pointer> args = new List<pointer>()
-        this.callVoidRt("mem_oom", tys, args)
+        this.callColdRt("mem_oom", tys, args)
         delete args
         delete tys
         pointer u
@@ -5625,15 +5794,14 @@ public class CodeGenModule {
     // they all index forward from the data. The `+8` lives here and nowhere else,
     // and the matching `-8` only in the retain/release pair.
     //
-    // The whole block is zeroed, header included. Windows malloc hands back reused
-    // (garbage) heap while Linux returns zeroed pages, and array elements are
-    // observable before anything stores into them — a for-in reads all of them
-    // straight away.
+    // The runtime (arr_alloc) gives the whole block zeroed, header included: array
+    // elements are observable before anything stores into them, a for-in reads all
+    // of them straight away. A small one comes from Fly's heap (fly-lang/fly#534).
     //
     // The header is 8 bytes, not 4, so a `long` or `double` element stays aligned.
     //
     // A block the system cannot give stops the program as out of memory
-    // (emitMalloc, fly-lang/fly#359).
+    // (fly-lang/fly#359).
     public pointer emitRCBufferAlloc(const pointer sizeV) {
         LLVM llvm = this.cg.getLLVM()
         pointer i64t
@@ -5645,12 +5813,13 @@ public class CodeGenModule {
         llvm.constInt(i64t, 8, false, hdr)
         pointer total
         llvm.buildAdd(this.builder, sizeV, hdr, "rcbuf.total", total)
-        pointer raw = this.emitMalloc(total)
-
-        pointer zb
-        llvm.constInt(i8t, 0, false, zb)
-        pointer msv
-        llvm.buildMemSet(this.builder, raw, zb, total, 0, msv)
+        List<pointer> tys = new List<pointer>()
+        tys.add(i64t)
+        List<pointer> args = new List<pointer>()
+        args.add(total)
+        pointer raw = this.callRt("arr_alloc", this.types.ptrType(), tys, args)
+        delete args
+        delete tys
 
         pointer one
         llvm.constInt(i64t, 1, false, one)
@@ -5662,6 +5831,18 @@ public class CodeGenModule {
         this.cg.buildGEP2N(this.builder, i8t, raw, gi, "rcbuf.data", data)
         delete gi
         return data
+    }
+
+    // arrFree — `arr_free(hdr)`: the buffer of an array, from the start of its count,
+    // back to where arr_alloc took it.
+    public void arrFree(const pointer hdr) {
+        List<pointer> tys = new List<pointer>()
+        tys.add(this.types.ptrType())
+        List<pointer> args = new List<pointer>()
+        args.add(hdr)
+        this.callVoidRt("arr_free", tys, args)
+        delete args
+        delete tys
     }
 
     // emitMemcmp — `call i32 @memcmp(ptr, ptr, i64 size)`; declares memcmp on first

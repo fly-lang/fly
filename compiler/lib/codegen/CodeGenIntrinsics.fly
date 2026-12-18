@@ -729,7 +729,7 @@ public class CodeGenIntrinsics {
         return true
     }
 
-    // genThreadBuiltin — three runtime functions only generated code can answer
+    // genThreadBuiltin — four runtime functions only generated code can answer
     // (fly-lang/fly#414), which fly.sync calls; their bodies in the runtime
     // only give the calls something to resolve to. Returns false for any other
     // function.
@@ -738,6 +738,8 @@ public class CodeGenIntrinsics {
     //                         and no check after it; out = true
     //   thread_entry(out)     the address of this module's thread entry
     //                         (CodeGenModule.threadEntryFn)
+    //   arr_heap(out)         out = true: this compiler gives an array back with
+    //                         arr_free (fly-lang/fly#534)
     //   err_raise(src, out)   the failure in the slot `src` joins the failure
     //                         slot of the function being generated (err_attach);
     //                         out = true. The caller returns right after, and
@@ -748,7 +750,8 @@ public class CodeGenIntrinsics {
         bool isEntry = str.equals(fname, "thread_entry")
         bool isRaise = str.equals(fname, "err_raise")
         bool isRun = str.equals(fname, "fn_run")
-        bool known = isEntry || isRaise
+        bool isHeap = str.equals(fname, "arr_heap")
+        bool known = isEntry || isRaise || isHeap
         if isRun {
             known = true
         }
@@ -769,6 +772,16 @@ public class CodeGenIntrinsics {
             llvm.buildPtrToInt(b, entry, i64t, "thread.entry", ev)
             pointer outA = cge.genAddr(args.get(0))
             llvm.buildStore(b, ev, outA)
+            return true
+        }
+        if isHeap {
+            pointer i1h
+            llvm.int1TypeInContext(cgm.getCtx(), i1h)
+            pointer here
+            llvm.constInt(i1h, 1, false, here)
+            SemaParam hereP = params.get(0)
+            pointer hereA = cge.genAddr(args.get(0))
+            llvm.buildStore(b, cge.coerce(here, SemaBuiltin.getBoolType(), hereP.getType()), hereA)
             return true
         }
         if isRun {
@@ -828,7 +841,7 @@ public class CodeGenIntrinsics {
         List<pointer> cargs = new List<pointer>()
         cargs.add(cge.getErrPtr())
         cargs.add(src)
-        cgm.callVoidRt("err_attach", tys, cargs)
+        cgm.callColdRt("err_attach", tys, cargs)
         delete cargs
         delete tys
         pointer i1t

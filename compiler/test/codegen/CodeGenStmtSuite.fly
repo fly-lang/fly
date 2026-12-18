@@ -147,7 +147,7 @@ suite CodeGenStmtSuite {
             assert.assertTrue(str.contains(ir, "loopcond"), 61)
             assert.assertTrue(str.contains(ir, "iterator"), 62)
             assert.assertTrue(str.contains(ir, "hasNext"), 63)
-            assert.assertTrue(str.contains(ir, "__fly_drop."), 64)        // the iterator's delete
+            assert.assertTrue(str.contains(ir, "__fly_delete."), 64)        // the iterator's delete
         }
     }
 

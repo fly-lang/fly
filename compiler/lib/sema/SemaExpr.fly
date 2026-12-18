@@ -131,6 +131,12 @@ public class SemaExpr : SemaNode {
     public SemaUnary asUnary() {
         return null
     }
+
+    // asLocalVar — this expression as a local variable, null when it is none.
+    public SemaLocalVar asLocalVar() {
+        return null
+    }
+
     // asError — `error` or a part of it (fly-lang/fly#444)
     public SemaError asError() {
         return null

@@ -303,6 +303,45 @@ suite RegexFuzzSuite {
             }
             delete d
         }
+        case "every match of a long text is the match of one of its parts": {
+            // the tables of the long texts (fly-lang/fly#536) against the engine of the
+            // short ones: no match holds a #, so those of the whole text are those of
+            // its parts, each found on its own
+            string tail = str.repeat("#", 33000)
+            RegexDice d = new RegexDice(536)
+            for i in 1..fuzzRounds(400) {
+                RegexPart p = grow(d, 4, true)
+                string pattern = written(p)
+                Regex r = new Regex(pattern)
+                // a condition sees the # around a part, and an empty match is found at each #
+                bool plain = r.matches("") == false && str.contains(pattern, "^") == false &&
+                        str.contains(pattern, "$") == false && str.contains(pattern, "\\b") == false &&
+                        str.contains(pattern, "\\B") == false
+                string whole = ""
+                string want = ""
+                for k in 1..6 {
+                    string part = randomText(d)
+                    List<Match> some = r.findAll(part)
+                    for m in some {
+                        want += "{str.len(whole) + m.start}-{str.len(whole) + m.end} "
+                    }
+                    delete some
+                    whole += part + "#"
+                }
+                string got = ""
+                List<Match> all = r.findAll(whole + tail)
+                for m in all {
+                    got += "{m.start}-{m.end} "
+                }
+                delete all
+                delete r
+                delete p
+                if plain && got != want {
+                    fail 104, "{pattern} on '{whole}': {got}, part by part {want}"
+                }
+            }
+            delete d
+        }
     }
 
     void signsTest() {

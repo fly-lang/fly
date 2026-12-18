@@ -15,9 +15,9 @@ import fly.compiler.codegen.CodeGenArray
 suite CodeGenArraySuite {
 
     void literalTest() {
-        case "int[] literal: malloc + gep + store + insertvalue": {
+        case "int[] literal: arr_alloc + gep + store + insertvalue": {
             string ir = cgIR("void f() \{ int[] a = \{1, 2, 3\} \}")
-            assert.assertTrue(str.contains(ir, "@malloc"), 11)
+            assert.assertTrue(str.contains(ir, "@arr_alloc"), 11)
             assert.assertTrue(str.contains(ir, "getelementptr"), 12)
             assert.assertTrue(str.contains(ir, "store i32"), 13)
             assert.assertTrue(str.contains(ir, "insertvalue"), 14)

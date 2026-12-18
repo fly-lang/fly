@@ -78,6 +78,28 @@ struct PtrStrLenArgs : Args {
     long n
 }
 
+// LLVMCreateStringAttribute(C, Key, KeyLen, Value, ValueLen).
+struct PtrStrIntStrIntArgs : Args {
+    pointer a
+    string s
+    int n
+    string t
+    int m
+}
+
+// LLVMGetEnumAttributeKindForName(Name, NameLen).
+struct StrLongArgs : Args {
+    string s
+    long n
+}
+
+// LLVMCreateEnumAttribute(C, KindID, Value).
+struct PtrIntLongArgs : Args {
+    pointer a
+    int n
+    long v
+}
+
 // LLVMAddFunction(M, Name, FunctionTy).
 struct PtrStrPtrArgs : Args {
     pointer a
@@ -1114,6 +1136,69 @@ public class LLVM {
         a.c = cbuf(value)
         CLang lib = new CLang("libLLVM-22.so")
         lib.call("LLVMAddTargetDependentFunctionAttr", a)
+        delete lib
+    }
+
+    // createStringAttr — the attribute `key`="value", to put on a call with addCallAttr.
+    public void createStringAttr(const pointer ctx, const string key, const string value, pointer out) {
+        PtrStrIntStrIntArgs a = new PtrStrIntStrIntArgs()
+        a.a = ctx
+        a.s = key
+        a.n = str.len(key)
+        a.t = value
+        a.m = str.len(value)
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMCreateStringAttribute", a, out)
+        delete lib
+    }
+
+    // createEnumAttr — the attribute LLVM calls `name`, with no value of its own ("cold").
+    public void createEnumAttr(const pointer ctx, const string name, pointer out) {
+        StrLongArgs k = new StrLongArgs()
+        k.s = name
+        k.n = str.len(name)
+        int kind = 0
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMGetEnumAttributeKindForName", k, kind)
+        PtrIntLongArgs a = new PtrIntLongArgs()
+        a.a = ctx
+        a.n = kind
+        a.v = 0
+        lib.call("LLVMCreateEnumAttribute", a, out)
+        delete lib
+    }
+
+    // addParamAttr — the attribute `attr` on parameter `index` of the function `fn`, the first
+    // one 0.
+    public void addParamAttr(const pointer fn, const int index, const pointer attr) {
+        PtrIntPtrArgs a = new PtrIntPtrArgs()
+        a.a = fn
+        a.n = index + 1                         // 0 is what the function returns
+        a.b = attr
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMAddAttributeAtIndex", a)
+        delete lib
+    }
+
+    // addArgAttr — the attribute `attr` on argument `index` of the call `call`, the first one 0.
+    public void addArgAttr(const pointer call, const int index, const pointer attr) {
+        PtrIntPtrArgs a = new PtrIntPtrArgs()
+        a.a = call
+        a.n = index + 1
+        a.b = attr
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMAddCallSiteAttribute", a)
+        delete lib
+    }
+
+    // addCallAttr — the attribute `attr` on the call `call` itself, none of its arguments.
+    public void addCallAttr(const pointer call, const pointer attr) {
+        PtrIntPtrArgs a = new PtrIntPtrArgs()
+        a.a = call
+        a.n = -1                                // LLVMAttributeFunctionIndex
+        a.b = attr
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMAddCallSiteAttribute", a)
         delete lib
     }
 

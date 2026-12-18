@@ -903,7 +903,8 @@ public class HeaderGen {
     // Version 4: a parameter that is not `const` owns the value it is given, and
     // the function releases it when it assigns the parameter (fly-lang/fly#502).
     // Version 5: a static field has its value before `main`, and a program that uses the
-    // library calls its start routine for it (startMark, fly-lang/fly#529).
+    // library calls its start routine for it (startMark, fly-lang/fly#529); and an array
+    // goes back to the runtime (arr_free, fly-lang/fly#534), not to the system's free().
     // The number of an interface holds its type arguments too (CodeGenClass.ifaceId,
     // fly-lang/fly#527).
     public static string abiMark() {

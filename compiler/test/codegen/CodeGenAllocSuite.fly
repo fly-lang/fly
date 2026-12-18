@@ -35,7 +35,7 @@ suite CodeGenAllocSuite {
             assert.assertTrue(str.contains(ir, "@obj_alloc"), 11)
             // no delete of the Box at scope exit (obj_free itself appears: the error
             // object drop that main emits)
-            assert.assertFalse(str.contains(ir, "@__fly_drop...f_t.Box"), 12)
+            assert.assertFalse(str.contains(ir, "@__fly_delete...f_t.Box"), 12)
         }
         case "an explicit delete releases the object": {
             string ir = cgIR("
@@ -50,7 +50,7 @@ suite CodeGenAllocSuite {
                 \}
             ")
             assert.assertTrue(str.contains(ir, "@obj_alloc"), 13)
-            assert.assertTrue(str.contains(ir, "@__fly_drop...f_t.Box"), 14)
+            assert.assertTrue(str.contains(ir, "@__fly_delete...f_t.Box"), 14)
         }
     }
 }

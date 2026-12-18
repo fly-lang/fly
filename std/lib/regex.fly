@@ -91,6 +91,12 @@ import fly.str
 //   - scan() goes forward through the text following all the ways at once, each
 //     step of the program at most once per character, and finds where the first
 //     match starts and ends;
+//   - seek() goes before scan(): the sets of steps scan() can be at are few and come back
+//     all the time, so RegexStates numbers them and writes where each character leads.
+//     It reads one number per character up to the first place where a match ends; the
+//     match starts at the last place where nothing was open, or after. begin() then
+//     tries the starts one by one with the table of RegexWays, where a state is the ways
+//     in their order, and gives the match scan() would (fly-lang/fly#536);
 //   - the table goes backward and writes, for each place of the text, from which
 //     steps the end can be reached; walk() then follows the one right way, without
 //     ever going back. It finds the groups, and all the matches of a text in one
@@ -126,6 +132,10 @@ class Limit {
     static const int DEPTH = 200
     // the steps times the places of a text that trace() takes
     static const int PAIRS = 32768
+    // the numbers the table of RegexStates and the sets of its states may hold: 1 MB
+    static const int CELLS = 262144
+    // the kinds of characters it tells apart
+    static const int KINDS = 1024
 }
 
 // Step — what a step of the program does. The ones up to CLASS take a character.
@@ -797,6 +807,12 @@ class RegexProgram {
     // pred[predAt[i + 1]]
     int[] predAt
     int[] pred
+    // the kinds of characters (findKinds): kind k goes from cuts[k] to cuts[k + 1] - 1, and
+    // every step takes all the characters of a kind or none; `kindOf` is the kind of those
+    // below 128. No kinds: RegexStates cannot run the expression
+    int kinds
+    int[] cuts
+    int[] kindOf
 
     public RegexProgram(const RegexParser p, const int root) {
         int room = p.steps.get(root) + 1
@@ -813,6 +829,7 @@ class RegexProgram {
         this.copyClasses(p)
         this.findFirst()
         this.findPred()
+        this.findKinds()
     }
 
     int add(const int op, const int x, const int y) {
@@ -1096,6 +1113,90 @@ class RegexProgram {
         this.pred = pred
     }
 
+    // findKinds — the characters where what a step takes starts or ends cut all of them
+    // in kinds. None for an expression with a condition, which looks at more than the
+    // character, or one that can be empty, which matches at once.
+    void findKinds() {
+        this.kinds = 0
+        if this.any {
+            return
+        }
+        List<int> at = new List<int>()
+        at.add(0)
+        at.add(128)
+        bool plain = true
+        int i = 0
+        while i < this.size {
+            int op = this.op[i]
+            int x = this.x[i]
+            if op == Step.CHAR {
+                at.add(x)
+                at.add(x + 1)
+            } elsif op == Step.ANY {
+                at.add(10)
+                at.add(11)
+            } elsif op == Step.CLASS {
+                int k = this.classAt[x]
+                while k < this.classAt[x + 1] {
+                    at.add(this.ranges[k])
+                    at.add(this.ranges[k + 1] + 1)
+                    k = k + 2
+                }
+            } elsif op > Step.SAVE {
+                plain = false
+            }
+            i = i + 1
+        }
+        at.sort()
+        int n = (int)at.size()
+        int[n] cuts
+        int kinds = 0
+        i = 0
+        while i < n {
+            int c = at.get(i)
+            if kinds == 0 || c != cuts[kinds - 1] {
+                cuts[kinds] = c
+                kinds = kinds + 1
+            }
+            i = i + 1
+        }
+        delete at
+        if plain == false || kinds > Limit.KINDS {
+            return
+        }
+        int[128] kindOf
+        int kind = 0
+        int c = 0
+        while c < 128 {
+            if kind + 1 < kinds && cuts[kind + 1] == c {
+                kind = kind + 1
+            }
+            kindOf[c] = kind
+            c = c + 1
+        }
+        this.cuts = cuts
+        this.kindOf = kindOf
+        this.kinds = kinds
+    }
+
+    // kind — the kind of the character `c`.
+    int kind(const int c) {
+        if c < 128 {
+            return this.kindOf[c]
+        }
+        int from = 0
+        int to = this.kinds
+        while to - from > 1 {
+            int half = (from + to) / 2
+            if c < this.cuts[half] {
+                to = half
+            } else {
+                from = half
+            }
+        }
+        return from
+    }
+
     // takes — does step `i` take the character `c`.
     bool takes(const int i, const int c) {
         int op = this.op[i]
@@ -1130,6 +1231,212 @@ class RegexProgram {
 
 // ── The run ────────────────────────────────────────────────────────────────
 
+// RegexStates — the sets of steps a search can be at, each with a number, made the first time
+// the text leads there. State 0 is where nothing is open: only the first steps of the
+// expression, for a match that starts here.
+class RegexStates {
+    // what `table` holds when it is not the number of a state
+    static const int UNKNOWN = -1
+    static const int MATCH = -2
+    static const int FULL = -3
+
+    int kinds
+    int words
+    int count
+    int room
+    // the state after each state and kind of character
+    int[] table
+    // the set of each state, a bit for each step
+    int[] sets
+
+    public RegexStates(const RegexProgram prog) {
+        this.kinds = prog.kinds
+        this.words = (prog.size + 31) / 32
+        this.count = 0
+        this.room = 0
+        this.grow()
+    }
+
+    // grow — room for twice the states; false when the table would be too large.
+    bool grow() {
+        int room = larger(this.room * 2, 16)
+        if (long)room * (this.kinds + this.words) > Limit.CELLS {
+            return false
+        }
+        int[room * this.kinds] table
+        int[room * this.words] sets
+        int i = 0
+        while i < this.count * this.kinds {
+            table[i] = this.table[i]
+            i = i + 1
+        }
+        while i < room * this.kinds {
+            table[i] = RegexStates.UNKNOWN
+            i = i + 1
+        }
+        i = 0
+        while i < this.count * this.words {
+            sets[i] = this.sets[i]
+            i = i + 1
+        }
+        this.table = table
+        this.sets = sets
+        this.room = room
+        return true
+    }
+
+    // number — the state whose set is the `size` steps at `from` of `work`, two numbers for
+    // each; a new one when there is none yet, FULL when there is no room for it. State 0 is
+    // never the answer: its set may come back with a match open.
+    int number(const int[] work, const int from, const int size) {
+        if this.count == this.room && this.grow() == false {
+            return RegexStates.FULL
+        }
+        int base = this.count * this.words
+        int w = 0
+        while w < this.words {
+            this.sets[base + w] = 0
+            w = w + 1
+        }
+        int k = 0
+        while k < size {
+            int i = work[from + 2 * k]
+            this.sets[base + (i >> 5)] = this.sets[base + (i >> 5)] | (1 << (i & 31))
+            k = k + 1
+        }
+        int s = 1
+        while s < this.count {
+            w = 0
+            while w < this.words && this.sets[s * this.words + w] == this.sets[base + w] {
+                w = w + 1
+            }
+            if w == this.words {
+                return s
+            }
+            s = s + 1
+        }
+        this.count = this.count + 1
+        return this.count - 1
+    }
+}
+
+// RegexWays — as RegexStates, for a match that starts at a known place: a state is the steps
+// the ways are at in their order, up to the first one that is the end of the expression,
+// which makes the ways after it count for nothing. State 0 is the start.
+class RegexWays {
+    static const int DEAD = -4
+
+    int kinds
+    int count
+    int room
+    int[] table
+    // the steps of state s: lists[at[s]] up to lists[at[s + 1]]
+    int[] at
+    int[] lists
+    int listRoom
+    int used
+    // does state s end with the end of the expression
+    int[] ends
+
+    public RegexWays(const RegexProgram prog) {
+        this.kinds = prog.kinds
+        this.count = 0
+        this.room = 0
+        this.used = 0
+        int[64] lists
+        this.lists = lists
+        this.listRoom = 64
+        this.grow()
+    }
+
+    bool grow() {
+        int room = larger(this.room * 2, 16)
+        if (long)room * (this.kinds + 2) > Limit.CELLS {
+            return false
+        }
+        int[room * this.kinds] table
+        int[room + 1] at
+        int[room] ends
+        int i = 0
+        while i < this.count * this.kinds {
+            table[i] = this.table[i]
+            i = i + 1
+        }
+        while i < room * this.kinds {
+            table[i] = RegexStates.UNKNOWN
+            i = i + 1
+        }
+        i = 0
+        while i < this.count {
+            at[i] = this.at[i]
+            ends[i] = this.ends[i]
+            i = i + 1
+        }
+        at[this.count] = this.used
+        this.table = table
+        this.at = at
+        this.ends = ends
+        this.room = room
+        return true
+    }
+
+    // number — the state of the `size` steps at `from` of `work`, two numbers for each, cut
+    // after the first that is the end of the expression (`last`, -1: none); DEAD without
+    // steps, FULL without room.
+    int number(const int[] work, const int from, const int size, const int last) {
+        int n = size
+        if last >= 0 {
+            n = last + 1
+        }
+        if n == 0 {
+            return RegexWays.DEAD
+        }
+        int s = 0
+        while s < this.count {
+            if this.at[s + 1] - this.at[s] == n {
+                int k = 0
+                while k < n && this.lists[this.at[s] + k] == work[from + 2 * k] {
+                    k = k + 1
+                }
+                if k == n {
+                    return s
+                }
+            }
+            s = s + 1
+        }
+        if this.count == this.room && this.grow() == false {
+            return RegexStates.FULL
+        }
+        if this.used + n > Limit.CELLS {
+            return RegexStates.FULL
+        }
+        if this.used + n > this.listRoom {
+            int room = larger(this.listRoom * 2, this.used + n)
+            int[room] lists
+            int i = 0
+            while i < this.used {
+                lists[i] = this.lists[i]
+                i = i + 1
+            }
+            this.lists = lists
+            this.listRoom = room
+        }
+        int k = 0
+        while k < n {
+            this.lists[this.used + k] = work[from + 2 * k]
+            k = k + 1
+        }
+        this.used = this.used + n
+        this.ends[this.count] = 0
+        if last >= 0 {
+            this.ends[this.count] = 1
+        }
+        this.count = this.count + 1
+        this.at[this.count] = this.used
+        return this.count - 1
+    }
+}
+
 // RegexScan — the matches of a program in a text, one after the other.
 class RegexScan {
 
@@ -1159,6 +1466,11 @@ class RegexScan {
     int turn
     // how many characters scan() read past the matches it found
     long wasted
+    // what seek() knows of the expression: null before the first one, and when `seeks` says
+    // that it cannot run it, or no longer
+    RegexStates states
+    RegexWays ways
+    bool seeks
     // the table: one row of `words` numbers for each of `rows` places from `from`, a
     // bit for each step from which the end is reached; four rows more for the places
     // after. A text of more places keeps the first four rows of each block.
@@ -1192,10 +1504,16 @@ class RegexScan {
         this.trailRoom = 0
         this.turn = 0
         this.wasted = 0
+        this.seeks = prog.kinds > 0 && prog.anchored == false
         this.whole = false
         this.words = (this.size + 31) / 32
         this.rows = 0
         this.block = -1
+    }
+
+    delete() {
+        delete this.states
+        delete this.ways
     }
 
     // step — the character at byte `at`, and where the next one starts.
@@ -1407,6 +1725,210 @@ class RegexScan {
         return k
     }
 
+    // seek — is there a match that starts at byte `from` or after. `start` is then the last
+    // place before its end where nothing was open, and `end` its end or a place before it:
+    // the match starts between the two.
+    bool seek(const int from) {
+        this.prepare()
+        if this.states == null {
+            this.states = new RegexStates(this.prog)
+            this.newTurn()
+            int first = this.follow(0, 0, 0, 0, 0)
+            this.states.number(this.work, 0, first)
+        }
+        int[] kindOf = this.prog.kindOf
+        int[] table = this.states.table
+        int kinds = this.prog.kinds
+        int n = this.n
+        int at = from
+        int state = 0
+        this.start = from
+        while at < n {
+            if state == 0 {
+                this.start = at
+            }
+            byte b = 0
+            llvm.strByteAt(this.text, at, b)
+            int c = b & 255
+            int next = at + 1
+            int kind = 0
+            if c < 128 {
+                kind = kindOf[c]
+            } else {
+                c, next = str.nextCode(this.text, at)
+                kind = this.prog.kind(c)
+            }
+            int to = table[state * kinds + kind]
+            if to < 0 {
+                if to == RegexStates.UNKNOWN {
+                    to = this.lead(state, kind)
+                    table = this.states.table
+                }
+                if to == RegexStates.FULL {
+                    // more sets than the table may hold: scan() alone goes on from here
+                    this.seeks = false
+                    return true
+                }
+                if to == RegexStates.MATCH {
+                    this.end = next
+                    return true
+                }
+            }
+            state = to
+            at = next
+        }
+        return false
+    }
+
+    // locate — the match seek() saw: the first start between `start` and `end` from which
+    // begin() finds one. False when the tables cannot say, or once the starts and the ways
+    // that fail have read the text twice more than the matches hold (`wasted`, as for
+    // scan()): scan() does it then, and the table of the whole text takes over.
+    bool locate() {
+        int at = this.start
+        int stop = this.end
+        while at < stop {
+            at = this.skip(at)
+            int read = this.begin(at)
+            if read < 0 {
+                return false
+            }
+            this.wasted = this.wasted + read - (this.end - at)
+            if this.end > at {
+                this.start = at
+                return true
+            }
+            if this.wasted > 2 * (long)this.n + 1000 || at >= this.n {
+                return false
+            }
+            _, at = this.step(at)
+        }
+        return false
+    }
+
+    // begin — the match that starts at byte `from`, as scan() finds it: its `end`. How
+    // many bytes were read, -1 when the table has no room left; without a match `end` is
+    // `from`, which no match of an expression that cannot be empty ends at.
+    int begin(const int from) {
+        if this.ways == null {
+            this.ways = new RegexWays(this.prog)
+            this.newTurn()
+            int first = this.follow(0, 0, 0, 0, 0)
+            this.ways.number(this.work, 0, first, this.endAt(first))
+        }
+        RegexWays all = this.ways
+        int[] kindOf = this.prog.kindOf
+        int kinds = this.prog.kinds
+        int n = this.n
+        int at = from
+        int state = 0
+        int end = from
+        while true {
+            if all.ends[state] != 0 {
+                end = at
+            }
+            if at >= n {
+                break
+            }
+            byte b = 0
+            llvm.strByteAt(this.text, at, b)
+            int c = b & 255
+            int next = at + 1
+            int kind = 0
+            if c < 128 {
+                kind = kindOf[c]
+            } else {
+                c, next = str.nextCode(this.text, at)
+                kind = this.prog.kind(c)
+            }
+            int to = all.table[state * kinds + kind]
+            if to == RegexStates.UNKNOWN {
+                to = this.way(state, kind)
+            }
+            if to == RegexStates.FULL {
+                return -1
+            }
+            at = next
+            if to == RegexWays.DEAD {
+                break
+            }
+            state = to
+        }
+        this.end = end
+        return at - from + 1
+    }
+
+    // endAt — which of the `count` steps in `work` is the first that is the end of the
+    // expression; -1: none.
+    int endAt(const int count) {
+        int k = 0
+        while k < count {
+            if this.prog.op[this.work[2 * k]] == Step.MATCH {
+                return k
+            }
+            k = k + 1
+        }
+        return -1
+    }
+
+    // way — as lead(), for the table of RegexWays: the steps keep their order.
+    int way(const int state, const int kind) {
+        RegexProgram p = this.prog
+        RegexWays all = this.ways
+        int c = p.cuts[kind]
+        this.newTurn()
+        int count = 0
+        int k = all.at[state]
+        while k < all.at[state + 1] {
+            int i = all.lists[k]
+            if p.op[i] != Step.MATCH && p.takes(i, c) {
+                count = this.follow(0, count, i + 1, 0, 0)
+            }
+            k = k + 1
+        }
+        int to = all.number(this.work, 0, count, this.endAt(count))
+        if to != RegexStates.FULL {
+            all.table[state * all.kinds + kind] = to
+        }
+        return to
+    }
+
+    // lead — where the characters of `kind` lead from `state`, written in the table: the
+    // steps that take them, followed, and the first steps again. MATCH when the end of
+    // the expression is one of the steps.
+    int lead(const int state, const int kind) {
+        RegexProgram p = this.prog
+        RegexStates all = this.states
+        int c = p.cuts[kind]
+        this.newTurn()
+        int count = 0
+        int i = 0
+        while i < this.size {
+            if ((all.sets[state * all.words + (i >> 5)] >> (i & 31)) & 1) != 0 && p.takes(i, c) {
+                count = this.follow(0, count, i + 1, 0, 0)
+            }
+            i = i + 1
+        }
+        int to = 0
+        if count > 0 {
+            count = this.follow(0, count, 0, 0, 0)
+            int k = 0
+            while k < count {
+                if p.op[this.work[2 * k]] == Step.MATCH {
+                    to = RegexStates.MATCH
+                }
+                k = k + 1
+            }
+            if to == 0 {
+                to = all.number(this.work, 0, count)
+            }
+        }
+        if to != RegexStates.FULL {
+            all.table[state * all.kinds + kind] = to
+        }
+        return to
+    }
+
     // scan — the first match that starts at byte `from` or after: its `start` and its
     // `end`. With `full`, the match that starts at `from` and ends with the text.
     bool scan(const int from, const bool full) {
@@ -1505,6 +2027,11 @@ class RegexScan {
                 traced = true
                 if this.prog.anchored == false || this.cur == 0 {
                     found = this.trace(this.cur, this.n, this.prog.anchored, false)
+                }
+            } elsif this.seeks {
+                found = this.seek(this.cur)
+                if found && (this.seeks == false || this.locate() == false) {
+                    found = this.scan(this.start, false)
                 }
             } else {
                 found = this.scan(this.cur, false)

@@ -656,7 +656,7 @@ public class CodeGenArray {
         cge.setErrPtr(errPtr)
         cgm.errMerge(errPtr, relErr, CodeGenFailInfo.functionInfo(cge))
         cgm.emitWipeArray(dataPtr, false)
-        cgm.freeHandle(CodeGenArray.headerOf(cge, dataPtr, "afail.hdr"))
+        cgm.arrFree(CodeGenArray.headerOf(cge, dataPtr, "afail.hdr"))
         CodeGenError.takeFailExit(cge)
 
         cge.position(contBB)
@@ -771,7 +771,7 @@ public class CodeGenArray {
         llvm.buildSub(b, lenV, one, "arow.last", last)
         CodeGenArray.emitDestroyBuilt(cge, dataPtr, last, rowT.getElementType())
         cgm.emitWipeArray(dataPtr, false)
-        cgm.freeHandle(CodeGenArray.headerOf(cge, dataPtr, "arow.hdr"))
+        cgm.arrFree(CodeGenArray.headerOf(cge, dataPtr, "arow.hdr"))
         cge.br(doneBB)
 
         cge.position(doneBB)
@@ -890,7 +890,7 @@ public class CodeGenArray {
         if CodeGenModule.holdsObjects(at) {
             cgm.emitWipeArray(dataPtr, false)
         }
-        cgm.freeHandle(hdr)
+        cgm.arrFree(hdr)
         cge.br(doneBB)
 
         cge.position(doneBB)

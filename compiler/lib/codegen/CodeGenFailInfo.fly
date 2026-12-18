@@ -350,7 +350,7 @@ public class CodeGenFailInfo {
         List<pointer> args = new List<pointer>()
         args.add(slot)
         args.add(fn)
-        cgm.callVoidRt("err_trace", tys, args)
+        cgm.callColdRt("err_trace", tys, args)
         delete args
         delete tys
     }

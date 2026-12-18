@@ -1,0 +1,173 @@
+namespace fly.compiler.codegen.test.speed
+
+import fly.assert
+import fly.compiler.ast.*
+import fly.compiler.basic.*
+import fly.compiler.basic.quiet
+import fly.compiler.codegen.*
+import fly.compiler.parser.*
+import fly.compiler.sema.*
+import fly.data.List
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// CodeGenSpeedSuite — what the generated code tells LLVM, and which calls it makes, so
+// that a program runs fast with every check on (fly-lang/fly#534, fly-lang/fly#535): the
+// calls of a failure cost nothing when LLVM decides what to inline; the slots a caller
+// makes for one call are `noalias`; `delete` asks the heap once; an array comes from
+// the runtime; a method nothing overrides is called by name behind a comparison.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// speedIR — the code of `src` as it is before LLVM's optimizer, generated for -O`level`.
+string speedIR(const string src, const int level) {
+    Parser p = new Parser(src)
+    ASTModule m = p.parseModule("t")
+    assert.assertTrue(p.isSuccess(), 91)
+    DiagnosticsEngine diags = p.getDiags()
+    List<ASTModule> mods = new List<ASTModule>()
+    mods.add(m)
+    SemaContext ctx = new SemaContext(diags)
+    List<SemaModule> res = ctx.Resolve(mods, false)
+    assert.assertFalse(diags.hasErrorOccurred(), 92)
+    CodeGenModule cgm = new CodeGenModule("t")
+    CodeGenOptions o = new CodeGenOptions()
+    o.setOptLevel(level)
+    cgm.setCodeGenOpts(o)
+    cgm.generate(ctx.getReg())
+    bool ok = false
+    assert.assertStr(cgm.verifyMsg(ok), "", 93)
+    cgm.emitIR("/tmp/cg/speed.ll")
+    string ir = quiet.readStr("/tmp/cg/speed.ll")
+    delete o
+    delete cgm
+    delete ctx
+    delete mods
+    delete p
+    return ir
+}
+
+// count — how many times `part` is in `text`.
+int count(const string text, const string part) {
+    int n = 0
+    int from = 0
+    bool more = true
+    while more {
+        int at = 0
+        more, at = str.findFrom(text, part, from)
+        if more {
+            n = n + 1
+            from = at + str.len(part)
+        }
+    }
+    return n
+}
+
+suite CodeGenSpeedSuite {
+
+    void failureTest() {
+        case "the call of a stop is cold and counts for nothing when a function is inlined": {
+            string ir = speedIR("
+                int twice(const int n) \{ return n + n \}
+                void main() \{ int r = twice(21)
+                    fail r
+                \}
+            ", 0)
+            assert.assertTrue(str.contains(ir, "call void @__fly_trap_at("), 11)
+            assert.assertTrue(str.contains(ir, "\"call-inline-cost\"=\"0\""), 12)
+            assert.assertTrue(str.contains(ir, " cold "), 13)
+        }
+        case "the message of a fail is copied by the runtime, not in place": {
+            string ir = speedIR("
+                void main() \{ fail 7, \"no\" \}
+            ", 0)
+            assert.assertTrue(str.contains(ir, "call void @err_keep("), 14)
+            assert.assertFalse(str.contains(ir, "@malloc"), 15)
+        }
+    }
+
+    void slotTest() {
+        case "the failure, a const value and the result are slots nothing else reaches": {
+            string ir = speedIR("
+                int add(const int a, int b) \{ return a + b \}
+                void main() \{ int x = 1
+                    fail add(2, x)
+                \}
+            ", 0)
+            // the failure, const a, not b (the caller's variable), the result
+            string slots = "(ptr noalias %0, ptr noalias captures(none) %1, ptr %2, ptr noalias captures(none) %3)"
+            assert.assertTrue(str.contains(ir, slots), 21)
+        }
+        case "an object given to a const parameter is not one": {
+            string ir = speedIR("
+                public class Box \{ int v \}
+                void use(const Box b) \{ \}
+                void main() \{ Box b = new Box()
+                    use(b)
+                    delete b
+                \}
+            ", 0)
+            assert.assertTrue(str.contains(ir, "(ptr noalias %0, ptr %1)"), 22)
+        }
+    }
+
+    void heapTest() {
+        case "delete asks the heap once, then gives the object back": {
+            string ir = speedIR("
+                public class Box \{ int v \}
+                void main() \{ Box b = new Box()
+                    delete b
+                \}
+            ", 0)
+            assert.assertEqI(count(ir, "call i32 @obj_begin("), 1, 31)
+            assert.assertFalse(str.contains(ir, "@obj_check"), 32)
+            assert.assertFalse(str.contains(ir, "@obj_dying"), 33)
+            assert.assertTrue(str.contains(ir, "define weak_odr i1 @__fly_delete...f_t.Box("), 34)
+            assert.assertTrue(str.contains(ir, "double delete of a 'Box'"), 35)
+        }
+        case "an array comes from the runtime and goes back to it": {
+            string ir = speedIR("
+                void main() \{ int n = 3
+                    int[n] a
+                    fail a[0] + 1
+                \}
+            ", 0)
+            assert.assertTrue(str.contains(ir, "call ptr @arr_alloc("), 36)
+            assert.assertTrue(str.contains(ir, "call void @arr_free("), 37)
+            assert.assertFalse(str.contains(ir, "@calloc"), 38)
+        }
+    }
+
+    void callTest() {
+        string src = "
+            public class Shape \{
+                public int sides() \{ return 0 \}
+            \}
+            public class Odd : Shape \{
+                public int sides() \{ return 3 \}
+                public int more() \{ return 1 \}
+            \}
+            void main() \{ Odd o = new Odd()
+                Shape s = o
+                int r = o.more() + s.sides()
+                delete o
+                fail r
+            \}
+        "
+        case "a method nothing overrides is called by name when the table holds it": {
+            string ir = speedIR(src, 2)
+            assert.assertTrue(str.contains(ir, "icmp eq ptr %vfn"), 41)
+            assert.assertEqI(count(ir, "call.known:"), 2, 42)       // more(), and the release of `delete o`
+            assert.assertTrue(str.contains(ir, "4more(ptr %"), 43)             // a call: the definition says noalias
+            // the table's own entry is still called when it is another: a deleted object
+            assert.assertEqI(count(ir, "call void %vfn"), 2, 44)
+        }
+        case "one a class of the program overrides goes through the table alone": {
+            string ir = speedIR(src, 2)
+            assert.assertFalse(str.contains(ir, "5sides(ptr %"), 45)
+        }
+        case "without the optimizer every call goes through the table": {
+            string ir = speedIR(src, 0)
+            assert.assertFalse(str.contains(ir, "call.known"), 46)
+        }
+    }
+}
