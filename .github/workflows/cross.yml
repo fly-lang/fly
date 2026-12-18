@@ -36,6 +36,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Wait for the four builds of this commit
         id: wait
+        # bash -eo pipefail: a failed wait is not hidden by tee
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash ./ci/wait_builds.sh "$GITHUB_SHA" | tee -a "$GITHUB_OUTPUT"
