@@ -2,10 +2,10 @@
 # Finds the CI builds a release can publish as they are, instead of building the same
 # sources again. Prints key=value lines for $GITHUB_OUTPUT:
 #
-#   reuse=true  linux_run=<id>  windows_run=<id>  macos_run=<id>
-#   reuse=false                         (release.yml then builds the three systems)
+#   reuse=true  linux_run=<id>  linux_aarch64_run=<id>  windows_run=<id>  macos_run=<id>
+#   reuse=false                         (release.yml then builds the four platforms)
 #
-# A build qualifies when all of this holds, on each of the three systems:
+# A build qualifies when all of this holds, on each of the four platforms:
 #   - it ran on a commit with EXACTLY the files of HEAD: HEAD itself, or the branch a
 #     merge commit brought in, when the merge changed nothing;
 #   - it was a push to a release/* branch of this repository, and the whole run is
@@ -45,15 +45,17 @@ for ref in HEAD 'HEAD^2'; do
     linux=$(run_of linux "$commit") || linux=""
     windows=$(run_of windows "$commit") || windows=""
     macos=$(run_of macos "$commit") || macos=""
-    echo "$ref ($commit): linux=${linux:-none} windows=${windows:-none} macos=${macos:-none}" >&2
-    if [ -n "$linux" ] && [ -n "$windows" ] && [ -n "$macos" ]; then
+    arm=$(run_of linux-aarch64 "$commit") || arm=""
+    echo "$ref ($commit): linux=${linux:-none} linux-aarch64=${arm:-none} windows=${windows:-none} macos=${macos:-none}" >&2
+    if [ -n "$linux" ] && [ -n "$arm" ] && [ -n "$windows" ] && [ -n "$macos" ]; then
         echo "reuse=true"
         echo "linux_run=$linux"
+        echo "linux_aarch64_run=$arm"
         echo "windows_run=$windows"
         echo "macos_run=$macos"
         exit 0
     fi
 done
 
-echo "no tested lean build of these files on all three systems: building again" >&2
+echo "no tested lean build of these files on all four platforms: building again" >&2
 echo "reuse=false"

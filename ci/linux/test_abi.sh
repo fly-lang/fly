@@ -56,6 +56,11 @@ FLY="$(cd "$(dirname "$FLY")" && pwd)/$(basename "$FLY")"
 # The seed. Deliberately NOT overridable by $FLY - the point of its probes is
 # that the two sides are DIFFERENT compilers.
 SEED='.fly/bootstrap/stage0/bin/fly'
+# Linux on aarch64 has no seed on this line: stage 1 is the bridge (fly-lang/fly#227)
+if [ ! -x "$SEED" ] && [ "${FLY_STAGE0_NO_SEED:-0}" = "1" ]; then
+    echo "test_abi: skipped — no seed on this platform (stage 1 is the bridge)"
+    exit 0
+fi
 [ -x "$SEED" ] || { echo "error: seed compiler '$SEED' not found - run ci/linux/stage0.sh first."; exit 1; }
 SEED="$(cd "$(dirname "$SEED")" && pwd)/$(basename "$SEED")"
 

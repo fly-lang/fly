@@ -1,5 +1,5 @@
 #!/bin/sh
-# install.sh - installs Fly on Linux (x86_64) and macOS (arm64), without root.
+# install.sh - installs Fly on Linux (x86_64, aarch64) and macOS (arm64), without root.
 #
 #   curl -fsSL https://flylang.org/install.sh | sh
 #   curl -fsSL https://flylang.org/install.sh | sh -s -- --version 0.21.0
@@ -11,6 +11,9 @@
 #   env                   the PATH line the shell profiles read
 #   registry/             the local registry: the releases made on this machine and the
 #                         packages `fly` downloads; never touched here
+#   platforms/<version>/<platform>/
+#                         the release archive of another platform, unpacked as it is:
+#                         its lib/ is what `fly build --platform` links (--platform)
 #
 # The PATH gets <home>/current/bin once: another version only moves the link. A
 # version in use is never written over. An archive is unpacked only when its
@@ -35,6 +38,7 @@ REPO_SLUG="fly-lang/fly"
 INSTALL_PAGE="https://flylang.org/install"
 OLDEST_VERSION="0.17.0"        # the first with today's layout on every system
 COMMANDS_VERSION="0.22.0"      # the first with `fly upgrade`, and with attestations
+AARCH64_VERSION="0.24.0"       # the first with a release for Linux on aarch64
 MARKER=".flylang-install"      # in every version directory this script made
 ENV_TITLE="# Written by the Fly installer ($INSTALL_PAGE)."
 
@@ -63,11 +67,15 @@ Installs Fly into ~/.flylang (FLYLANG_HOME names another directory).
 
 usage: install.sh [--version <version>] [--no-modify-path]
        install.sh --uninstall [--version <version>]
+       install.sh --platform <platform> --version <version>
 
   --version <version>  install this version, not the latest one; $OLDEST_VERSION or later
   --no-modify-path     leave the shell profiles alone
   --uninstall          remove Fly and its PATH entry, or only the version given;
                        the local registry stays
+  --platform <name>    unpack the release of another platform (linux-x86_64,
+                       linux-aarch64) into platforms/<version>/<name>, for
+                       \`fly build --platform\`; nothing else changes
   --help               this text
 USAGE
 }
@@ -129,11 +137,11 @@ detect_platform() {
     case "$os" in
         Linux)
             case "$cpu" in
-                x86_64 | amd64) ;;
-                *) die "Fly has no release for Linux on $cpu: only x86_64" ;;
+                x86_64 | amd64) PLATFORM="linux-x86_64" ;;
+                aarch64 | arm64) PLATFORM="linux-aarch64" ;;
+                *) die "Fly has no release for Linux on $cpu: only x86_64 and aarch64" ;;
             esac
             check_glibc
-            PLATFORM="linux-x86_64"
             ;;
         Darwin)
             # a shell under Rosetta says x86_64 on an Apple Silicon Mac
@@ -539,6 +547,10 @@ $out"
 install_version() {
     at_least "$1" "$OLDEST_VERSION" \
         || die "the installer covers Fly $OLDEST_VERSION and later; for $1 follow the manual steps on $INSTALL_PAGE"
+    # (an archive from --from is taken as it is: the tests give one of any version)
+    if [ -z "$FROM" ] && [ "$PLATFORM" = "linux-aarch64" ] && ! at_least "$1" "$AARCH64_VERSION"; then
+        die "Fly has releases for Linux on aarch64 from $AARCH64_VERSION; $1 has none"
+    fi
     check_current
     if is_ours "$1"; then
         if [ "$(current_version)" = "$1" ]; then
@@ -607,6 +619,37 @@ cmd_upgrade() {
     say_commands "$version"
 }
 
+# cmd_platform - the archive of TARGET_PLATFORM for VERSION into
+# platforms/VERSION/TARGET_PLATFORM, checked like an install. Its programs are for
+# another processor: what is checked is that it holds the runtime to link.
+cmd_platform() {
+    case "$TARGET_PLATFORM" in
+        linux-x86_64 | linux-aarch64) ;;
+        *) die "Fly builds for linux-x86_64 and linux-aarch64, not '$TARGET_PLATFORM'" ;;
+    esac
+    dir="$ROOT/platforms/$VERSION/$TARGET_PLATFORM"
+    if [ -f "$dir/$MARKER" ]; then
+        say "Fly $VERSION for $TARGET_PLATFORM is already in $dir."
+        return 0
+    fi
+    [ ! -e "$dir" ] || die "$dir exists and the installer did not make it: move it away first"
+    start_work
+    archive="fly-$VERSION-$TARGET_PLATFORM.tar.gz"
+    source="${FROM:-$REPO_URL/releases/download/v$VERSION}"
+    say "Downloading Fly $VERSION for $TARGET_PLATFORM ..."
+    fetch "$source/SHA256SUMS" "$WORK/SHA256SUMS" || die "cannot download $source/SHA256SUMS (is $VERSION a release of Fly?)"
+    fetch "$source/$archive" "$WORK/$archive" progress || die "cannot download $source/$archive"
+    check_sum "$WORK/$archive" "$archive" "$WORK/SHA256SUMS"
+    check_attestation "$WORK/$archive" "$archive" "$VERSION"
+    mkdir "$WORK/new" || die "cannot write in $ROOT"
+    tar -xzf "$WORK/$archive" -C "$WORK/new" || die "cannot unpack $archive"
+    [ -f "$WORK/new/lib/fly_runtime_lib.a" ] || die "$archive has no lib/fly_runtime_lib.a: it is not a release of Fly"
+    say "$VERSION" > "$WORK/new/$MARKER" || die "cannot write in $ROOT"
+    mkdir -p "$ROOT/platforms/$VERSION" || die "cannot write in $ROOT"
+    mv "$WORK/new" "$dir" || die "cannot write in $ROOT/platforms"
+    say "Fly $VERSION for $TARGET_PLATFORM is in $dir."
+}
+
 cmd_use() {
     if ! is_ours "$VERSION"; then
         die "Fly $VERSION is not installed (\`fly versions\` lists the installed ones). To install it:
@@ -639,6 +682,13 @@ remove_version() {
     rm -rf "${WORK:?}/old-${1:?}"
 }
 
+# remove_platforms V - the other platforms unpacked for V (--platform), if any
+remove_platforms() {
+    [ -d "$ROOT/platforms/$1" ] || return 0
+    mv "$ROOT/platforms/$1" "$WORK/platforms-$1" || die "cannot remove $ROOT/platforms/$1"
+    rm -rf "${WORK:?}/platforms-${1:?}"
+}
+
 cmd_uninstall_one() {
     is_ours "$VERSION" || die "Fly $VERSION is not installed, or the installer did not install it: nothing was removed"
     if [ "$(current_version)" = "$VERSION" ]; then
@@ -647,6 +697,7 @@ cmd_uninstall_one() {
     stop_registry
     start_work
     remove_version "$VERSION"
+    remove_platforms "$VERSION"
     say "Removed Fly $VERSION."
 }
 
@@ -663,6 +714,7 @@ cmd_uninstall_all() {
     fi
     for name in $list; do
         remove_version "$name"
+        remove_platforms "$name"
         say "Removed Fly $name."
     done
     for dir in "$ROOT"/versions/* "$ROOT/current"; do
@@ -670,6 +722,7 @@ cmd_uninstall_all() {
             warn "$dir stays: the installer did not make it"
         fi
     done
+    rmdir "$ROOT/platforms" 2> /dev/null || true
     if [ -d "$ROOT/registry" ]; then
         say "The local registry stays in $ROOT/registry: delete it if you do not need it."
     fi
@@ -694,12 +747,19 @@ main() {
     FROM="${FLYLANG_INSTALL_FROM:-}"
     MODIFY_PATH=1
     ACTION="install"
+    TARGET_PLATFORM=""
     while [ $# -gt 0 ]; do
         case "$1" in
             --version | --from)
                 [ $# -ge 2 ] || die "option '$1' requires a value"
                 if [ "$1" = "--version" ]; then VERSION="$2"; else FROM="$2"; fi
                 [ -n "$2" ] || die "option '$1' requires a value"
+                shift
+                ;;
+            --platform)
+                [ $# -ge 2 ] && [ -n "$2" ] || die "option '$1' requires a value"
+                ACTION="platform"
+                TARGET_PLATFORM="$2"
                 shift
                 ;;
             --version=?*) VERSION="${1#--version=}" ;;
@@ -721,6 +781,9 @@ main() {
     fi
     if [ "$ACTION" = "use" ] && [ -z "$VERSION" ]; then
         die "--use needs --version"
+    fi
+    if [ "$ACTION" = "platform" ] && [ -z "$VERSION" ]; then
+        die "--platform needs --version"
     fi
 
     [ -n "${HOME:-}" ] || die "HOME is not set"
@@ -750,6 +813,7 @@ main() {
         upgrade) cmd_upgrade ;;
         use) cmd_use ;;
         list) cmd_list ;;
+        platform) cmd_platform ;;
         uninstall) if [ -n "$VERSION" ]; then cmd_uninstall_one; else cmd_uninstall_all; fi ;;
     esac
 }

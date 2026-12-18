@@ -3,6 +3,7 @@ namespace fly.driver
 import fly.compiler.basic.quiet
 import fly.compiler.basic.*
 import fly.compiler.target.*
+import fly.compiler.target.host
 import fly.compiler.frontend.FrontendOptions
 import fly.compiler.basic.strlist
 import fly.driver.shell
@@ -664,6 +665,12 @@ public class ToolChain {
         }
         h.add("-m")
         h.add(ldm)
+        // the linker scripts of the C library (libc.so) name their files by
+        // absolute paths, which are inside the root of a copied target system
+        string root = this.sysroot()
+        if str.isEmpty(root) == false && str.equals(root, "/") == false {
+            h.add(str.concat("--sysroot=", root))
+        }
 
         if isStatic {
             if arch == Arch.ARM || arch == Arch.ARMEB {
@@ -690,7 +697,8 @@ public class ToolChain {
                 } elsif arch == Arch.RISCV64 {
                     dynLinker = "/lib/ld-linux-riscv64-lp64d.so.1"
                 }
-                if str.isEmpty(dynLinker) == false && fs.exists(dynLinker) {
+                // on another processor the loader is the target machine's, not here
+                if str.isEmpty(dynLinker) == false && (this.crossLinux() || fs.exists(dynLinker)) {
                     h.add("-dynamic-linker")
                     h.add(dynLinker)
                 }
@@ -1404,7 +1412,16 @@ public class ToolChain {
         string file = this.GetFilePath(name, pathList)
         if str.isEmpty(file) {
             string what = "error: cannot find '{name}', a start-up file of the C library for {this.t.getTriple()}"
-            io.printErrLn(str.concat(what, ": install its development files (libc6-dev, glibc-devel)"))
+            if this.crossLinux() {
+                string pkg = "libc6-dev-arm64-cross"
+                if this.t.getArch() == Arch.X86_64 {
+                    pkg = "libc6-dev-amd64-cross"
+                }
+                string hint = ": install the target's C library (on Debian and Ubuntu: {pkg}) or name it with --sysroot"
+                io.printErrLn(str.concat(what, hint))
+            } else {
+                io.printErrLn(str.concat(what, ": install its development files (libc6-dev, glibc-devel)"))
+            }
             return false
         }
         h.add(file)
@@ -1549,8 +1566,72 @@ public class ToolChain {
         }
     }
 
+    // crossLinux — a Linux link for another processor than the one fly runs on:
+    // the C library is then the target machine's, under sysroot().
+    public bool crossLinux() {
+        if this.t.isOSLinux() == false {
+            return false
+        }
+        return this.t.getArch() != host.arch() || str.isEmpty(this.codeGenOpts.getSysroot()) == false
+    }
+
+    // sysroot — the root the target machine's C library is under: --sysroot, else
+    // "/" (the cross packages of Debian and Ubuntu, such as libc6-dev-arm64-cross,
+    // put it in /usr/<target>/). "" for a link on this machine's own processor.
+    public string sysroot() {
+        string given = this.codeGenOpts.getSysroot()
+        if str.isEmpty(given) == false {
+            return given
+        }
+        if this.crossLinux() {
+            return "/"
+        }
+        return ""
+    }
+
+    // gnuTriple — the name Debian gives the target's directories (aarch64-linux-gnu).
+    public string gnuTriple() {
+        if this.t.getArch() == Arch.AARCH64 {
+            return "aarch64-linux-gnu"
+        }
+        return "x86_64-linux-gnu"
+    }
+
+    // crossPathList — the library directories of a target system under `root`, in
+    // probe order: the layout of a cross package (<root>/usr/<target>/lib), then
+    // that of a copy of the target's own disk (multiarch, then plain lib dirs).
+    // Pure, for ToolChainSuite: no directory is probed.
+    public string crossPathList(const string root) {
+        string g = this.gnuTriple()
+        string usr = path.join(root, "usr")
+        string list = ";"
+        list = strlist.segAppend(list, path.join(path.join(usr, g), "lib"))
+        list = strlist.segAppend(list, path.join(path.join(root, "lib"), g))
+        list = strlist.segAppend(list, path.join(path.join(usr, "lib"), g))
+        list = strlist.segAppend(list, path.join(root, "lib64"))
+        list = strlist.segAppend(list, path.join(root, "lib"))
+        list = strlist.segAppend(list, path.join(usr, "lib64"))
+        list = strlist.segAppend(list, path.join(usr, "lib"))
+        return list
+    }
+
     // CreatePathList — the ";"-delimited library search path list.
     public string CreatePathList() {
+        string root = this.sysroot()
+        if str.isEmpty(root) == false {
+            string all = this.crossPathList(root)
+            string list = ";"
+            int n = strlist.segCount(all)
+            int i = 0
+            while i < n {
+                string d = strlist.segAt(all, i)
+                if fs.exists(d) {
+                    list = strlist.segAppend(list, d)
+                }
+                i = i + 1
+            }
+            return list
+        }
         string list = ";"
         string multiarch = this.getMultiarch()
         string osLibDir = this.getOSLibDir()
@@ -1888,6 +1969,20 @@ public class ToolChain {
         string newLib = "libclang_rt.builtins.a"
         string oldLib = "libclang_rt.builtins-{suffix}.a"
         string sysBase = str.concat("/usr/lib/llvm-", major)
+
+        // the lib/ the Fly archives come from: a release's, or for another platform
+        // that platform's (fly build --platform), with its compiler-rt beside them
+        string rtDir = this.codeGenOpts.getRuntimeLibDir()
+        if str.isEmpty(rtDir) == false {
+            string inRt = path.join(path.join(path.join(rtDir, "clang/{major}/lib"), tripleDir), newLib)
+            if fs.exists(inRt) {
+                return inRt
+            }
+        }
+        if this.crossLinux() {
+            // never the host's: it is for another processor
+            return ""
+        }
 
         // 0) next to the fly binary — the release bundle ships the archive as
         //    <exe>/../lib/clang/<major>/lib/<triple>/, and a dev build finds the

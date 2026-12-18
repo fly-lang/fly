@@ -33,8 +33,7 @@ public void truncate(const pointer path, const long size, int out) {}
 public void chmod(const pointer path, const int mode, int out) {}
 public void symlink(const pointer target, const pointer link, int out) {}
 public void readlink(const pointer path, const pointer buf, const ulong size, long out) {}
-public void stat(const pointer path, const pointer buf, int out) {}
-public void lstat(const pointer path, const pointer buf, int out) {}
+public void statx(const int dirfd, const pointer path, const int flags, const uint mask, const pointer buf, int out) {}
 public void getdents64(const int fd, const pointer buf, const ulong size, long out) {}
 public void clock_gettime(const int clk, const pointer ts, int out) {}
 public void explicit_bzero(const pointer ptr, const ulong size) {}
@@ -494,20 +493,40 @@ public void dir_close(const pointer ctx) {
     fly.runtime.mem_free(ctx, 4)
 }
 
-// stat helpers — glibc `struct stat` (x86-64) matches the kernel layout:
-// st_mode @ offset 24 (i32), st_size @ offset 48 (i64). Buffer is 144 B.
-public void fs_size(const pointer path, long out) {
-    pointer st = 0
-    fly.runtime.malloc(144, st)
-    if st == 0 {
+// stat helpers — statx(2) (glibc 2.28), whose `struct statx` is the same on every
+// processor, where `struct stat` is not (st_mode is at 24 on x86-64, at 16 on
+// AArch64). In its 256 bytes: stx_mode @ 28 (u16, the next u16 is zero), stx_size
+// @ 40 (u64), stx_mtime @ 112 (tv_sec i64, tv_nsec u32 @ 120). statFile asks for
+// what `stat` gives (STATX_BASIC_STATS), from the current directory (AT_FDCWD = -100);
+// `link` does not follow a symbolic link (AT_SYMLINK_NOFOLLOW = 0x100). statBuf
+// allocates the buffer, which the caller frees with freeKeep (one result per
+// function: fly-lang/fly#507).
+private void statBuf(pointer out) {
+    fly.runtime.malloc(256, out)
+    if out == 0 {
         fly.runtime.mem_oom()
     }
+}
+
+// statFile — statx of `path` into `st` (statBuf); rc < 0 on failure.
+private void statFile(const pointer path, const bool link, const pointer st, int rc) {
+    int flags = 0
+    if link {
+        flags = 256
+    }
+    fly.runtime.statx(0 - 100, path, flags, 2047, st, rc)
+}
+
+// The size of the file `path` leads to; -1 when there is none.
+public void fs_size(const pointer path, long out) {
+    pointer st = 0
+    statBuf(st)
     int rc = 0
-    fly.runtime.stat(path, st, rc)
+    statFile(path, false, st, rc)
     if rc < 0 {
         out = 0 - 1
     } else {
-        llvm.ptrReadLong(st, 48, out)
+        llvm.ptrReadLong(st, 40, out)
     }
     freeKeep(st)
 }
@@ -515,16 +534,15 @@ public void fs_size(const pointer path, long out) {
 // The st_mode of the file `path` leads to, type and permissions; -1 when there is none.
 public void fs_mode(const pointer path, int out) {
     pointer st = 0
-    fly.runtime.malloc(144, st)
-    if st == 0 {
-        fly.runtime.mem_oom()
-    }
+    statBuf(st)
     int rc = 0
-    fly.runtime.stat(path, st, rc)
+    statFile(path, false, st, rc)
     if rc < 0 {
         out = 0 - 1
     } else {
-        llvm.ptrReadInt(st, 24, out)
+        int m = 0
+        llvm.ptrReadInt(st, 28, m)
+        out = m & 65535
     }
     freeKeep(st)
 }
@@ -532,16 +550,13 @@ public void fs_mode(const pointer path, int out) {
 // Like `fs_size`, of a link itself: the length of the text it holds.
 public void fs_lsize(const pointer path, long out) {
     pointer st = 0
-    fly.runtime.malloc(144, st)
-    if st == 0 {
-        fly.runtime.mem_oom()
-    }
+    statBuf(st)
     int rc = 0
-    fly.runtime.lstat(path, st, rc)
+    statFile(path, true, st, rc)
     if rc < 0 {
         out = 0 - 1
     } else {
-        llvm.ptrReadLong(st, 48, out)
+        llvm.ptrReadLong(st, 40, out)
     }
     freeKeep(st)
 }
@@ -549,23 +564,22 @@ public void fs_lsize(const pointer path, long out) {
 // Like `fs_mode`, of a link itself.
 public void fs_lmode(const pointer path, int out) {
     pointer st = 0
-    fly.runtime.malloc(144, st)
-    if st == 0 {
-        fly.runtime.mem_oom()
-    }
+    statBuf(st)
     int rc = 0
-    fly.runtime.lstat(path, st, rc)
+    statFile(path, true, st, rc)
     if rc < 0 {
         out = 0 - 1
     } else {
-        llvm.ptrReadInt(st, 24, out)
+        int m = 0
+        llvm.ptrReadInt(st, 28, m)
+        out = m & 65535
     }
     freeKeep(st)
 }
 
 // mtime helpers — last-modification time as TOTAL NANOSECONDS since the Unix
 // epoch in one i64 (sec = out/1e9, nsec = out%1e9; splitting is the caller's
-// job so the primitive keeps a single out). st_mtim: tv_sec @ 88, tv_nsec @ 96.
+// job so the primitive keeps a single out). stx_mtime: tv_sec @ 112, tv_nsec @ 120.
 // -1 on a failed stat.
 // num_strtod — the double the NUL-terminated text at `s` spells (libc strtod: an
 // overflow gives +-inf, an underflow 0). fly.str.toDouble validates the syntax
@@ -584,19 +598,17 @@ public void num_gcvt(const double v, const int digits, const pointer buf) {
 // When what `path` leads to was last changed, in nanoseconds since 1970; -1 when there is none.
 public void fs_mtime(const pointer path, long out) {
     pointer st = 0
-    fly.runtime.malloc(144, st)
-    if st == 0 {
-        fly.runtime.mem_oom()
-    }
+    statBuf(st)
     int rc = 0
-    fly.runtime.stat(path, st, rc)
+    statFile(path, false, st, rc)
     if rc < 0 {
         out = 0 - 1
     } else {
         long sec = 0
-        long nsec = 0
-        llvm.ptrReadLong(st, 88, sec)
-        llvm.ptrReadLong(st, 96, nsec)
+        llvm.ptrReadLong(st, 112, sec)
+        int ns = 0
+        llvm.ptrReadInt(st, 120, ns)
+        long nsec = ns
         out = sec * 1000000000 + nsec
     }
     freeKeep(st)
@@ -605,19 +617,17 @@ public void fs_mtime(const pointer path, long out) {
 // Like `fs_mtime`, of a link itself.
 public void fs_lmtime(const pointer path, long out) {
     pointer st = 0
-    fly.runtime.malloc(144, st)
-    if st == 0 {
-        fly.runtime.mem_oom()
-    }
+    statBuf(st)
     int rc = 0
-    fly.runtime.lstat(path, st, rc)
+    statFile(path, true, st, rc)
     if rc < 0 {
         out = 0 - 1
     } else {
         long sec = 0
-        long nsec = 0
-        llvm.ptrReadLong(st, 88, sec)
-        llvm.ptrReadLong(st, 96, nsec)
+        llvm.ptrReadLong(st, 112, sec)
+        int ns = 0
+        llvm.ptrReadInt(st, 120, ns)
+        long nsec = ns
         out = sec * 1000000000 + nsec
     }
     freeKeep(st)
@@ -1426,18 +1436,56 @@ public void thread_spawn(const pointer fn, const pointer arg, const ulong stackS
     fly.runtime.free(th)
 }
 
-// futex via the libc syscall() wrapper (SYS_futex = 202; FUTEX_WAIT=0, FUTEX_WAKE=1).
+// The number of the futex system call, which differs with the processor: 202 on
+// x86-64, 98 on AArch64. 0 until futexNumber reads it from uname, once.
+class SysNumbers {
+    static long futex = 0
+    public SysNumbers() { }
+}
+
+// futexNumber — SYS_futex for the processor this runs on: uname's machine field
+// (at 260) starts "aarch64" on AArch64. Two threads that ask at once both find the
+// same number.
+private void futexNumber(long out) {
+    out = SysNumbers.futex
+    if out != 0 {
+        return
+    }
+    pointer u = 0
+    fly.runtime.malloc(390, u)
+    if u == 0 {
+        fly.runtime.mem_oom()
+    }
+    int rc = 0
+    fly.runtime.uname(u, rc)
+    byte b0 = 0
+    byte b1 = 0
+    llvm.ptrReadByte(u, 260, b0)
+    llvm.ptrReadByte(u, 261, b1)
+    fly.runtime.free(u)
+    out = 202
+    if rc == 0 && b0 == 97 && b1 == 97 {
+        out = 98
+    }
+    SysNumbers.futex = out
+}
+
+// futex via the libc syscall() wrapper (FUTEX_WAIT=0, FUTEX_WAKE=1).
 public void futex_wait(const pointer addr, const int expected) {
     long e = expected
+    long nr = 0
+    futexNumber(nr)
     long r = 0
-    fly.runtime.syscall(202, addr, 0, e, 0, 0, r)      // a1 = uaddr (pointer, no cast)
+    fly.runtime.syscall(nr, addr, 0, e, 0, 0, r)       // a1 = uaddr (pointer, no cast)
 }
 
 // Wake at most `count` threads that sleep on the word `addr`; how many were.
 public void futex_wake(const pointer addr, const int count, int out) {
     long c = count
+    long nr = 0
+    futexNumber(nr)
     long r = 0
-    fly.runtime.syscall(202, addr, 1, c, 0, 0, r)      // a1 = uaddr (pointer, no cast)
+    fly.runtime.syscall(nr, addr, 1, c, 0, 0, r)       // a1 = uaddr (pointer, no cast)
     llvm.longToInt(r, out)
 }
 

@@ -12,6 +12,8 @@ import fly.data.List
 import fly.compiler.frontend.installDir
 import fly.compiler.basic.strlist
 import fly.driver.shell
+import fly.driver.platform
+import fly.driver.platform.PlatformOption
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Builder — invoke the fly compiler to build a manifest's targets: one target
@@ -283,7 +285,8 @@ public class Builder {
 
     // buildOut — ABSOLUTE: the output directory of the package's builds, which
     // `@out` names: --out-dir, else .fly/<profile> of the package, or
-    // of its workspace (fly-lang/fly#297).
+    // of its workspace (fly-lang/fly#297); .fly/<platform>/<profile> for another
+    // platform (fly-lang/fly#227).
     public string buildOut() {
         if str.isEmpty(this.outRoot) == false {
             return path.absolute(this.outRoot)
@@ -291,6 +294,10 @@ public class Builder {
         string rel = ".fly"
         if this.coverage {
             rel = path.join(rel, "coverage")
+        }
+        // a build for another platform keeps out of the one for this machine
+        if platform.crossBuild() {
+            rel = path.join(rel, PlatformOption.name)
         }
         rel = path.join(rel, this.profile)
         if str.isEmpty(this.wsRoot) == false {
@@ -349,6 +356,9 @@ public class Builder {
         }
         if str.isEmpty(bp.getDebugPrefixMap()) == false {
             f += " --debug-prefix-map={bp.getDebugPrefixMap()}"
+        }
+        if platform.crossBuild() {
+            f += " --platform {PlatformOption.name}"
         }
         return f
     }
@@ -501,6 +511,20 @@ public class Builder {
         if str.isEmpty(libDir) == false {
             h.add("--runtime-lib-dir")
             h.add(libDir)
+        }
+        // another platform (fly build --platform, fly-lang/fly#227): its triple, the
+        // archives of its release, and the root of its C library. A target's own
+        // --runtime-lib-dir comes later and wins (the builds of Fly link the runtime
+        // they just built).
+        if platform.crossBuild() {
+            h.add("--target")
+            h.add(platform.platformTriple(PlatformOption.name))
+            h.add("--runtime-lib-dir")
+            h.add(path.join(PlatformOption.dir, "lib"))
+            if str.isEmpty(PlatformOption.sysroot) == false {
+                h.add("--sysroot")
+                h.add(PlatformOption.sysroot)
+            }
         }
         if str.isEmpty(extra) == false {
             h.add(extra)
@@ -976,10 +1000,11 @@ public class Builder {
     // name (a symbolic link is followed: the copy has the link's name and the
     // target's bytes), a directory as a whole tree, or `dir/prefix*suffix` for
     // the files of dir that match (possibly none: a pattern is how an optional
-    // file is listed). False, with a message, when a plain entry names nothing.
+    // file is listed, and the target dir is made only when one matches: the
+    // compiler-rt of the other processor leaves no empty directory). False, with
+    // a message, when a plain entry names nothing.
     public bool copyFiles(const Target t) {
         string od = this.targetOut(t)
-        fs.dirCreateAll(od, 493)
         List<string> cl = t.getCopy()
         int i = 0
         while i < cl.size() {
@@ -988,8 +1013,10 @@ public class Builder {
             if str.contains(base, "*") {
                 this.copyMatching(path.dirname(src), base, od)
             } elsif path.isDir(src) {
+                fs.dirCreateAll(od, 493)
                 this.copyTree(src, path.join(od, base))
             } elsif fs.exists(src) {
+                fs.dirCreateAll(od, 493)
                 this.copyOne(src, path.join(od, base))
             } else {
                 this.sayErr(str.concat("error: copy: not found: ", cl.get(i)))
@@ -1036,7 +1063,7 @@ public class Builder {
     }
 
     // copyMatching — the files of `dir` matching `pattern` (one `*`) into
-    // `dst`; returns how many.
+    // `dst`, made at the first one; returns how many.
     public int copyMatching(const string dir, const string pattern, const string dst) {
         int star = 0
         _, star = str.find(pattern, "*")
@@ -1051,6 +1078,7 @@ public class Builder {
             if fits && str.startsWith(nm, pre) && str.endsWith(nm, post) {
                 string from = path.join(dir, nm)
                 if path.isDir(from) == false {
+                    fs.dirCreateAll(dst, 493)
                     this.copyOne(from, path.join(dst, nm))
                     count = count + 1
                 }

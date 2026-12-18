@@ -62,7 +62,7 @@ if is_macos; then
     WANT="$WANT bin/ld64.lld lib/libLLVM.dylib lib/fly_compiler.dylib lib/libfly_runtime.dylib"
     WANT="$WANT lib/fly_tls_lib.sign.a lib/fly_tls_lib.keys.a lib/fly_tls_lib.cryptokit.a"
 else
-    WANT="$WANT bin/ld.lld lib/libLLVM.so.22.1 lib/clang/22/lib/x86_64-unknown-linux-gnu/libclang_rt.builtins.a"
+    WANT="$WANT bin/ld.lld lib/libLLVM.so.22.1 lib/clang/22/lib/$(llvm_triple "$HOST_PLATFORM")/libclang_rt.builtins.a"
     WANT="$WANT lib/fly_compiler.so lib/libfly_runtime.so"
 fi
 for a in $WANT; do

@@ -17,6 +17,9 @@ import fly.compiler.basic.strlist
 import fly.compiler.codegen.CoverageMap
 import fly.compiler.parser.declscan
 import fly.driver.workspace
+import fly.driver.installation
+import fly.driver.platform
+import fly.driver.platform.PlatformOption
 
 // ─────────────────────────────────────────────────────────────────────────────
 // commands — the implementations of the project subcommands: init, version,
@@ -413,6 +416,62 @@ public int cmdRun(const string profile, const string binKey, const bool force) {
     delete b
     delete mh
     return result
+}
+
+// preparePlatform — the platform `fly build` builds for (fly-lang/fly#227), from
+// --platform, --platform-dir and --sysroot, into PlatformOption: the release of
+// that platform is the one in --platform-dir, else the one of this fly's version
+// in platforms/ of the Fly directory, downloaded the first time. The platform
+// of this machine is a plain build. 0, or 1 with the error printed.
+public int preparePlatform(const string name, const string dir, const string sysroot) {
+    PlatformOption.name = ""
+    PlatformOption.dir = ""
+    PlatformOption.sysroot = ""
+    if str.isEmpty(name) {
+        if str.isEmpty(dir) == false || str.isEmpty(sysroot) == false {
+            io.printErrLn("error: --platform-dir and --sysroot go with --platform <platform>")
+            return 1
+        }
+        return 0
+    }
+    if str.isEmpty(platform.platformTriple(name)) {
+        io.printErrLn("error: unknown platform '{name}': fly builds for {platform.platformNames()}")
+        return 1
+    }
+    string here = platform.hostPlatform()
+    if str.equals(name, here) && str.isEmpty(dir) && str.isEmpty(sysroot) {
+        return 0
+    }
+    if str.startsWith(here, "linux-") == false {
+        io.printErrLn("error: a build for another platform is made on Linux for now, not on {here}")
+        return 1
+    }
+    string release = dir
+    if str.isEmpty(release) {
+        string home = installation.home()
+        if str.isEmpty(home) {
+            io.printErrLn("error: HOME is not set: name the release of {name} with --platform-dir <dir>")
+            return 1
+        }
+        string version = flyVersion()
+        release = path.join(platform.platformsHome(home, version), name)
+        string runtime = path.join(path.join(release, "lib"), "fly_runtime_lib.a")
+        if fs.isFile(runtime) == false {
+            if installation.fetchPlatform(name, version) != 0 {
+                io.printErrLn("error: no release of Fly {version} for {name}: name one with --platform-dir <dir>")
+                return 1
+            }
+        }
+    } elsif fs.isDir(release) == false {
+        io.printErrLn("error: --platform-dir names no directory: {release}")
+        return 1
+    }
+    PlatformOption.name = name
+    PlatformOption.dir = path.absolute(release)
+    if str.isEmpty(sysroot) == false {
+        PlatformOption.sysroot = path.absolute(sysroot)
+    }
+    return 0
 }
 
 // FuzzOption — whether this run of `fly test` was given --fuzz, and the seconds of

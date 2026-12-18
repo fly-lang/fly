@@ -2,6 +2,7 @@ namespace fly.driver.test
 
 import fly.compiler.basic.quiet
 import fly.driver.*
+import fly.driver.platform
 
 import fly.compiler.basic.*
 import fly.compiler.target.*
@@ -364,6 +365,41 @@ suite ToolChainSuite {
             c.tc.linkingRt = true
             assert.assertEqI(strlist.segCount(c.tc.linkerOptions()), 0, 122)
             delete c
+        }
+    }
+
+    void crossTest() {
+        case "the platforms of fly build --platform": {
+            // fly-lang/fly#227: the names of the release archives
+            assert.assertStr(platform.platformTriple("linux-x86_64"), "x86_64-unknown-linux-gnu", 123)
+            assert.assertStr(platform.platformTriple("linux-aarch64"), "aarch64-unknown-linux-gnu", 124)
+            assert.assertStr(platform.platformTriple("linux-arm64"), "", 125)
+            assert.assertStr(platform.platformTriple("win-x64"), "", 126)
+            assert.assertStr(platform.platformOf("linux", "aarch64"), "linux-aarch64", 127)
+            assert.assertStr(platform.platformOf("linux", "x86_64"), "linux-x86_64", 128)
+            assert.assertStr(platform.platformOf("macos", "arm64"), "macos-arm64", 129)
+            assert.assertStr(platform.platformOf("windows", "x86_64"), "win-x64", 130)
+            assert.assertStr(platform.linuxTriple("aarch64"), "aarch64-unknown-linux-gnu", 131)
+            assert.assertStr(platform.linuxTriple("x86_64"), "x86_64-unknown-linux-gnu", 132)
+        }
+        case "the C library of another processor is looked for under the root": {
+            TestChain a64 = new TestChain("aarch64-unknown-linux-gnu")
+            string l = a64.tc.crossPathList("/r")
+            // the cross package's layout first, then a copied disk's
+            string usr = path.join("/r", "usr")
+            assert.assertStr(strlist.segAt(l, 0), path.join(path.join(usr, "aarch64-linux-gnu"), "lib"), 133)
+            assert.assertStr(strlist.segAt(l, 1), path.join(path.join("/r", "lib"), "aarch64-linux-gnu"), 134)
+            assert.assertStr(strlist.segAt(l, 2), path.join(path.join(usr, "lib"), "aarch64-linux-gnu"), 135)
+            assert.assertStr(a64.tc.gnuTriple(), "aarch64-linux-gnu", 136)
+            // --sysroot makes any link one with the target's C library
+            a64.o.setSysroot("/r")
+            assert.assertStr(a64.tc.sysroot(), "/r", 137)
+            assert.assertTrue(a64.tc.crossLinux(), 138)
+            delete a64
+            TestChain win = new TestChain("x86_64-w64-windows-gnu")
+            win.o.setSysroot("/r")
+            assert.assertFalse(win.tc.crossLinux(), 139)
+            delete win
         }
     }
 }

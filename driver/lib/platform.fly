@@ -1,0 +1,80 @@
+namespace fly.driver.platform
+
+import fly.os.env
+import fly.os.path
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// platform — the machines Fly builds for, by the names of the release archives
+// (fly-<version>-<platform>.tar.gz): what `fly build --platform` takes
+// (fly-lang/fly#227). A build for another platform needs that platform's runtime
+// and standard library (the lib/ of its release archive) and the C library of its
+// system; for now the platforms are the two Linux ones, from a Linux machine.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// The platforms `fly build --platform` builds for, as an error message lists them.
+public string platformNames() {
+    return "linux-x86_64, linux-aarch64"
+}
+
+// linuxTriple — the target triple of Linux on the processor `arch` names, as
+// uname or fly.os.env.arch() spell it: AArch64 for "aarch64" or "arm64", else
+// x86-64.
+public string linuxTriple(const string arch) {
+    if str.equals(arch, "aarch64") || str.equals(arch, "arm64") {
+        return "aarch64-unknown-linux-gnu"
+    }
+    return "x86_64-unknown-linux-gnu"
+}
+
+// platformTriple — the target triple of a platform `--platform` takes; "" for a
+// name it does not take.
+public string platformTriple(const string name) {
+    if str.equals(name, "linux-x86_64") {
+        return "x86_64-unknown-linux-gnu"
+    }
+    if str.equals(name, "linux-aarch64") {
+        return "aarch64-unknown-linux-gnu"
+    }
+    return ""
+}
+
+// platformOf — the platform of the system `os` (as fly.os.env.osname() gives it)
+// on the processor `arch`: the end of the name of its release archive.
+public string platformOf(const string os, const string arch) {
+    if str.equals(os, "windows") {
+        return "win-x64"
+    }
+    if str.equals(os, "macos") {
+        return "macos-arm64"
+    }
+    if str.equals(arch, "aarch64") || str.equals(arch, "arm64") {
+        return "linux-aarch64"
+    }
+    return "linux-x86_64"
+}
+
+// hostPlatform — the platform of the machine fly runs on.
+public string hostPlatform() {
+    return platformOf(env.osname(), env.arch())
+}
+
+// The platform this run of `fly build` builds for, from its command line
+// (Driver.runPackage): read by every Builder of the run, the dependencies' too.
+public class PlatformOption {
+    public static string name = ""      // --platform; "" = the machine fly runs on
+    public static string dir = ""       // the release directory of that platform: its lib/ is linked
+    public static string sysroot = ""   // --sysroot: the root of the target's C library
+    public PlatformOption() { }
+}
+
+// crossBuild — does this run build for another platform?
+public bool crossBuild() {
+    return str.isEmpty(PlatformOption.name) == false
+}
+
+// platformsHome — where the installer unpacks the release of another platform
+// for the version `version` (install.sh --platform): <home>/platforms/<version>.
+public string platformsHome(const string home, const string version) {
+    return path.join(path.join(home, "platforms"), version)
+}

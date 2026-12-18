@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ─────────────────────────────────────────────────────────────────────────────
-# platform.sh — what differs between the two POSIX hosts these scripts serve,
-# Linux x86_64 and macOS arm64 (Apple Silicon). Sourced, never executed:
+# platform.sh — what differs between the POSIX hosts these scripts serve, Linux
+# x86_64, Linux aarch64 and macOS arm64 (Apple Silicon). Sourced, never executed:
 #
 #   . "$(dirname "$0")/platform.sh"
 #
@@ -18,7 +18,10 @@ case "$(uname -s)" in
         LOADER_PATH_VAR="DYLD_LIBRARY_PATH"   # the dynamic loader's search path
         ;;
     *)
-        HOST_PLATFORM="linux-x86_64"
+        case "$(uname -m)" in
+            aarch64 | arm64) HOST_PLATFORM="linux-aarch64" ;;
+            *) HOST_PLATFORM="linux-x86_64" ;;
+        esac
         OSKEY="linux"
         DYLIB_EXT="so"
         LOADER_PATH_VAR="LD_LIBRARY_PATH"
@@ -26,6 +29,15 @@ case "$(uname -s)" in
 esac
 
 is_macos() { [ "$HOST_PLATFORM" = "macos-arm64" ]; }
+
+# llvm_triple PLATFORM — the target triple LLVM names a platform's compiler-rt
+# directory with (lib/clang/<major>/lib/<triple>/).
+llvm_triple() {
+    case "$1" in
+        linux-aarch64) echo "aarch64-unknown-linux-gnu" ;;
+        *) echo "x86_64-unknown-linux-gnu" ;;
+    esac
+}
 
 # sha256_of FILE — sha256sum on Linux, shasum on macOS (which has no sha256sum).
 sha256_of() {

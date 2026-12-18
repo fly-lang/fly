@@ -13,6 +13,7 @@ import fly.driver.commands
 import fly.driver.doc
 import fly.driver.format
 import fly.driver.installation
+import fly.driver.platform
 import fly.os.env
 import fly.os.fs
 import fly.os.fs.DirEntry
@@ -193,6 +194,7 @@ public class Driver {
         string stdLibDir = ""           // auto-discovered <install>/lib: stdlib .fly source
         string toolchainLibDirs = ";"   // -L, repeatable (";a;b;"): package dirs, in the order given
         string mingwSysrootDir = ""     // --mingw-sysroot: mingw/UCRT sysroot (Windows link)
+        string sysroot = ""             // --sysroot: the C library of the target machine (Linux link)
         string llvmLibDir = ""          // --llvm-lib-dir: dir holding LLVM-22.lib (Windows LLVM-C link)
         string linkLibs = ";"           // ";-lfoo;" native [link] deps
         string packageName = ""         // --package-name (fly build, fly-lang/fly#416)
@@ -498,6 +500,13 @@ public class Driver {
                 i = i + 1
                 if i < n {
                     runtimeLibDir = args.get(i)
+                } else {
+                    return this.missingValue(a)
+                }
+            } elsif str.equals(a, "--sysroot") {
+                i = i + 1
+                if i < n {
+                    sysroot = args.get(i)
                 } else {
                     return this.missingValue(a)
                 }
@@ -835,7 +844,7 @@ public class Driver {
                     effTriple = "arm64-apple-macosx13.0.0"
                 }
             } else {
-                effTriple = "x86_64-unknown-linux-gnu"
+                effTriple = platform.linuxTriple(env.arch())
             }
         }
         // --mcmodel: a name LLVM knows, and a model the target's backend builds
@@ -858,6 +867,7 @@ public class Driver {
             ldi = ldi + 1
         }
         cgo.setMingwSysrootDir(mingwSysrootDir)
+        cgo.setSysroot(sysroot)
         cgo.setLlvmLibDir(llvmLibDir)
         cgo.setTestMode(testMode)
         cgo.setSuiteName(suiteName)
@@ -1849,6 +1859,8 @@ public class Driver {
         io.printErrLn("  (these three axes are independent; combining them incompatibly is an error)")
         io.printErrLn("  --runtime-lib-dir <dir>  dir holding fly_std_lib.a / fly_runtime_lib.a")
         io.printErrLn("  --mingw-sysroot <dir>  mingw/UCRT sysroot for Windows linking (default: <exe>/mingw)")
+        io.printErrLn("  --sysroot <dir>      the C library of the target machine, for a Linux link on another")
+        io.printErrLn("                       processor (default: /usr/<target>, the layout of the cross packages)")
         io.printErrLn("  --llvm-lib-dir <dir>   dir holding LLVM-22.lib for LLVM-C programs (default: <exe>/llvm/lib)")
         io.printErrLn("  -L <dir>             package dir: .fly.h headers resolve imports, its .a/.lib and its dynamic")
         io.printErrLn("                       libraries are linked; an archive wins over a dynamic library of")
@@ -1956,8 +1968,9 @@ public class Driver {
             return "fly init [--name <name>] [--version <version>]"
         }
         if str.equals(cmd, "build") {
-            return str.concat("fly build [--release | --profile <name>] [--target <key>] [--force] [--out-dir <dir>]",
-                    " [--keep-objects] [--coverage] [-j <n> | --jobs <n>] [--refresh] [--update]")
+            string head = "fly build [--release | --profile <name>] [--target <key>] [--force] [--out-dir <dir>]"
+            string mid = " [--keep-objects] [--coverage] [-j <n> | --jobs <n>] [--refresh] [--update]"
+            return "{head}{mid} [--platform <platform> [--platform-dir <dir>] [--sysroot <dir>]]"
         }
         if str.equals(cmd, "run") {
             return "fly run [--release | --profile <name>] [--bin <key>] [--force] [--refresh] [--update]"
@@ -2257,7 +2270,8 @@ public class Driver {
             pr = this.parsePackageArgs(args, n, cmd, ";--name;--version;", ";", 0)
         } elsif str.equals(cmd, "build") {
             string buildFlags = ";--release;--force;--keep-objects;--coverage;--refresh;--update;"
-            pr = this.parsePackageArgs(args, n, cmd, ";--profile;--target;--out-dir;--jobs;-j;", buildFlags, 0)
+            string buildOpts = ";--profile;--target;--out-dir;--jobs;-j;--platform;--platform-dir;--sysroot;"
+            pr = this.parsePackageArgs(args, n, cmd, buildOpts, buildFlags, 0)
         } elsif str.equals(cmd, "run") {
             pr = this.parsePackageArgs(args, n, cmd, ";--profile;--bin;", ";--release;--force;--refresh;--update;", 0)
         } elsif str.equals(cmd, "test") {
@@ -2319,6 +2333,10 @@ public class Driver {
         if str.equals(cmd, "build") {
             int jobs = this.buildJobs()
             if jobs < 0 {
+                return 1
+            }
+            if commands.preparePlatform(this.pkgValue("--platform"), this.pkgValue("--platform-dir"),
+                    this.pkgValue("--sysroot")) != 0 {
                 return 1
             }
             return commands.cmdBuild(this.pkgProfile(), this.pkgValue("--target"), this.pkgFlag("--force"),

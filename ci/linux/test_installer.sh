@@ -330,6 +330,23 @@ MANIFEST
     EXTRA=(X=)
     ok "the attestation: checked when gh is signed in, a failed one stops the install"
 
+    # the release of another platform, which `fly build --platform` links
+    # (fly-lang/fly#227): this machine's archive stands in for it
+    if ! is_macos; then
+        wants "$(script --platform "$P" --from "$T/rel-$V")" "--platform without a version" "--platform needs --version" rc=1
+        wants "$(script --platform win-x64 --version "$V" --from "$T/rel-$V")" "--platform win-x64" "Fly builds for" rc=1
+        wants "$(script --platform "$P" --version "$NEW" --from "$T/rel-$NEW")" "--platform of an archive with no runtime" \
+            "has no lib/fly_runtime_lib.a" rc=1
+        [ ! -e "$F/platforms/$NEW" ] || fail "a refused --platform left platforms/$NEW"
+        before="$(now)"
+        wants "$(script --platform "$P" --version "$V" --from "$T/rel-$V")" "--platform" "for $P is in" rc=0
+        [ -f "$F/platforms/$V/$P/lib/fly_runtime_lib.a" ] || fail "--platform left no platforms/$V/$P/lib/fly_runtime_lib.a"
+        [ "$(now)" = "$before" ] || fail "--platform changed the current version"
+        wants "$(script --platform "$P" --version "$V" --from "$T/rel-$V")" "--platform again" "already in" rc=0
+        no_leftover "--platform"
+        ok "--platform: another platform's release into platforms/, checked like an install; current unchanged"
+    fi
+
     wants "$(script --from "$T/rel-$OLD")" "a version before the commands" "Fly $OLD is installed" "Fly $OLD has no \`fly upgrade\`" rc=0
     wants "$(script --from "$T/rel-$V")" "the way back from it" "Fly $V was already installed" rc=0
     ok "a version before 0.22.0: the script says it has no commands, and is the way back"

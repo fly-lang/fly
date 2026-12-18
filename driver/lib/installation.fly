@@ -7,6 +7,7 @@ import fly.os.fs
 import fly.os.io
 import fly.os.path
 import fly.driver.shell
+import fly.compiler.frontend
 
 // ─────────────────────────────────────────────────────────────────────────────
 // installation — ~/.flylang, where the installer puts Fly (fly-lang/fly#261):
@@ -109,6 +110,33 @@ public int runScript(const List<string> args) {
     delete cmd
     if rc < 0 {
         io.printErrLn("error: cannot run {prog}")
+        return 1
+    }
+    return rc
+}
+
+// fetchPlatform — the release `version` of the platform `name` unpacked into
+// platforms/<version>/<name> of the Fly directory, by the installer's script next to
+// this fly (install.sh --platform: the archive is checked against the release's
+// SHA256SUMS): what `fly build --platform` links (fly-lang/fly#227). Its exit code.
+// Any fly can do it, also one the installer did not install.
+public int fetchPlatform(const string name, const string version) {
+    string lib = frontend.installLibDir(env.exePath())
+    string script = path.join(lib, "install.sh")
+    if str.isEmpty(lib) || fs.isFile(script) == false {
+        io.printErrLn("error: there is no install.sh next to this fly to download Fly {version} for {name}")
+        return 1
+    }
+    List<string> cmd = new List<string>()
+    cmd.add(script)
+    cmd.add("--platform")
+    cmd.add(name)
+    cmd.add("--version")
+    cmd.add(version)
+    int rc = shell.runArgs("/bin/sh", cmd)
+    delete cmd
+    if rc < 0 {
+        io.printErrLn("error: cannot run /bin/sh")
         return 1
     }
     return rc

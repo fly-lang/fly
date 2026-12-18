@@ -156,14 +156,25 @@ STAGE0_DIR="$BUILD_DIR/stage0"
 FLY_BIN="$STAGE0_DIR/bin/fly"
 
 # --- Host platform -------------------------------------------------------------
-# Linux x86_64 or macOS arm64 (platform.sh): which archives to fetch, how to hash
-# them, the shared-library suffix and the loader's search variable.
+# Linux x86_64, Linux aarch64 or macOS arm64 (platform.sh): which archives to
+# fetch, how to hash them, the shared-library suffix and the loader's search
+# variable.
+#
+# Two switches for Linux on aarch64, which no seed release has yet (fly-lang/fly#227):
+#   FLY_STAGE0_NO_SEED=1    LLVM and the environment only: stage 1 is the bridge,
+#                           built on x86_64 (ci/linux/bridge_aarch64.sh), not the seed.
+#   FLY_LLVM_PLATFORM=<p>   with FLY_LLVM_DIR=<dir>: the LLVM of ANOTHER platform into
+#                           <dir>, and nothing else (no seed, no environment): what
+#                           the bridge links.
 . "$SCRIPT_DIR/platform.sh"
-if is_macos; then
-    LLVM_ASSET="v@V@-macos-aarch64/llvm-@V@-aarch64-apple-darwin.tar.gz"
-else
-    LLVM_ASSET="v@V@-linux-x86_64/llvm-@V@-x86_64-linux-gnu.tar.gz"
-fi
+LLVM_PLATFORM="${FLY_LLVM_PLATFORM:-$HOST_PLATFORM}"
+LLVM_ONLY=0
+[ "$LLVM_PLATFORM" != "$HOST_PLATFORM" ] && LLVM_ONLY=1
+case "$LLVM_PLATFORM" in
+    macos-arm64)   LLVM_ASSET="v@V@-macos-aarch64/llvm-@V@-aarch64-apple-darwin.tar.gz" ;;
+    linux-aarch64) LLVM_ASSET="v@V@-linux-aarch64/llvm-@V@-aarch64-linux-gnu.tar.gz" ;;
+    *)             LLVM_ASSET="v@V@-linux-x86_64/llvm-@V@-x86_64-linux-gnu.tar.gz" ;;
+esac
 
 # --- LLVM 22 (released by fly-lang/llvm — NO package manager) ---------------
 # From release/0.18.X: LLVM 22.1.8 (fly-lang/fly#372). The seed needs no LLVM
@@ -177,7 +188,7 @@ fi
 # the lld static archives + LLVM/lld headers.
 LLVM_VERSION="${LLVM_VERSION:-22.1.8}"
 LLVM_MAJOR="${LLVM_VERSION%%.*}"
-FORK_LLVM="$BUILD_DIR/llvm"
+FORK_LLVM="${FLY_LLVM_DIR:-$BUILD_DIR/llvm}"
 # The version the files came from is written to llvm/fly-llvm-version: a tree of
 # ANOTHER version (a checkout that ran with the previous pin) is replaced, never
 # reused or extracted over.
@@ -188,13 +199,13 @@ fi
 # On macOS the builtins are the `osx` flavour and libSystem re-exports them, so
 # fly links none — but the archive must still carry them (a release asset that
 # lost compiler-rt is a broken asset).
-if [ "$HOST_PLATFORM" = "macos-arm64" ]; then
+if [ "$LLVM_PLATFORM" = "macos-arm64" ]; then
     RT_BUILTINS="$FORK_LLVM/lib/clang/$LLVM_MAJOR/lib/darwin/libclang_rt.osx.a"
 else
-    RT_BUILTINS="$FORK_LLVM/lib/clang/$LLVM_MAJOR/lib/x86_64-unknown-linux-gnu/libclang_rt.builtins.a"
+    RT_BUILTINS="$FORK_LLVM/lib/clang/$LLVM_MAJOR/lib/$(llvm_triple "$LLVM_PLATFORM")/libclang_rt.builtins.a"
 fi
 NEED_STATIC=0
-[ "${FLY_BUNDLE_LLVM:-0}" = "1" ] && [ ! -f "$FORK_LLVM/lib/liblldELF.a" ] && [ "$HOST_PLATFORM" = "linux-x86_64" ] && NEED_STATIC=1
+[ "${FLY_BUNDLE_LLVM:-0}" = "1" ] && [ ! -f "$FORK_LLVM/lib/liblldELF.a" ] && [ "$LLVM_PLATFORM" = "linux-x86_64" ] && NEED_STATIC=1
 # llvm_sha256 VERSION PLATFORM — the pinned SHA-256 of the fork LLVM archive for
 # that platform. Taken from the release asset (GitHub records the same digest).
 # When bumping LLVM_VERSION, pin the new hashes here AND in ci/windows/stage0.ps1.
@@ -204,14 +215,15 @@ llvm_sha256() {
         20.1.8/macos-arm64)  echo "b01dbfc9c1163c07c86d04b88cbc2169575b5479ac3d9bfe68c0148950e697ec" ;;
         22.1.8/linux-x86_64) echo "44c69eb9198de0186a38808fac66550e2795d9bbe7c3dd61180991ff44666d40" ;;
         22.1.8/macos-arm64)  echo "fc8071d4595bf71ed6a87ebb6474b809e615d898edd82cce1d3d1637cdf4f419" ;;
+        22.1.8/linux-aarch64) echo "9c6725f61f4566ecd67682cb90765cf1ddccd054abb583b14385c0490637b927" ;;
         *)                   echo "" ;;
     esac
 }
-LLVM_SHA256="${FLY_LLVM_SHA256:-$(llvm_sha256 "$LLVM_VERSION" "$HOST_PLATFORM")}"
+LLVM_SHA256="${FLY_LLVM_SHA256:-$(llvm_sha256 "$LLVM_VERSION" "$LLVM_PLATFORM")}"
 if [ ! -f "$FORK_LLVM/lib/libLLVM.$DYLIB_EXT" ] || [ ! -f "$RT_BUILTINS" ] || [ ! -x "$FORK_LLVM/bin/lldb" ] || [ "$NEED_STATIC" = "1" ]; then
     url="https://github.com/fly-lang/llvm/releases/download/${LLVM_ASSET//@V@/$LLVM_VERSION}"
     mkdir -p "$BUILD_DIR"
-    tarball="$BUILD_DIR/fork-llvm.tar.gz"
+    tarball="$BUILD_DIR/fork-llvm-$LLVM_PLATFORM.tar.gz"
     # Atomic download (.part + mv, with retries): an interrupted curl must never
     # leave a truncated tarball that a rerun would mistake for the real one.
     if [ ! -f "$tarball" ]; then
@@ -249,14 +261,28 @@ if [ ! -f "$FORK_LLVM/lib/libLLVM.$DYLIB_EXT" ] || [ ! -f "$RT_BUILTINS" ] || [ 
     paths="llvm/lib/libLLVM.so* llvm/bin/ld.lld llvm/bin/lld llvm/bin/llvm-config llvm/lib/clang"
     paths="$paths llvm/bin/lldb llvm/bin/lldb-server llvm/bin/lldb-dap llvm/bin/lldb-argdumper llvm/lib/liblldb.so*"
     [ "${FLY_BUNDLE_LLVM:-0}" = "1" ] && paths="$paths llvm/lib/liblld*.a llvm/include"
-    if [ "$HOST_PLATFORM" = "macos-arm64" ]; then
+    # The archive holds llvm/: unpacked next to $FORK_LLVM when that is named
+    # llvm, else apart and then moved (FLY_LLVM_DIR), so the host's
+    # .fly/bootstrap/llvm is never written over by another platform's.
+    unpack="$(dirname "$FORK_LLVM")"
+    if [ "$(basename "$FORK_LLVM")" != "llvm" ]; then
+        unpack="$FORK_LLVM.unpack"
+        rm -rf "$unpack"
+        mkdir -p "$unpack"
+    fi
+    if [ "$LLVM_PLATFORM" = "macos-arm64" ]; then
         # bsdtar has no --wildcards and the macOS lldb layout differs (no
         # lldb-server: local processes go through debugserver), so take the
         # whole archive.
-        tar -xzf "$tarball" -C "$BUILD_DIR"
+        tar -xzf "$tarball" -C "$unpack"
     else
         # shellcheck disable=SC2086
-        tar -xzf "$tarball" -C "$BUILD_DIR" --wildcards $paths   # → $BUILD_DIR/llvm/
+        tar -xzf "$tarball" -C "$unpack" --wildcards $paths   # → $unpack/llvm/
+    fi
+    if [ "$unpack" = "$FORK_LLVM.unpack" ]; then
+        rm -rf "$FORK_LLVM"
+        mv "$unpack/llvm" "$FORK_LLVM"
+        rm -rf "$unpack"
     fi
     rm -f "$tarball"
     printf '%s' "$LLVM_VERSION" > "$FORK_LLVM/fly-llvm-version"
@@ -280,6 +306,12 @@ fi
 # This used to `sudo ln -s .fly/bootstrap/llvm /usr/lib/llvm-20` so the ToolChain's
 # system-path probe would hit — which also hid that a release without the
 # builtins could link nothing on a host without LLVM 20.
+
+# The LLVM of another platform, for the bridge: nothing more.
+if [ "$LLVM_ONLY" = "1" ]; then
+    echo "stage0: LLVM $LLVM_VERSION for $LLVM_PLATFORM -> $FORK_LLVM"
+    [ "$SOURCED" -eq 0 ] && exit 0 || return 0
+fi
 
 # --- Download the bootstrap fly (stage 0) --------------------------------------
 # Reuse an existing seed only when it is EXACTLY the pinned version (local
@@ -373,7 +405,9 @@ if [ -x "$FLY_BIN" ]; then
     have="$("$FLY_BIN" --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)"
 fi
 
-if [ "$have" != "$FLY_VERSION" ]; then
+if [ "${FLY_STAGE0_NO_SEED:-0}" = "1" ]; then
+    echo "stage0: no seed (FLY_STAGE0_NO_SEED=1): stage 1 comes from the bridge (ci/linux/stage1_bridge.sh)"
+elif [ "$have" != "$FLY_VERSION" ]; then
     [ -n "$have" ] && echo "stage0: seed is $have, pinned is $FLY_VERSION — fetching the pinned one."
     if [ -z "$SEED_SHA256" ]; then
         echo "error: no pinned SHA-256 for seed v$FLY_VERSION." >&2
