@@ -17,6 +17,7 @@ import fly.compiler.codegen.CodeGenFuzz
 import fly.compiler.codegen.CodeGenStmt
 import fly.compiler.codegen.CodeGenClosure
 import fly.compiler.codegen.CodeGenEffects
+import fly.compiler.codegen.CodeGenHeap
 import llvm.api.*
 import fly.data.List
 import fly.data.Map
@@ -935,7 +936,12 @@ public class CodeGenModule {
         List<pointer> args = new List<pointer>()
         args.add(sizeV)
         args.add(stateV)
-        pointer result = this.callRt("obj_alloc_in", this.types.ptrType(), tys, args)
+        pointer result = 0
+        if this.optimized() {
+            result = CodeGenHeap.call(this, CodeGenHeap.NEW, args)
+        } else {
+            result = this.callRt("obj_alloc_in", this.types.ptrType(), tys, args)
+        }
         delete args
         delete tys
         return result
@@ -948,7 +954,11 @@ public class CodeGenModule {
         tys.add(this.types.ptrType())
         List<pointer> args = new List<pointer>()
         args.add(p)
-        this.callVoidRt("obj_free", tys, args)
+        if this.optimized() {
+            CodeGenHeap.call(this, CodeGenHeap.FREE, args)
+        } else {
+            this.callVoidRt("obj_free", tys, args)
+        }
         delete args
         delete tys
     }
@@ -965,7 +975,12 @@ public class CodeGenModule {
         tys.add(this.types.ptrType())
         List<pointer> args = new List<pointer>()
         args.add(p)
-        pointer result = this.callRt("obj_begin", i32Ty, tys, args)
+        pointer result = 0
+        if this.optimized() {
+            result = CodeGenHeap.call(this, CodeGenHeap.BEGIN, args)
+        } else {
+            result = this.callRt("obj_begin", i32Ty, tys, args)
+        }
         delete args
         delete tys
         return result
@@ -5817,7 +5832,12 @@ public class CodeGenModule {
         tys.add(i64t)
         List<pointer> args = new List<pointer>()
         args.add(total)
-        pointer raw = this.callRt("arr_alloc", this.types.ptrType(), tys, args)
+        pointer raw = 0
+        if this.optimized() {
+            raw = CodeGenHeap.call(this, CodeGenHeap.ARRAY, args)
+        } else {
+            raw = this.callRt("arr_alloc", this.types.ptrType(), tys, args)
+        }
         delete args
         delete tys
 
@@ -5840,7 +5860,11 @@ public class CodeGenModule {
         tys.add(this.types.ptrType())
         List<pointer> args = new List<pointer>()
         args.add(hdr)
-        this.callVoidRt("arr_free", tys, args)
+        if this.optimized() {
+            CodeGenHeap.call(this, CodeGenHeap.ARRAY_FREE, args)
+        } else {
+            this.callVoidRt("arr_free", tys, args)
+        }
         delete args
         delete tys
     }

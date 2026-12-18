@@ -63,6 +63,9 @@ import fly.llvm
 //   104 the class's state (0: none)
 //   112 next span of the same wipe call   120 that wipe call's frame (0: none)
 //   128 bitmaps (small)
+// The generated code of an optimized module reads and writes a small span and
+// the control block itself (compiler/lib/codegen/CodeGenHeap.fly,
+// fly-lang/fly#539): a change of these offsets is a change there.
 // ─────────────────────────────────────────────────────────────────────────────
 
 // The state of the heap, the threads, the wait calls and the wipe calls that is not in the control
@@ -73,6 +76,7 @@ class ObjHeapState {
     static int threaded = 0         // a thread was spawned: alloc and free lock
     static int quick = 0            // 1 while the heap is on, with one thread, no wipe call and no teardown (ohQuick)
     static int arrays = 0           // 1 when small arrays live here (arr_alloc), 2 once one did
+    static pointer gate = 0         // 16 bytes the generated code reads (obj_heap_gate)
     static pointer threadedCell = 0 // thread_flag's word: 0 until a thread was spawned, then 1
     static int waitState = 0        // the thread-local word of the wait calls: 0 none yet, 1 ready, 2 none to have
     static long waitKey = 0
@@ -697,6 +701,49 @@ private void ohQuick() {
         }
     }
     ObjHeapState.quick = q
+    pointer g = ObjHeapState.gate
+    if g != 0 {
+        int qa = 0
+        if q != 0 && ObjHeapState.arrays != 0 {
+            qa = 1
+        }
+        llvm.ptrPokeInt(g, 0, q)
+        llvm.ptrPokeInt(g, 4, qa)
+        llvm.ptrPokeLong(g, 8, (long)ObjHeapState.base)
+    }
+}
+
+// obj_heap_gate — what the generated code reads before it takes a slot or gives
+// one back itself (fly-lang/fly#539), instead of calling obj_alloc_in, obj_begin,
+// obj_free, arr_alloc or arr_free: 16 bytes that live as long as the program,
+//   0 quick (i32)   4 quick, and small arrays live in the heap (i32)   8 the control block
+// kept by ohQuick. With quick 0 the generated code calls the runtime, as code
+// built before 0.24.0 always does. Made on the first call; the same for every caller.
+public void obj_heap_gate(pointer out) {
+    if ObjHeapState.gate == 0 {
+        if ObjHeapState.state == 0 && ObjHeapState.threaded == 0 {
+            ohInit()
+        }
+        bool locked = ObjHeapState.threaded != 0 && ObjHeapState.state == 1
+        if locked {
+            ohLock()
+        }
+        if ObjHeapState.gate == 0 {
+            pointer g = 0
+            fly.runtime.malloc(16, g)
+            if g == 0 {
+                fly.runtime.mem_oom()
+            }
+            pointer all = 16
+            llvm.memset(g, 0, all)
+            ObjHeapState.gate = g
+            ohQuick()
+        }
+        if locked {
+            ohUnlock()
+        }
+    }
+    out = ObjHeapState.gate
 }
 
 // ── set-up ───────────────────────────────────────────────────────────────────
@@ -1139,41 +1186,41 @@ private void ohLarge(const ulong size, const pointer st, pointer out) {
 }
 
 // ohTakeSlot — a slot of small span `s`, which has a free one, joins the live set:
-// `out` is where it starts. Never used yet, or the first freed one.
+// `out` is where it starts. The first 0 of the live bitmap from the hint on: every
+// word before the hint is full, and the bits from the bump index on are 0, so a
+// span with no freed slot gives its next fresh one (fly-lang/fly#539: one way, the
+// one the generated code takes too).
 private void ohTakeSlot(const pointer s, pointer out) {
-    int live = 0
-    llvm.ptrReadInt(s, 16, live)
-    int idx = 0
-    llvm.ptrReadInt(s, 20, idx)
-    if live < idx {
-        // below the bump index: the first 0 of the live bitmap from the hint on
-        // (every word before the hint is full)
-        int from = 0
-        llvm.ptrReadInt(s, 24, from)
-        int k = from
-        long free = 0
-        long full = -1
-        while free == 0 {
-            long w = 0
-            llvm.ptrReadLong(s, 128 + k * 8, w)
-            free = w ^ full
-            k = k + 1
-        }
-        k = k - 1
-        int bit = 0
-        llvm.cttz(free, bit)
-        idx = k * 64 + bit
-        if k != from {
-            llvm.ptrPokeInt(s, 24, k)
-        }
-    } else {
+    int from = 0
+    llvm.ptrReadInt(s, 24, from)
+    int k = from
+    long free = 0
+    long full = -1
+    while free == 0 {
+        long w = 0
+        llvm.ptrReadLong(s, 128 + k * 8, w)
+        free = w ^ full
+        k = k + 1
+    }
+    k = k - 1
+    int bit = 0
+    llvm.cttz(free, bit)
+    int idx = k * 64 + bit
+    if k != from {
+        llvm.ptrPokeInt(s, 24, k)
+    }
+    int bump = 0
+    llvm.ptrReadInt(s, 20, bump)
+    if idx >= bump {
         llvm.ptrPokeInt(s, 20, idx + 1)
     }
-    int at = 128 + (idx >> 6) * 8
+    int at = 128 + k * 8
     long one = 1
     long bits = 0
     llvm.ptrReadLong(s, at, bits)
-    llvm.ptrPokeLong(s, at, bits | (one << (idx & 63)))
+    llvm.ptrPokeLong(s, at, bits | (one << bit))
+    int live = 0
+    llvm.ptrReadInt(s, 16, live)
     llvm.ptrPokeInt(s, 16, live + 1)
     int slotSize = 0
     llvm.ptrReadInt(s, 8, slotSize)
@@ -1324,6 +1371,13 @@ private void ohFreeSmall(const pointer s, const int idx) {
     if (idx >> 6) < hint {
         llvm.ptrPokeInt(s, 24, idx >> 6)
     }
+    obj_freed(s)
+}
+
+// obj_freed — a slot of small span `s` went back: the span joins its class's spans
+// with room, or its empty ones. What the generated code calls after it cleared the
+// slot itself, when the span is neither listed nor the current one (fly-lang/fly#539).
+public void obj_freed(const pointer s) {
     int c = 0
     llvm.ptrReadInt(s, 4, c)
     pointer st = 0

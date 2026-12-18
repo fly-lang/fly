@@ -316,6 +316,51 @@ suite OptimizedTrapSuite {
                 fail 1, "a deleted SlotBox's slot was given to an Account"
             }
         }
+        // the optimized `delete` looks at the object's slot itself, where a build
+        // without the optimizer asks the runtime (fly-lang/fly#539): the checks are
+        // the same ones
+        case "an object deleted twice": {
+            CallBox a = new CallBox()
+            CallBox b = a
+            delete a
+            delete b
+        } expect fail 134, "double delete of a 'CallBox' at compiler/test/traps/OptimizedTrapSuite.fly:326:13"
+        case "a destructor deleting its own object": {
+            Link a = new Link()
+            a.next = a
+            delete a
+        } expect fail 134, "double delete of a 'Link' at compiler/test/traps/OptimizedTrapSuite.fly:481:9"
+        // slots and small arrays given back are taken again, and none twice: every
+        // object still holds what was written in it
+        case "objects and arrays made and deleted in turns": {
+            Link[1000] links
+            long sum = 0
+            for round in 1..50 {
+                for i in 0..999 {
+                    if (i + round) % 3 != 0 {
+                        Link old = links[i]
+                        delete old
+                        Link made = new Link()
+                        made.room(i % 10 + 1)
+                        made.marks[0] = i * round
+                        links[i] = made
+                    }
+                }
+                for i in 0..999 {
+                    if (i + round) % 3 != 0 {
+                        Link at = links[i]
+                        sum = sum + at.marks[0] - i * round
+                    }
+                }
+            }
+            for i in 0..999 {
+                Link old = links[i]
+                delete old
+            }
+            if sum != 0 {
+                fail 2, "an object or an array was handed out twice"
+            }
+        }
     }
 
     // fly-lang/fly#331: the values of conversions and comparisons hold after the
@@ -419,4 +464,20 @@ private int trapPadSum(const string key, const int bits) {
     }
     mem.free(ip, block)
     return sum
+}
+
+// a node that deletes what it refers to, and holds a small array
+public class Link {
+
+    public Link next
+    public int[] marks
+
+    public void room(const int n) {
+        int[n] marks
+        this.marks = marks
+    }
+
+    delete() {
+        delete this.next
+    }
 }

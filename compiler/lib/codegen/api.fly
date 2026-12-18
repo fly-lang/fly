@@ -1180,6 +1180,17 @@ public class LLVM {
         delete lib
     }
 
+    // addFnAttr — the attribute `attr` on the function `fn` itself.
+    public void addFnAttr(const pointer fn, const pointer attr) {
+        PtrIntPtrArgs a = new PtrIntPtrArgs()
+        a.a = fn
+        a.n = -1                                // LLVMAttributeFunctionIndex
+        a.b = attr
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMAddAttributeAtIndex", a)
+        delete lib
+    }
+
     // addArgAttr — the attribute `attr` on argument `index` of the call `call`, the first one 0.
     public void addArgAttr(const pointer call, const int index, const pointer attr) {
         PtrIntPtrArgs a = new PtrIntPtrArgs()

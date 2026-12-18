@@ -15,7 +15,8 @@ import fly.str
 // that a program runs fast with every check on (fly-lang/fly#534, fly-lang/fly#535): the
 // calls of a failure cost nothing when LLVM decides what to inline; the slots a caller
 // makes for one call are `noalias`; `delete` asks the heap once; an array comes from
-// the runtime; a method nothing overrides is called by name behind a comparison.
+// the runtime; a method nothing overrides is called by name behind a comparison; the
+// usual `new`, `delete` and small array are functions of the module (fly-lang/fly#539).
 // ─────────────────────────────────────────────────────────────────────────────
 
 // speedIR — the code of `src` as it is before LLVM's optimizer, generated for -O`level`.
@@ -168,6 +169,43 @@ suite CodeGenSpeedSuite {
         case "without the optimizer every call goes through the table": {
             string ir = speedIR(src, 0)
             assert.assertFalse(str.contains(ir, "call.known"), 46)
+        }
+    }
+
+    // fly-lang/fly#539: an optimized module takes and gives back the slots of
+    // objects and small arrays itself, and calls the runtime for every other case
+    void shortWayTest() {
+        const string src = "
+            public class Box \{ int v \}
+            void main() \{ Box b = new Box()
+                int[3] xs
+                xs[0] = 1
+                delete b
+                fail xs[0]
+            \}
+        "
+        case "new, delete and a small array have functions of the module": {
+            string ir = speedIR(src, 2)
+            assert.assertTrue(str.contains(ir, "define internal ptr @__fly_heap_new(i64 %0, ptr %1)"), 51)
+            assert.assertTrue(str.contains(ir, "define internal i32 @__fly_heap_begin(ptr %0)"), 52)
+            assert.assertTrue(str.contains(ir, "define internal void @__fly_heap_free(ptr %0)"), 53)
+            assert.assertTrue(str.contains(ir, "define internal ptr @__fly_heap_array(i64 %0)"), 54)
+            assert.assertTrue(str.contains(ir, "define internal void @__fly_heap_array_free(ptr %0)"), 55)
+            // the runtime is asked once where its state is
+            assert.assertTrue(str.contains(ir, "@__fly_heap_gate = internal global ptr null"), 56)
+        }
+        case "each of them calls the runtime for the case it does not do": {
+            string ir = speedIR(src, 2)
+            assert.assertEqI(count(ir, "call ptr @obj_alloc_in("), 1, 57)
+            assert.assertEqI(count(ir, "call i32 @obj_begin("), 1, 58)
+            assert.assertEqI(count(ir, "call void @obj_free("), 1, 59)
+            assert.assertEqI(count(ir, "call ptr @arr_alloc("), 1, 60)
+            assert.assertEqI(count(ir, "call void @arr_free("), 1, 61)
+        }
+        case "without the optimizer the runtime is called each time": {
+            string ir = speedIR(src, 0)
+            assert.assertFalse(str.contains(ir, "__fly_heap_"), 62)
+            assert.assertTrue(str.contains(ir, "call ptr @obj_alloc_in("), 63)
         }
     }
 }
