@@ -125,5 +125,8 @@ if command -v qemu-aarch64 > /dev/null 2>&1; then
     echo "bridge: the cross-built program runs (qemu): $said"
 fi
 
-tar -C "$OUT" -czf bridge-linux-aarch64.tar.gz bin lib
+# bin/ and lib/, and the generated fly.meta.package of fly, which the compiler
+# suites read as stage1.sh leaves it
+[ -f "$OUT/.state/gen/fly-linux/package.fly" ] || { echo "error: the bridge has no .state/gen/fly-linux/package.fly" >&2; exit 1; }
+tar -C "$OUT" -czf bridge-linux-aarch64.tar.gz bin lib .state/gen
 echo "bridge: done — bridge-linux-aarch64.tar.gz ($(du -h bridge-linux-aarch64.tar.gz | cut -f1))"
