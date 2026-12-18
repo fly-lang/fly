@@ -10,18 +10,19 @@ name: Build Linux aarch64
 # linux-aarch64 on, that release is the seed here and the bridge goes.
 
 on:
+  # Called by build.yml (a push to release/*, or by hand with the platforms to build) and
+  # by release.yml: this workflow has no trigger of its own.
   workflow_call:
     inputs:
       debug_symbols:
-        description: '"1" embeds DWARF (crash → source line); "0" builds lean, as a release ships.'
-        required: true
+        description: '"1" embeds DWARF (crash → source line); "0" builds lean, as a release ships; empty: ci/build_flavor.sh decides.'
+        required: false
         type: string
-  push:
-    paths-ignore:
-      - '.github/workflows/**'
-    branches:
-      - release/*
-  workflow_dispatch:
+        default: ''
+    outputs:
+      artifact:
+        description: 'The release artifact of this run: <system>-lean, or <system>-artifact-<branch> with debug symbols.'
+        value: ${{ jobs.build-linux-aarch64.outputs.artifact }}
 
 jobs:
 
@@ -81,6 +82,8 @@ jobs:
           retention-days: 3
 
   build-linux-aarch64:
+    outputs:
+      artifact: ${{ steps.artifact.outputs.artifact_name }}
     needs: bridge
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 150

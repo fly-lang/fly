@@ -1,18 +1,19 @@
 name: Build Linux
 
 on:
+  # Called by build.yml (a push to release/*, or by hand with the platforms to build) and
+  # by release.yml: this workflow has no trigger of its own.
   workflow_call:
     inputs:
       debug_symbols:
-        description: '"1" embeds DWARF (crash → source line); "0" builds lean, as a release ships.'
-        required: true
+        description: '"1" embeds DWARF (crash → source line); "0" builds lean, as a release ships; empty: ci/build_flavor.sh decides.'
+        required: false
         type: string
-  push:
-    paths-ignore:
-      - '.github/workflows/**'
-    branches:
-      - release/*
-  workflow_dispatch:
+        default: ''
+    outputs:
+      artifact:
+        description: 'The release artifact of this run: <system>-lean, or <system>-artifact-<branch> with debug symbols.'
+        value: ${{ jobs.build-linux.outputs.artifact }}
 
 # The stage0 seed version is NOT set here. Its single source of truth is the
 # FLY_VERSION default in ci/linux/stage0.sh (and ci/windows/stage0.ps1), which
@@ -20,11 +21,13 @@ on:
 # that default — the script honours the environment — so a copy here silently
 # drifts: this file once pinned 0.13.15 while the scripts had moved to 0.13.18,
 # and CI bootstrapped from a seed that could not parse the tree. To test another
-# seed, set FLY_VERSION on a one-off workflow_dispatch run, never as a default.
+# seed, set FLY_VERSION in a one-off run, never as a default.
 
 jobs:
 
   build-linux:
+    outputs:
+      artifact: ${{ steps.artifact.outputs.artifact_name }}
     runs-on: ubuntu-latest
 
     steps:

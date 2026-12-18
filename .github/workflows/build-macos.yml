@@ -8,18 +8,19 @@ name: Build macOS
 # release (from release/0.17.X); 0.13.19 was the first seed with a macOS archive.
 
 on:
+  # Called by build.yml (a push to release/*, or by hand with the platforms to build) and
+  # by release.yml: this workflow has no trigger of its own.
   workflow_call:
     inputs:
       debug_symbols:
-        description: '"1" embeds DWARF (crash → source line); "0" builds lean, as a release ships.'
-        required: true
+        description: '"1" embeds DWARF (crash → source line); "0" builds lean, as a release ships; empty: ci/build_flavor.sh decides.'
+        required: false
         type: string
-  push:
-    paths-ignore:
-      - '.github/workflows/**'
-    branches:
-      - release/*
-  workflow_dispatch:
+        default: ''
+    outputs:
+      artifact:
+        description: 'The release artifact of this run: <system>-lean, or <system>-artifact-<branch> with debug symbols.'
+        value: ${{ jobs.build-macos.outputs.artifact }}
 
 jobs:
 
@@ -39,6 +40,8 @@ jobs:
         run: bash ./ci/watch_macos.sh
 
   build-macos:
+    outputs:
+      artifact: ${{ steps.artifact.outputs.artifact_name }}
     runs-on: macos-latest
     permissions:
       contents: read

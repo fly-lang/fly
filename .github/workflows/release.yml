@@ -15,10 +15,11 @@ env:
 
 jobs:
 
-  # The push of the version commit to release/* already built these files, lean, and
-  # tested them on the three systems. When those runs are green and the merge changed
-  # nothing, the release publishes THEIR artifacts: what ships is what was tested, and
-  # nothing is built twice. Otherwise the build workflows run here.
+  # The push of the version commit to release/* already built these files, lean, tested
+  # them on the four platforms and ran the cross builds between them (build.yml). When
+  # that run is green and the merge changed nothing, the release publishes ITS artifacts:
+  # what ships is what was tested, and nothing is built twice. Otherwise the four build
+  # workflows and the cross builds run here.
   find-build:
     runs-on: ubuntu-latest
     outputs:
@@ -67,14 +68,31 @@ jobs:
     with:
       debug_symbols: "0"
 
-  release:
+  # Every host builds for every other platform, and the programs run there
+  # (fly-lang/fly#537): required before anything is published.
+  cross:
     needs: [find-build, build-linux, build-linux-aarch64, build-windows, build-macos]
-    # With a build to reuse the four builds are skipped, which would skip this job too.
+    if: >-
+      !cancelled() && needs.find-build.outputs.reuse != 'true' &&
+      needs.build-linux.result == 'success' && needs.build-linux-aarch64.result == 'success' &&
+      needs.build-windows.result == 'success' && needs.build-macos.result == 'success'
+    uses: ./.github/workflows/cross.yml
+    with:
+      linux-x86_64: ${{ needs.build-linux.outputs.artifact }}
+      linux-aarch64: ${{ needs.build-linux-aarch64.outputs.artifact }}
+      win-x64: ${{ needs.build-windows.outputs.artifact }}
+      macos-arm64: ${{ needs.build-macos.outputs.artifact }}
+
+  release:
+    needs: [find-build, build-linux, build-linux-aarch64, build-windows, build-macos, cross]
+    # With a build to reuse the builds and the cross builds are skipped here (the run
+    # found ran them, green), which would skip this job too.
     if: >-
       !cancelled() && needs.find-build.result == 'success' &&
       (needs.find-build.outputs.reuse == 'true' ||
        (needs.build-linux.result == 'success' && needs.build-linux-aarch64.result == 'success' &&
-        needs.build-windows.result == 'success' && needs.build-macos.result == 'success'))
+        needs.build-windows.result == 'success' && needs.build-macos.result == 'success' &&
+        needs.cross.result == 'success'))
     runs-on: ubuntu-latest
     # Naming one permission takes the others away: these are all the job has.
     permissions:

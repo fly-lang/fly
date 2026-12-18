@@ -16,7 +16,7 @@ LIMIT="${WATCH_LIMIT:-720}"         # seconds; the steps have timeout-minutes: 1
 EVERY="${WATCH_EVERY:-30}"
 run="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
 
-# In release.yml the job is named "build-macos / build-macos".
+# Called by build.yml or release.yml, the job is named "<caller job> / build-macos".
 running='[.jobs[] | select(.name | endswith("build-macos"))][0]
     | if . == null then "no job"
       elif .status == "completed" then "completed"
