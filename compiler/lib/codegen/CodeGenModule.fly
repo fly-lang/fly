@@ -653,6 +653,75 @@ public class CodeGenModule {
         return f
     }
 
+    // hashSeed — the key of the hashes (fly-lang/fly#327), an i64, where the builder is.
+    // An optimized module asks the runtime once where the key is (hash_seed_cell, kept
+    // in `fly.hash.seed.p`) and then reads it: `i64 @fly.hash.seed()`, internal, built
+    // on first use. The call of hash_seed it replaces was made for every hash of a key
+    // (fly-lang/fly#545); a build without the optimizer still makes it.
+    public pointer hashSeed() {
+        LLVM llvm = this.cg.getLLVM()
+        pointer ptrTy = this.types.ptrType()
+        pointer i64t
+        llvm.int64TypeInContext(this.ctx, i64t)
+        List<pointer> noTys = new List<pointer>()
+        List<pointer> noArgs = new List<pointer>()
+        if this.optimized() == false {
+            pointer plain = this.callRt("hash_seed", i64t, noTys, noArgs)
+            delete noArgs
+            delete noTys
+            return plain
+        }
+        pointer fty
+        this.cg.functionTypeN(i64t, noTys, false, fty)
+        pointer f
+        llvm.getNamedFunction(this.module, "fly.hash.seed", f)
+        if f == 0 {
+            llvm.addFunction(this.module, "fly.hash.seed", fty, f)
+            llvm.setLinkage(f, 8)                   // internal
+            pointer cache
+            llvm.addGlobal(this.module, ptrTy, "fly.hash.seed.p", cache)
+            pointer nullP
+            llvm.constPointerNull(ptrTy, nullP)
+            llvm.setInitializer(cache, nullP)
+            llvm.setLinkage(cache, 8)
+            pointer savedLoc = this.helperEnter()
+            pointer callerBB = this.helperCaller()
+            pointer b = this.builder
+            pointer entryBB
+            llvm.appendBasicBlockInContext(this.ctx, f, "entry", entryBB)
+            pointer askBB
+            llvm.appendBasicBlockInContext(this.ctx, f, "ask", askBB)
+            pointer readBB
+            llvm.appendBasicBlockInContext(this.ctx, f, "read", readBB)
+            llvm.positionBuilderAtEnd(b, entryBB)
+            pointer known
+            llvm.buildLoad2(b, ptrTy, cache, "seed.p", known)
+            pointer isNull
+            llvm.buildICmp(b, 32, known, nullP, "seed.none", isNull)     // 32 = EQ
+            pointer br0
+            llvm.buildCondBr(b, isNull, askBB, readBB, br0)
+            llvm.positionBuilderAtEnd(b, askBB)
+            pointer got = this.callRt("hash_seed_cell", ptrTy, noTys, noArgs)
+            this.markCold(got)
+            llvm.buildStore(b, got, cache)
+            pointer br1
+            llvm.buildBr(b, readBB, br1)
+            llvm.positionBuilderAtEnd(b, readBB)
+            pointer at
+            llvm.buildLoad2(b, ptrTy, cache, "seed.at", at)
+            pointer seed
+            llvm.buildLoad2(b, i64t, at, "seed", seed)
+            pointer r
+            llvm.buildRet(b, seed, r)
+            this.helperLeave(callerBB, savedLoc)
+        }
+        pointer v
+        this.cg.buildCallN(this.builder, fty, f, noArgs, "seed", v)
+        delete noArgs
+        delete noTys
+        return v
+    }
+
     // countAddTy — `i64 (ptr, i64)`, the type of countAddFn.
     public pointer countAddTy() {
         LLVM llvm = this.cg.getLLVM()

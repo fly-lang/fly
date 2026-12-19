@@ -740,6 +740,11 @@ public class CodeGenIntrinsics {
     //                         (CodeGenModule.threadEntryFn)
     //   arr_heap(out)         out = true: this compiler gives an array back with
     //                         arr_free (fly-lang/fly#534)
+    //   hash_seeded(out)      in a method of a generic class: out = true when the
+    //                         hash() of its first type argument is the built-in
+    //                         one, which holds the key of the process already
+    //                         (fly-lang/fly#545); false for a class or an
+    //                         interface, whose hash() is the program's
     //   err_raise(src, out)   the failure in the slot `src` joins the failure
     //                         slot of the function being generated (err_attach);
     //                         out = true. The caller returns right after, and
@@ -751,7 +756,8 @@ public class CodeGenIntrinsics {
         bool isRaise = str.equals(fname, "err_raise")
         bool isRun = str.equals(fname, "fn_run")
         bool isHeap = str.equals(fname, "arr_heap")
-        bool known = isEntry || isRaise || isHeap
+        bool isSeeded = str.equals(fname, "hash_seeded")
+        bool known = isEntry || isRaise || isHeap || isSeeded
         if isRun {
             known = true
         }
@@ -782,6 +788,28 @@ public class CodeGenIntrinsics {
             SemaParam hereP = params.get(0)
             pointer hereA = cge.genAddr(args.get(0))
             llvm.buildStore(b, cge.coerce(here, SemaBuiltin.getBoolType(), hereP.getType()), hereA)
+            return true
+        }
+        if isSeeded {
+            int seeded = 0
+            SemaClassMethod inMethod = cge.getFunction().asClassMethod()
+            if inMethod != null {
+                List<SemaType> targs = inMethod.getClass().getTypeArgs()
+                if targs != null && targs.size() > 0 {
+                    SemaClassType keyClass = targs.get(0).asClass()
+                    seeded = 1
+                    if keyClass != null && keyClass.getClassKind() != SemaClassKind.STRUCT {
+                        seeded = 0
+                    }
+                }
+            }
+            pointer i1s
+            llvm.int1TypeInContext(cgm.getCtx(), i1s)
+            pointer answer
+            llvm.constInt(i1s, seeded, false, answer)
+            SemaParam seededP = params.get(0)
+            pointer seededA = cge.genAddr(args.get(0))
+            llvm.buildStore(b, cge.coerce(answer, SemaBuiltin.getBoolType(), seededP.getType()), seededA)
             return true
         }
         if isRun {
@@ -1058,11 +1086,7 @@ public class CodeGenIntrinsics {
         pointer i64t
         llvm.int64TypeInContext(cgm.getCtx(), i64t)
 
-        List<pointer> noTys = new List<pointer>()
-        List<pointer> noArgs = new List<pointer>()
-        pointer seed = cgm.callRt("hash_seed", i64t, noTys, noArgs)
-        delete noArgs
-        delete noTys
+        pointer seed = cgm.hashSeed()
         // The two keys; constants from wyhash's secrets (decimal: Fly has no hex).
         pointer c0
         llvm.constInt(i64t, 3257665815644502181, false, c0)

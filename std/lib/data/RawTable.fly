@@ -6,9 +6,10 @@ namespace fly.data
 // so a search always ends soon at an empty bucket. A Set's table has no block of values
 // (RawTable(false)). flags: 0 empty, 1 taken, 2 tombstone.
 //
-// The hash() of a key is mixed again with the random seed of the process (fly-lang/fly#327), so
-// where a key lands, and the order of the buckets, changes from one run to the next, whatever
-// hash() a class gives.
+// Where a key lands, and the order of the buckets, changes from one run to the next: the hash of
+// a number, a string or a struct holds the random seed of the process (fly-lang/fly#327), and the
+// hash() a class gives is mixed with it here, whatever it is. A key is hashed once when its own
+// hash holds the seed, where every key was hashed twice (fly-lang/fly#545).
 //
 // Sizes, capacities, strides and buckets are `pointer` (the Fly usize). The class is final: a
 // container calls its methods directly (fly-lang/fly#424).
@@ -229,8 +230,14 @@ public final class RawTable<K : Hashable<K>, V> {
     // home — the bucket where the probe for `key` starts: its hash(), mixed with
     // the seed of the process, masked by the number of buckets.
     private pointer home(const K key) {
-        int h = key.hash()
-        int m = h.hash()
+        int m = key.hash()
+        // the built-in hash of a number, a string or a struct holds the seed already;
+        // the hash() a class writes does not, and is mixed with it here
+        bool seeded = false
+        fly.runtime.hash_seeded(seeded)
+        if seeded == false {
+            m = m.hash()
+        }
         m = m & 2147483647
         return m & (this.cap - 1)
     }

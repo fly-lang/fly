@@ -16,7 +16,8 @@ import fly.str
 // calls of a failure cost nothing when LLVM decides what to inline; the slots a caller
 // makes for one call are `noalias`; `delete` asks the heap once; an array comes from
 // the runtime; a method nothing overrides is called by name behind a comparison; the
-// usual `new`, `delete` and small array are functions of the module (fly-lang/fly#539).
+// usual `new`, `delete` and small array are functions of the module (fly-lang/fly#539); the
+// key of the hashes is read without a call (fly-lang/fly#545).
 // ─────────────────────────────────────────────────────────────────────────────
 
 // speedIR — the code of `src` as it is before LLVM's optimizer, generated for -O`level`.
@@ -206,6 +207,27 @@ suite CodeGenSpeedSuite {
             string ir = speedIR(src, 0)
             assert.assertFalse(str.contains(ir, "__fly_heap_"), 62)
             assert.assertTrue(str.contains(ir, "call ptr @obj_alloc_in("), 63)
+        }
+    }
+
+    // fly-lang/fly#545: the key of the hashes is read from where the runtime keeps it,
+    // asked once, and not by a call for each hash
+    void hashTest() {
+        const string src = "
+            int spread(const long key) \{ return key.hash() \}
+            void main() \{ fail spread(7) \}
+        "
+        case "an optimized module reads the key of the hashes itself": {
+            string ir = speedIR(src, 2)
+            assert.assertTrue(str.contains(ir, "define internal i64 @fly.hash.seed()"), 71)
+            assert.assertTrue(str.contains(ir, "@fly.hash.seed.p = internal global ptr null"), 72)
+            assert.assertEqI(count(ir, "call ptr @hash_seed_cell("), 1, 73)
+            assert.assertFalse(str.contains(ir, "call i64 @hash_seed("), 74)
+        }
+        case "without the optimizer it calls the runtime": {
+            string ir = speedIR(src, 0)
+            assert.assertTrue(str.contains(ir, "call i64 @hash_seed("), 75)
+            assert.assertFalse(str.contains(ir, "fly.hash.seed"), 76)
         }
     }
 }

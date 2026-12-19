@@ -234,7 +234,7 @@ public final class RawList<T> {
             return
         }
         this.spareSlot()
-        pointer tmp = this.items + this.len * this.stride
+        pointer tmp = this.items + this.len * this.width()
         this.sortRange(0, this.len, depth, tmp)
     }
 
@@ -245,7 +245,7 @@ public final class RawList<T> {
             return
         }
         this.spareSlot()
-        pointer tmp = this.items + this.len * this.stride
+        pointer tmp = this.items + this.len * this.width()
         this.sortRangeBy(0, this.len, depth, tmp, cmp)
     }
 
@@ -270,7 +270,7 @@ public final class RawList<T> {
             this.order(m, h - 1, tmp)
             this.order(l, m, tmp)
             T pivot
-            fly.llvm.slotReadT(this.items, m * this.stride, pivot)
+            fly.llvm.slotReadT(this.items, m * this.width(), pivot)
             // Hoare partition: [l, j] <= pivot <= [j + 1, h), both parts non-empty
             pointer i = l
             pointer j = h - 1
@@ -307,7 +307,7 @@ public final class RawList<T> {
     }
 
     // insertionSort — sort the elements [lo, hi): each one moves down past the
-    // greater ones before it, which move up by one in a single memmove.
+    // greater ones before it, which move up by one.
     private void insertionSort<T : Comparable<T>>(const pointer lo, const pointer hi, const pointer tmp) {
         if hi - lo < 2 {
             return
@@ -315,7 +315,7 @@ public final class RawList<T> {
         pointer i = lo + 1
         while i < hi {
             T v
-            fly.llvm.slotReadT(this.items, i * this.stride, v)
+            fly.llvm.slotReadT(this.items, i * this.width(), v)
             pointer j = i
             bool moving = true
             while moving && j > lo {
@@ -363,14 +363,14 @@ public final class RawList<T> {
             } else {
                 if child + 1 < n {
                     T right
-                    fly.llvm.slotReadT(this.items, (base + child + 1) * this.stride, right)
+                    fly.llvm.slotReadT(this.items, (base + child + 1) * this.width(), right)
                     int cr = this.cmpAt(base + child, right)
                     if cr < 0 {
                         child = child + 1
                     }
                 }
                 T big
-                fly.llvm.slotReadT(this.items, (base + child) * this.stride, big)
+                fly.llvm.slotReadT(this.items, (base + child) * this.width(), big)
                 int c = this.cmpAt(base + r, big)
                 if c < 0 {
                     this.swap(base + r, base + child, tmp)
@@ -386,7 +386,7 @@ public final class RawList<T> {
     // first is greater.
     private void order<T : Comparable<T>>(const pointer a, const pointer b, const pointer tmp) {
         T vb
-        fly.llvm.slotReadT(this.items, b * this.stride, vb)
+        fly.llvm.slotReadT(this.items, b * this.width(), vb)
         int c = this.cmpAt(a, vb)
         if c > 0 {
             this.swap(a, b, tmp)
@@ -397,7 +397,7 @@ public final class RawList<T> {
     // they are equal, > 0 when it comes after.
     private int cmpAt<T : Comparable<T>>(const pointer i, const T v) {
         T e
-        fly.llvm.slotReadT(this.items, i * this.stride, e)
+        fly.llvm.slotReadT(this.items, i * this.width(), e)
         return e.compare(v)
     }
 
@@ -418,7 +418,7 @@ public final class RawList<T> {
             this.orderBy(m, h - 1, tmp, cmp)
             this.orderBy(l, m, tmp, cmp)
             T pivot
-            fly.llvm.slotReadT(this.items, m * this.stride, pivot)
+            fly.llvm.slotReadT(this.items, m * this.width(), pivot)
             pointer i = l
             pointer j = h - 1
             bool scanning = true
@@ -462,7 +462,7 @@ public final class RawList<T> {
         pointer i = lo + 1
         while i < hi {
             T v
-            fly.llvm.slotReadT(this.items, i * this.stride, v)
+            fly.llvm.slotReadT(this.items, i * this.width(), v)
             pointer j = i
             bool moving = true
             while moving && j > lo {
@@ -508,14 +508,14 @@ public final class RawList<T> {
             } else {
                 if child + 1 < n {
                     T right
-                    fly.llvm.slotReadT(this.items, (base + child + 1) * this.stride, right)
+                    fly.llvm.slotReadT(this.items, (base + child + 1) * this.width(), right)
                     int cr = this.cmpAtBy(base + child, right, cmp)
                     if cr < 0 {
                         child = child + 1
                     }
                 }
                 T big
-                fly.llvm.slotReadT(this.items, (base + child) * this.stride, big)
+                fly.llvm.slotReadT(this.items, (base + child) * this.width(), big)
                 int c = this.cmpAtBy(base + r, big, cmp)
                 if c < 0 {
                     this.swap(base + r, base + child, tmp)
@@ -530,7 +530,7 @@ public final class RawList<T> {
     // orderBy — order by `cmp`.
     private void orderBy(const pointer a, const pointer b, const pointer tmp, const (int)(const T, const T) cmp) {
         T vb
-        fly.llvm.slotReadT(this.items, b * this.stride, vb)
+        fly.llvm.slotReadT(this.items, b * this.width(), vb)
         int c = this.cmpAtBy(a, vb, cmp)
         if c > 0 {
             this.swap(a, b, tmp)
@@ -540,7 +540,7 @@ public final class RawList<T> {
     // cmpAtBy — cmpAt by `cmp`.
     private int cmpAtBy(const pointer i, const T v, const (int)(const T, const T) cmp) {
         T e
-        fly.llvm.slotReadT(this.items, i * this.stride, e)
+        fly.llvm.slotReadT(this.items, i * this.width(), e)
         return cmp(e, v)
     }
 
@@ -560,21 +560,35 @@ public final class RawList<T> {
     // shiftInto — the element at `from` moves to `at` (at < from), the ones in
     // [at, from) up by one.
     private void shiftInto(const pointer at, const pointer from, const pointer tmp) {
-        pointer pat = this.items + at * this.stride
-        pointer pfrom = this.items + from * this.stride
-        pointer up = pat + this.stride
-        pointer nb = this.stride
-        pointer shift = (from - at) * this.stride
+        pointer pat = this.items + at * this.width()
+        pointer pfrom = this.items + from * this.width()
+        pointer nb = this.width()
         fly.llvm.memcpy(tmp, pfrom, nb)
-        fly.llvm.memmove(up, pat, shift)
+        // one element at a time, from the last: each copy has a size the compiler
+        // knows, where one memmove of the whole run was a call for a few bytes
+        pointer p = pfrom
+        while p > pat {
+            fly.llvm.memcpy(p, p - nb, nb)
+            p = p - nb
+        }
         fly.llvm.memcpy(pat, tmp, nb)
+    }
+
+    // width — the bytes of an element, as `stride` holds them once the list has one:
+    // a number the compiler knows for each `T`, so that the moves of the sort are
+    // loads and stores and not calls of memcpy (fly-lang/fly#545).
+    private pointer width() {
+        T probe
+        int n = 0
+        fly.llvm.slotSizeT(probe, n)
+        return n
     }
 
     // swap — exchange the raw bytes of the elements `a` and `b` (a != b).
     private void swap(const pointer a, const pointer b, const pointer tmp) {
-        pointer pa = this.items + a * this.stride
-        pointer pb = this.items + b * this.stride
-        pointer nb = this.stride
+        pointer pa = this.items + a * this.width()
+        pointer pb = this.items + b * this.width()
+        pointer nb = this.width()
         fly.llvm.memcpy(tmp, pa, nb)
         fly.llvm.memcpy(pa, pb, nb)
         fly.llvm.memcpy(pb, tmp, nb)
