@@ -436,6 +436,11 @@ public class ResolverCall {
                 }
             }
         }
+        // a method of the object called without a receiver is called on `this`,
+        // as `this.m()` is (fly-lang/fly#541)
+        if noReceiver && ResolverLambda.currentLambda(r) == null {
+            ResolverCall.bareThis(r, node, sema, savedScope)
+        }
         ResolverCall.checkPrivileged(r, node, sema)
         // a method that restricts its class's type parameter (fly-lang/fly#386)
         SemaFunctionBase rfn = sema.getFunction()
@@ -570,9 +575,16 @@ public class ResolverCall {
         if ResolverCall.isGenericTemplate(sym) {
             sym = null
         }
+        // a method of a base class called without a receiver is the object's,
+        // as `this.m()` finds it, before a function of that name from outside
+        // (fly-lang/fly#541)
+        SemaClassType cc = r.getCurrentClass()
+        if cc != null && ResolverCall.ownMethod(sym, cc) == false &&
+                ResolverCall.baseDeclares(cc, node.getName()) {
+            sym = ResolverCall.lookupMethodInHierarchy(reg, cc, node.getName(), argTypes)
+        }
         // a generic method of the class around the call, called without a
         // receiver (fly-lang/fly#385)
-        SemaClassType cc = r.getCurrentClass()
         if cc != null && (sym == null || ResolverCall.hasTypeArgs(node)) {
             if ResolverClass.genericMethodNamed(cc, node.getName()) != null {
                 return ResolverGenericMethod.call(r, node, cc, argTypes)
@@ -1530,10 +1542,14 @@ public class ResolverCall {
     // classes (depth-first, first base wins). Returns null if nowhere defines it.
     public static Symbol lookupMethodInHierarchy(const Registry reg, const SemaClassType cls, const string name,
             const List<SemaType> argTypes) {
+        // only the class's own table: past it the scope goes on to the
+        // namespace, whose function of that name is no method (fly-lang/fly#541)
         SymbolTable cscope = cls.getSymbols()
-        Symbol sym = reg.LookupFunction(name, argTypes, cscope)
-        if sym != null {
-            return sym
+        if cscope.lookup(name) != null {
+            Symbol sym = reg.LookupFunction(name, argTypes, cscope)
+            if sym != null {
+                return sym
+            }
         }
         List<SemaClassType> bases = cls.getBaseClasses()
         int i = 0
@@ -1546,6 +1562,66 @@ public class ResolverCall {
             i = i + 1
         }
         return null
+    }
+
+    // ownMethod — is `sym` a method declared by `cls` itself?
+    public static bool ownMethod(const Symbol sym, const SemaClassType cls) {
+        if sym == null {
+            return false
+        }
+        SemaFunctionBase fn = sym.getRef().asFunctionBase()
+        if fn == null {
+            return false
+        }
+        SemaClassMethod m = fn.asClassMethod()
+        return m != null && m.getClass() == cls
+    }
+
+    // baseDeclares — does a base of `cls`, at any depth, declare a method `name`?
+    public static bool baseDeclares(const SemaClassType cls, const string name) {
+        List<SemaClassType> bases = cls.getBaseClasses()
+        for base in bases {
+            List<Symbol> syms = base.getSymbols().lookup(name)
+            if syms != null {
+                for s in syms {
+                    if s.getKind() == SymbolKind.FUNCTION {
+                        return true
+                    }
+                }
+            }
+            if ResolverCall.baseDeclares(base, name) {
+                return true
+            }
+        }
+        return false
+    }
+
+    // bareThis — `sc`, a call written without a receiver, goes to a method of the
+    // object: it is called on `this`, virtual as `this.m()`. Where there is no
+    // `this` (a static method, a static field's initializer) it is an error, not a
+    // call with a null object.
+    public static void bareThis(const Resolver r, const ASTCall node, const SemaCall sc, const SymbolTable scope) {
+        if sc == null {
+            return
+        }
+        SemaFunctionBase fn = sc.getFunction()
+        if fn == null {
+            return
+        }
+        SemaClassMethod m = fn.asClassMethod()
+        if m == null || m.isStatic() || m.isConstructor() {
+            return
+        }
+        Symbol tsym = r.getReg().LookupName("this", scope)
+        SemaExpr thisE = null
+        if tsym != null {
+            thisE = tsym.getExprRef()
+        }
+        if thisE == null {
+            r.diagStr(node.getLoc(), DiagID.err_sema_bare_method_static, node.getName())
+            return
+        }
+        sc.setParent(thisE)
     }
 
     // makeCall — build a SemaCall from a resolved function/method symbol (the ref is

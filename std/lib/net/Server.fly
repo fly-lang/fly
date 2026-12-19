@@ -99,6 +99,9 @@ class Guest {
 // - Connections are kept open between requests; `Expect: 100-continue`, chunked requests and
 //   `HEAD` are handled. A request that is not well formed gets a 400.
 // - There is no `https` on this side: put a proxy such as nginx or Caddy in front.
+// - **A stop of the system** (Ctrl+C, SIGTERM from `kill`, `docker stop` or systemd; on Windows
+//   Ctrl+C or closing the console) ends `run()` as `stop()` does, after the functions of
+//   `fly.os.signal.onStop`. A second stop ends the program at once.
 //
 // **`admit`** (from 0.22.0) refuses a request before its body is received, so a client that may
 // not send is answered before it sends:
@@ -213,9 +216,18 @@ public class Server {
             }
         }
         Loop loop = new Loop(this, this.listener, jobs)
+        // a stop of the system (Ctrl+C, SIGTERM) stops it too (fly-lang/fly#543)
+        int place = 0
+        runtime.stop_ring(this.bell.localPort(), place)
+        int rung = 0
+        runtime.stop_rung(rung)
+        if rung != 0 {
+            this.stopping.set(1)
+        }
         handle {
             loop.turn()
         }
+        runtime.stop_unring(place)
         this.bound.set(0)
         jobs.close()
         workers.wait()
@@ -378,8 +390,14 @@ private class Loop {
         return (int)(first - now)
     }
 
-    // silence — take the datagrams of the bell.
+    // silence — take the datagrams of the bell. One rung by a stop of the system
+    // stops the server (fly-lang/fly#543).
     private void silence() {
+        int rung = 0
+        runtime.stop_rung(rung)
+        if rung != 0 {
+            this.server.stopping.set(1)
+        }
         bool ringing = true
         while ringing {
             handle {

@@ -191,11 +191,15 @@ public void proc_spawn(const pointer rec, int out) {
     int errMode = 0
     llvm.ptrReadInt(rec, 40, errMode)
 
+    // the child blocks no signal, whatever this thread blocks (fly-lang/fly#543)
+    pointer noSigs = 0
+    fly.runtime.procAlloc(128, noSigs)
     int pid = 0 - 1
     if rc == 0 {
         fly.runtime.fork(pid)
     }
     if pid == 0 {
+        fly.runtime.procChildSignals(noSigs)
         int what = 0
         int r = 0
         if cwd != 0 {
@@ -232,6 +236,7 @@ public void proc_spawn(const pointer rec, int out) {
         fly.runtime._exit(127)
     }
     fly.runtime.os_error(e)
+    fly.runtime.free(noSigs)
     procCloseFd(cin)
     procCloseFd(cout)
     procCloseFd(cerr)

@@ -117,7 +117,7 @@ suite ToolChainSuite {
     }
 
     void pieTest() {
-        case "getPIE truth table (PIE unless Shared/Static)": {
+        case "getPIE truth table (PIE unless Shared)": {
             CodeGenOptions o1 = new CodeGenOptions()
             Triple tr1 = tripleParse("x86_64-unknown-linux-gnu")
             ToolChain a = new ToolChain(tr1, o1)
@@ -125,8 +125,7 @@ suite ToolChainSuite {
             o1.setPie(false)
             assert.assertFalse(a.getPIE(), 21)                 // PIE turned off
             o1.setPie(true)
-            o1.setStatic(true)
-            assert.assertFalse(a.getPIE(), 22)                 // static cancels PIE
+            assert.assertTrue(a.getPIE(), 22)                  // PIE back on
             CodeGenOptions o2 = new CodeGenOptions()
             o2.setPie(true)
             o2.setShared(true)

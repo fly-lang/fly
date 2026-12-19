@@ -2491,6 +2491,7 @@ public class CodeGenModule {
         // (each `case` swaps in its own fresh handler; see visit(SemaCaseStmt)).
         pointer errSlot = this.freshErrSlot("suite_err")
         this.emitCrashInit(errSlot)
+        this.emitStopInit()
         this.emitTeardownAtExit()
         pointer zero
         llvm.constInt(i32, 0, true, zero)
@@ -2996,6 +2997,7 @@ public class CodeGenModule {
         // the program's error slot, empty
         pointer errSlot = this.freshErrSlot("err")
         this.emitCrashInit(errSlot)
+        this.emitStopInit()
         this.emitTeardownAtExit()
         pointer zero
         llvm.constInt(i32, 0, true, zero)
@@ -5613,6 +5615,84 @@ public class CodeGenModule {
             llvm.buildRet(b, zero, r)
         } else {
             llvm.buildRetVoid(b, r)
+        }
+
+        if callerBB != 0 {
+            llvm.positionBuilderAtEnd(b, callerBB)
+        }
+        if this.dbg != null {
+            this.dbg.resume(savedLoc)
+        }
+        delete args
+        delete tys
+        delete ps
+        return fn
+    }
+
+    // emitStopInit — before the program runs, hand the runtime the function the
+    // system calls for a stop (fly-lang/fly#543): stop_init only keeps it, and
+    // nothing reaches the system until fly.os.signal or a server asks for it.
+    public void emitStopInit() {
+        pointer entry = this.stopEntryFn()
+        List<pointer> tys = new List<pointer>()
+        tys.add(this.types.ptrType())
+        List<pointer> args = new List<pointer>()
+        args.add(entry)
+        this.callVoidRt("stop_init", tys, args)
+        delete args
+        delete tys
+    }
+
+    // stopEntryFn — `__fly_stop_entry`, internal to the program's module: on
+    // Windows the console handler, `i32 (i32 ctrlType)`, returning what the
+    // runtime's stop_signal says (1 taken, 0 the system's own handler then ends
+    // the process); elsewhere the start routine of the runtime's thread that
+    // waits for the signals, `ptr (ptr)`, which runs stop_loop and never returns.
+    public pointer stopEntryFn() {
+        LLVM llvm = this.cg.getLLVM()
+        pointer b = this.builder
+        pointer ptrTy = this.types.ptrType()
+        pointer i32Ty
+        llvm.int32TypeInContext(this.ctx, i32Ty)
+        List<pointer> ps = new List<pointer>()
+        pointer fty
+        if this.windowsTarget {
+            ps.add(i32Ty)
+            this.cg.functionTypeN(i32Ty, ps, false, fty)
+        } else {
+            ps.add(ptrTy)
+            this.cg.functionTypeN(ptrTy, ps, false, fty)
+        }
+        pointer fn
+        llvm.addFunction(this.module, "__fly_stop_entry", fty, fn)
+        llvm.setLinkage(fn, 8)
+
+        // built away from main's block, then back to it, without a subprogram
+        pointer savedLoc = 0
+        if this.dbg != null {
+            savedLoc = this.dbg.suspend()
+        }
+        pointer callerBB
+        llvm.getInsertBlock(b, callerBB)
+        pointer entryBB
+        llvm.appendBasicBlockInContext(this.ctx, fn, "entry", entryBB)
+        llvm.positionBuilderAtEnd(b, entryBB)
+        List<pointer> tys = new List<pointer>()
+        List<pointer> args = new List<pointer>()
+        pointer r
+        if this.windowsTarget {
+            // the runtime's `int out` is the C function's result
+            pointer ctrl
+            llvm.getParam(fn, 0, ctrl)
+            tys.add(i32Ty)
+            args.add(ctrl)
+            pointer taken = this.callRt("stop_signal", i32Ty, tys, args)
+            llvm.buildRet(b, taken, r)
+        } else {
+            this.callVoidRt("stop_loop", tys, args)
+            pointer nullP
+            llvm.constPointerNull(ptrTy, nullP)
+            llvm.buildRet(b, nullP, r)
         }
 
         if callerBB != 0 {

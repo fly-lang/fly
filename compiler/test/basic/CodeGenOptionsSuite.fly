@@ -11,7 +11,6 @@ suite CodeGenOptionsSuite {
     void defaultsTest() {
         case "defaults": {
             CodeGenOptions o = new CodeGenOptions()
-            assert.assertFalse(o.isStatic, 1)
             assert.assertFalse(o.isShared, 2)
             assert.assertFalse(o.debugSymbols, 3)
             assert.assertEqI(o.optLevel, 0, 4)

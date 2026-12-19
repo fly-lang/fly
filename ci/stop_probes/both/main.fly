@@ -1,0 +1,21 @@
+import fly.net
+import fly.net.http
+import fly.net.http.Request
+import fly.net.http.Server
+import fly.os.io
+import fly.os.signal
+
+// The functions of onStop run first, then the server stops (fly-lang/fly#543).
+void main() {
+    Server s = new Server((const Request q) {
+        return http.reply(200, "text/plain", "ok")
+    })
+    signal.onStop(() {
+        io.print("onStop ran\n")
+    })
+    s.listen(net.loopback(), 0)
+    io.print("ready\n")
+    s.run()
+    io.print("server stopped\n")
+    delete s
+}

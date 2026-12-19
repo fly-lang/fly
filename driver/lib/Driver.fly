@@ -214,7 +214,6 @@ public class Driver {
         int emitFormat = 1              // 0=.ll 1=.o 2=.s
         string formatFlag = ""          // the format option given ("" = none): a second one is an error
         bool compileOnly = false        // -c: emit the artifact, stop before linking
-        bool isStatic = false
         bool isShared = false           // --lib-dyn: dynamic library (also sets PIC)
         bool isPie = true               // PIE is the default (fly-lang/fly#320); -pie stays accepted
         bool noOutput = false
@@ -595,9 +594,12 @@ public class Driver {
                 // a dynamic library.
                 isShared = true
                 createHeader = true
-            } elsif str.equals(a, "-static") || str.equals(a, "--static") {
-                // normalizeArg turns `-static` into `--static`; both spellings stay valid
-                isStatic = true
+            } elsif str.equals(a, "--static") || str.equals(a, "--static-pie") {
+                // removed (fly-lang/fly#542); normalizeArg turns `-static` into `--static`
+                string gone = "a static program with glibc still needs the system's libraries"
+                io.printErrLn("error: '{args.get(i)}' was removed: {gone};")
+                io.printErrLn("static programs will come with musl (fly-lang/fly#540)")
+                return 1
             } elsif str.equals(a, "-pie") || str.equals(a, "--pie") {
                 isPie = true
             } elsif str.equals(a, "--keep-object") {
@@ -870,7 +872,6 @@ public class Driver {
         cgo.setTestMode(testMode)
         cgo.setSuiteName(suiteName)
         cgo.setTestFilter(testFilter)
-        cgo.setStatic(isStatic)
         cgo.setShared(isShared)
         cgo.setPie(isPie)
         cgo.setDebugSymbols(debugSymbols)
@@ -1871,8 +1872,7 @@ public class Driver {
         io.printErrLn("  --rpath <dir>        run-time library search path of the executable (ELF, Mach-O);")
         io.printErrLn("                       $ORIGIN is the executable's directory (@loader_path on macOS), and is")
         io.printErrLn("                       searched without asking when a dynamic library is linked")
-        io.printErrLn("  -static / -pie       link mode flags (ELF/Linux targets; ignored by the Windows linker);")
-        io.printErrLn("                       a program is PIE by default, -static links it at a fixed address")
+        io.printErrLn("  -pie                 a position-independent program (ELF/Linux targets): the default")
         io.printErrLn("  -O<n>                optimisation level 0..3")
         io.printErrLn("  -j, --jobs <n>       LLVM parallelism (0 = auto)")
         io.printErrLn("  --mcmodel <m>        code model: tiny, small, kernel, medium, large (default: the target's)")

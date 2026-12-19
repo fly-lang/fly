@@ -132,6 +132,9 @@ public void GetSystemTimeAsFileTime(const pointer ft) {}
 public void QueryPerformanceCounter(const pointer cnt, int out) {}
 public void QueryPerformanceFrequency(const pointer freq, int out) {}
 public void Sleep(const int ms) {}
+// stop (fly-lang/fly#543)
+public void SetConsoleCtrlHandler(const pointer handler, const int add, int out) {}
+public void SetEvent(const pointer h, int out) {}
 // environment — the wide calls: Fly's strings are UTF-8, the ANSI ones would read
 // and write them in the machine's code page (fly-lang/fly#345)
 public void GetCurrentDirectoryW(const int n, const pointer buf, int out) {}
@@ -3684,4 +3687,65 @@ public void suite_end(const pointer name, const int total, const int failed) {
     wrDec(1, failed)
     wrLit(1, " failed")
     wrNl(1)
+}
+
+// ── stop (fly-lang/fly#543): the Windows side; StopState.fly has the rest ────
+// The console handler, `entry`, runs on a thread the system starts for each event:
+// CTRL_C_EVENT 0, CTRL_BREAK_EVENT 1, CTRL_CLOSE_EVENT 2, CTRL_LOGOFF_EVENT 5,
+// CTRL_SHUTDOWN_EVENT 6. For the last three the process ends as soon as the
+// handler returns, so a stop that was taken keeps its handler waiting: the program
+// ends on its own, within the time the system gives (5 s for a closed console).
+
+// stopYield — let another thread run.
+void stopYield() {
+    fly.runtime.Sleep(0)
+}
+
+// stopStart — the event that wakes the thread of fly.os.signal, and the handler.
+void stopStart(const pointer c, const pointer entry) {
+    pointer ev = 0
+    fly.runtime.CreateEventW(0, 1, 0, 0, ev)            // manual reset, not set
+    llvm.ptrPokeLong(c, 32, (long)ev)
+    int r = 0
+    fly.runtime.SetConsoleCtrlHandler(entry, 1, r)
+}
+
+// stopWake — wake the thread of fly.os.signal.
+void stopWake(const pointer c) {
+    long ev = 0
+    llvm.ptrReadLong(c, 32, ev)
+    int r = 0
+    fly.runtime.SetEvent((pointer)ev, r)
+}
+
+// stop_wait — for the thread of fly.os.signal: wait for the first stop; out is its
+// signal, 2 for Ctrl+C and Ctrl+Break, 15 for the others.
+public void stop_wait(int out) {
+    pointer c = StopState.cell
+    out = 0
+    if c == 0 {
+        return
+    }
+    long ev = 0
+    llvm.ptrReadLong(c, 32, ev)
+    int r = 0
+    fly.runtime.WaitForSingleObject((pointer)ev, 0 - 1, r)    // INFINITE
+    llvm.ptrReadInt(c, 48, out)
+}
+
+// stop_signal — the console handler's body: out 1 when the stop was taken, 0 for
+// the system's own handler, which ends the process as before.
+public void stop_signal(const int ctrl, int out) {
+    int sig = 15
+    if ctrl == 0 || ctrl == 1 {
+        sig = 2
+    }
+    int taken = 0
+    fly.runtime.stop_event(sig, taken)
+    out = taken
+    if taken != 0 && sig == 15 {
+        while true {
+            fly.runtime.Sleep(0 - 1)
+        }
+    }
 }

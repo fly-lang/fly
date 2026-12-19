@@ -23,7 +23,6 @@ import fly.str
 // checks them first.
 public class CodeGenOptions {
     // ── flags (directly-declared bools) ──
-    bool isStatic
     bool isShared
     bool testMode
     // --suite [Name] / --test [Method] filters.
@@ -33,7 +32,6 @@ public class CodeGenOptions {
     string testFilter
     bool rdynamic
     bool pie
-    bool staticPie
     bool debugSymbols
     // traceCalls (--trace-calls) — instrument every user function/method with
     // fly.log enter/exit hooks at codegen time (see codegen/CodeGenTrace.fly).
@@ -100,7 +98,6 @@ public class CodeGenOptions {
     string sanitizeRecover    // SanitizeRecover (sanitizer names)
 
     public CodeGenOptions() {
-        this.isStatic = false
         this.isShared = false
         this.testMode = false
         this.suiteName = ""
@@ -109,7 +106,6 @@ public class CodeGenOptions {
         // A program is position independent by default (fly-lang/fly#320): the code
         // is generated PIC anyway, and a fixed load address defeats ASLR.
         this.pie = true
-        this.staticPie = false
         this.debugSymbols = false
         this.traceCalls = false
         this.coverage = false
@@ -149,12 +145,6 @@ public class CodeGenOptions {
     }
 
     // ── flag accessors ──
-    public bool getStatic() {
-        return this.isStatic
-    }
-    public void setStatic(const bool b) {
-        this.isStatic = b
-    }
     public bool getShared() {
         return this.isShared
     }
@@ -187,9 +177,6 @@ public class CodeGenOptions {
     }
     public void setPie(const bool b) {
         this.pie = b
-    }
-    public bool getStaticPIE() {
-        return this.staticPie
     }
     public bool getDebugSymbols() {
         return this.debugSymbols

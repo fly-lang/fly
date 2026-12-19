@@ -1,0 +1,103 @@
+// Stop cleanly when the system asks: Ctrl+C, `kill`, `docker stop`, systemd, closing the
+// console.
+//
+// ```fly
+// import fly.os.io
+// import fly.os.signal
+//
+// void main() {
+//     signal.onStop(() {
+//         io.print("stopping: saving the data\n")
+//     })
+//     …
+// }
+// ```
+//
+// **The stops it takes**: SIGINT (Ctrl+C) and SIGTERM (`kill`, `docker stop`, systemd,
+// Kubernetes) on Linux and macOS; on Windows Ctrl+C, Ctrl+Break, closing the console,
+// logging off and shutting down. Every other signal keeps what the system does with it.
+//
+// - Each `onStop` **adds** a function, from anywhere and as many times as wanted. At the first
+//   stop they all run, in the order they were added, on a thread of their own: what they share
+//   with the rest of the program is the program's to protect.
+// - Then every `fly.net.http.Server` that runs stops by itself: it finishes the requests it is
+//   answering and `run()` returns. A server stops so even when nothing calls `onStop`.
+// - **A second stop ends the program at once**, as the system would have, with no cleanup: two
+//   Ctrl+C get out of a program whose stop hangs.
+// - A function that fails is reported on `fly.log` and the others still run.
+// - On Linux and macOS call `onStop`, and run a server, from `main`: the signals are taken from
+//   the thread that asks first. Asked from another thread, a stop may still end the program as
+//   before. On Windows any thread will do. A closed console or a shutdown leaves the program the
+//   few seconds Windows gives, about 5.
+// - Nothing is set up until the first `onStop` or the first server: a program that uses neither
+//   behaves as it always did.
+namespace fly.os.signal
+
+import fly.runtime
+import fly.data.List
+import fly.log
+import fly.sync
+import fly.sync.Thread
+
+// The functions to run at the stop and the thread that waits for it.
+class StopList {
+    static List<(void)()> todo              // null until the first onStop
+    static Thread waiter
+    public StopList() { }
+}
+
+// Runs `body` when the system asks the program to stop, before the servers stop. Each call adds
+// one more function. The first call starts the thread that waits for the stop, and fails with
+// `SyncError.NOT_STARTED` when the system cannot start it.
+public void onStop(const (void)() body) {
+    bool first = false
+    runtime.stop_lock()
+    if StopList.todo == null {
+        StopList.todo = new List<(void)()>()
+        first = true
+    }
+    StopList.todo.add(body)
+    runtime.stop_unlock()
+    if first {
+        int rc = 0
+        runtime.stop_watch(1, rc)
+        // a thread that waits for the whole program: no `wait` call and not the end of
+        // main wait for it
+        pointer frame = 0
+        runtime.thread_unframe(frame)
+        handle {
+            StopList.waiter = sync.spawn(() {
+                runStops()
+            })
+        }
+        runtime.thread_reframe(frame)
+        if error {
+            fail error
+        }
+    }
+}
+
+// runStops — the thread of onStop: it waits for the first stop, runs the functions
+// added so far, then rings the servers.
+void runStops() {
+    runtime.thread_unlist()
+    int sig = 0
+    runtime.stop_wait(sig)
+    List<(void)()> now = new List<(void)()>()
+    runtime.stop_lock()
+    for f in StopList.todo {
+        now.add(f)
+    }
+    runtime.stop_unlock()
+    for f in now {
+        handle {
+            f()
+        }
+        if error {
+            log.err("signal: a function of onStop failed: {error.message}")
+        }
+    }
+    delete now
+    runtime.stop_rings()
+    runtime.thread_relist()
+}

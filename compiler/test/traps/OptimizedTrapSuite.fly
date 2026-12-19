@@ -329,7 +329,7 @@ suite OptimizedTrapSuite {
             Link a = new Link()
             a.next = a
             delete a
-        } expect fail 134, "double delete of a 'Link' at compiler/test/traps/OptimizedTrapSuite.fly:481:9"
+        } expect fail 134, "double delete of a 'Link' at compiler/test/traps/OptimizedTrapSuite.fly:500:9"
         // slots and small arrays given back are taken again, and none twice: every
         // object still holds what was written in it
         case "objects and arrays made and deleted in turns": {
@@ -422,6 +422,25 @@ suite OptimizedTrapSuite {
                 fail 9, "the pad of a one-byte key is wrong"
             }
         }
+    }
+
+    // fly-lang/fly#541: a helper of the suite called without `this.` gets `this`
+    void bareCallTest() {
+        case "a helper called without this": {
+            if bareOuter() != 42 {
+                fail 10, "a helper called without this did not read its field"
+            }
+        }
+    }
+
+    int bareSeed = 41
+
+    int bareInner() {
+        return this.bareSeed
+    }
+
+    int bareOuter() {
+        return bareInner() + 1
     }
 }
 

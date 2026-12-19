@@ -5114,3 +5114,51 @@ public void err_next(const pointer slot, pointer out) {
     }
     ecUnlock()
 }
+
+// ── the thread of fly.os.signal (fly-lang/fly#543) ───────────────────────────
+// It waits for a stop of the system for the whole life of the program, so neither
+// the end of main nor a `wait` call may wait for it: it is started with no wait
+// call around it (thread_unframe, thread_reframe) and, once running, leaves the
+// count of the running threads (thread_unlist) until it is about to end
+// (thread_relist), when thread_end takes it out again.
+
+// thread_unframe — set aside the innermost wait call of this thread; out is it,
+// for thread_reframe.
+public void thread_unframe(pointer out) {
+    out = 0
+    if ObjHeapState.waitState != 1 {
+        return
+    }
+    fly.runtime.tls_get(ObjHeapState.waitKey, out)
+    fly.runtime.tls_set(ObjHeapState.waitKey, 0)
+}
+
+// thread_reframe — put back the wait call thread_unframe set aside.
+public void thread_reframe(const pointer frame) {
+    if ObjHeapState.waitState != 1 {
+        return
+    }
+    fly.runtime.tls_set(ObjHeapState.waitKey, frame)
+}
+
+// thread_unlist — the calling thread no longer counts among the running threads.
+public void thread_unlist() {
+    if ObjHeapState.liveCell == 0 {
+        return
+    }
+    int was = 0
+    fly.runtime.atomic_fetch_add_i32(ObjHeapState.liveCell, 0 - 1, was)
+    if was == 1 {
+        int woken = 0
+        fly.runtime.futex_wake(ObjHeapState.liveCell, 2147483647, woken)
+    }
+}
+
+// thread_relist — it counts again, just before it ends.
+public void thread_relist() {
+    if ObjHeapState.liveCell == 0 {
+        return
+    }
+    int was = 0
+    fly.runtime.atomic_fetch_add_i32(ObjHeapState.liveCell, 1, was)
+}

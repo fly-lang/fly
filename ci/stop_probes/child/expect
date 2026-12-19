@@ -1,0 +1,4 @@
+os linux
+signals 0
+exit 0
+out SigBlk:	0000000000000000

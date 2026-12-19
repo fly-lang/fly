@@ -659,19 +659,9 @@ public class ToolChain {
         bool isIAMCU = this.t.isOSIAMCU()
         bool isVE = this.t.isVE()
         bool isPIE = this.getPIE()
-        bool isStaticPIE = this.codeGenOpts.getStaticPIE()
-        bool isStatic = this.codeGenOpts.getStatic() && this.codeGenOpts.getStaticPIE() == false
 
         if isPIE {
             h.add("-pie")
-        }
-
-        if isStaticPIE {
-            h.add("-static")
-            h.add("-pie")
-            h.add("--no-dynamic-linker")
-            h.add("-z")
-            h.add("text")
         }
 
         if this.codeGenOpts.getRDynamic() {
@@ -730,36 +720,23 @@ public class ToolChain {
             h.add(str.concat("--sysroot=", root))
         }
 
-        if isStatic {
-            if arch == Arch.ARM || arch == Arch.ARMEB {
-                h.add("-Bstatic")
-            } else {
-                h.add("-static")
-            }
-        } elsif this.codeGenOpts.getShared() {
+        if this.codeGenOpts.getShared() {
             h.add("-shared")
-        }
-
-        if isStatic == false {
-            if this.codeGenOpts.getRDynamic() {
-                h.add("-export-dynamic")
+        } else {
+            string dynLinker = ""
+            if arch == Arch.X86_64 {
+                dynLinker = "/lib64/ld-linux-x86-64.so.2"
+            } elsif arch == Arch.AARCH64 {
+                dynLinker = "/lib/ld-linux-aarch64.so.1"
+            } elsif arch == Arch.ARM {
+                dynLinker = "/lib/ld-linux-armhf.so.3"
+            } elsif arch == Arch.RISCV64 {
+                dynLinker = "/lib/ld-linux-riscv64-lp64d.so.1"
             }
-            if this.codeGenOpts.getShared() == false && isStaticPIE == false {
-                string dynLinker = ""
-                if arch == Arch.X86_64 {
-                    dynLinker = "/lib64/ld-linux-x86-64.so.2"
-                } elsif arch == Arch.AARCH64 {
-                    dynLinker = "/lib/ld-linux-aarch64.so.1"
-                } elsif arch == Arch.ARM {
-                    dynLinker = "/lib/ld-linux-armhf.so.3"
-                } elsif arch == Arch.RISCV64 {
-                    dynLinker = "/lib/ld-linux-riscv64-lp64d.so.1"
-                }
-                // on another processor the loader is the target machine's, not here
-                if str.isEmpty(dynLinker) == false && (this.crossLinux() || fs.exists(dynLinker)) {
-                    h.add("-dynamic-linker")
-                    h.add(dynLinker)
-                }
+            // on another processor the loader is the target machine's, not here
+            if str.isEmpty(dynLinker) == false && (this.crossLinux() || fs.exists(dynLinker)) {
+                h.add("-dynamic-linker")
+                h.add(dynLinker)
             }
         }
 
@@ -786,8 +763,6 @@ public class ToolChain {
             if this.codeGenOpts.getShared() == false {
                 if isPIE {
                     crt1 = "Scrt1.o"
-                } elsif isStaticPIE {
-                    crt1 = "rcrt1.o"
                 } else {
                     crt1 = "crt1.o"
                 }
@@ -855,10 +830,6 @@ public class ToolChain {
             h.add(str.concat("-L", llvmLibDir))
         }
 
-        if isStatic || isStaticPIE {
-            h.add("--start-group")
-        }
-
         h.add("-lc")
         h.add("-lm")
 
@@ -882,10 +853,6 @@ public class ToolChain {
 
         if isIAMCU {
             h.add("-lgloss")
-        }
-
-        if isStatic || isStaticPIE {
-            h.add("--end-group")
         }
 
         if isIAMCU {
@@ -1136,8 +1103,8 @@ public class ToolChain {
         string builtinsDir = path.join(sysroot, "builtins")
         string builtinsLib = path.join(builtinsDir, "libclang_rt.builtins-x86_64.a")
 
-        // NOTE: -static / -pie are NOT honored here — this path otherwise links a
-        // console .exe (crt2.o startup); those link modes are implemented only on the
+        // NOTE: -pie is NOT honored here — this path otherwise links a
+        // console .exe (crt2.o startup); that link mode is implemented only on the
         // ELF/Linux path. --lib-dyn IS honoured: it passes --shared and names the
         // artifact .dll, matching what LinkWindows does with /dll.
         bool buildDll = this.codeGenOpts.getShared()
@@ -1379,10 +1346,10 @@ public class ToolChain {
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
-    // Whether to link a position-independent executable. Never for a dynamic library or a static
-    // program, whatever the option says.
+    // Whether to link a position-independent executable. Never for a dynamic library, whatever
+    // the option says.
     public bool getPIE() {
-        if this.codeGenOpts.getShared() || this.codeGenOpts.getStatic() {
+        if this.codeGenOpts.getShared() {
             return false
         }
         return this.codeGenOpts.getPIE()

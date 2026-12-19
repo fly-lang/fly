@@ -1,0 +1,1 @@
+The 0.23.0 seed calls a method of the object named without 'this.' with a null 'this' instead of refusing it (fly-lang/fly#541).

@@ -1,0 +1,13 @@
+// a static field's initializer has no object either (fly-lang/fly#541)
+class Box {
+
+    static int first = start()
+
+    int start() {
+        return 1
+    }
+}
+
+void main() {
+    int x = Box.first
+}

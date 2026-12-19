@@ -66,6 +66,10 @@ public void pipe2(const pointer fds, const int flags, int out) {}
 public void kill(const int pid, const int sig, int out) {}
 public void pthread_sigmask(const int how, const pointer set, const pointer old, int out) {}
 public void sigtimedwait(const pointer set, const pointer info, const pointer timeout, int out) {}
+// stop (fly-lang/fly#543)
+public void sigwait(const pointer set, const pointer sig, int out) {}
+public void raise(const int sig, int out) {}
+public void sched_yield(int out) {}
 public void waitpid(const int pid, const pointer status, const int options, int out) {}
 public void sched_getaffinity(const int pid, const ulong size, const pointer mask, int out) {}
 public void dup2(const int oldfd, const int newfd, int out) {}
@@ -1104,13 +1108,20 @@ private void posixExecRedirect(const pointer path, const pointer argv, const poi
     if crashed != 0 {
         llvm.ptrPokeInt(crashed, 0, 0)
     }
+    // the child blocks no signal, whatever this thread blocks (fly-lang/fly#543)
+    pointer noSigs = 0
+    fly.runtime.procAlloc(128, noSigs)
     int pid = 0
     fly.runtime.fork(pid)
+    if pid != 0 {
+        fly.runtime.free(noSigs)
+    }
     if pid < 0 {
         out = 0 - 1
         return
     }
     if pid == 0 {
+        fly.runtime.procChildSignals(noSigs)
         int fd = 0
         fly.runtime.open(outPath, 577, 420, fd)
         if fd < 0 {
@@ -1430,7 +1441,19 @@ public void thread_spawn(const pointer fn, const pointer arg, const ulong stackS
         fly.runtime.pthread_attr_setdetachstate(attr, 1, rc)
     }
     if rc == 0 {
+        // it starts with the stop signals blocked: they go to main, or to the
+        // thread of the runtime that waits for them (fly-lang/fly#543)
+        pointer sets = 0
+        fly.runtime.malloc(256, sets)
+        if sets == 0 {
+            fly.runtime.mem_oom()
+        }
+        stopSignals(sets)
+        int mr = 0
+        fly.runtime.pthread_sigmask(0, sets, sets + 128, mr)
         fly.runtime.pthread_create(th, attr, fn, arg, rc)
+        fly.runtime.pthread_sigmask(2, sets + 128, 0, mr)
+        fly.runtime.free(sets)
     }
     int drc = 0
     fly.runtime.pthread_attr_destroy(attr, drc)
@@ -2630,4 +2653,114 @@ public void suite_end(const pointer name, const int total, const int failed) {
     wrDec(1, failed)
     wrLit(1, " failed")
     wrNl(1)
+}
+
+// ── stop (fly-lang/fly#543): the Linux side; StopState.fly has the rest ──────
+// sigset_t here is 128 bytes; SIG_BLOCK 0, SIG_UNBLOCK 1, SIG_SETMASK 2.
+
+// stopSignals — the set of SIGINT (2) and SIGTERM (15), in 128 bytes at `set`.
+private void stopSignals(const pointer set) {
+    ulong size = 128
+    llvm.memset(set, 0, size)
+    llvm.ptrPokeInt(set, 0, 16386)                     // bits 1 and 14
+}
+
+// stopYield — let another thread run.
+void stopYield() {
+    int r = 0
+    fly.runtime.sched_yield(r)
+}
+
+// stopStart — the pipe that wakes the thread of fly.os.signal, the signals blocked
+// in this thread (main), and the thread that takes them, started with `entry`:
+// it inherits the blocked signals, which sigwait needs.
+void stopStart(const pointer c, const pointer entry) {
+    int r = 0
+    fly.runtime.pipe2(c + 20, 524288, r)               // O_CLOEXEC
+    pointer set = 0
+    fly.runtime.malloc(128, set)
+    if set == 0 {
+        fly.runtime.mem_oom()
+    }
+    stopSignals(set)
+    fly.runtime.pthread_sigmask(0, set, 0, r)
+    fly.runtime.free(set)
+    pointer th = 0
+    fly.runtime.malloc(8, th)
+    pointer attr = 0
+    fly.runtime.malloc(64, attr)
+    if th == 0 || attr == 0 {
+        fly.runtime.mem_oom()
+    }
+    fly.runtime.pthread_attr_init(attr, r)
+    fly.runtime.pthread_attr_setdetachstate(attr, 1, r)
+    fly.runtime.pthread_create(th, attr, entry, 0, r)
+    fly.runtime.pthread_attr_destroy(attr, r)
+    fly.runtime.free(attr)
+    fly.runtime.free(th)
+}
+
+// stopWake — wake the thread of fly.os.signal.
+void stopWake(const pointer c) {
+    int w = 0
+    llvm.ptrReadInt(c, 24, w)
+    long n = 0
+    fly.runtime.write(w, c + 48, 1, n)
+}
+
+// stop_wait — for the thread of fly.os.signal: wait for the first stop; out is its
+// signal.
+public void stop_wait(int out) {
+    pointer c = StopState.cell
+    out = 0
+    if c == 0 {
+        return
+    }
+    int fd = 0
+    llvm.ptrReadInt(c, 20, fd)
+    pointer b = 0
+    fly.runtime.malloc(8, b)
+    if b == 0 {
+        fly.runtime.mem_oom()
+    }
+    long n = 0
+    while n != 1 {
+        fly.runtime.read(fd, b, 1, n)
+    }
+    fly.runtime.free(b)
+    llvm.ptrReadInt(c, 48, out)
+}
+
+// stop_loop — the thread of the runtime that takes the stop signals, for ever. A
+// stop nothing takes ends the process as the signal would have: unblocked in this
+// thread and sent to it again.
+public void stop_loop() {
+    pointer set = 0
+    fly.runtime.malloc(136, set)
+    if set == 0 {
+        fly.runtime.mem_oom()
+    }
+    stopSignals(set)
+    while true {
+        int sig = 0
+        int r = 0
+        fly.runtime.sigwait(set, set + 128, r)
+        llvm.ptrReadInt(set, 128, sig)
+        int taken = 0
+        if r == 0 {
+            fly.runtime.stop_event(sig, taken)
+        }
+        if r == 0 && taken == 0 {
+            fly.runtime.pthread_sigmask(1, set, 0, r)
+            fly.runtime.raise(sig, r)
+            fly.runtime.pthread_sigmask(0, set, 0, r)
+        }
+    }
+}
+
+// procChildSignals — in a child between fork and exec: no signal blocked, whatever
+// this thread blocks.
+public void procChildSignals(const pointer none) {
+    int r = 0
+    fly.runtime.pthread_sigmask(2, none, 0, r)
 }

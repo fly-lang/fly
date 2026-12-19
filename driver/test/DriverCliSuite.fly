@@ -82,11 +82,26 @@ suite DriverCliSuite {
             assert.assertEqI(d.missingValue("-o"), 1, 50)
             delete d
         }
+        case "-static and -static-pie were removed": {
+            // fly-lang/fly#542: refused before anything is read or linked
+            Driver d = new Driver()
+            List<string> one = new List<string>()
+            one.add("fly")
+            one.add("-static")
+            assert.assertEqI(d.run(one), 1, 60)
+            List<string> two = new List<string>()
+            two.add("fly")
+            two.add("--static-pie")
+            assert.assertEqI(d.run(two), 1, 61)
+            delete one
+            delete two
+            delete d
+        }
         case "normalizeArg: single-dash long options gain the -- spelling": {
             Driver d = new Driver()
             assert.assertStr(d.normalizeArg("-debug"), "--debug", 65)
             assert.assertStr(d.normalizeArg("-emit-ll"), "--emit-ll", 66)
-            assert.assertStr(d.normalizeArg("-static"), "--static", 67)
+            assert.assertStr(d.normalizeArg("-pie"), "--pie", 67)
             assert.assertStr(d.normalizeArg("-help"), "--help", 68)
             delete d
         }

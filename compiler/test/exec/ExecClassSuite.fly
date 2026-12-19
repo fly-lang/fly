@@ -144,7 +144,57 @@ public class ExecShape {
     }
 }
 
+// a method of the object called without `this.` is called on `this`, a base's
+// before a function of the same name (fly-lang/fly#541)
+private string execBareName() {
+    return "free"
+}
+
+public class ExecBareBase {
+
+    int seed = 5
+
+    public string execBareName() {
+        return "base{this.seed}"
+    }
+
+    public int twice(const int n) {
+        return n * 2 + this.seed
+    }
+}
+
+public class ExecBareChild : ExecBareBase {
+
+    int own = 3
+
+    public int sum() {
+        return this.own + this.seed
+    }
+
+    public string show() {
+        return "{execBareName()} {twice(4)} {sum()}"
+    }
+}
+
+public class ExecBareOver : ExecBareChild {
+
+    public string execBareName() {
+        return "over"
+    }
+}
+
 suite ExecClassSuite {
+
+    int helperSeed = 7
+
+    // helpers of the suite that use `this`, called without it (fly-lang/fly#541)
+    int helperInner() {
+        return this.helperSeed
+    }
+
+    int helperOuter() {
+        return helperInner() + 1
+    }
 
     void constructionTest() {
         case "constructor argument lands in the field": {
@@ -241,6 +291,28 @@ suite ExecClassSuite {
             ExecReg.count = 7
             assert.assertEqI(ExecReg.count, 7, 511)
             ExecReg.count = 0
+        }
+    }
+
+    // fly-lang/fly#541: a method called without `this.`
+    void bareCallTest() {
+        case "a method of the object called without this gets this": {
+            ExecBareChild c = new ExecBareChild()
+            assert.assertStr(c.show(), "base5 13 8", 601)
+            delete c
+        }
+        case "it dispatches as this.m() does": {
+            ExecBareChild o = new ExecBareOver()
+            assert.assertStr(o.show(), "over 13 8", 611)
+            delete o
+        }
+        case "an inherited method wins over a function of the same name": {
+            ExecBareChild c = new ExecBareChild()
+            assert.assertStr(c.execBareName(), "base5", 621)
+            delete c
+        }
+        case "a helper of the suite called without this": {
+            assert.assertEqI(helperOuter(), 8, 631)
         }
     }
 
