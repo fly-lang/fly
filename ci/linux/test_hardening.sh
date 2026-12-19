@@ -193,8 +193,14 @@ if ! is_macos; then
         "$FLY" --src-dir "$OUT/src" --no-cf-protection -o hello_nocfp --out-dir "$OUT" \
             || { echo "error: the probe program does not compile with --no-cf-protection"; exit 1; }
         nocfp_marked=0
-        if [ "$(uname -m)" = "aarch64" ]; then
-            has_bti_pac "$OUT/hello_nocfp" && nocfp_marked=1
+        if [ -n "$sys_no_bti" ]; then
+            # no note to lose: the program's own code must have none of the flags
+            # (the runtime and the std linked into it keep their instructions)
+            "$FLY" --src-dir "$OUT/src" --no-cf-protection --emit-ll -o hello_nocfp.ll --out-dir "$OUT" \
+                || { echo "error: the probe program does not emit IR with --no-cf-protection"; exit 1; }
+            for f in $flags; do
+                grep -qF "$f" "$OUT/hello_nocfp.ll" && nocfp_marked=1
+            done
         elif readelf -nW "$OUT/hello_nocfp" | grep -q "$note"; then
             nocfp_marked=1
         fi
