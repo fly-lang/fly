@@ -224,8 +224,12 @@ public final class RawList<T> {
     // after the last element (spareSlot): a move keeps what the element owns.
     // The engine allocates nothing, so a compare that fails leaves nothing
     // behind, and it fails the sort between two moves, with every element still
-    // there. The `…By` methods are the same introsort by a comparator, kept
-    // apart so that sort() pays nothing for it. ──────────────────────────────
+    // there. It is an introsort: quicksort, insertion sort for 8 elements or
+    // fewer, heapsort when the quicksort levels run out. The quicksort parts the
+    // elements without a jump that depends on a compare, and puts the elements
+    // equal to a pivot in place at once when nothing is smaller (fly-lang/fly#545).
+    // The `…By` methods are the same by a comparator, kept apart so that sort()
+    // pays nothing for it. ───────────────────────────────────────────────────
 
     // sortWithin — sort() with `depth` quicksort levels before heapsort takes
     // over; the suites call it with 0 to sort by heapsort alone.
@@ -257,50 +261,56 @@ public final class RawList<T> {
         pointer l = lo
         pointer h = hi
         int d = depth
-        while h - l > 16 {
+        while h - l > 8 {
             if d == 0 {
                 this.heapSort(l, h, tmp)
                 return
             }
             d = d - 1
-            // the median of the first, middle and last element ends in the middle
-            // (the lower one): the scans below stop at it, or at what was swapped
+            // the median of the first, middle and last element is the pivot
             pointer m = l + (h - l - 1) / 2
             this.order(l, m, tmp)
             this.order(m, h - 1, tmp)
             this.order(l, m, tmp)
             T pivot
             fly.llvm.slotReadT(this.items, m * this.width(), pivot)
-            // Hoare partition: [l, j] <= pivot <= [j + 1, h), both parts non-empty
+            // The pivot waits in the last place while the others are parted: every
+            // element is swapped with the first one not known to be smaller, and that
+            // place moves on when the element is smaller. No jump depends on what a
+            // compare says, which is what makes a sort of numbers fast: the processor
+            // cannot guess those jumps.
+            this.swap(m, h - 1, tmp)
+            pointer first = l
             pointer i = l
-            pointer j = h - 1
-            bool scanning = true
-            while scanning {
-                int ci = this.cmpAt(i, pivot)
-                while ci < 0 {
-                    i = i + 1
-                    ci = this.cmpAt(i, pivot)
-                }
-                int cj = this.cmpAt(j, pivot)
-                while cj > 0 {
-                    j = j - 1
-                    cj = this.cmpAt(j, pivot)
-                }
-                if i >= j {
-                    scanning = false
-                } else {
-                    this.swap(i, j, tmp)
-                    i = i + 1
-                    j = j - 1
-                }
+            while i < h - 1 {
+                int c = this.cmpAt(i, pivot)
+                this.swap(i, first, tmp)
+                int smaller = (int)(c < 0)
+                first = first + smaller
+                i = i + 1
             }
-            pointer mid = j + 1
-            if mid - l < h - mid {
-                this.sortRange(l, mid, d, tmp)
-                l = mid
+            if first == l {
+                // nothing is smaller than the pivot: the elements equal to it come
+                // first and are in their place, the rest is sorted (many equal elements
+                // would else cost a level each)
+                i = l
+                while i < h {
+                    int c = this.cmpAt(i, pivot)
+                    this.swap(i, first, tmp)
+                    int same = (int)(c <= 0)
+                    first = first + same
+                    i = i + 1
+                }
+                l = first
             } else {
-                this.sortRange(mid, h, d, tmp)
-                h = mid
+                this.swap(first, h - 1, tmp)
+                if first - l < h - first - 1 {
+                    this.sortRange(l, first, d, tmp)
+                    l = first + 1
+                } else {
+                    this.sortRange(first + 1, h, d, tmp)
+                    h = first
+                }
             }
         }
         this.insertionSort(l, h, tmp)
@@ -407,7 +417,7 @@ public final class RawList<T> {
         pointer l = lo
         pointer h = hi
         int d = depth
-        while h - l > 16 {
+        while h - l > 8 {
             if d == 0 {
                 this.heapSortBy(l, h, tmp, cmp)
                 return
@@ -419,35 +429,36 @@ public final class RawList<T> {
             this.orderBy(l, m, tmp, cmp)
             T pivot
             fly.llvm.slotReadT(this.items, m * this.width(), pivot)
+            // parted as sortRange does
+            this.swap(m, h - 1, tmp)
+            pointer first = l
             pointer i = l
-            pointer j = h - 1
-            bool scanning = true
-            while scanning {
-                int ci = this.cmpAtBy(i, pivot, cmp)
-                while ci < 0 {
-                    i = i + 1
-                    ci = this.cmpAtBy(i, pivot, cmp)
-                }
-                int cj = this.cmpAtBy(j, pivot, cmp)
-                while cj > 0 {
-                    j = j - 1
-                    cj = this.cmpAtBy(j, pivot, cmp)
-                }
-                if i >= j {
-                    scanning = false
-                } else {
-                    this.swap(i, j, tmp)
-                    i = i + 1
-                    j = j - 1
-                }
+            while i < h - 1 {
+                int c = this.cmpAtBy(i, pivot, cmp)
+                this.swap(i, first, tmp)
+                int smaller = (int)(c < 0)
+                first = first + smaller
+                i = i + 1
             }
-            pointer mid = j + 1
-            if mid - l < h - mid {
-                this.sortRangeBy(l, mid, d, tmp, cmp)
-                l = mid
+            if first == l {
+                i = l
+                while i < h {
+                    int c = this.cmpAtBy(i, pivot, cmp)
+                    this.swap(i, first, tmp)
+                    int same = (int)(c <= 0)
+                    first = first + same
+                    i = i + 1
+                }
+                l = first
             } else {
-                this.sortRangeBy(mid, h, d, tmp, cmp)
-                h = mid
+                this.swap(first, h - 1, tmp)
+                if first - l < h - first - 1 {
+                    this.sortRangeBy(l, first, d, tmp, cmp)
+                    l = first + 1
+                } else {
+                    this.sortRangeBy(first + 1, h, d, tmp, cmp)
+                    h = first
+                }
             }
         }
         this.insertionSortBy(l, h, tmp, cmp)
@@ -584,7 +595,7 @@ public final class RawList<T> {
         return n
     }
 
-    // swap — exchange the raw bytes of the elements `a` and `b` (a != b).
+    // swap — exchange the raw bytes of the elements `a` and `b`; nothing changes when a == b.
     private void swap(const pointer a, const pointer b, const pointer tmp) {
         pointer pa = this.items + a * this.width()
         pointer pb = this.items + b * this.width()

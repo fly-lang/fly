@@ -29,7 +29,7 @@ import fly.data.Equatable
 //             for strings, member by member for structs (fly-lang/fly#213)
 //   insert()  front / middle / end (== size, appends) / empty list, the grow
 //             path, string ownership; past size → fail 2989
-//   sort()    every introsort path (insertion sort under 17, quicksort,
+//   sort()    every introsort path (insertion sort up to 8, quicksort,
 //             heapsort through sortWithin(0)) on ascending, descending, equal,
 //             organ-pipe and random input, checked sorted and a permutation;
 //             the natural order of every element kind
@@ -605,18 +605,18 @@ suite ListSuite {
             assert.assertEqI(l.get(0), 3, 1002)
             delete l
         }
-        case "insertion sort alone (16 elements)": {
-            List<int> l = this.shaped(16, 4)
+        case "insertion sort alone (8 elements)": {
+            List<int> l = this.shaped(8, 4)
             long sum = this.sumOf(l)
             l.sort()
-            this.checkSorted(l, 16, 1003)
+            this.checkSorted(l, 8, 1003)
             assert.assertEqL(this.sumOf(l), sum, 1013)
             delete l
         }
         case "every shape and size through quicksort": {
             int shape = 0
             while shape < 5 {
-                int n = 17
+                int n = 9
                 while n <= 2000 {
                     List<int> l = this.shaped(n, shape)
                     long sum = this.sumOf(l)
@@ -651,6 +651,22 @@ suite ListSuite {
             l.slots.sortWithin(2)
             this.checkSorted(l, 5000, 1010)
             assert.assertEqL(this.sumOf(l), sum, 1011)
+            delete l
+        }
+        // the elements equal to a pivot are put in place at once: without that, a
+        // list of few values used a quicksort level for each element and fell to
+        // heapsort (fly-lang/fly#545)
+        case "a long list of three values": {
+            List<int> l = new List<int>()
+            long sum = 0
+            for i in 0..99999 {
+                int v = (i * 7919) % 3
+                l.add(v)
+                sum = sum + v
+            }
+            l.sort()
+            this.checkSorted(l, 100000, 1014)
+            assert.assertEqL(this.sumOf(l), sum, 1015)
             delete l
         }
         case "sorting a sorted list keeps it": {
