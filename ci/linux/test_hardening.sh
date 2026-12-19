@@ -21,7 +21,10 @@
 #     AArch64 feature: BTI, PAC
 #                         aarch64 only: the GNU property note of BTI and PAC
 #                         (fly-lang/fly#538), kept by the linker, as CET's, only
-#                         when every input object carries it;
+#                         when every input object carries it. Where the system's
+#                         own inputs (glibc start files, compiler-rt) have no
+#                         note, no program there can keep it: the instructions
+#                         (paciasp, bti c) are checked instead;
 #     shadow stack run    x86-64 only, when the CPU, kernel and glibc support it:
 #                         the probe program and `fly` itself run with the shadow
 #                         stack enforced (glibc tunable). Elsewhere it is skipped
@@ -58,6 +61,55 @@ printf 'import fly.os.io\n\nvoid main() {\n    io.printLn("hardened")\n}\n' > "$
 "$FLY" --src-dir "$OUT/src" --emit-ll -o hello.ll --out-dir "$OUT" || { echo "error: the probe program does not emit IR"; exit 1; }
 
 failed=0
+
+# aarch64: the linker keeps the BTI/PAC note only when every input carries it, and
+# some inputs are the system's: the start files of glibc and the compiler-rt
+# builtins. Where one of them has no note (Ubuntu 24.04 builds glibc without
+# branch protection), no program of that system can carry it, whatever compiler
+# built it: the check then reads the instructions instead (paciasp signs the
+# return address, bti c marks an indirect target), and the run on guarded pages
+# is skipped. sys_no_bti lists the system inputs without the note.
+sys_no_bti=""
+if ! is_macos && [ "$(uname -m)" = "aarch64" ]; then
+    for f in Scrt1.o crti.o crtn.o; do
+        p=""
+        for d in /usr/lib/aarch64-linux-gnu /lib/aarch64-linux-gnu /usr/lib64 /usr/lib; do
+            if [ -f "$d/$f" ]; then
+                p="$d/$f"
+                break
+            fi
+        done
+        if [ -z "$p" ]; then
+            sys_no_bti="$sys_no_bti $f(not found)"
+        elif ! readelf -nW "$p" | grep -q 'AArch64 feature: BTI'; then
+            sys_no_bti="$sys_no_bti $p"
+        fi
+    done
+    rt="$(ls "$BIN"/../lib/clang/*/lib/*/libclang_rt.builtins.a \
+             "$BIN"/../../llvm/lib/clang/*/lib/*/libclang_rt.builtins.a 2>/dev/null | head -1)"
+    if [ -n "$rt" ]; then
+        members="$(readelf -nW "$rt" | grep -c '^File:')"
+        marked="$(readelf -nW "$rt" | grep -c 'AArch64 feature: BTI')"
+        [ "$members" -eq "$marked" ] || sys_no_bti="$sys_no_bti $rt($marked/$members)"
+    fi
+    if [ -n "$sys_no_bti" ]; then
+        echo "  note  the system's inputs carry no BTI note:$sys_no_bti"
+        echo "        so no linked program keeps it: the instructions are checked instead"
+    fi
+fi
+
+# has_bti_pac FILE: the program carries BTI and PAC, by its note where the system
+# lets the linker keep it, else by its instructions.
+has_bti_pac() {
+    if [ -z "$sys_no_bti" ]; then
+        readelf -nW "$1" | grep -q 'AArch64 feature: BTI, PAC'
+    else
+        # grep stops at the first match, and objdump with it
+        objdump -d "$1" 2>/dev/null | grep -m1 -qw paciasp \
+            && objdump -d "$1" 2>/dev/null | grep -m1 -Eq 'bti[[:space:]]+c'
+    fi
+}
+
 targets="$OUT/hello"
 for t in fly fly-lsp fly-registry; do
     [ -x "$BIN/$t" ] && targets="$targets $BIN/$t"
@@ -92,7 +144,7 @@ for t in $targets; do
             x86_64)
                 readelf -nW "$t" | grep -q 'x86 feature: IBT, SHSTK' || miss="$miss CET(IBT,SHSTK)" ;;
             aarch64)
-                readelf -nW "$t" | grep -q 'AArch64 feature: BTI, PAC' || miss="$miss BTI,PAC" ;;
+                has_bti_pac "$t" || miss="$miss BTI,PAC" ;;
         esac
     fi
     if [ -z "$miss" ]; then
@@ -140,7 +192,13 @@ if ! is_macos; then
         fi
         "$FLY" --src-dir "$OUT/src" --no-cf-protection -o hello_nocfp --out-dir "$OUT" \
             || { echo "error: the probe program does not compile with --no-cf-protection"; exit 1; }
-        if readelf -nW "$OUT/hello_nocfp" | grep -q "$note"; then
+        nocfp_marked=0
+        if [ "$(uname -m)" = "aarch64" ]; then
+            has_bti_pac "$OUT/hello_nocfp" && nocfp_marked=1
+        elif readelf -nW "$OUT/hello_nocfp" | grep -q "$note"; then
+            nocfp_marked=1
+        fi
+        if [ "$nocfp_marked" -eq 1 ]; then
             echo "  FAIL  --no-cf-protection still marks the program ($note)"
             failed=$((failed + 1))
         else
@@ -161,7 +219,9 @@ fi
 # code of every object marked BTI with PROT_BTI, which the kernel shows as "bt"
 # in VmFlags. The probe sleeps long enough for its mappings to be read.
 if ! is_macos && [ "$(uname -m)" = "aarch64" ]; then
-    if grep -qw bti /proc/cpuinfo; then
+    if [ -n "$sys_no_bti" ]; then
+        echo "  skip  guarded pages run: the system's inputs carry no BTI note"
+    elif grep -qw bti /proc/cpuinfo; then
         mkdir -p "$OUT/btisrc"
         printf 'import fly.os.io\nimport fly.os.time\nimport fly.os.time.Duration\n\nvoid main() {\n    Duration d = new Duration()\n    d.nsec = 1000000000\n    time.sleep(d)\n    io.printLn("guarded")\n}\n' > "$OUT/btisrc/main.fly"
         "$FLY" --src-dir "$OUT/btisrc" -o bti --out-dir "$OUT" || { echo "error: the BTI probe does not compile"; exit 1; }
