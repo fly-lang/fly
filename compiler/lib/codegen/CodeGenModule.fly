@@ -17,6 +17,7 @@ import fly.compiler.codegen.CodeGenFuzz
 import fly.compiler.codegen.CodeGenStmt
 import fly.compiler.codegen.CodeGenClosure
 import fly.compiler.codegen.CodeGenEffects
+import fly.compiler.codegen.CodeGenAlias
 import fly.compiler.codegen.CodeGenHeap
 import llvm.api.*
 import fly.data.List
@@ -6307,6 +6308,11 @@ public class CodeGenModule {
         if tm == 0 {
             return "no target machine for the target"
         }
+        // what the types say about the reads and writes that cannot overlap, before
+        // the optimizer reads the module (fly-lang/fly#544)
+        CodeGenAlias alias = new CodeGenAlias(this)
+        alias.run()
+        delete alias
         string pipeline = "default<O{optLevel}>"
         string msg = llvm.runPasses(this.module, pipeline, tm)
         llvm.disposeTargetMachine(tm)

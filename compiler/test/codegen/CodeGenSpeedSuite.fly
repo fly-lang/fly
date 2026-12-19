@@ -17,10 +17,12 @@ import fly.str
 // makes for one call are `noalias`; `delete` asks the heap once; an array comes from
 // the runtime; a method nothing overrides is called by name behind a comparison; the
 // usual `new`, `delete` and small array are functions of the module (fly-lang/fly#539); the
-// key of the hashes is read without a call (fly-lang/fly#545).
+// key of the hashes is read without a call (fly-lang/fly#545); the reads and writes that cannot
+// overlap are told to LLVM (fly-lang/fly#544).
 // ─────────────────────────────────────────────────────────────────────────────
 
-// speedIR — the code of `src` as it is before LLVM's optimizer, generated for -O`level`.
+// speedIR — the code of `src` as it is before LLVM's optimizer, generated for -O`level`; with a
+// level below 0, for -O0 and with the tags of CodeGenAlias.
 string speedIR(const string src, const int level) {
     Parser p = new Parser(src)
     ASTModule m = p.parseModule("t")
@@ -38,6 +40,13 @@ string speedIR(const string src, const int level) {
     cgm.generate(ctx.getReg())
     bool ok = false
     assert.assertStr(cgm.verifyMsg(ok), "", 93)
+    if level < 0 {
+        // what the optimizer is given: the reads and writes that cannot overlap, tagged
+        CodeGenAlias alias = new CodeGenAlias(cgm)
+        alias.run()
+        delete alias
+        assert.assertStr(cgm.verifyMsg(ok), "", 94)
+    }
     cgm.emitIR("/tmp/cg/speed.ll")
     string ir = quiet.readStr("/tmp/cg/speed.ll")
     delete o
@@ -228,6 +237,41 @@ suite CodeGenSpeedSuite {
             string ir = speedIR(src, 0)
             assert.assertTrue(str.contains(ir, "call i64 @hash_seed("), 75)
             assert.assertFalse(str.contains(ir, "fly.hash.seed"), 76)
+        }
+    }
+
+    // fly-lang/fly#544: a tag on what the types place: a field by its number, the address
+    // and the length of an array, an element of an array of numbers
+    void aliasTest() {
+        const string src = "
+            public class Cell \{ int n
+                long[] marks
+                bool[] flags
+                byte[] bytes
+                string name \}
+            long first(const Cell c) \{
+                c.n = 3
+                c.flags[0] = true
+                c.bytes[0] = 1
+                c.name = \"x\"
+                return c.marks[0]
+            \}
+            void main() \{ \}
+        "
+        case "a field, an array and its elements are tagged": {
+            string ir = speedIR(src, -1)
+            assert.assertTrue(str.contains(ir, "!\"field 1\""), 81)            // n, after the table
+            assert.assertTrue(str.contains(ir, "!\"array data\""), 82)
+            assert.assertTrue(str.contains(ir, "!\"array length\""), 83)
+            assert.assertTrue(str.contains(ir, "!\"element 64\""), 84)
+            assert.assertTrue(str.contains(ir, "!\"element bool\""), 85)
+        }
+        case "bytes, which a pointer may read anywhere, and a string are not": {
+            string ir = speedIR(src, -1)
+            assert.assertFalse(str.contains(ir, "!\"element 8\""), 86)
+            assert.assertFalse(str.contains(ir, "!\"field 5\""), 87)           // name: a string, set whole
+            assert.assertEqI(count(ir, "store i8 1, ptr %arr.elem"), 1, 88)
+            assert.assertFalse(str.contains(ir, "store i8 1, ptr %arr.elem, align 1, !tbaa"), 89)
         }
     }
 }

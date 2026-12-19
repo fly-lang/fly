@@ -489,6 +489,13 @@ struct DIDeclareArgs : Args {
     pointer block
 }
 
+// Two pointers and a size: LLVMMDNodeInContext2(C, MDs, Count).
+struct PtrPtrLongArgs : Args {
+    pointer a
+    pointer b
+    long n
+}
+
 // LLVMAddModuleFlag(M, Behavior, Key, KeyLen, Val)
 struct ModuleFlagArgs : Args {
     pointer m
@@ -3161,6 +3168,176 @@ public class LLVM {
         pointer rec
         CLang lib = new CLang("libLLVM-22.so")
         lib.call("LLVMDIBuilderInsertDeclareRecordAtEnd", a, rec)
+        delete lib
+    }
+
+    // ── reading the instructions of a module, and their metadata (fly-lang/fly#544) ──
+
+    // What the instruction `inst` does: 27 a load, 28 a store, 29 a getelementptr (LLVMOpcode).
+    public int opcodeOf(const pointer inst) {
+        Ptr1Args a = new Ptr1Args()
+        a.a = inst
+        pointer n
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMGetInstructionOpcode", a, n)
+        int r = (int)n
+        delete lib
+        return r
+    }
+
+    // How many operands `v` has.
+    public int numOperands(const pointer v) {
+        Ptr1Args a = new Ptr1Args()
+        a.a = v
+        pointer n
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMGetNumOperands", a, n)
+        int r = (int)n
+        delete lib
+        return r
+    }
+
+    // `v` when it is a getelementptr instruction, else 0.
+    public pointer asGEP(const pointer v) {
+        Ptr1Args a = new Ptr1Args()
+        a.a = v
+        pointer r
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMIsAGetElementPtrInst", a, r)
+        delete lib
+        return r
+    }
+
+    // The type the getelementptr `gep` steps through.
+    public pointer gepSourceType(const pointer gep) {
+        Ptr1Args a = new Ptr1Args()
+        a.a = gep
+        pointer r
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMGetGEPSourceElementType", a, r)
+        delete lib
+        return r
+    }
+
+    // `v` when it is a constant integer, else 0.
+    public pointer asConstInt(const pointer v) {
+        Ptr1Args a = new Ptr1Args()
+        a.a = v
+        pointer r
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMIsAConstantInt", a, r)
+        delete lib
+        return r
+    }
+
+    // The value of the constant integer `v`, when it fits an int.
+    public int constIntOf(const pointer v) {
+        Ptr1Args a = new Ptr1Args()
+        a.a = v
+        pointer n
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMConstIntGetZExtValue", a, n)
+        int r = (int)n
+        delete lib
+        return r
+    }
+
+    // The kind of the type `ty`: 2 float, 3 double, 8 integer, 10 struct, 12 pointer (LLVMTypeKind).
+    public int typeKindOf(const pointer ty) {
+        Ptr1Args a = new Ptr1Args()
+        a.a = ty
+        pointer n
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMGetTypeKind", a, n)
+        int r = (int)n
+        delete lib
+        return r
+    }
+
+    // True when the struct type `ty` has no name.
+    public bool literalStruct(const pointer ty) {
+        Ptr1Args a = new Ptr1Args()
+        a.a = ty
+        pointer n
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMIsLiteralStruct", a, n)
+        int r = (int)n
+        delete lib
+        return r != 0
+    }
+
+    // The bits of the integer type `ty`.
+    public int intWidthOf(const pointer ty) {
+        Ptr1Args a = new Ptr1Args()
+        a.a = ty
+        pointer n
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMGetIntTypeWidth", a, n)
+        int r = (int)n
+        delete lib
+        return r
+    }
+
+    // The text `text` as metadata.
+    public pointer mdString(const pointer ctx, const string text) {
+        PtrStrLenArgs a = new PtrStrLenArgs()
+        a.a = ctx
+        a.s = text
+        a.n = str.len(text)
+        pointer r
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMMDStringInContext2", a, r)
+        delete lib
+        return r
+    }
+
+    // The node of the `count` metadata at `parts`.
+    public pointer mdNode(const pointer ctx, const pointer parts, const int count) {
+        PtrPtrLongArgs a = new PtrPtrLongArgs()
+        a.a = ctx
+        a.b = parts
+        a.n = count
+        pointer r
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMMDNodeInContext2", a, r)
+        delete lib
+        return r
+    }
+
+    // The metadata `md` as a value, the form an instruction takes it in.
+    public pointer mdValue(const pointer ctx, const pointer md) {
+        Ptr2Args a = new Ptr2Args()
+        a.a = ctx
+        a.b = md
+        pointer r
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMMetadataAsValue", a, r)
+        delete lib
+        return r
+    }
+
+    // The number of the kind of metadata named `name` ("tbaa").
+    public int mdKind(const pointer ctx, const string name) {
+        PtrStrLenArgs a = new PtrStrLenArgs()
+        a.a = ctx
+        a.s = name
+        a.n = str.len(name)
+        pointer n
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMGetMDKindIDInContext", a, n)
+        int r = (int)n
+        delete lib
+        return r
+    }
+
+    // Gives the instruction `inst` the metadata `node` (a value) of kind `kind`.
+    public void setMetadata(const pointer inst, const int kind, const pointer node) {
+        PtrIntPtrArgs a = new PtrIntPtrArgs()
+        a.a = inst
+        a.n = kind
+        a.b = node
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMSetMetadata", a)
         delete lib
     }
 
