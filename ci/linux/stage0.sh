@@ -215,7 +215,7 @@ llvm_sha256() {
         20.1.8/macos-arm64)  echo "b01dbfc9c1163c07c86d04b88cbc2169575b5479ac3d9bfe68c0148950e697ec" ;;
         22.1.8/linux-x86_64) echo "44c69eb9198de0186a38808fac66550e2795d9bbe7c3dd61180991ff44666d40" ;;
         22.1.8/macos-arm64)  echo "fc8071d4595bf71ed6a87ebb6474b809e615d898edd82cce1d3d1637cdf4f419" ;;
-        22.1.8/linux-aarch64) echo "9c6725f61f4566ecd67682cb90765cf1ddccd054abb583b14385c0490637b927" ;;
+        22.1.8/linux-aarch64) echo "8bf1542b2fc1280b03d5182478579b1acd4b3e5164e9375559cbc73b930c32c0" ;;
         *)                   echo "" ;;
     esac
 }

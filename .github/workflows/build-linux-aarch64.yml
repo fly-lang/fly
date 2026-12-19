@@ -52,7 +52,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .fly/bootstrap/llvm-aarch64
-          key: fly-llvm-22.1.8-linux-aarch64-v1
+          key: fly-llvm-22.1.8-linux-aarch64-v2
 
       - name: Stage 0 (bootstrap fly + fork LLVM)
         env:
@@ -106,7 +106,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .fly/bootstrap/llvm
-          key: fly-llvm-22.1.8-linux-aarch64-dylib-v1
+          key: fly-llvm-22.1.8-linux-aarch64-dylib-v2
 
       # LLVM only: no seed release has Linux aarch64 (FLY_STAGE0_NO_SEED).
       - name: Stage 0 (fork LLVM, no seed)
