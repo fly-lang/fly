@@ -188,7 +188,7 @@ public class Tree<K : Comparable<K>, V> : Iterable<Entry<K, V>> {
         pointer rightOff = leftOff + 8
         pointer stkCap = (pointer)this.heightOf(this.root)
         pointer stk = 0
-        fly.runtime.mem_alloc(stkCap * 8, stk)
+        fly.runtime.buf_alloc(stkCap * 8, stk)
         pointer top = 0
         pointer cur = this.root
         K k
@@ -204,7 +204,7 @@ public class Tree<K : Comparable<K>, V> : Iterable<Entry<K, V>> {
             out.add(k)
             fly.llvm.ptrReadLong(cur, rightOff, cur)
         }
-        fly.runtime.mem_free(stk, stkCap * 8)
+        fly.runtime.buf_free(stk)
         return out
     }
 
@@ -220,7 +220,7 @@ public class Tree<K : Comparable<K>, V> : Iterable<Entry<K, V>> {
         pointer rightOff = leftOff + 8
         pointer stkCap = (pointer)this.heightOf(this.root)
         pointer stk = 0
-        fly.runtime.mem_alloc(stkCap * 8, stk)
+        fly.runtime.buf_alloc(stkCap * 8, stk)
         pointer top = 0
         pointer cur = this.root
         V v
@@ -236,7 +236,7 @@ public class Tree<K : Comparable<K>, V> : Iterable<Entry<K, V>> {
             out.add(v)
             fly.llvm.ptrReadLong(cur, rightOff, cur)
         }
-        fly.runtime.mem_free(stk, stkCap * 8)
+        fly.runtime.buf_free(stk)
         return out
     }
 
@@ -248,11 +248,10 @@ public class Tree<K : Comparable<K>, V> : Iterable<Entry<K, V>> {
         pointer valOff = this.kstride
         pointer leftOff = this.kstride + this.vstride
         pointer rightOff = leftOff + 8
-        pointer nodeSize = rightOff + 9
         if this.root != 0 {
             pointer stkCap = this.count + 1
             pointer stk = 0
-            fly.runtime.mem_alloc(stkCap * 8, stk)
+            fly.runtime.buf_alloc(stkCap * 8, stk)
             pointer top = 0
             fly.llvm.ptrPokeLong(stk, 0, (long)this.root)
             top = 1
@@ -276,9 +275,9 @@ public class Tree<K : Comparable<K>, V> : Iterable<Entry<K, V>> {
                 V vprobe
                 fly.llvm.slotFreeT(node, 0, kprobe)
                 fly.llvm.slotFreeT(node, valOff, vprobe)
-                fly.runtime.mem_free(node, nodeSize)
+                fly.runtime.buf_free(node)
             }
-            fly.runtime.mem_free(stk, stkCap * 8)
+            fly.runtime.buf_free(stk)
         }
         // Back to the empty state: the freed buffers must not stay reachable, and
         // an add() after clear() allocates again (lazily, as in a new container).
@@ -337,7 +336,7 @@ public class Tree<K : Comparable<K>, V> : Iterable<Entry<K, V>> {
         if node == 0 {
             pointer nodeSize = rightOff + 9
             pointer fresh = 0
-            fly.runtime.mem_alloc(nodeSize, fresh)
+            fly.runtime.buf_alloc(nodeSize, fresh)
             fly.llvm.slotPokeT(fresh, 0, key)
             fly.llvm.slotPokeT(fresh, valOff, val)
             fly.llvm.ptrPokeLong(fresh, leftOff, 0)
@@ -397,7 +396,7 @@ public class Tree<K : Comparable<K>, V> : Iterable<Entry<K, V>> {
         V vprobe
         fly.llvm.slotFreeT(node, 0, kprobe)
         fly.llvm.slotFreeT(node, valOff, vprobe)
-        fly.runtime.mem_free(node, rightOff + 9)
+        fly.runtime.buf_free(node)
         this.count = this.count - 1
         this.mods = this.mods + 1
         if right == 0 {
@@ -597,14 +596,14 @@ public class TreeIterator<K : Comparable<K>, V> : Iterator<Entry<K, V>> {
             fly.llvm.ptrByteAt(tree.root, tree.kstride + tree.vstride + 16, h)
             this.stkCap = (pointer)h
             pointer s = 0
-            fly.runtime.mem_alloc(this.stkCap * 8, s)
+            fly.runtime.buf_alloc(this.stkCap * 8, s)
             this.stk = s
         }
     }
 
     delete() {
         if this.stk != 0 {
-            fly.runtime.mem_free(this.stk, this.stkCap * 8)
+            fly.runtime.buf_free(this.stk)
         }
     }
 

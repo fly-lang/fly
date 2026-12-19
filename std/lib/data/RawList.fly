@@ -159,7 +159,7 @@ public final class RawList<T> {
     public void release() {
         this.clear()
         if this.items != 0 {
-            fly.runtime.mem_free(this.items, this.cap * this.stride)
+            fly.runtime.buf_free(this.items)
         }
         this.items = 0
         this.cap = 0
@@ -201,9 +201,9 @@ public final class RawList<T> {
         }
         pointer ni = 0
         if this.items == 0 {
-            fly.runtime.mem_alloc(newcap * this.stride, ni)
+            fly.runtime.buf_alloc(newcap * this.stride, ni)
         } else {
-            fly.runtime.mem_realloc(this.items, newcap * this.stride, ni)
+            fly.runtime.buf_realloc(this.items, newcap * this.stride, ni)
         }
         this.items = ni
         this.cap = newcap
@@ -563,7 +563,7 @@ public final class RawList<T> {
         }
         pointer newcap = this.cap * 2
         pointer ni = 0
-        fly.runtime.mem_realloc(this.items, newcap * this.stride, ni)
+        fly.runtime.buf_realloc(this.items, newcap * this.stride, ni)
         this.items = ni
         this.cap = newcap
     }

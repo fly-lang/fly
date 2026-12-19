@@ -314,13 +314,13 @@ public final class RawTable<K : Hashable<K>, V> {
     // allocate — empty blocks of `n` buckets.
     private void allocate(const pointer n) {
         pointer nk = 0
-        fly.runtime.mem_alloc(n * this.kstride, nk)
+        fly.runtime.buf_alloc(n * this.kstride, nk)
         pointer nv = 0
         if this.values {
-            fly.runtime.mem_alloc(n * this.vstride, nv)
+            fly.runtime.buf_alloc(n * this.vstride, nv)
         }
         pointer nf = 0
-        fly.runtime.mem_alloc(n, nf)
+        fly.runtime.buf_alloc(n, nf)
         fly.llvm.memset(nf, 0, n)
         this.keys = nk
         this.vals = nv
@@ -364,11 +364,11 @@ public final class RawTable<K : Hashable<K>, V> {
 
     // freeBlocks — the blocks of `n` buckets go, not what they hold.
     private void freeBlocks(const pointer k, const pointer v, const pointer f, const pointer n) {
-        fly.runtime.mem_free(k, n * this.kstride)
+        fly.runtime.buf_free(k)
         if this.values {
-            fly.runtime.mem_free(v, n * this.vstride)
+            fly.runtime.buf_free(v)
         }
-        fly.runtime.mem_free(f, n)
+        fly.runtime.buf_free(f)
     }
 
     // longestMiss — the most buckets a search for a key that is not there visits:

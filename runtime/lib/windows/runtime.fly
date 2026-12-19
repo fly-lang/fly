@@ -259,20 +259,15 @@ public void mem_alloc(const ulong size, pointer out) {
 
 // Release a block of `mem_alloc`. `size` is not used: the C library knows it.
 public void mem_free(const pointer ptr, const ulong size) {
-    fly.runtime.free(ptr)
+    // a buffer of a container may be the heap's (fly-lang/fly#552): buf_free tells
+    fly.runtime.buf_free(ptr)
 }
 
 // The block at `ptr` with room for `newSize` bytes, moved when it must be: `ptr` is not valid any
 // more. Never null: without memory the program stops (`mem_oom`).
 public void mem_realloc(const pointer ptr, const ulong newSize, pointer out) {
-    ulong s = newSize
-    if s == 0 {
-        s = 1
-    }
-    fly.runtime.realloc(ptr, s, out)
-    if out == 0 {
-        fly.runtime.mem_oom()
-    }
+    // as mem_free: buf_realloc grows a block of the system as realloc does
+    fly.runtime.buf_realloc(ptr, newSize, out)
 }
 // mem_usable — how many bytes the block at `ptr` (not null) can hold: what was
 // asked for, or a little more (str_grow keeps its spare room there).

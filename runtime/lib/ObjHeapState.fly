@@ -53,7 +53,8 @@ import fly.llvm
 //   256 + 8c current span of class c   512 + 8c partial spans of class c
 //   768 + 4c slot size   896 + 4c slots per span   1024 + 4c first slot offset
 //   1152 bitmap bytes (4c)   1280 + k class of a size of k 16-byte units (byte)
-//   2048 + 40c the state of the arrays of size class c (arr_alloc)
+//   2048 + 40c the state of the arrays of size class c (arr_alloc), and of the
+//              buffers of the containers (buf_alloc)
 // Span header, byte offsets:
 //   0 kind (1 small, 2 large, 3 pooled small, 4 free large run, 5 arrays)   4 class
 //   8 slot size   12 slot count   16 live   20 bump index   24 search hint (word)
@@ -2271,6 +2272,94 @@ public void arr_alloc(const ulong size, pointer out) {
     }
     pointer all = size
     llvm.memset(out, 0, all)
+}
+
+// buf_alloc — `size` bytes for the buffer of a container (fly-lang/fly#552): up to
+// 2 KiB from the spans of the small arrays, as arr_alloc, but not zeroed; a bigger
+// one, and every one once a thread was spawned, from the system. No memory stops
+// the program.
+public void buf_alloc(const ulong size, pointer out) {
+    if ObjHeapState.state == 0 && ObjHeapState.threaded == 0 {
+        ohInit()
+    }
+    if size <= 2048 && ObjHeapState.arrays != 0 && ObjHeapState.quick != 0 {
+        pointer cb = ObjHeapState.base
+        byte cbyte = 0
+        llvm.ptrByteAt(cb, 1280 + (int)((size + 15) / 16), cbyte)
+        int c = cbyte
+        pointer st = cb + 2048 + 40 * c
+        long now = 0
+        llvm.ptrReadLong(st, 0, now)
+        pointer s = now
+        int live = 0
+        int count = 0
+        if now != 0 {
+            llvm.ptrReadInt(s, 16, live)
+            llvm.ptrReadInt(s, 12, count)
+        }
+        if live == count {
+            ohRefill(c, st, s)
+            if s != 0 {
+                llvm.ptrPokeInt(s, 0, 5)
+                ObjHeapState.arrays = 2
+            }
+        }
+        if s != 0 {
+            ohTakeSlot(s, out)
+            return
+        }
+    }
+    ulong n = size
+    if n == 0 {
+        n = 1
+    }
+    fly.runtime.malloc(n, out)
+    if out == 0 {
+        fly.runtime.mem_oom()
+    }
+}
+
+// buf_realloc — the buffer `p` of buf_alloc with room for `size` bytes: the same
+// one when its slot is large enough, else a new one with the bytes of the old,
+// which goes back. A buffer of the system is the system's to grow.
+public void buf_realloc(const pointer p, const ulong size, pointer out) {
+    if p == 0 {
+        buf_alloc(size, out)
+        return
+    }
+    pointer cb = ObjHeapState.base
+    if cb != 0 && p >= cb && (long)p < ObjHeapState.top {
+        long a = (long)p
+        pointer s = a & (0 - 65536)
+        int slotSize = 0
+        llvm.ptrReadInt(s, 8, slotSize)
+        if size <= (ulong)slotSize {
+            out = p
+            return
+        }
+        pointer n = 0
+        buf_alloc(size, n)
+        pointer old = slotSize
+        llvm.memcpy(n, p, old)
+        arr_free(p)
+        out = n
+        return
+    }
+    ulong want = size
+    if want == 0 {
+        want = 1
+    }
+    fly.runtime.realloc(p, want, out)
+    if out == 0 {
+        fly.runtime.mem_oom()
+    }
+}
+
+// buf_free — the buffer of buf_alloc goes back where it came from.
+public void buf_free(const pointer p) {
+    if p != 0 {
+        arr_free(p)
+    }
 }
 
 // arr_free — the last reference to an array is gone: its memory goes back where it

@@ -151,7 +151,7 @@ public final class RawRing<T> {
     public void release() {
         this.clear()
         if this.items != 0 {
-            fly.runtime.mem_free(this.items, this.cap * this.stride)
+            fly.runtime.buf_free(this.items)
         }
         this.items = 0
         this.cap = 0
@@ -207,7 +207,7 @@ public final class RawRing<T> {
     // slot 0.
     private void moveTo(const pointer newcap) {
         pointer ni = 0
-        fly.runtime.mem_alloc(newcap * this.stride, ni)
+        fly.runtime.buf_alloc(newcap * this.stride, ni)
         pointer i = 0
         while i < this.len {
             pointer src = this.items + this.slot(i) * this.stride
@@ -217,7 +217,7 @@ public final class RawRing<T> {
             i = i + 1
         }
         if this.items != 0 {
-            fly.runtime.mem_free(this.items, this.cap * this.stride)
+            fly.runtime.buf_free(this.items)
         }
         this.items = ni
         this.head = 0
