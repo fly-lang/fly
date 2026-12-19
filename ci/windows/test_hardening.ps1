@@ -125,14 +125,15 @@ foreach ($t in $targets) {
     }
 }
 
-# --no-guard-cf builds the same program without Control Flow Guard.
-& $FLY --src-dir (Join-Path $OUT 'src') -o hello_nocfg.exe --out-dir $OUT --no-guard-cf
-if ($LASTEXITCODE -ne 0) { Write-Host "error: the probe program does not compile with --no-guard-cf"; exit 1 }
+# --no-cf-protection builds the same program without Control Flow Guard
+# (fly-lang/fly#538: one switch for every platform; --no-guard-cf is gone).
+& $FLY --src-dir (Join-Path $OUT 'src') -o hello_nocfg.exe --out-dir $OUT --no-cf-protection
+if ($LASTEXITCODE -ne 0) { Write-Host "error: the probe program does not compile with --no-cf-protection"; exit 1 }
 if ((Get-PeFlags (Join-Path $OUT 'hello_nocfg.exe'))['cfg']) {
-    Write-Host "  FAIL  hello_nocfg.exe  --no-guard-cf still carries CFG"
+    Write-Host "  FAIL  hello_nocfg.exe  --no-cf-protection still carries CFG"
     $failed++
 } else {
-    Write-Host "  ok    hello_nocfg.exe  no CFG with --no-guard-cf"
+    Write-Host "  ok    hello_nocfg.exe  no CFG with --no-cf-protection"
 }
 Remove-Item -Recurse -Force $OUT -ErrorAction SilentlyContinue
 if ($failed -ne 0) { Write-Host "test_hardening: $failed image(s) without their protections"; exit 1 }

@@ -44,6 +44,40 @@ import fly.str
 // widths.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// CfProtection — the protection of the control flow a platform has, what `--no-cf-protection`
+// turns off (fly-lang/fly#538). One per platform, chosen by cfProtectionFor:
+//   GUARD_CF  Windows: Control Flow Guard checks every indirect call against the table of the
+//             functions whose address is taken (fly-lang/fly#357);
+//   CET       x86-64 ELF: Intel CET, an endbr64 at every indirect target (IBT) and the hardware
+//             shadow stack (SHSTK) (fly-lang/fly#358);
+//   BTI_PAC   AArch64 ELF: an indirect branch lands only on a `bti` (BTI), and every function that
+//             saves its return address signs it with the A key and checks it before `ret` (PAC);
+//   NONE      the other targets, macOS included.
+public enum CfProtection {
+    NONE,
+    GUARD_CF,
+    CET,
+    BTI_PAC
+}
+
+// cfProtectionFor — the control-flow protection of the platform `t` names.
+public CfProtection cfProtectionFor(const Triple t) {
+    if t.isOSWindows() {
+        return CfProtection.GUARD_CF
+    }
+    if t.isOSBinFormatELF() == false {
+        return CfProtection.NONE
+    }
+    Arch a = t.getArch()
+    if a == Arch.X86_64 {
+        return CfProtection.CET
+    }
+    if a == Arch.AARCH64 {
+        return CfProtection.BTI_PAC
+    }
+    return CfProtection.NONE
+}
+
 // The machine the code is generated for, made by `targetInfoCreate`. Until `applyData` fills it, it
 // is not valid.
 public class TargetInfo {
@@ -117,6 +151,10 @@ public class TargetInfo {
     }
     public string getCPU() {
         return this.cpu
+    }
+    // The control-flow protection of this platform (cfProtectionFor).
+    public CfProtection getCfProtection() {
+        return cfProtectionFor(this.triple)
     }
     public int getCodeModel() {
         return this.codeModel

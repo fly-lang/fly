@@ -6145,7 +6145,6 @@ public class CodeGenModule {
             delete fz
         }
         this.addStackProbes(ti)
-        this.addControlFlowGuard()
         this.addControlFlowProtection(ti)
         int optLevel = this.codeGenOpts.getOptLevel()
         if optLevel <= 0 {
@@ -6163,26 +6162,6 @@ public class CodeGenModule {
         string msg = llvm.runPasses(this.module, pipeline, tm)
         llvm.disposeTargetMachine(tm)
         return msg
-    }
-
-    // addControlFlowGuard — Control Flow Guard on Windows (fly-lang/fly#357): the
-    // `cfguard` module flag at 2 makes LLVM's backend check every indirect call
-    // (a virtual or interface method, a function pointer) through the loader's
-    // __guard_dispatch_icall_fptr, and list the functions whose address is taken
-    // in the object's .gfids table; the linker (--guard-cf) builds the image's
-    // table from them. Off with --no-guard-cf, and on the other targets.
-    public void addControlFlowGuard() {
-        if this.windowsTarget == false || this.codeGenOpts.getCfGuard() == false {
-            return
-        }
-        LLVM llvm = this.cg.getLLVM()
-        pointer i32
-        llvm.int32TypeInContext(this.ctx, i32)
-        pointer two
-        llvm.constInt(i32, 2, false, two)
-        pointer md
-        llvm.valueAsMetadata(two, md)
-        llvm.addModuleFlag(this.module, 1, "cfguard", md)
     }
 
     // addStackProbes — every function defined in the module touches each page of
@@ -6215,31 +6194,92 @@ public class CodeGenModule {
         }
     }
 
-    // addControlFlowProtection — Intel CET for x86-64 ELF (fly-lang/fly#358), what
-    // clang's -fcf-protection=full sets. "cf-protection-branch" puts an endbr64 at
-    // the start of every function that can be reached through a pointer (IBT);
-    // "cf-protection-return" states that the code keeps the shadow stack intact
-    // (SHSTK: a call and its ret always pair). The backend then writes the GNU
-    // property note with both features, and the linker keeps them in the program
-    // when every input object has them. Behavior 3 = Override, as clang. It does
-    // nothing with --no-cet, and on the other targets.
+    // addControlFlowProtection — the protection of the control flow the target
+    // platform has (fly-lang/fly#538, target.cfProtectionFor). Nothing with
+    // --no-cf-protection.
+    //   Windows: Control Flow Guard (fly-lang/fly#357). The `cfguard` module flag
+    //   at 2 makes LLVM's backend check every indirect call (a virtual or interface
+    //   method, a function pointer) through the loader's __guard_dispatch_icall_fptr,
+    //   and list the functions whose address is taken in the object's .gfids table;
+    //   the linker (--guard-cf) builds the image's table from them.
+    //   x86-64 ELF: Intel CET (fly-lang/fly#358), what clang's -fcf-protection=full
+    //   sets. "cf-protection-branch" puts an endbr64 at the start of every function
+    //   that can be reached through a pointer (IBT); "cf-protection-return" states
+    //   that the code keeps the shadow stack intact (SHSTK: a call and its ret
+    //   always pair).
+    //   AArch64 ELF: BTI and PAC, what clang's -mbranch-protection=standard sets
+    //   (addBranchProtection).
+    // On ELF the backend writes the GNU property note with the features, and the
+    // linker keeps them in the program only when every input object has them.
     public void addControlFlowProtection(const TargetInfo ti) {
-        if this.windowsTarget || this.machO || this.codeGenOpts.getCet() == false {
+        if this.codeGenOpts.getCfProtection() == false {
             return
         }
-        Triple tr = ti.getTriple()
-        if tr.getArch() != Arch.X86_64 {
+        CfProtection kind = ti.getCfProtection()
+        if kind == CfProtection.NONE {
             return
         }
         LLVM llvm = this.cg.getLLVM()
         pointer i32 = 0
         llvm.int32TypeInContext(this.ctx, i32)
+        if kind == CfProtection.GUARD_CF {
+            pointer two = 0
+            llvm.constInt(i32, 2, false, two)
+            pointer md2 = 0
+            llvm.valueAsMetadata(two, md2)
+            llvm.addModuleFlag(this.module, 1, "cfguard", md2)
+            return
+        }
         pointer one = 0
         llvm.constInt(i32, 1, false, one)
         pointer md = 0
         llvm.valueAsMetadata(one, md)
-        llvm.addModuleFlag(this.module, 3, "cf-protection-branch", md)
-        llvm.addModuleFlag(this.module, 3, "cf-protection-return", md)
+        if kind == CfProtection.CET {
+            // behavior 3 = Override, as clang
+            llvm.addModuleFlag(this.module, 3, "cf-protection-branch", md)
+            llvm.addModuleFlag(this.module, 3, "cf-protection-return", md)
+            return
+        }
+        this.addBranchProtection(i32, md)
+    }
+
+    // addBranchProtection — BTI and PAC on AArch64 (fly-lang/fly#538). The module
+    // flags make the backend write the GNU property note `BTI, PAC`; the function
+    // attributes are what the backend reads when it writes each function, so every
+    // function defined here gets them:
+    //   "branch-target-enforcement": a `bti` (or a `paciasp`, which is one) at the
+    //   start of the function and at every other place reached by an indirect
+    //   branch, the only places such a branch may land on when the page is guarded;
+    //   "sign-return-address"="non-leaf" with the A key: a function that saves its
+    //   return address (LR) on the stack signs it on entry (`paciasp`) and checks it
+    //   before returning (`autiasp`). A leaf function keeps LR in the register,
+    //   where a write to memory cannot reach it. On a processor without them both
+    //   instructions do nothing.
+    // Behavior 3 = Override: the C API has no Min, which clang uses for these.
+    public void addBranchProtection(const pointer i32, const pointer one) {
+        LLVM llvm = this.cg.getLLVM()
+        pointer zero = 0
+        llvm.constInt(i32, 0, false, zero)
+        pointer mdZero = 0
+        llvm.valueAsMetadata(zero, mdZero)
+        llvm.addModuleFlag(this.module, 3, "branch-target-enforcement", one)
+        llvm.addModuleFlag(this.module, 3, "sign-return-address", one)
+        llvm.addModuleFlag(this.module, 3, "sign-return-address-all", mdZero)
+        llvm.addModuleFlag(this.module, 3, "sign-return-address-with-bkey", mdZero)
+        pointer fn = 0
+        llvm.getFirstFunction(this.module, fn)
+        while fn != 0 {
+            bool decl = false
+            llvm.isDeclaration(fn, decl)
+            if decl == false {
+                llvm.addFunctionStringAttr(fn, "branch-target-enforcement", "")
+                llvm.addFunctionStringAttr(fn, "sign-return-address", "non-leaf")
+                llvm.addFunctionStringAttr(fn, "sign-return-address-key", "a_key")
+            }
+            pointer next = 0
+            llvm.getNextFunction(fn, next)
+            fn = next
+        }
     }
 
     // sectionPerDefinition — every function and global variable defined in the

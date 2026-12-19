@@ -1038,7 +1038,7 @@ public class ToolChain {
         h.add("/cetcompat")
         // Control Flow Guard (fly-lang/fly#357): the table of valid indirect-call
         // targets, built from the objects' .gfids sections.
-        if this.codeGenOpts.getCfGuard() {
+        if this.codeGenOpts.getCfProtection() {
             h.add("/guard:cf")
         }
         // What nothing reaches stays out, as --gc-sections in LinkLinux. Never
@@ -1169,7 +1169,7 @@ public class ToolChain {
         // without one, as the mingw CRT's, has every address it takes listed), and
         // GUARD_CF in its header. The CRT's load configuration (_load_config_used,
         // libmingwex) carries the pointers the loader fills in.
-        if this.codeGenOpts.getCfGuard() {
+        if this.codeGenOpts.getCfProtection() {
             h.add("--guard-cf")
         }
         // What nothing reaches stays out, as --gc-sections in LinkLinux.

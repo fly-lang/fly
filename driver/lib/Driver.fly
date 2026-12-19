@@ -252,9 +252,8 @@ public class Driver {
         string coverData = ""           // --coverage-data: the directory of the marks
         bool fuzz = false               // --fuzz: the code feeds the fuzzer of `fly test --fuzz`
         bool enableTls = false          // --tls: link the real TLS backend + -lssl
-        bool cfGuard = true             // --no-guard-cf turns Control Flow Guard off
+        bool cfProtection = true        // --no-cf-protection turns CFG / CET / BTI+PAC off
         bool gcSections = true          // --no-gc-sections keeps the code nothing reaches
-        bool cet = true                 // --no-cet turns Intel CET off (x86-64 Linux)
         bool errorTrace = true          // --no-error-trace: failures without trace
         bool wipeCheck = true           // --no-wipe-check turns the wipe escape check off
         bool createLibrary = false      // --lib
@@ -453,12 +452,11 @@ public class Driver {
                 // On Windows the backend is the system's and is always linked.
                 // fly.net.tls.available() reports which one was linked.
                 enableTls = true
-            } elsif str.equals(a, "--no-guard-cf") {
-                // Control Flow Guard (fly-lang/fly#357) is on by default on Windows.
-                cfGuard = false
-            } elsif str.equals(a, "--no-cet") {
-                // Intel CET (fly-lang/fly#358) is on by default on x86-64 Linux.
-                cet = false
+            } elsif str.equals(a, "--no-cf-protection") {
+                // The control-flow protection of the platform is on by default
+                // (fly-lang/fly#538): Control Flow Guard on Windows, Intel CET on
+                // x86-64 Linux, BTI and PAC on AArch64 Linux.
+                cfProtection = false
             } elsif str.equals(a, "--no-gc-sections") {
                 // the linker drops what nothing reaches (fly-lang/fly#476): on by
                 // default. For a C library whose parts register themselves.
@@ -886,8 +884,7 @@ public class Driver {
         }
         cgo.setFuzz(fuzz)
         cgo.setEnableTls(enableTls)
-        cgo.setCfGuard(cfGuard)
-        cgo.setCet(cet)
+        cgo.setCfProtection(cfProtection)
         cgo.setGcSections(gcSections)
         cgo.setErrorTrace(errorTrace)
         cgo.setWipeCheck(wipeCheck)
@@ -1898,8 +1895,9 @@ public class Driver {
         io.printErrLn("                  with --suite, fuzz the suites' *Fuzz methods")
         io.printErrLn("                  (FLY_FUZZ_TIME seconds each, default 60)")
         io.printErrLn("  --trace-calls   log every call, its values and what it returns via fly.log (at FLY_LOG_LEVEL=trace)")
-        io.printErrLn("  --no-guard-cf   build without Control Flow Guard (Windows; on by default)")
-        io.printErrLn("  --no-cet        build without Intel CET: IBT and shadow stack (x86-64 Linux; on by default)")
+        io.printErrLn("  --no-cf-protection  build without the protection of the control flow (on by default):")
+        io.printErrLn("                  Control Flow Guard on Windows, Intel CET (IBT, shadow stack) on x86-64 Linux,")
+        io.printErrLn("                  BTI and PAC on AArch64 Linux")
         io.printErrLn("  --no-gc-sections  keep the functions and the data nothing in the program reaches (left out by default)")
         io.printErrLn("  --no-error-trace  build without the trace of failures: no origin, no calls, no names (on by default)")
         io.printErrLn("  --no-wipe-check build without the check that no object outlives its wipe call (on by default)")

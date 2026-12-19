@@ -55,15 +55,11 @@ public class CodeGenOptions {
     // symlink, so making it unconditional would break every link on a machine that
     // has only the runtime package.
     bool enableTls
-    // cfGuard (on unless --no-guard-cf) — Control Flow Guard on Windows
-    // (fly-lang/fly#357): every indirect call is checked against the table of the
-    // functions whose address is taken, and the image is marked for it. Ignored on
-    // the other targets.
-    bool cfGuard
-    // cet (on unless --no-cet) — Intel CET on x86-64 Linux (fly-lang/fly#358): an
-    // endbr64 at every indirect target (IBT) and the shadow stack marking (SHSTK)
-    // in the GNU property note. Ignored on the other targets.
-    bool cet
+    // cfProtection (on unless --no-cf-protection) — the protection of the control
+    // flow the target platform has (fly-lang/fly#538, target.cfProtectionFor):
+    // Control Flow Guard on Windows, Intel CET on x86-64 Linux, BTI and PAC on
+    // AArch64 Linux. Nothing on the other targets.
+    bool cfProtection
     // gcSections (on unless --no-gc-sections) — the linker leaves out the functions
     // and the data nothing in the program reaches (fly-lang/fly#476)
     bool gcSections
@@ -121,9 +117,8 @@ public class CodeGenOptions {
         this.fuzz = false
         this.errorTrace = true
         this.enableTls = false
-        this.cfGuard = true
+        this.cfProtection = true
         this.gcSections = true
-        this.cet = true
         this.wipeCheck = true
         this.library = false
         this.optLevel = 0
@@ -237,17 +232,11 @@ public class CodeGenOptions {
     public void setEnableTls(const bool b) {
         this.enableTls = b
     }
-    public bool getCfGuard() {
-        return this.cfGuard
+    public bool getCfProtection() {
+        return this.cfProtection
     }
-    public void setCfGuard(const bool b) {
-        this.cfGuard = b
-    }
-    public bool getCet() {
-        return this.cet
-    }
-    public void setCet(const bool b) {
-        this.cet = b
+    public void setCfProtection(const bool b) {
+        this.cfProtection = b
     }
     public bool getGcSections() {
         return this.gcSections
