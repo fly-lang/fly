@@ -689,6 +689,20 @@ cg="$(cd "$C" && "$FLY" --target-cpu generic -S -o generic.s 2>&1)" \
 case "$cg" in
     *"not a recognized processor"*) echo "  FAIL  --target-cpu generic:"; echo "$cg"; exit 1 ;;
 esac
+# native is this machine's processor (fly-lang/fly#548): LLVM knows its name, and it is
+# refused for code built for another machine.
+cn="$(cd "$C" && "$FLY" --target-cpu native -S -o native.s 2>&1)" \
+    || { echo "  FAIL  --target-cpu native:"; echo "$cn"; exit 1; }
+case "$cn" in
+    *"not a recognized processor"*) echo "  FAIL  --target-cpu native:"; echo "$cn"; exit 1 ;;
+esac
+other=aarch64-unknown-linux-gnu
+[ "$(uname -m)" = x86_64 ] || other=x86_64-unknown-linux-gnu
+cx="$(cd "$C" && "$FLY" --target-cpu native --target "$other" -S -o cross.s 2>&1 && echo built || true)"
+case "$cx" in
+    *"--target-cpu native is the processor of this machine"*) ;;
+    *) echo "  FAIL  --target-cpu native --target $other is not refused:"; echo "$cx"; exit 1 ;;
+esac
 if [ "$(uname -m)" = x86_64 ]; then
     (cd "$C" && "$FLY" -S -o small.s > /dev/null 2>&1 && "$FLY" --mcmodel large -S -o large.s > /dev/null 2>&1) \
         || { echo "  FAIL  --mcmodel large -S"; exit 1; }
@@ -699,7 +713,7 @@ if [ "$(uname -m)" = x86_64 ]; then
         exit 1
     fi
 fi
-echo "  ok    --target-cpu and --mcmodel reach the target machine"
+echo "  ok    --target-cpu (native included) and --mcmodel reach the target machine"
 
 # -- 7. the project commands keep their word (fly-lang/fly#347) ----------------------
 # Run in .fly/bootstrap/test, each project a directory of its own.

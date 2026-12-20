@@ -80,10 +80,21 @@ suite TargetInfoSuite {
             delete ti
             delete o
         }
+        case "the features of --target-cpu native reach the TargetInfo (fly-lang/fly#548)": {
+            TargetOptions o = new TargetOptions("x86_64-unknown-linux-gnu")
+            o.setCPU("skylake")
+            o.setFeatures("+avx2,-avx512f")
+            TargetInfo ti = targetInfoCreate(o)
+            assert.assertStr(ti.getCPU(), "skylake", 61)
+            assert.assertStr(ti.getFeatures(), "+avx2,-avx512f", 62)
+            delete ti
+            delete o
+        }
         case "no --mcmodel is the target's default model": {
             TargetOptions o = new TargetOptions("x86_64-unknown-linux-gnu")
             TargetInfo ti = targetInfoCreate(o)
             assert.assertStr(ti.getCPU(), "", 42)
+            assert.assertStr(ti.getFeatures(), "", 63)
             assert.assertEqI(ti.getCodeModel(), 0, 43)
             delete ti
             delete o

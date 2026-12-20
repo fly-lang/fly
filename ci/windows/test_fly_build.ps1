@@ -772,6 +772,10 @@ try {
     $cpuBad = & $FLY --target-cpu banana -S -o bad.s 2>&1 | Out-String
     $cpuOk = & $FLY --target-cpu x86-64-v3 -S -o v3.s 2>&1 | Out-String
     $cpuOkRc = $LASTEXITCODE
+    $cpuNative = & $FLY --target-cpu native -S -o native.s 2>&1 | Out-String
+    $cpuNativeRc = $LASTEXITCODE
+    $cpuCross = & $FLY --target-cpu native --target aarch64-unknown-linux-gnu -S -o cross.s 2>&1 | Out-String
+    $cpuCrossRc = $LASTEXITCODE
     $null = & $FLY -S -o small.s 2>&1
     $cm = & $FLY --mcmodel large -S -o large.s 2>&1 | Out-String
     $cmRc = $LASTEXITCODE
@@ -782,12 +786,21 @@ if (-not $cpuBad.Contains("'banana' is not a recognized processor")) {
 if ($cpuOkRc -ne 0 -or $cpuOk.Contains('not a recognized processor')) {
     Write-Host "  FAIL  --target-cpu x86-64-v3 (exit $cpuOkRc):"; Write-Host $cpuOk; exit 1
 }
+# native is this machine's processor (fly-lang/fly#548): LLVM knows its name, and it is
+# refused for code built for another machine.
+if ($cpuNativeRc -ne 0 -or $cpuNative.Contains('not a recognized processor')) {
+    Write-Host "  FAIL  --target-cpu native (exit $cpuNativeRc):"; Write-Host $cpuNative; exit 1
+}
+if ($cpuCrossRc -eq 0 -or -not $cpuCross.Contains('--target-cpu native is the processor of this machine')) {
+    Write-Host "  FAIL  --target-cpu native --target aarch64-unknown-linux-gnu is not refused (exit $cpuCrossRc):"
+    Write-Host $cpuCross; exit 1
+}
 # movabsq $name is an address; movabsq $123 is a number too long for another form
 $address = 'movabsq?\s+\$[^0-9-]'
 if ($cmRc -ne 0 -or (Get-Content "$C/large.s" -Raw) -notmatch $address -or (Get-Content "$C/small.s" -Raw) -match $address) {
     Write-Host "  FAIL  --mcmodel large does not change the code (exit $cmRc):"; Write-Host $cm; exit 1
 }
-Write-Host '  ok    --target-cpu and --mcmodel reach the target machine'
+Write-Host '  ok    --target-cpu (native included) and --mcmodel reach the target machine'
 
 # -- 8. the project commands keep their word (fly-lang/fly#347) ----------------------
 # Run in .fly\bootstrap\test, each project a directory of its own.

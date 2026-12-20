@@ -92,8 +92,10 @@ public class TargetInfo {
     int doubleWidth
     // --target-cpu ("" = generic) and --mcmodel as LLVM's LLVMCodeModel value
     // (0 = the target's default): what the TargetMachine is built with
-    // (fly-lang/fly#346; they used to be read and dropped).
+    // (fly-lang/fly#346; they used to be read and dropped). `features` is LLVM's
+    // feature string, set with `--target-cpu native` (fly-lang/fly#548).
     string cpu
+    string features
     int codeModel
 
     // The triple is the TargetInfo's own: targetInfoCreate parses it for it.
@@ -108,6 +110,7 @@ public class TargetInfo {
         this.longWidth = 0
         this.doubleWidth = 0
         this.cpu = ""
+        this.features = ""
         this.codeModel = 0
     }
 
@@ -152,6 +155,9 @@ public class TargetInfo {
     public string getCPU() {
         return this.cpu
     }
+    public string getFeatures() {
+        return this.features
+    }
     // The control-flow protection of this platform (cfProtectionFor).
     public CfProtection getCfProtection() {
         return cfProtectionFor(this.triple)
@@ -183,6 +189,7 @@ public TargetInfo targetInfoCreate(const TargetOptions opts) {
     Triple t = tripleParse(opts.getTriple())
     TargetInfo ti = new TargetInfo(t)
     ti.cpu = opts.getCPU()
+    ti.features = opts.getFeatures()
     int cm = codeModelValue(opts.getCodeModel())
     if cm > 0 {
         ti.codeModel = cm

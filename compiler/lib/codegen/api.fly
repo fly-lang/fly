@@ -2485,6 +2485,23 @@ public class LLVM {
         delete lib
     }
 
+    // The name of this machine's processor (e.g. "skylake"), as a C string the caller gives back
+    // with `disposeMessage`: what `--target-cpu native` builds for (fly-lang/fly#548).
+    public void getHostCPUName(pointer name) {
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMGetHostCPUName", new NoArgs(), name)
+        delete lib
+    }
+
+    // The features this machine's processor has, as LLVM writes them ("+avx2,-avx512f,…"), a C
+    // string the caller gives back with `disposeMessage`. They go with the name: a processor of a
+    // family may lack one of its family's features (fly-lang/fly#548).
+    public void getHostCPUFeatures(pointer features) {
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMGetHostCPUFeatures", new NoArgs(), features)
+        delete lib
+    }
+
     // getTargetFromTriple — look up the LLVMTargetRef for `triple`. The C function
     // writes the target through a `LLVMTargetRef*` out-pointer and returns a status
     // (0 = success). We give it an 8-byte buffer (via the Ptr-buffer idiom) for the

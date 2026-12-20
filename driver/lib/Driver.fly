@@ -6,6 +6,7 @@ import fly.compiler.frontend.*
 import fly.compiler.basic.*
 import fly.compiler.parser.*
 import fly.compiler.target.*
+import fly.compiler.target.host
 import fly.compiler.sema.FileTags
 import fly.compiler.basic.strlist
 import fly.compiler.parser.declscan
@@ -832,20 +833,35 @@ public class Driver {
         // macOS: Apple Silicon or Intel per the host, with the minimum OS version
         // in the triple (13.0, the same floor the release is built for) so every
         // object agrees with the link's -platform_version.
+        string hostTriple = ""
+        string hostOs = env.osname()
+        if str.equals(hostOs, "windows") {
+            hostTriple = "x86_64-w64-windows-gnu"
+        } elsif str.equals(hostOs, "macos") {
+            if str.equals(env.arch(), "x86_64") {
+                hostTriple = "x86_64-apple-macosx13.0.0"
+            } else {
+                hostTriple = "arm64-apple-macosx13.0.0"
+            }
+        } else {
+            hostTriple = platform.linuxTriple(env.arch())
+        }
         string effTriple = targetTriple
         if str.isEmpty(effTriple) {
-            string hostOs = env.osname()
-            if str.equals(hostOs, "windows") {
-                effTriple = "x86_64-w64-windows-gnu"
-            } elsif str.equals(hostOs, "macos") {
-                if str.equals(env.arch(), "x86_64") {
-                    effTriple = "x86_64-apple-macosx13.0.0"
-                } else {
-                    effTriple = "arm64-apple-macosx13.0.0"
-                }
-            } else {
-                effTriple = platform.linuxTriple(env.arch())
+            effTriple = hostTriple
+        }
+        // --target-cpu native: the processor of the machine fly runs on, its name and its features
+        // as clang -march=native takes them; meaningless for code built for another machine
+        // (fly-lang/fly#548).
+        string targetFeatures = ""
+        if str.equals(targetCpu, "native") {
+            if str.equals(effTriple, hostTriple) == false {
+                io.printErrLn(str.concat(str.concat("error: --target-cpu native is the processor of this machine: it ",
+                    "cannot be used with --target "), effTriple))
+                return 1
             }
+            targetCpu = host.cpuName()
+            targetFeatures = host.cpuFeatures()
         }
         // --mcmodel: a name LLVM knows, and a model the target's backend builds
         // (LLVM stops the process on one it does not support).
@@ -940,6 +956,7 @@ public class Driver {
         if str.isEmpty(targetCpu) == false {
             topts.setCPU(targetCpu)
         }
+        topts.setFeatures(targetFeatures)
         if str.isEmpty(codeModel) == false {
             topts.setCodeModel(codeModel)
         }
@@ -1878,7 +1895,8 @@ public class Driver {
         io.printErrLn("  --mcmodel <m>        code model: tiny, small, kernel, medium, large (default: the target's)")
         io.printErrLn("  --mthread-model <m>  thread model posix|single (validated only; not applied by the backend)")
         io.printErrLn("  --target <triple>    target triple (default: the host; Windows → x86_64-w64-windows-gnu)")
-        io.printErrLn("  --target-cpu <cpu>   target CPU, e.g. x86-64-v3 (default: generic);")
+        io.printErrLn("  --target-cpu <cpu>   target CPU, e.g. x86-64-v3 (default: generic); native = the processor")
+        io.printErrLn("                       of this machine, not with --target of another machine;")
         io.printErrLn("                       LLVM warns on a name it does not know and builds for a generic CPU")
         io.printErrLn("  --no-output     type-check only, produce no output")
         io.printErrLn("  --test[=Method] compile in test mode (test \{\} blocks + suites); with a value, run only that test-method")
