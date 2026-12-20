@@ -1,0 +1,2 @@
+static-modifier
+class-members

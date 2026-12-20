@@ -1,0 +1,5 @@
+// An alias names one thing: it does not combine with a wildcard.
+import fly.data.* as d
+
+void main() {
+}

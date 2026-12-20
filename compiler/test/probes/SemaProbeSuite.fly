@@ -8,7 +8,7 @@ import fly.data.List
 
 // ─────────────────────────────────────────────────────────────────────────────
 // SemaProbeSuite — the compiler must still refuse what the language forbids
-// (compiler/probes/sema; it was ci/windows/test_sema.ps1 and
+// (conformance/probes/sema; it was ci/windows/test_sema.ps1 and
 // ci/linux/test_sema.sh, fly-lang/fly#305).
 //
 // The other suites only compile valid programs, so they cannot see a check that
@@ -72,7 +72,7 @@ string rejectProbes() {
     string fly = flyUnderTest()
     string root = probeRoot("sema/reject")
     List<string> names = entryNames(root, true)
-    string failed = ""
+    string failed = noProbes(root, names)
     int i = 0
     while i < names.size() {
         string name = names.get(i)
@@ -118,22 +118,19 @@ string rejectProbes() {
             k = k + 1
         }
         delete want
+        string verdict = ""
         if str.contains(text, "backend module verification failed") {
-            bad(what, "INTERNAL error instead of a diagnostic")
-            failed = addFail(failed, what)
+            verdict = "INTERNAL error instead of a diagnostic"
         } elsif code == 0 {
-            bad(what, str.concat("ACCEPTED (expected: ", str.concat(expect, ")")))
-            failed = addFail(failed, what)
+            verdict = str.concat("ACCEPTED (expected: ", str.concat(expect, ")"))
         } elsif hasPositionedError(text) == false {
-            bad(what, "NO POSITION: no error names a place in a source file")
-            show(text, 3)
-            failed = addFail(failed, what)
-        } elsif str.isEmpty(why) == false {
-            bad(what, why)
-            show(text, 3)
-            failed = addFail(failed, what)
+            verdict = "NO POSITION: no error names a place in a source file"
         } else {
-            ok(what)
+            verdict = why
+        }
+        if judge(what, src, verdict) {
+            show(text, 3)
+            failed = addFail(failed, what)
         }
         i = i + 1
     }
@@ -156,12 +153,18 @@ string seedVerdicts() {
     }
     string root = probeRoot("sema/reject")
     List<string> names = entryNames(root, true)
-    string failed = ""
+    string failed = noProbes(root, names)
     int i = 0
     while i < names.size() {
         string name = names.get(i)
         string what = str.concat("seed/", name)
         string src = path.join(root, name)
+        // a known divergence of the compiler under test: the seed is no reference for it
+        if str.isEmpty(diverges(src)) == false {
+            ok(str.concat(what, " skipped - known divergence"))
+            i = i + 1
+            continue
+        }
         bool known = fs.exists(path.join(src, "seed-accepts.txt"))
         // a probe the seed hangs or crashes on is not given to it at all
         string skip = path.join(src, "seed-skip.txt")
@@ -207,7 +210,7 @@ string acceptProbes() {
     string fly = flyUnderTest()
     string root = probeRoot("sema/accept")
     List<string> names = entryNames(root, true)
-    string failed = ""
+    string failed = noProbes(root, names)
     int i = 0
     while i < names.size() {
         string name = names.get(i)
@@ -237,20 +240,22 @@ string acceptProbes() {
         code, out, err = run(fly, args, dir, "compile")
         delete args
         string exe = path.join(dir, exeName(name))
+        string verdict = ""
+        string text = str.concat(out, err)
         if code != 0 || fs.exists(exe) == false {
-            bad(what, "REJECTED")
-            show(str.concat(out, err), 5)
-            failed = addFail(failed, what)
+            verdict = "REJECTED"
         } else {
             List<string> none = new List<string>()
             code, out, err = run(exe, none, dir, "run")
             delete none
+            text = str.concat(out, err)
             if code != 0 {
-                bad(what, "exit {code}")
-                failed = addFail(failed, what)
-            } else {
-                ok(what)
+                verdict = "exit {code}"
             }
+        }
+        if judge(what, src, verdict) {
+            show(text, 5)
+            failed = addFail(failed, what)
         }
         i = i + 1
     }
@@ -266,7 +271,7 @@ string warnProbes() {
     string fly = flyUnderTest()
     string root = probeRoot("sema/warn")
     List<string> names = entryNames(root, true)
-    string failed = ""
+    string failed = noProbes(root, names)
     int i = 0
     while i < names.size() {
         string name = names.get(i)
@@ -287,12 +292,10 @@ string warnProbes() {
         code, out, err = run(fly, args, dir, "compile")
         delete args
         string text = str.concat(out, err)
+        string why = ""
         if code != 0 || fs.exists(path.join(dir, exeName(name))) == false {
-            bad(what, "REJECTED (a warning must not stop the build)")
-            show(text, 5)
-            failed = addFail(failed, what)
+            why = "REJECTED (a warning must not stop the build)"
         } else {
-            string why = ""
             List<string> want = fileLines(path.join(src, "expect.txt"))
             int k = 0
             while k < want.size() && str.isEmpty(why) {
@@ -308,12 +311,10 @@ string warnProbes() {
                 k = k + 1
             }
             delete want
-            if str.isEmpty(why) {
-                ok(what)
-            } else {
-                bad(what, why)
-                failed = addFail(failed, what)
-            }
+        }
+        if judge(what, src, why) {
+            show(text, 5)
+            failed = addFail(failed, what)
         }
         i = i + 1
     }

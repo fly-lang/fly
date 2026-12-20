@@ -27,7 +27,7 @@
 # directory is built with --test against them and its cases must pass.
 #
 # The probes whose two sides are built by the compiler under test
-# (compiler/probes/lib) are cases of compiler/test/probes/LibProbeSuite.fly
+# (conformance/probes/lib) are cases of compiler/test/probes/LibProbeSuite.fly
 # (fly-lang/fly#305), run with the compiler's suites. What stays here is the side
 # only a script can build: a library compiled by the seed.
 #

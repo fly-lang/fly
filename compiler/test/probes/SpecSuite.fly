@@ -1,0 +1,363 @@
+namespace fly.compiler.test.probes
+
+import fly.assert
+import fly.compiler.basic.quiet
+import fly.data.List
+import fly.data.Map
+import fly.os.fs
+import fly.os.fs.DirEntry
+import fly.os.io
+import fly.os.path
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SpecSuite — the specification and the conformance suite check each other
+// (spec/Fly-Language-Reference.md and conformance/, fly-lang/fly#225).
+//
+// Every heading of the specification ends with its anchor, `{#name}`; a heading
+// followed by the line `<!-- informative -->` only explains. A test names the
+// sections it checks: a probe directory in its spec.txt (one anchor per line), a
+// suite file in its `// spec: a, b` lines. Three checks:
+//   - every test names at least one section, and only sections that exist;
+//   - every normative section is named by at least one test;
+//   - every example of the specification does what its fence says:
+//       ```fly               compiles, and the program exits 0
+//       ```fly fail          compiles, and the program exits with a failure
+//       ```fly compile_fail  is refused with a diagnostic at a place in the file
+//       ```fly fragment      is not a whole program: not compiled
+// ─────────────────────────────────────────────────────────────────────────────
+
+// The probe families of conformance/probes: each directory under one is a test.
+string probeFamilies() {
+    return "sema/reject,sema/accept,sema/warn,errors,heap,lib"
+}
+
+// Spec — what the specification declares: its anchors (true when normative),
+// the line of each, and its examples.
+class Spec {
+
+    public Map<string, bool> normative
+    public Map<string, int> line
+    public List<int> exLine
+    public List<string> exKind
+    public List<string> exCode
+    public string problems
+
+    public Spec() {
+        this.normative = new Map<string, bool>()
+        this.line = new Map<string, int>()
+        this.exLine = new List<int>()
+        this.exKind = new List<string>()
+        this.exCode = new List<string>()
+        this.problems = ""
+    }
+
+    delete() {
+        delete this.normative
+        delete this.line
+        delete this.exLine
+        delete this.exKind
+        delete this.exCode
+    }
+}
+
+// anchorOf — the anchor at the end of a heading ("" when it has none).
+string anchorOf(const string heading) {
+    string h = str.trim(heading)
+    if str.endsWith(h, "\}") == false {
+        return ""
+    }
+    bool found = false
+    int at = 0
+    found, at = str.find(h, "\{#")
+    if found == false {
+        return ""
+    }
+    return str.substring(h, at + 2, str.len(h) - 1)
+}
+
+// readSpec — the headings and examples of the specification at `file`.
+Spec readSpec(const string file) {
+    Spec s = new Spec()
+    List<string> ls = fileLines(file)
+    bool inFence = false
+    string kind = ""
+    string code = ""
+    int start = 0
+    int i = 0
+    while i < ls.size() {
+        string l = ls.get(i)
+        if str.startsWith(l, "```") {
+            if inFence {
+                if str.startsWith(kind, "fly") {
+                    s.exLine.add(start)
+                    s.exKind.add(kind)
+                    s.exCode.add(code)
+                }
+                inFence = false
+            } else {
+                inFence = true
+                kind = str.trim(str.substring(l, 3, str.len(l)))
+                code = ""
+                start = i + 1
+            }
+        } elsif inFence {
+            code = "{code}{l}\n"
+        } elsif str.startsWith(l, "#") {
+            int n = i + 1
+            string a = anchorOf(l)
+            if str.isEmpty(a) {
+                s.problems = addFail(s.problems, "line {n}: a heading without an anchor")
+            } elsif s.line.has(a) {
+                s.problems = addFail(s.problems, "line {n}: anchor '{a}' already used")
+            } else {
+                bool norm = true
+                if i + 1 < ls.size() {
+                    norm = str.equals(str.trim(ls.get(i + 1)), "<!-- informative -->") == false
+                }
+                s.normative.put(a, norm)
+                s.line.put(a, n)
+            }
+        }
+        i = i + 1
+    }
+    delete ls
+    return s
+}
+
+// specLines — the anchors named by the `// spec:` lines of a suite file.
+List<string> specLines(const string file) {
+    List<string> names = new List<string>()
+    List<string> ls = fileLines(file)
+    for l in ls {
+        string t = str.trim(l)
+        if str.startsWith(t, "// spec:") {
+            List<string> parts = str.split(str.substring(t, 8, str.len(t)), ",")
+            for p in parts {
+                string a = str.trim(p)
+                if str.isEmpty(a) == false {
+                    names.add(a)
+                }
+            }
+            delete parts
+        }
+    }
+    delete ls
+    return names
+}
+
+// specRefs — the anchors of a probe's spec.txt, one per line.
+List<string> specRefs(const string dir) {
+    List<string> names = new List<string>()
+    List<string> ls = fileLines(path.join(dir, "spec.txt"))
+    for l in ls {
+        string a = str.trim(l)
+        if str.isEmpty(a) == false {
+            names.add(a)
+        }
+    }
+    delete ls
+    return names
+}
+
+// suiteFiles — every *Suite.fly under `dir`, at any depth.
+void suiteFiles(const string dir, List<string> into) {
+    List<DirEntry> de = quiet.dirRead(dir)
+    if de == null {
+        return
+    }
+    for e in de {
+        string p = path.join(dir, e.name)
+        if path.isDir(p) {
+            suiteFiles(p, into)
+        } elsif str.endsWith(e.name, "Suite.fly") {
+            into.add(p)
+        }
+    }
+    delete de
+}
+
+// count — one test naming `names`: each must be a section; adds to `hits`.
+// Returns the problems ("" when none).
+string count(const Spec s, const string what, const List<string> names, Map<string, int> hits) {
+    if names.size() == 0 {
+        return "{what} names no section of the specification"
+    }
+    string problems = ""
+    for a in names {
+        if s.line.has(a) == false {
+            problems = addFail(problems, "{what} names '{a}', not a section of the specification")
+        } else {
+            int n = 0
+            bool seen = false
+            seen, n = hits.find(a)
+            hits.put(a, n + 1)
+        }
+    }
+    return problems
+}
+
+// addProblems — `acc` with the problems `more` added, if any.
+string addProblems(const string acc, const string more) {
+    if str.isEmpty(more) {
+        return acc
+    }
+    return addFail(acc, more)
+}
+
+// coverage — the problems of the links between the tests and the sections.
+string coverage() {
+    begin()
+    Spec s = readSpec(specPath())
+    string failed = s.problems
+    Map<string, int> hits = new Map<string, int>()
+    int tests = 0
+    List<string> families = str.split(probeFamilies(), ",")
+    for fam in families {
+        string root = probeRoot(fam)
+        List<string> names = entryNames(root, true)
+        for name in names {
+            List<string> refs = specRefs(path.join(root, name))
+            failed = addProblems(failed, count(s, "{fam}/{name}", refs, hits))
+            delete refs
+            tests = tests + 1
+        }
+        delete names
+    }
+    delete families
+    List<string> suites = new List<string>()
+    suiteFiles(conformanceRoot(), suites)
+    for f in suites {
+        List<string> refs = specLines(f)
+        failed = addProblems(failed, count(s, path.basename(f), refs, hits))
+        delete refs
+        tests = tests + 1
+    }
+    delete suites
+    int sections = 0
+    int covered = 0
+    List<string> anchors = s.normative.keys()
+    for a in anchors {
+        if s.normative.get(a) {
+            sections = sections + 1
+            if hits.has(a) {
+                covered = covered + 1
+            } else {
+                int n = s.line.get(a)
+                failed = addFail(failed, "section '{a}' (line {n}) is normative and no test names it")
+            }
+        }
+    }
+    delete anchors
+    if sections == 0 {
+        failed = addFail(failed, "no normative section in {specPath()}: the file is missing or has no anchors")
+    }
+    if tests == 0 {
+        failed = addFail(failed, "no test under conformance/: the directory is missing or empty")
+    }
+    io.printLn("  {tests} tests, {sections} normative sections, {covered} named by a test")
+    delete hits
+    delete s
+    if str.isEmpty(failed) == false {
+        List<string> each = str.split(failed, ", ")
+        for p in each {
+            bad("spec", p)
+        }
+        delete each
+    }
+    return failed
+}
+
+// examples — every example of the specification does what its fence says.
+string examples() {
+    begin()
+    string fly = flyUnderTest()
+    Spec s = readSpec(specPath())
+    string failed = ""
+    int i = 0
+    while i < s.exKind.size() {
+        string kind = s.exKind.get(i)
+        int at = s.exLine.get(i)
+        string what = "example at line {at}"
+        if str.equals(kind, "fly fragment") {
+            i = i + 1
+            continue
+        }
+        string why = ""
+        if str.equals(kind, "fly") == false && str.equals(kind, "fly fail") == false
+                && str.equals(kind, "fly compile_fail") == false {
+            why = "unknown fence '```{kind}'"
+        } else {
+            string dir = freshOut("spec", "line{at}")
+            string src = path.join(dir, "src")
+            fs.dirCreateAll(src, 493)
+            fs.writeStr(path.join(src, "main.fly"), s.exCode.get(i), 420)
+            List<string> args = new List<string>()
+            addTarget(args)
+            args.add("--src-dir")
+            args.add(src)
+            if str.equals(kind, "fly compile_fail") {
+                args.add("--no-output")
+            } else {
+                args.add("-o")
+                args.add(exeName("example"))
+                args.add("--out-dir")
+                args.add(dir)
+            }
+            int code = 0
+            string out = ""
+            string err = ""
+            code, out, err = run(fly, args, dir, "compile")
+            delete args
+            string text = str.concat(out, err)
+            if str.equals(kind, "fly compile_fail") {
+                if code == 0 {
+                    why = "ACCEPTED, the fence says it is refused"
+                } elsif hasPositionedError(text) == false {
+                    why = "refused, but no error names a place in the file"
+                }
+            } elsif code != 0 {
+                why = "does not compile"
+                show(text, 4)
+            } else {
+                List<string> none = new List<string>()
+                code, out, err = run(path.join(dir, exeName("example")), none, dir, "run")
+                delete none
+                if str.equals(kind, "fly") && code != 0 {
+                    why = "exit {code}, the fence says 0"
+                    show(str.concat(out, err), 4)
+                } elsif str.equals(kind, "fly fail") && code == 0 {
+                    why = "exit 0, the fence says it fails"
+                }
+            }
+        }
+        if str.isEmpty(why) {
+            ok(what)
+        } else {
+            bad(what, why)
+            failed = addFail(failed, what)
+        }
+        i = i + 1
+    }
+    if s.exKind.size() == 0 {
+        bad("spec", "no example in {specPath()}: the file is missing")
+        failed = addFail(failed, "no example")
+    }
+    delete s
+    return failed
+}
+
+suite SpecSuite {
+
+    void coverageTest() {
+        case "every test names sections, every normative section has a test": {
+            assert.assertStr(coverage(), "", 1)
+        }
+    }
+
+    void examplesTest() {
+        case "every example of the specification does what its fence says": {
+            assert.assertStr(examples(), "", 2)
+        }
+    }
+}

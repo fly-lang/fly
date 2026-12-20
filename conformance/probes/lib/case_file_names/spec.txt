@@ -1,0 +1,3 @@
+libraries-and-c-bridge
+namespace-declaration
+modifiers-visibility

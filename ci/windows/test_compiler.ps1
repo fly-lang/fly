@@ -1,6 +1,6 @@
 # -----------------------------------------------------------------------------
-# test_compiler.ps1 - run every compiler/test/**/*Suite.fly and
-# driver/test/**/*Suite.fly (Windows).
+# test_compiler.ps1 - run every compiler/test/**/*Suite.fly,
+# driver/test/**/*Suite.fly and conformance/suites/**/*Suite.fly (Windows).
 # PowerShell port of test_compiler.sh.
 #
 # Single-file build: each suite is the entry; source discovery is implicit (a fly
@@ -11,7 +11,8 @@
 # lands in the captured log; `--out-dir` sends the executable and its
 # intermediate objects into $OUT.
 #
-# Scope: compiler/test and driver/test (the driver and the package manager,
+# Scope: compiler/test, conformance/suites (the suites of the conformance suite,
+# fly-lang/fly#225; its probes run from compiler/test/probes) and driver/test (the driver and the package manager,
 # a package beside the compiler, fly-lang/fly#306), one build per tree. std
 # and runtime suites run in their own scripts (test_std.ps1 / test_runtime.ps1).
 # -----------------------------------------------------------------------------
@@ -106,7 +107,7 @@ if (-not (Test-Path $FLY -PathType Leaf)) {
 }
 $FLY = (Resolve-Path $FLY).Path
 
-$suites = Get-ChildItem -Recurse -Filter *Suite.fly compiler/test, driver/test | Sort-Object FullName
+$suites = Get-ChildItem -Recurse -Filter *Suite.fly compiler/test, conformance/suites, driver/test | Sort-Object FullName
 
 # ── Selector ──────────────────────────────────────────────────────────────────
 # $SEL narrows the run: bare suite name, ns.SuiteName, or a namespace (its
@@ -128,7 +129,7 @@ function Test-SuiteSelMatch([string]$file, [string]$name, [string]$sel) {
 
 $selected = @($suites | Where-Object { Test-SuiteSelMatch $_.FullName $_.BaseName $SEL })
 if ($selected.Count -eq 0) {
-    Write-Host "error: no suite or namespace matches '$SEL' under compiler/test or driver/test"
+    Write-Host "error: no suite or namespace matches '$SEL' under compiler/test, conformance/suites or driver/test"
     exit 1
 }
 
@@ -147,14 +148,17 @@ $perSuite = ($env:FLY_TEST_PER_SUITE -eq '1')
 # sources (fly-lang/fly#306). A root with no selected suite is skipped.
 $ROOTS = [ordered]@{
     'compiler' = @('--src-dir', 'compiler/test', '--src-dir', 'compiler/lib')
+    'conformance' = @('--src-dir', 'conformance/suites')
     'driver'   = @('--src-dir', 'driver/test', '--src-dir', 'driver/lib', '--src-dir', 'compiler/lib')
 }
+# The directory of each root's suites.
+$TREES = @{ 'compiler' = 'compiler[\/]test'; 'conformance' = 'conformance[\/]suites'; 'driver' = 'driver[\/]test' }
 
 if (-not $perSuite) {
     $logs = @()
     $code = 0
     foreach ($root in $ROOTS.Keys) {
-        $inRoot = @($selected | Where-Object { $_.FullName -like "*[\/]$root[\/]test[\/]*" })
+        $inRoot = @($selected | Where-Object { $_.FullName -like "*[\/]$($TREES[$root])[\/]*" })
         if ($inRoot.Count -eq 0) { continue }
         $log = "$OUT/_oneshot_$root.log"
         $logs += $log
@@ -238,7 +242,9 @@ foreach ($suite in $selected) {
     # is discovered by name from its own tree, compiler/ or driver/ (suite names
     # repeat across trees — ManifestSuite also exists in std/test); a driver
     # suite also reads the compiler's sources.
-    $root = if ($suite.FullName -like '*[\/]driver[\/]test[\/]*') { 'driver' } else { 'compiler' }
+    $root = 'compiler'
+    if ($suite.FullName -like '*[\/]driver[\/]test[\/]*') { $root = 'driver' }
+    if ($suite.FullName -like '*[\/]conformance[\/]suites[\/]*') { $root = 'conformance' }
     $srcArgs = $ROOTS[$root]
     & $FLY --suite=$name @srcArgs --src-dir $PKG -o "test_$name" --out-dir $OUT -L $STD *> $log
     if ($LASTEXITCODE -eq 0) {

@@ -1,0 +1,2 @@
+warning-list
+namespace-declaration

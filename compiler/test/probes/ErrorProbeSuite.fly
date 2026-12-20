@@ -5,7 +5,7 @@ import fly.assert
 // ─────────────────────────────────────────────────────────────────────────────
 // ErrorProbeSuite — what a failure says about itself: its enum, its message, where
 // it was raised and the calls it went through, on stderr and through `error`
-// (compiler/probes/errors, fly-lang/fly#444, fly-lang/fly#446, fly-lang/fly#428,
+// (conformance/probes/errors, fly-lang/fly#444, fly-lang/fly#446, fly-lang/fly#428,
 // fly-lang/fly#447). The files of a probe are those of HeapProbeSuite.
 // ─────────────────────────────────────────────────────────────────────────────
 

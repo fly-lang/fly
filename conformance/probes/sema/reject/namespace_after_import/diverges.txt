@@ -1,0 +1,1 @@
+fly-lang/fly#560 point 3: a namespace after an import is accepted

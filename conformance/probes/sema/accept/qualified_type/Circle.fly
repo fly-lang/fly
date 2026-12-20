@@ -1,0 +1,5 @@
+namespace geom
+
+public class Circle {
+    public int r
+}

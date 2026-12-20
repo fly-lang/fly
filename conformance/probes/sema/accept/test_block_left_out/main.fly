@@ -1,0 +1,6 @@
+// An ordinary build leaves the test blocks out: this one would end the program.
+void main() {
+    test {
+        fail 1, "a test block runs only in a test build"
+    }
+}

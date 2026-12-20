@@ -9,7 +9,7 @@ import fly.data.List
 
 // ─────────────────────────────────────────────────────────────────────────────
 // HeapProbeSuite — the object heap's report at the end of main
-// (compiler/probes/heap; it was ci/windows/test_heap.ps1 and
+// (conformance/probes/heap; it was ci/windows/test_heap.ps1 and
 // ci/linux/test_heap.sh, fly-lang/fly#235, fly-lang/fly#305).
 //
 // Every class object lives in the runtime's object heap, which knows the live
@@ -32,7 +32,7 @@ import fly.data.List
 //   absent.txt   optional: texts the program's file must not hold as texts of their
 //                own (NUL before and after), one per line.
 // Line endings are ignored. The programs are built without the trace of failures,
-// which the probes of compiler/probes/errors check (ErrorProbeSuite).
+// which the probes of conformance/probes/errors check (ErrorProbeSuite).
 // ─────────────────────────────────────────────────────────────────────────────
 
 // outputProbes — every probe of `family` ends with its exit code and exactly its
@@ -43,7 +43,7 @@ string outputProbes(const string family, const string option) {
     string fly = flyUnderTest()
     string root = probeRoot(family)
     List<string> names = entryNames(root, true)
-    string failed = ""
+    string failed = noProbes(root, names)
     int i = 0
     while i < names.size() {
         string name = names.get(i)
@@ -114,9 +114,6 @@ string outputProbes(const string family, const string option) {
             delete args
             string exe = path.join(dir, exeName(name))
             if code != 0 || fs.exists(exe) == false {
-                bad(name, "does not compile")
-                show(str.concat(out, err), 5)
-                failed = addFail(failed, name)
                 built = false
             } else {
                 List<string> none = new List<string>()
@@ -128,32 +125,37 @@ string outputProbes(const string family, const string option) {
         if built && fs.exists(path.join(src, "absent.txt")) {
             held = textHeld(path.join(dir, exeName(name)), path.join(src, "absent.txt"))
         }
+        string why = ""
+        string wanted = ""
+        string got = ""
         if str.isEmpty(held) == false {
-            bad(name, "the program holds '{held}'")
-            failed = addFail(failed, name)
-        } elsif built {
+            why = "the program holds '{held}'"
+        } elsif built == false {
+            why = "does not compile"
+            got = str.concat(out, err)
+        } else {
             string gotErr = norm(err)
             string gotOut = norm(out)
             if code != wantCode {
-                bad(name, str.concat("exit {code}",
-                        ", expected {wantCode}"))
-                show(str.concat(out, err), 5)
-                failed = addFail(failed, name)
+                why = "exit {code}, expected {wantCode}"
+                got = str.concat(out, err)
             } elsif str.equals(gotErr, wantErr) == false {
-                bad(name, "stderr differs; expected:")
-                show(wantErr, 10)
-                show("got:", 1)
-                show(gotErr, 10)
-                failed = addFail(failed, name)
+                why = "stderr differs; expected:"
+                wanted = wantErr
+                got = gotErr
             } elsif str.equals(gotOut, wantOut) == false {
-                bad(name, "stdout differs; expected:")
-                show(wantOut, 10)
-                show("got:", 1)
-                show(gotOut, 10)
-                failed = addFail(failed, name)
-            } else {
-                ok(name)
+                why = "stdout differs; expected:"
+                wanted = wantOut
+                got = gotOut
             }
+        }
+        if judge(name, src, why) {
+            if str.isEmpty(wanted) == false {
+                show(wanted, 10)
+                show("got:", 1)
+            }
+            show(got, 10)
+            failed = addFail(failed, name)
         }
         i = i + 1
     }

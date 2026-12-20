@@ -1,0 +1,20 @@
+import fly.assert
+
+// A test block runs in a test build, where it stands, each time its function runs.
+int twice(const int n) {
+    int calls = 0
+    test {
+        calls = calls + 1
+        assert.assertEqI(calls, 1, 1)
+    }
+    return n * 2
+}
+
+suite TestBlockSuite {
+
+    void runTest() {
+        case "the function with a test block runs": {
+            assert.assertEqI(twice(3), 6, 2)
+        }
+    }
+}

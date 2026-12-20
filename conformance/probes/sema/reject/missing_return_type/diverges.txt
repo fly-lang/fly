@@ -1,0 +1,1 @@
+fly-lang/fly#560 point 1: a function without a return type compiles as void

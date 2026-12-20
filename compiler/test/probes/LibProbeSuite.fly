@@ -11,7 +11,7 @@ import fly.data.List
 // ─────────────────────────────────────────────────────────────────────────────
 // LibProbeSuite — the library boundary: a package archive and its .fly.h on
 // one side, a program that imports it through -L on the other
-// (compiler/probes/lib; it was the lib_probes part of ci/*/test_abi,
+// (conformance/probes/lib; it was the lib_probes part of ci/*/test_abi,
 // fly-lang/fly#305).
 //
 // The other suites compile a program and everything it uses in one go, so they
@@ -395,7 +395,7 @@ string libProbes() {
     string stdLib = flyLib(fly)
     string root = probeRoot("lib")
     List<string> names = entryNames(root, true)
-    string failed = ""
+    string failed = noProbes(root, names)
     int i = 0
     while i < names.size() {
         string name = names.get(i)

@@ -1,0 +1,2 @@
+restricted-methods
+generic-instantiation

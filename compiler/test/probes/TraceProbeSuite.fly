@@ -127,7 +127,7 @@ string traceProbes() {
     string fly = flyUnderTest()
     string root = probeRoot("trace")
     List<string> names = entryNames(root, true)
-    string failed = ""
+    string failed = noProbes(root, names)
     for name in names {
         string src = path.join(root, name)
         List<string> want = fileLines(path.join(src, "expect.txt"))

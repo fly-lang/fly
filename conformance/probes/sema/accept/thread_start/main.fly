@@ -1,0 +1,24 @@
+import fly.sync
+import fly.sync.Thread
+
+// A thread runs its body; join waits for it and takes its failure.
+void work() {
+    fail 3, "from the thread"
+}
+
+void main() {
+    Thread t = sync.spawn(work)
+    handle {
+        t.join()
+    }
+    bool failed = error
+    delete t
+    Thread small = sync.spawn(() {
+        int n = 1
+    }, 65536)
+    small.join()
+    delete small
+    if failed == false {
+        fail 1, "join did not take the failure of the body"
+    }
+}

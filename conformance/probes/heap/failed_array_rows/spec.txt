@@ -1,0 +1,3 @@
+array-lifetime
+class-allocation
+array-types
