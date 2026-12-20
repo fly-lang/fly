@@ -1093,6 +1093,20 @@ public class ResolverClass {
                 str.concat(str.concat("field '", node.getName()), "'"), cls.getName())
             ASTVar ta = twin.getAST()
             r.diagStr(ta.getNameLoc(), DiagID.note_sema_previous_definition, node.getName())
+        } else {
+            // an object has one field of a name at every level (Reference 6.8): a field
+            // a base declares is not declared again, with its type or another
+            List<SemaClassType> bases = cls.getBaseClasses()
+            SemaClassAttribute inherited = null
+            if bases.size() > 0 {
+                inherited = bases.get(0).LookupAttribute(node.getName())
+            }
+            if inherited != null {
+                r.diagStr2(node.getNameLoc(), DiagID.err_sema_duplicate_member,
+                    "field '{node.getName()}'", inherited.getClass().getName())
+                ASTVar ia = inherited.getAST()
+                r.diagStr(ia.getNameLoc(), DiagID.note_sema_previous_definition, node.getName())
+            }
         }
         cls.addAttribute(attr)
         ResolverClass.noteFieldSpec(cls, t)
@@ -1474,6 +1488,10 @@ public class ResolverClass {
             }
             r.diagStr2(node.getNameLoc(), DiagID.err_sema_declaration, node.getName(),
                 str.concat("a struct declares only fields, not ", member))
+        } elsif cls.getClassKind() == SemaClassKind.SUITE && str.equals(node.getName(), cls.getName()) {
+            // nothing builds a suite with arguments or runs its constructor (Reference 9.8.2)
+            r.diagStr2(node.getNameLoc(), DiagID.err_sema_declaration, node.getName(),
+                "a suite has no constructor: its fields start at their initializers")
         }
         // a generic method is a template: only its instances are methods with
         // code (ResolverCall.genericMethodCall)

@@ -1,1 +1,2 @@
-main.fly:3:
+main.fly:3:5: error
+no body

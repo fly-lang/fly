@@ -1,2 +1,2 @@
-main.fly:6:5: error
+main.fly:6:12: error
 constructor

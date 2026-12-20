@@ -909,25 +909,61 @@ public class HeaderGen {
     // The number of an interface holds its type arguments too (CodeGenClass.ifaceId,
     // fly-lang/fly#527).
     public static string abiMark() {
-        return "// fly-abi 5"
+        return "// fly-abi {HeaderGen.abiVersion()}"
+    }
+
+    // abiVersion — the version of the headers this Fly writes and reads.
+    public static int abiVersion() {
+        return 5
+    }
+
+    // abiOf — the version the first line of the header text `src` gives, -1 when
+    // it has none (a header written by hand, before version 2, or cut).
+    public static int abiOf(const string src) {
+        string mark = "// fly-abi "
+        if str.startsWith(src, mark) == false {
+            return -1
+        }
+        int n = str.len(src)
+        int i = str.len(mark)
+        int v = 0
+        bool any = false
+        while i < n && str.byteAt(src, i) >= 48 && str.byteAt(src, i) <= 57 && v < 100000 {
+            v = v * 10 + (str.byteAt(src, i) - 48)
+            any = true
+            i++
+        }
+        if any == false {
+            return -1
+        }
+        return v
     }
 
     // olderAbi — is the header text `src` written before abiMark? One with an
     // earlier mark is: its calls may lend a value where a function of today releases
     // it, and before version 3 a failure holds an object where a program of today
-    // reads a descriptor. One with no mark (written by hand, or before
-    // version 2) is when it passes strings, which had no count in front then.
+    // reads a descriptor. One with no mark is refused apart (Frontend).
     public static bool olderAbi(const string src) {
-        if str.startsWith(src, HeaderGen.abiMark()) {
-            return false
+        int v = HeaderGen.abiOf(src)
+        return v >= 0 && v < HeaderGen.abiVersion()
+    }
+
+    // bridgeText — is `src` the header of fly.llvm or fly.runtime, the ones the
+    // toolchain writes without a mark? Its first line that is not a comment or
+    // blank names the namespace.
+    public static bool bridgeText(const string src) {
+        List<string> lines = str.split(src, "\n")
+        bool found = false
+        bool done = false
+        for l in lines {
+            string t = str.trim(l)
+            if done == false && str.isEmpty(t) == false && str.startsWith(t, "//") == false {
+                found = t == "namespace fly.llvm" || t == "namespace fly.runtime"
+                done = true
+            }
         }
-        if str.startsWith(src, "// fly-abi ") {
-            return true
-        }
-        if str.contains(src, "string ") || str.contains(src, "string[") || str.contains(src, "string>") {
-            return true
-        }
-        return str.contains(src, "string,") || str.contains(src, "string)")
+        delete lines
+        return found
     }
 
     // abiExempt — a header of namespace `ns` that olderAbi does not refuse: the

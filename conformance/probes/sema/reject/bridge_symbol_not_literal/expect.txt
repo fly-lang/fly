@@ -1,0 +1,2 @@
+main.fly:12:12: error
+the name of the C function is a string literal

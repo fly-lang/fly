@@ -3179,6 +3179,10 @@ seen through all the others, and each object has fields of its own. An inherited
 is called on an object of the class as its own method, and an inherited method that
 calls another method calls it on the same object.
 
+So a class does not declare again a field that a base declares, with the same type or
+another: `field 'k' is already declared in 'A'`. To give an inherited field another
+starting value, a constructor of the subclass assigns it.
+
 **Overriding.** A method with the name and the parameter types of a method of a base
 class, or of an interface the class implements (directly or through its base),
 overrides it. The override returns the same types and declares `const` on the same
@@ -3246,7 +3250,8 @@ base class — the base's own or the one the base inherits — directly, not thr
 dispatch: an override that calls `super.m()` extends the base's method instead of
 calling itself, also when the object belongs to a subclass that overrides `m` again.
 In a chain each level's `super` is its own immediate base. `super.f` reads and writes the
-field `f` of a base, the same field as `this.f`.
+field `f` of a base, the same field as `this.f`. In a class without a base, `super.f` is
+an error: `'super' names the base class: 'A' has no base class`.
 
 ```fly
 import fly.os.io
@@ -5244,9 +5249,8 @@ void main() {
 ```
 
 ```fly fragment
-// Error: fly.data.List is a class, not a namespace (the compiler does not check it yet:
-// fly-lang/fly#560 point 4, conformance/probes/sema/reject/wildcard_on_class)
-import fly.data.List.*  // → compile error: wildcard requires a namespace target
+// Error: fly.data.List is a class, not a namespace
+import fly.data.List.*  // → compile error: a wildcard import ('.*') names a namespace
 
 void main() {
 }
@@ -6143,10 +6147,13 @@ its sources, and links its code.
 ### 13.2 Headers {#library-headers}
 
 A header is Fly source with a fixed first line, `// fly-abi 5`, the version of how values
-are laid out and passed. A header without the line, or with another version, is refused:
+are laid out and passed. A header without the line, or with another version, is refused,
+and the message says which:
 
 ```text
 error: 'lib/geom.fly.h' was written by an older Fly, which lays out or passes values in another way: rebuild the library
+error: 'lib/geom.fly.h' was written by a newer Fly (headers of version 6, this Fly reads version 5): rebuild the library with this Fly
+error: 'lib/geom.fly.h' has no '// fly-abi' line, so it was not written by 'fly --lib' or was cut: rebuild the library with this Fly
 ```
 
 The compiler writes the header; a program only reads it. What it holds:
@@ -6251,13 +6258,15 @@ A program calls the functions of a C library through `fly.bridge.c`
 one C function.
 
 - **The library and the function are string literals**, resolved when the program is
-  linked: the compiler turns each `call` into a direct call of the C function. A function
-  the linked libraries do not define is a link error. Nothing checks the arguments and
-  the result against the C declaration.
+  linked: the compiler turns each `call` into a direct call of the C function. Any other
+  expression there is an error (`the name of the C function is a string literal: it is
+  read when the program is built`). A function the linked libraries do not define is a
+  link error. Nothing checks the arguments and the result against the C declaration.
 - **The arguments** are the fields of a struct that extends `Args`, in the order they are
   declared. Integer types and `bool` are passed by value with the width of the Fly type,
   `float` and `double` as C `float` and `double`, a `pointer` as a C pointer (0 is
-  `NULL`), a `string` as a copy of its bytes followed by a 0 byte.
+  `NULL`), a `string` as a copy of its bytes followed by a 0 byte. A field of any other
+  type (an object, a struct, an array, an enum, a function) is an error.
 - **The result** is written into the third argument, whose type says what the C function
   returns: `int` a C `int`, `long` a 64-bit integer, `float`, `double`, `bool` (the
   lowest bit of a C `int`), `pointer`. Without a third argument the result is not read.

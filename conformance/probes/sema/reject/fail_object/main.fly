@@ -11,7 +11,7 @@ class D {
 }
 
 void both() {
-    fail 1, "x", new C()
+    fail 1, new C()
 }
 
 void main() {

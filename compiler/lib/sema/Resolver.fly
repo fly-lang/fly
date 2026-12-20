@@ -1354,6 +1354,8 @@ public class Resolver : ASTVisitor {
                 SemaNameSpace target = this.reg.lookupNameSpaceByNames(imp.getNames())
                 if target != null {
                     this.injectAll(target.getSymbols(), modScope)
+                } else {
+                    this.checkWildcardTarget(imp)
                 }
             } else {
                 // Java-style single-symbol import (`import fly.os.io.FileWriter`,
@@ -1415,6 +1417,41 @@ public class Resolver : ASTVisitor {
             own = this.reg.getDefaultNameSpace()
         }
         this.injectAll(own.getSymbols(), modScope)
+    }
+
+    // checkWildcardTarget — `import fly.data.List.*`: the target of a wildcard is a
+    // namespace (Reference 10.2.3); a class, an enum or a function there is an error.
+    // A target that names nothing is left to the other checks of an import.
+    public void checkWildcardTarget(const SemaImport imp) {
+        List<ASTName> names = imp.getNames()
+        if names == null || names.size() < 2 {
+            return
+        }
+        List<ASTName> head = new List<ASTName>()
+        int k = 0
+        while k < names.size() - 1 {
+            head.add(names.get(k))
+            k++
+        }
+        SemaNameSpace pns = this.reg.lookupNameSpaceByNames(head)
+        delete head
+        if pns == null {
+            return
+        }
+        ASTName lastN = names.get(names.size() - 1)
+        List<Symbol> found = pns.getSymbols().lookupInParents(lastN.getName())
+        if found == null || found.size() == 0 {
+            return
+        }
+        string target = ""
+        for nm in names {
+            if str.isEmpty(target) == false {
+                target = target + "."
+            }
+            target = target + nm.getName()
+        }
+        ASTImport ia = imp.getAST()
+        this.diagStr(ia.getLoc(), DiagID.err_sema_wildcard_not_namespace, target)
     }
 
     // checkRemovedBridge — `import fly.bridge.*`, `import fly.bridge.CLang` and

@@ -28,6 +28,10 @@ import fly.data.List
 //              (`!fragment`: must not), fly-lang/fly#317;
 //              lib/headers-only.txt, when present: the archive is dropped and
 //              the directory gives its headers alone (fly-lang/fly#439);
+//              lib/header-first-line.txt, when present: the first line of each
+//              header written, its `// fly-abi` line, becomes the line the file
+//              holds, or goes when it is empty (fly-lang/fly#561: a header the
+//              compiler must refuse);
 //   dyn/       (or dyn_<x>/) compiled with --lib-dyn instead: a dynamic library
 //              and its .fly.h, written next to the program, where a program
 //              looks for its dynamic libraries on every system (fly-lang/fly#289);
@@ -38,6 +42,8 @@ import fly.data.List
 //              print on stderr (fly-lang/fly#290: the end-of-main report);
 //              prog/expect-exit.txt, when present, the exit code of its run, 0
 //              otherwise (fly-lang/fly#529: a library that fails to start);
+//              prog/expect-compile.txt, when present: the program must NOT
+//              compile, and the compiler's output holds each of its lines;
 //   reject_<x>/  a program that must NOT compile against the same libraries,
 //              and expect.txt with a fragment of its diagnostic (fly-lang/fly#292);
 //   suite/     built with --test against them; its cases must pass.
@@ -134,6 +140,33 @@ string headerExpect(const string srcDir, const string libDir, const string sub) 
     return why
 }
 
+// editFirstLines — <lib source>/header-first-line.txt, when present: the first line
+// of every header written into `libDir` is replaced by the line it holds, or
+// removed when it holds none.
+void editFirstLines(const string srcDir, const string libDir) {
+    string edit = path.join(srcDir, "header-first-line.txt")
+    if fs.exists(edit) == false {
+        return
+    }
+    string line = str.trim(readText(edit))
+    List<string> files = headerFiles(libDir)
+    for f in files {
+        string text = readText(f)
+        bool found = false
+        int nl = 0
+        found, nl = str.find(text, "\n")
+        string rest = ""
+        if found {
+            rest = str.substring(text, nl + 1, str.len(text))
+        }
+        if str.isEmpty(line) == false {
+            rest = "{line}\n{rest}"
+        }
+        fs.writeStr(f, rest, 420)
+    }
+    delete files
+}
+
 // dynName — the file of a dynamic library called `stem` on this host.
 string dynName(const string stem) {
     if onWindows() {
@@ -227,6 +260,7 @@ string buildLibs(const string fly, const string src, const string dir, const str
                         why = str.concat(str.concat("--lib ", sub), " produced no archive or no header")
                     } else {
                         why = headerExpect(path.join(src, sub), libDir, sub)
+                        editFirstLines(path.join(src, sub), libDir)
                         if fs.exists(path.join(path.join(src, sub), "headers-only.txt")) {
                             quiet.del(archive)
                         }
@@ -294,7 +328,21 @@ string libProbe(const string fly, const string stdLib, const string src, const s
         code, text = compileWith(fly, extra, libArgs, stdLib, dir, "compile")
         delete extra
         string exe = path.join(dir, exeName(stem))
-        if code != 0 || fs.exists(exe) == false {
+        string expectCompile = path.join(path.join(src, "prog"), "expect-compile.txt")
+        if fs.exists(expectCompile) {
+            // a program the libraries must make the compiler refuse
+            if code == 0 {
+                why = "program compiled, expected it to be refused"
+            }
+            List<string> want = fileLines(expectCompile)
+            for w in want {
+                if str.isEmpty(why) && str.isEmpty(w) == false && str.contains(text, w) == false {
+                    why = "the compiler's output lacks: {w}"
+                    show(text, 8)
+                }
+            }
+            delete want
+        } elsif code != 0 || fs.exists(exe) == false {
             why = "program, exit {code}"
             show(text, 8)
         } else {

@@ -1,0 +1,2 @@
+main.fly:12:9: error
+field 'k' is already declared in 'A'

@@ -442,6 +442,7 @@ public class ResolverCall {
             ResolverCall.bareThis(r, node, sema, savedScope)
         }
         ResolverCall.checkPrivileged(r, node, sema)
+        ResolverCall.checkBridge(r, node, sema, argExprs)
         // a method that restricts its class's type parameter (fly-lang/fly#386)
         SemaFunctionBase rfn = sema.getFunction()
         if rfn != null {
@@ -1307,6 +1308,71 @@ public class ResolverCall {
             return
         }
         r.diagStr(node.getLoc(), DiagID.err_sema_privileged_call, str.concat(target, fn.getName()))
+    }
+
+    // checkBridge — `new CLang(lib)` and `c.call(sym, args[, out])` of fly.bridge.c
+    // (Reference 13.4): the library and the C function are string literals, read
+    // when the program is built, and the fields of the arguments are numbers,
+    // bools, pointers or strings, the values a C function takes.
+    public static void checkBridge(const Resolver r, const ASTCall node, const SemaCall sema,
+            const List<SemaExpr> argExprs) {
+        SemaFunctionBase fn = sema.getFunction()
+        if fn == null {
+            return
+        }
+        SemaClassMethod m = fn.asClassMethod()
+        if m == null {
+            return
+        }
+        SemaClassType cls = m.getClass()
+        if cls == null || cls.getName() != "CLang" || SemaBuilder.classNsFlat(cls) != "fly.bridge.c" {
+            return
+        }
+        bool ctor = fn.getName() == "CLang"
+        if (ctor == false && fn.getName() != "call") || argExprs.size() == 0 {
+            return
+        }
+        List<ASTArg> astArgs = node.getArgs()
+        SemaExpr first = argExprs.get(0)
+        if first != null && first.getKind() != SemaKind.VALUE {
+            string what = "the name of the C function"
+            if ctor {
+                what = "the library of a 'CLang'"
+            }
+            r.diagStr(astArgs.get(0).getExpr().getLoc(), DiagID.err_sema_bridge_literal, what)
+        }
+        if ctor || argExprs.size() < 2 || argExprs.get(1) == null {
+            return
+        }
+        SemaType at = argExprs.get(1).getType()
+        SemaClassType acls = null
+        if at != null {
+            acls = at.asClass()
+        }
+        if acls == null {
+            return
+        }
+        SourceLocation aloc = astArgs.get(1).getExpr().getLoc()
+        List<SemaClassType> chain = new List<SemaClassType>()
+        SemaClassType c = acls
+        while c != null {
+            chain.add(c)
+            List<SemaClassType> bases = c.getBaseClasses()
+            c = null
+            if bases.size() > 0 {
+                c = bases.get(0)
+            }
+        }
+        for k in chain {
+            for f in k.getAttributeList() {
+                SemaType ft = f.getType()
+                bool cval = ft == null || ft.isInteger() || ft.isBool() || ft.isFloat() || ft.isString()
+                if f.isStatic() == false && cval == false {
+                    r.diagStr2(aloc, DiagID.err_sema_bridge_field, f.getName(), ft.getName())
+                }
+            }
+        }
+        delete chain
     }
 
     // expandNsPath — resolve a SHORT namespace prefix through the current module's

@@ -1,0 +1,1 @@
+The 0.23.0 seed accepts an alias with a wildcard, with only the unused-import warning (fly-lang/fly#560 point 5).

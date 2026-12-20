@@ -1,0 +1,2 @@
+main.fly:7:25: error
+the library of a 'CLang' is a string literal

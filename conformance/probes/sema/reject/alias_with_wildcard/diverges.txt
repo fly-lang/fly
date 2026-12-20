@@ -1,1 +1,0 @@
-fly-lang/fly#560 point 5: an alias with a wildcard only gets the unused-import warning

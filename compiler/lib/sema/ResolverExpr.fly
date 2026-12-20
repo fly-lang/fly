@@ -612,6 +612,14 @@ public class ResolverExpr {
                             return
                         }
                     }
+                    // no base to read the field of (Reference 6.8)
+                    if scls != null {
+                        r.diagStr(parent.getLoc(), DiagID.err_sema_super_no_base,
+                            "'{scls.getName()}' has no base class")
+                    } else {
+                        r.diagStr(parent.getLoc(), DiagID.err_sema_super_no_base,
+                            "it is written in a method of a class that has a base")
+                    }
                     r.setCurrentExpr(null)
                     return
                 }

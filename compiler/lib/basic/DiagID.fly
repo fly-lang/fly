@@ -58,6 +58,7 @@ public enum DiagID {
     err_parser_multi_assign_call,
     err_parser_namespace_not_first,
     err_parser_multiple_namespace,
+    err_parser_alias_wildcard,
     err_parser_unexpected_top_level_token,
     err_parser_missing_return_type,
     err_parser_string_not_terminated,
@@ -235,6 +236,11 @@ public enum DiagID {
     note_sema_param_not_const,
     // fly-lang/fly#409: the old C bridge namespace fly.bridge is gone
     err_sema_bridge_removed,
+    err_sema_wildcard_not_namespace,
+    err_sema_function_no_body,
+    err_sema_bridge_literal,
+    err_sema_super_no_base,
+    err_sema_bridge_field,
     // fly-lang/fly#408: a file name that is not its namespace, a type or a function
     warn_sema_module_name,
     // fly-lang/fly#421: a library's file with no namespace is not in its headers
@@ -495,22 +501,25 @@ public string getDescription(const DiagID id) {
         return "'%0' was removed from the language: create the object with 'new' and release it with an explicit 'delete'"
     }
     if id == DiagID.err_parser_fail_too_many_expr {
-        return "'fail' accepts at most 3 expressions: (code, message, cause)"
+        return "'fail' accepts at most 2 expressions: a code and a message"
     }
     if id == DiagID.err_parser_multi_assign_call {
         return "the right side of a multi-assignment must be a function or method call"
     }
     if id == DiagID.err_parser_namespace_not_first {
-        return "'namespace' must be the first declaration in a file"
+        return "'namespace' must be the first declaration in a file, before every import"
     }
     if id == DiagID.err_parser_multiple_namespace {
         return "a file can contain only one 'namespace' declaration"
+    }
+    if id == DiagID.err_parser_alias_wildcard {
+        return "an alias names one namespace or symbol: it does not combine with a wildcard ('.*')"
     }
     if id == DiagID.err_parser_unexpected_top_level_token {
         return "unexpected '%0' at top level; expected a function, class, enum, struct, or import declaration"
     }
     if id == DiagID.err_parser_missing_return_type {
-        return "function or method declaration is missing a type; use 'void' for no value"
+        return "function '%0' is missing its return type: write 'void' when it returns no value"
     }
     if id == DiagID.err_parser_string_not_terminated {
         return "unterminated string literal: the closing '\"' is missing"
@@ -877,6 +886,21 @@ public string getDescription(const DiagID id) {
     }
     if id == DiagID.err_sema_capture_assign {
         return "'%0' is captured: it cannot be assigned"
+    }
+    if id == DiagID.err_sema_super_no_base {
+        return "'super' names the base class: %0"
+    }
+    if id == DiagID.err_sema_bridge_literal {
+        return "%0 is a string literal: it is read when the program is built"
+    }
+    if id == DiagID.err_sema_bridge_field {
+        return "a C function takes numbers, bools, pointers and strings: the field '%0' of its arguments is a '%1'"
+    }
+    if id == DiagID.err_sema_function_no_body {
+        return "function '%0' has no body: only a library header declares a function without one"
+    }
+    if id == DiagID.err_sema_wildcard_not_namespace {
+        return "a wildcard import ('.*') names a namespace, and '%0' is not one"
     }
     if id == DiagID.err_sema_bridge_removed {
         return "'%0' was removed: the C bridge is the namespace 'fly.bridge.c' (write 'import %1')"

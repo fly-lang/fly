@@ -24,6 +24,11 @@ public class ResolverDecl {
         fn.setFromHeader(r.isCurrentModuleHeader())
         fn.setNamespaceName(r.currentNsFlat())   // for mangling → matches fly_std_lib.a
         r.exitScope()
+        // only a header declares a function without a body (Reference 5.1): in a
+        // source, a call to it would have nothing to run
+        if node.getBody() == null && r.isCurrentModuleHeader() == false {
+            r.diagStr(node.getNameLoc(), DiagID.err_sema_function_no_body, node.getName())
+        }
 
         // Generic TEMPLATE: record its type params (declaration order — needed
         // for inference). A call finds it through its symbol, like any function.

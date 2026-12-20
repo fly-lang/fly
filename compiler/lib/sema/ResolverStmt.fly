@@ -1266,13 +1266,7 @@ public class ResolverStmt {
             second.accept(r)
             sf.setSecond(r.getCurrentExpr())
         }
-        ASTExpr third = node.getThirdExpr()
-        SemaExpr thirdE = null
-        if third != null {
-            third.accept(r)
-            thirdE = r.getCurrentExpr()
-        }
-        ResolverStmt.checkFailOperands(r, node, sf, thirdE)
+        ResolverStmt.checkFailOperands(r, node, sf)
         SemaBlockStmt blk = r.getCurrentSemaBlock()
         if blk != null {
             blk.addContent(sf)
@@ -1311,20 +1305,17 @@ public class ResolverStmt {
     // `int` implicitly needs a cast (`fail 3000000000` wrapped to a negative
     // code, and the process exited 0). A float, a bool, a struct and an
     // array are not operands; neither are two codes or messages, of which only
-    // the last was kept. `thirdE` is the third operand, always one too many.
-    public static void checkFailOperands(const Resolver r, const ASTFailStmt node, const SemaFailStmt sf,
-            const SemaExpr thirdE) {
+    // the last was kept. A third operand is the parser's error.
+    public static void checkFailOperands(const Resolver r, const ASTFailStmt node, const SemaFailStmt sf) {
         List<ASTExpr> asts = new List<ASTExpr>()
         List<SemaExpr> ops = new List<SemaExpr>()
         asts.add(node.getFirstExpr())
         ops.add(sf.getFirst())
         asts.add(node.getSecondExpr())
         ops.add(sf.getSecond())
-        asts.add(node.getThirdExpr())
-        ops.add(thirdE)
         bool code = false
         bool msg = false
-        for i in 0..2 {
+        for i in 0..1 {
             ASTExpr a = asts.get(i)
             SemaExpr e = ops.get(i)
             SemaType t = null

@@ -1,0 +1,2 @@
+main.fly:17:22: error
+the field 'box' of its arguments is a 'Box'

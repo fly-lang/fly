@@ -1,1 +1,0 @@
-fly-lang/fly#560 point 8: the report of a failure lacks the line of the function that raised it when that function starts on the first line of its file

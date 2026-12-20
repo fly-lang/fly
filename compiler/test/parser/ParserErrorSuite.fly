@@ -29,7 +29,7 @@ suite ParserErrorSuite {
             ASTModule mod = p.parseModule("t")
             assert.assertFalse(p.isSuccess(), 10)
             StoringDiagnosticConsumer sink = p.getSink()
-            assert.assertTrue(str.contains(sink.getMessage(0), "at most 3"), 11)
+            assert.assertTrue(str.contains(sink.getMessage(0), "at most 2"), 11)
             delete p
         }
     }

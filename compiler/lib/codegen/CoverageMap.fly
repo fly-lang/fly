@@ -348,7 +348,6 @@ public class CoverageMap : ASTVisitor {
     public void visit(const ASTFailStmt node) {
         this.expr(node.getFirstExpr())
         this.expr(node.getSecondExpr())
-        this.expr(node.getThirdExpr())
     }
     public void visit(const ASTReturnStmt node) {
         for e in node.getExprs() {

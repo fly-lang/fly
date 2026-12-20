@@ -902,6 +902,23 @@ public class Frontend {
                 if parts.size() == 0 {
                     string src = quiet.readStr(full)
                     older = HeaderGen.olderAbi(src)
+                    // a header the compiler cannot place (Reference 13.2): one without
+                    // its first line, which it would not read at all, or one of a later
+                    // Fly, whose layout it does not know
+                    int abi = HeaderGen.abiOf(src)
+                    string refused = ""
+                    if abi < 0 && HeaderGen.bridgeText(src) == false {
+                        refused = "has no '// fly-abi' line, so it was not written by 'fly --lib' or was cut"
+                    } elsif abi > HeaderGen.abiVersion() {
+                        refused = "was written by a newer Fly (headers of version {abi}, this Fly reads "
+                            + "version {HeaderGen.abiVersion()})"
+                    }
+                    if str.isEmpty(refused) == false {
+                        io.printErrLn("error: '{full}' {refused}: rebuild the library with this Fly")
+                        this.walkFailed = true
+                        delete parts
+                        continue
+                    }
                     // one header holds the files of a namespace whose names meet
                     // (fly-lang/fly#411): each part is a module of its own, and the
                     // cache keeps them together when all of them parsed

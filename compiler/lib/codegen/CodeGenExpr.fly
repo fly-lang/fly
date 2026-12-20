@@ -640,9 +640,8 @@ public class CodeGenExpr : SemaVisitor {
         if loc == null {
             return ""
         }
-        if loc.isInvalid() {
-            return ""
-        }
+        // not isInvalid(): a function on the first byte of its file has the location 0
+        // too; a synthetic location has no source manager
         SourceManager sm = loc.getSourceManager()
         if sm == null {
             return ""

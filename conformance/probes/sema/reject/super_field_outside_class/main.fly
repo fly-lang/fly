@@ -1,0 +1,8 @@
+// `super` outside a method has no class, and no base (it stopped the compiler,
+// fly-lang/fly#561).
+int get() {
+    return super.k
+}
+
+void main() {
+}

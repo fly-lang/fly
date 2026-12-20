@@ -1,0 +1,11 @@
+// The first line of a header, `// fly-abi <version>`, says how it lays out and passes values:
+// a header without it is refused, not skipped (fly-lang/fly#561).
+namespace probe.prog
+
+import probe.geom
+
+void main() {
+    if geom.area(2, 3) != 6 {
+        fail 1
+    }
+}

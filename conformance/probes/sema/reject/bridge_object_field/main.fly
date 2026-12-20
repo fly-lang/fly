@@ -1,0 +1,19 @@
+// The arguments of a C function are numbers, bools, pointers and strings: an object
+// field has no C counterpart (it got no diagnostic, fly-lang/fly#561).
+import fly.bridge.c.Args
+import fly.bridge.c.CLang
+
+class Box {
+}
+
+struct BoxArgs : Args {
+    Box box
+}
+
+void main() {
+    CLang c = new CLang("c")
+    BoxArgs a = new BoxArgs()
+    long n = 0
+    c.call("strlen", a, n)
+    delete c
+}

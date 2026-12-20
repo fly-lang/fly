@@ -600,10 +600,6 @@ public class LspNavVisitor : ASTVisitor {
         if e2 != null {
             e2.accept(this)
         }
-        ASTExpr e3 = node.getThirdExpr()
-        if e3 != null {
-            e3.accept(this)
-        }
     }
 
     // Its body.

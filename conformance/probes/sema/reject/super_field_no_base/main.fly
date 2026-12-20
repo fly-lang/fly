@@ -1,0 +1,11 @@
+// `super.f` reads a field of the base class: a class without a base has none to read
+// (it stopped the compiler, fly-lang/fly#561).
+class A {
+    int k
+    public int get() {
+        return super.k
+    }
+}
+
+void main() {
+}

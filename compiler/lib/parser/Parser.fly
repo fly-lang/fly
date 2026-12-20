@@ -1589,6 +1589,7 @@ public class Parser {
         ASTModule m = ASTBuilder.CreateModule(this.curLoc(), name)
         this.module = m
         bool namespaceSeen = false
+        bool declSeen = false       // an import or a declaration: a namespace after it is an error
         bool go = true
         while go {
             if this.curIsEof() {
@@ -1597,12 +1598,16 @@ public class Parser {
                 if namespaceSeen {
                     this.reportErr(DiagID.err_parser_multiple_namespace)
                     go = false
+                } elsif declSeen {
+                    this.reportErr(DiagID.err_parser_namespace_not_first)
+                    go = false
                 } else {
                     ASTNameSpace _ns = this.parseNameSpace()
                     namespaceSeen = true
                 }
             } else {
                 this.parseNode(m)
+                declSeen = true
                 if this.hadErr() {
                     go = false
                 }
@@ -1712,8 +1717,11 @@ public class Parser {
             this.bump()
             wildcard = true
         }
-        // alias: 'as' name
+        // alias: 'as' name, never with a wildcard
         if this.curIsKw("as") {
+            if wildcard {
+                this.reportErrAt(loc, DiagID.err_parser_alias_wildcard, "")
+            }
             this.bump()
             if this.curIsNamePart() {
                 ASTName a = ASTBuilder.CreateName(this.curText(), this.curLoc())
@@ -2130,6 +2138,21 @@ public class Parser {
         return nextDecl == false
     }
 
+    // bridgeHeader — is this the header of fly.llvm or fly.runtime, whose functions are
+    // written without a return type?
+    bool bridgeHeader() {
+        ASTNameSpace ns = this.module.getNameSpace()
+        if ns == null {
+            return false
+        }
+        List<ASTName> nn = ns.getNames()
+        if nn.size() != 2 || nn.get(0).getName() != "fly" {
+            return false
+        }
+        string last = nn.get(1).getName()
+        return last == "llvm" || last == "runtime"
+    }
+
     // ── ParseFunction ─────────────────────────────────────────────────────────
     // A function at the top level, its modifiers already read: `T name(…)`, `T, U name(…)` or
     // `name(…)`, which returns nothing. The body may be missing, as in a header. null, with an
@@ -2140,7 +2163,8 @@ public class Parser {
         // or `public name<T>(params)` — a bare IDENT whose declaration reaches
         // `(` with no name in between declares a VOID function with the return
         // type omitted. Without this the whole header module fails to parse and
-        // is silently dropped (fly.llvm was never registered, V4).
+        // is silently dropped (fly.llvm was never registered, V4). Anywhere else
+        // the return type is missing, an error (Reference 5.1).
         if this.cur.kind == TokenKind.IDENT {
             bool headerFn = this.nxtIsPunct("(")
             if headerFn == false {
@@ -2154,6 +2178,9 @@ public class Parser {
             if headerFn {
                 string hn = this.curText()
                 SourceLocation hnloc = this.curLoc()   // the NAME token
+                if this.bridgeHeader() == false {
+                    this.reportErrAt(hnloc, DiagID.err_parser_missing_return_type, hn)
+                }
                 this.bump()
                 List<ASTType> htp = new List<ASTType>()
                 if this.curIsPunct("<") {
@@ -2576,7 +2603,7 @@ public class Parser {
         }
     }
 
-    // ── fail: `fail [code [, msg]]`, a third operand for Sema to refuse ─────────────────────────────────
+    // ── fail: `fail [code [, msg]]`, a third operand is an error ─────────────────────────────────────────
     // The operands may begin on the next line: whatever can begin an expression after `fail` is
     // read as its first one.
     public void parseFail(const ASTBlockStmt block) {
@@ -2592,12 +2619,7 @@ public class Parser {
                 ASTExpr e2 = this.parseExpr()
                 s.setSecondExpr(e2)
                 if this.curIsPunct(",") {
-                    this.bump()
-                    ASTExpr e3 = this.parseExpr()
-                    s.setThirdExpr(e3)
-                    if this.curIsPunct(",") {
-                        this.reportErr(DiagID.err_parser_fail_too_many_expr)
-                    }
+                    this.reportErr(DiagID.err_parser_fail_too_many_expr)
                 }
             }
         }
