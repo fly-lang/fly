@@ -1154,6 +1154,171 @@ suite SyncSuite {
             assert.assertTrue(total == 2000 * 111 + 9 * 2 + 90 * 3 + 900 * 4 + 1001 * 5, 1203)
         }
     }
+
+    // Objects come from spans of the thread that creates them; another thread that
+    // deletes one hands it back to its owner (fly-lang/fly#553).
+    void objectTest() {
+        case "objects made by a thread and deleted by another, thread after thread": {
+            long sum = 0
+            for round in 1..3 {
+                sync.Channel<SyncBox> ch = new sync.Channel<SyncBox>(64)
+                sync.Thread producer = sync.spawn(() {
+                    for i in 1..100000 {
+                        SyncBox box = new SyncBox()
+                        box.n = i
+                        box.text = "box {i}"
+                        ch.send(box)
+                    }
+                    ch.close()
+                })
+                for box in ch {
+                    sum = sum + box.n + str.len(box.text)
+                    delete box
+                }
+                producer.join()
+                delete producer
+                delete ch
+            }
+            // "box {i}" is 5 to 10 bytes
+            long digits = 9 * 5 + 90 * 6 + 900 * 7 + 9000 * 8 + 90000 * 9 + 10
+            assert.assertTrue(sum == 3 * (5000050000 + digits), 1211)
+        }
+        case "objects made by main and deleted by four threads, then made again": {
+            sync.AtomicLong seen = new sync.AtomicLong(0)
+            long made = 0
+            for round in 1..3 {
+                sync.Channel<SyncBox> ch = new sync.Channel<SyncBox>(64)
+                sync.Group g = new sync.Group()
+                for k in 1..4 {
+                    g.spawn(() {
+                        for box in ch {
+                            seen.add(box.n)
+                            delete box
+                        }
+                    })
+                }
+                for i in 1..100000 {
+                    SyncBox box = new SyncBox()
+                    box.n = i + round
+                    made = made + box.n
+                    ch.send(box)
+                }
+                ch.close()
+                g.wait()
+                delete g
+                delete ch
+            }
+            assert.assertTrue(seen.get() == made, 1212)
+            delete seen
+        }
+        case "four threads make and delete their own objects, and leave some to main": {
+            sync.Channel<SyncBox> kept = new sync.Channel<SyncBox>(4096)
+            sync.Group g = new sync.Group()
+            for k in 1..4 {
+                g.spawn(() {
+                    SyncBox last = new SyncBox()
+                    for i in 1..200000 {
+                        SyncBox box = new SyncBox()
+                        box.n = last.n + 1
+                        delete last
+                        last = box
+                        if i % 200 == 0 {
+                            SyncBox left = new SyncBox()
+                            left.n = i
+                            kept.send(left)
+                        }
+                    }
+                    if last.n != 200000 {
+                        fail 1, "an object of the thread changed: {last.n}"
+                    }
+                    delete last
+                })
+            }
+            g.wait()
+            kept.close()
+            long total = 0
+            int count = 0
+            for box in kept {
+                total = total + box.n
+                count = count + 1
+                delete box
+            }
+            delete g
+            delete kept
+            assert.assertEqI(count, 4000, 1213)
+            assert.assertTrue(total == 4 * 200 * 500500, 1214)
+        }
+        case "threads inside wipe calls beside threads that delete their own objects": {
+            sync.AtomicLong sum = new sync.AtomicLong(0)
+            sync.Group g = new sync.Group()
+            for k in 1..2 {
+                g.spawn(() {
+                    SyncBox mine = new SyncBox()
+                    for round in 1..200 {
+                        sum.add(syncWipeBoxes(mine, 500))
+                    }
+                    delete mine
+                })
+                g.spawn(() {
+                    for i in 1..100000 {
+                        SyncBox box = new SyncBox()
+                        box.n = i
+                        sum.add(box.n - i)
+                        delete box
+                    }
+                })
+            }
+            g.wait()
+            delete g
+            assert.assertTrue(sum.get() == 2 * 200 * 125250, 1215)
+            delete sum
+        }
+        case "an object deleted by main after another thread deleted it": {
+            SyncBox box = new SyncBox()
+            sync.Channel<SyncBox> ch = new sync.Channel<SyncBox>(1)
+            ch.send(box)
+            ch.close()
+            sync.Thread t = sync.spawn(() {
+                for sent in ch {
+                    delete sent
+                }
+            })
+            t.join()
+            delete t
+            delete ch
+            delete box
+        } expect fail 134, "double delete of a 'SyncBox'"
+        case "an object of a thread deleted twice by main": {
+            sync.Channel<SyncBox> ch = new sync.Channel<SyncBox>(1)
+            sync.Thread t = sync.spawn(() {
+                ch.send(new SyncBox())
+            })
+            SyncBox box = null
+            bool got = false
+            got, box = ch.receive()
+            t.join()
+            delete t
+            delete ch
+            SyncBox again = box
+            delete box
+            delete again
+        } expect fail 134, "double delete of a 'SyncBox'"
+    }
+}
+
+// syncWipeBoxes — `n` objects the call makes, which `wipe` frees, and one it deletes
+// itself; `mine` was made before the call, by the same thread. The sum of 1..n.
+long syncWipeBoxes(const SyncBox mine, const int n) wipe {
+    long sum = 0
+    for i in 1..n {
+        SyncBox box = new SyncBox()
+        box.n = i
+        mine.n = box.n
+        sum = sum + mine.n
+    }
+    SyncBox gone = new SyncBox()
+    delete gone
+    return sum
 }
 
 // syncChurn — `rounds` times: an object made and deleted, a failure made and handled.

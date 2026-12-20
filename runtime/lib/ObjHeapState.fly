@@ -33,10 +33,11 @@ import fly.llvm
 // the heap's own data, and the slot keeps what `delete` wrote in its first word,
 // the class's dead method table (a call on a deleted object stops with a message).
 //
-// A small span starts with its header and two bitmaps, one bit per slot: live and
+// A small span starts with its header and four bitmaps, one bit per slot: live,
 // child (the walk of the static fields met the object; else its destructors are
-// running, obj_dying). Slots never used yet are taken from a bump index, so a
-// fresh span is not touched slot by slot.
+// running, obj_dying), and the two that threads which do not own the span write
+// (below). Slots never used yet are taken from a bump index, so a fresh span is
+// not touched slot by slot.
 //
 // A pointer outside the region is not ours: obj_free hands it to the system
 // free() (objects allocated by seed-compiled code during the bootstrap, and by
@@ -57,12 +58,15 @@ import fly.llvm
 //              buffers of the containers (buf_alloc) and of the strings: the data
 //              blocks of the thread of main, as a thread's own block below
 //   3008 the spans of main with slots other threads gave back   3016 not used
+//   3024 the table of the classes of main, its size, its count, and the class
+//        it was last asked for with its state (as a thread's, to 3063)
 // Span header, byte offsets:
 //   0 kind (1 small, 2 large, 3 pooled small, 4 free large run, 5 arrays)   4 class
 //   8 slot size   12 slot count   16 live   20 bump index   24 search hint (word)
 //   32 next   40 prev   48 in partial list   52 first slot offset
 //   56 span count   64 committed (pooled)   72 ceil(2^40 / slot size) (small)   76 child (large)
-//   84 bitmap bytes   88 first number in the release walk   96 object size (large)
+//   84 bitmap bytes   88 first number in the release walk   96 object size (large),
+//   the data blocks of the thread that owns the span (small; 0: no thread, the lock)
 //   104 the class's state (0: none)
 //   112 next span of the same wipe call   120 that wipe call's frame (0: none)
 //   128 bitmaps (small)
@@ -84,6 +88,24 @@ import fly.llvm
 // joins its owner's list at 960; the owner takes those slots when its current
 // span is full. The block of a thread that ended waits, with its spans, for the
 // next thread that needs one. Only a fresh span takes the heap's lock.
+//
+// The objects of a thread (fly-lang/fly#553). Once a thread was spawned, each
+// thread has a state of its own for every class it creates objects of (64 bytes,
+// the layout of the class's, then 40 the class's state, 48 the thread's data
+// blocks), found through a table in its data blocks:
+//   976   the table ({ class state, own state } pairs, open addressing)
+//   984   its capacity   992 its count
+//   1000  the class state it was last asked for   1008 the thread's state of it
+// The spans of that state are the thread's (96 of the header): it takes a slot
+// and gives one back with no lock and no atomic operation, as a program with one
+// thread does. Another thread that deletes one of its objects marks it in the
+// span's third bitmap while the destructors run and, once they are over, in the
+// fourth; then the span joins the owner's list at 960, as a span of data blocks
+// does, and the owner takes the slot back when its current span is full. A span
+// with no owner is as before, under the lock: those made before the first
+// thread, those of a wipe call, a run of a large object. An empty span of a
+// class's pool is the only one a thread takes over.
+//
 // The generated code of an optimized module reads and writes a small span and
 // the control block itself (compiler/lib/codegen/CodeGenHeap.fly,
 // fly-lang/fly#539): a change of these offsets is a change there.
@@ -126,6 +148,7 @@ class ObjHeapState {
     static long dataKey = 0
     static int dataOn = 0           // 1 while a thread may take data blocks from its own spans (ohQuick)
     static pointer dataOrphans = 0  // the blocks of the threads that ended
+    static int objOn = 0            // 1 while a thread takes objects from its own spans (ohQuick)
     public ObjHeapState() { }
 }
 
@@ -755,6 +778,15 @@ private void ohQuick() {
         }
     }
     ObjHeapState.dataOn = d
+    int o = 0
+    if ObjHeapState.state == 1 && ObjHeapState.threaded != 0 && ObjHeapState.dataState == 1 {
+        long over = 0
+        llvm.ptrReadLong(ObjHeapState.base, 64, over)
+        if over == 0 {
+            o = 1
+        }
+    }
+    ObjHeapState.objOn = o
     pointer g = ObjHeapState.gate
     if g != 0 {
         int qa = 0
@@ -842,11 +874,11 @@ private void ohInit() {
         // slots and bitmaps share the span: shrink the count until both fit
         int n = 65536 / size
         int bmBytes = ((n + 63) / 64) * 8
-        int first = (128 + 2 * bmBytes + 15) / 16 * 16
+        int first = (128 + 4 * bmBytes + 15) / 16 * 16
         while first + n * size > 65536 {
             n = n - 1
             bmBytes = ((n + 63) / 64) * 8
-            first = (128 + 2 * bmBytes + 15) / 16 * 16
+            first = (128 + 4 * bmBytes + 15) / 16 * 16
         }
         llvm.ptrPokeInt(cb, 768 + 4 * c, size)
         llvm.ptrPokeInt(cb, 896 + 4 * c, n)
@@ -1307,6 +1339,14 @@ public void obj_alloc_in(const ulong size, const pointer st, pointer out) {
                 ohTakeSlot(sp, out)
                 return
             }
+        }
+    }
+    if ObjHeapState.objOn != 0 && st != 0 && size <= 2048 {
+        pointer mine = 0
+        ohObjTake(size, st, mine)
+        if mine != 0 {
+            out = mine
+            return
         }
     }
     if ObjHeapState.state != 1 {
@@ -2566,9 +2606,9 @@ private void ohDataCollect(const pointer s, int out) {
     out = n
 }
 
-// ohDataDrain — every span of the data blocks `t` on which another thread gave a
-// slot back: the slots leave the live set and the span joins the spans with
-// room, or the empty ones. A span leaves the list before its slots are looked
+// ohDataDrain — every span of the data blocks `t`, of data or of objects, on which
+// another thread gave a slot back: the slots leave the live set and the span joins
+// the spans with room, or the empty ones. A span leaves the list before its slots are looked
 // at, so one given back meanwhile puts it on the list again.
 private void ohDataDrain(const pointer t) {
     long head = 0
@@ -2588,12 +2628,14 @@ private void ohDataDrain(const pointer t) {
         fly.runtime.atomic_fetch_add_i32(s + 28, 0 - 1, was)
         int kind = 0
         llvm.ptrReadInt(s, 0, kind)
+        int got = 0
         if kind == 5 {
-            int got = 0
             ohDataCollect(s, got)
-            if got > 0 && tearing == 0 {
-                obj_freed(s)
-            }
+        } elsif kind == 1 {
+            ohObjCollect(s, got)
+        }
+        if got > 0 && tearing == 0 {
+            obj_freed(s)
         }
     }
 }
@@ -2789,6 +2831,412 @@ private void ohDataGive(const pointer s, const long a) {
     }
 }
 
+// ── the objects of a thread (fly-lang/fly#553) ───────────────────────────────
+
+// ohBitsOr — set `bits` in the word at `at`, which other threads write too.
+private void ohBitsOr(const pointer at, const long bits) {
+    long cur = 0
+    fly.runtime.atomic_load_i64(at, cur)
+    long seen = 0
+    fly.runtime.atomic_cas_i64(at, cur, cur | bits, seen)
+    while seen != cur {
+        cur = seen
+        fly.runtime.atomic_cas_i64(at, cur, cur | bits, seen)
+    }
+}
+
+// ohBitsTake — the word at `at`, which other threads write too, left at 0.
+private void ohBitsTake(const pointer at, long out) {
+    long cur = 0
+    fly.runtime.atomic_load_i64(at, cur)
+    long seen = 0
+    fly.runtime.atomic_cas_i64(at, cur, 0, seen)
+    while seen != cur {
+        cur = seen
+        fly.runtime.atomic_cas_i64(at, cur, 0, seen)
+    }
+    out = cur
+}
+
+// ohBitsClear — clear `bits` in the word at `at`, which other threads write too.
+private void ohBitsClear(const pointer at, const long bits) {
+    long keep = bits ^ (0 - 1)
+    long cur = 0
+    fly.runtime.atomic_load_i64(at, cur)
+    long seen = 0
+    fly.runtime.atomic_cas_i64(at, cur, cur & keep, seen)
+    while seen != cur {
+        cur = seen
+        fly.runtime.atomic_cas_i64(at, cur, cur & keep, seen)
+    }
+}
+
+// ohMine — the state of the class `st` of the thread whose data blocks are `t`,
+// made on its first object.
+private void ohMine(const pointer t, const pointer st, pointer out) {
+    long key = (long)st
+    long last = 0
+    llvm.ptrReadLong(t, 1000, last)
+    if last == key {
+        llvm.ptrReadLong(t, 1008, out)
+        return
+    }
+    llvm.ptrPokeLong(t, 1000, key)
+    long tl = 0
+    llvm.ptrReadLong(t, 976, tl)
+    long cap = 0
+    llvm.ptrReadLong(t, 984, cap)
+    if tl != 0 {
+        pointer tab = tl
+        long mask = cap - 1
+        long h = (key >> 4) & mask
+        bool go = true
+        while go {
+            pointer e = tab + h * 16
+            long k = 0
+            llvm.ptrReadLong(e, 0, k)
+            if k == key {
+                llvm.ptrReadLong(e, 8, out)
+                llvm.ptrPokeLong(t, 1008, (long)out)
+                return
+            }
+            if k == 0 {
+                go = false
+            } else {
+                h = (h + 1) & mask
+            }
+        }
+    }
+    // a new class for this thread: grow the table at half full
+    long count = 0
+    llvm.ptrReadLong(t, 992, count)
+    if count * 2 >= cap {
+        long ncap = 16
+        if cap != 0 {
+            ncap = cap * 2
+        }
+        pointer nt = 0
+        fly.runtime.malloc((ulong)(ncap * 16), nt)
+        if nt == 0 {
+            fly.runtime.mem_oom()
+        }
+        pointer nbytes = ncap * 16
+        llvm.memset(nt, 0, nbytes)
+        if tl != 0 {
+            pointer old = tl
+            long i = 0
+            while i < cap {
+                long k2 = 0
+                llvm.ptrReadLong(old, i * 16, k2)
+                if k2 != 0 {
+                    long v2 = 0
+                    llvm.ptrReadLong(old, i * 16 + 8, v2)
+                    ohWipePut(nt, ncap, k2, v2)
+                }
+                i = i + 1
+            }
+            fly.runtime.free(old)
+        }
+        llvm.ptrPokeLong(t, 976, (long)nt)
+        llvm.ptrPokeLong(t, 984, ncap)
+        tl = (long)nt
+        cap = ncap
+    }
+    pointer w = 0
+    fly.runtime.malloc(64, w)
+    if w == 0 {
+        fly.runtime.mem_oom()
+    }
+    llvm.memset(w, 0, 64)
+    llvm.ptrPokeLong(w, 40, key)
+    llvm.ptrPokeLong(w, 48, (long)t)
+    pointer tab2 = tl
+    ohWipePut(tab2, cap, key, (long)w)
+    llvm.ptrPokeLong(t, 992, count + 1)
+    llvm.ptrPokeLong(t, 1008, (long)w)
+    out = w
+}
+
+// ohObjGiven — how many live slots of span `s` a thread that does not own it
+// gave back, which its owner has not taken back yet.
+private void ohObjGiven(const pointer s, int out) {
+    out = 0
+    long owner = 0
+    llvm.ptrReadLong(s, 96, owner)
+    if owner == 0 {
+        return
+    }
+    int bmBytes = 0
+    llvm.ptrReadInt(s, 84, bmBytes)
+    int words = bmBytes / 8
+    long one = 1
+    int n = 0
+    int k = 0
+    while k < words {
+        long g = 0
+        llvm.ptrReadLong(s, 128 + 3 * bmBytes + k * 8, g)
+        if g != 0 {
+            long w = 0
+            llvm.ptrReadLong(s, 128 + k * 8, w)
+            g = g & w
+            while g != 0 {
+                int bit = 0
+                llvm.cttz(g, bit)
+                g = g ^ (one << bit)
+                n = n + 1
+            }
+        }
+        k = k + 1
+    }
+    out = n
+}
+
+// ohObjCollect — the objects of span `s` that other threads deleted leave its
+// live set, with their marks: how many. Called by the thread that owns the span.
+private void ohObjCollect(const pointer s, int out) {
+    int bmBytes = 0
+    llvm.ptrReadInt(s, 84, bmBytes)
+    int words = bmBytes / 8
+    int n = 0
+    int low = 0 - 1
+    long one = 1
+    int k = 0
+    while k < words {
+        long g = 0
+        llvm.ptrReadLong(s, 128 + 3 * bmBytes + k * 8, g)
+        if g != 0 {
+            ohBitsTake(s + 128 + 3 * bmBytes + k * 8, g)
+            long keep = g ^ (0 - one)
+            long w = 0
+            llvm.ptrReadLong(s, 128 + k * 8, w)
+            // a slot that is not live was given back twice: it counts once
+            g = g & w
+            llvm.ptrPokeLong(s, 128 + k * 8, w & keep)
+            long d = 0
+            llvm.ptrReadLong(s, 128 + bmBytes + k * 8, d)
+            llvm.ptrPokeLong(s, 128 + bmBytes + k * 8, d & keep)
+            ohBitsClear(s + 128 + 2 * bmBytes + k * 8, keep ^ (0 - one))
+            while g != 0 {
+                int bit = 0
+                llvm.cttz(g, bit)
+                g = g ^ (one << bit)
+                n = n + 1
+            }
+            if low < 0 {
+                low = k
+            }
+        }
+        k = k + 1
+    }
+    if n > 0 {
+        int live = 0
+        llvm.ptrReadInt(s, 16, live)
+        llvm.ptrPokeInt(s, 16, live - n)
+        int hint = 0
+        llvm.ptrReadInt(s, 24, hint)
+        if low < hint {
+            llvm.ptrPokeInt(s, 24, low)
+        }
+    }
+    out = n
+}
+
+// ohObjSpan — an empty span for size class c of the state `ps` that the thread of
+// the data blocks `t` has of the class `st`: one of its own pooled spans, else,
+// under the heap's lock, one of the class's or a fresh one. Header and bitmaps
+// zeroed; of a span that was the thread's, not the two words other threads write
+// (28 and 112): one of them may still be putting the span, empty since, on the list.
+private void ohObjSpan(const int c, const pointer t, const pointer ps, const pointer st, pointer out) {
+    pointer cb = ObjHeapState.base
+    pointer s = 0
+    ohTakePooled(ps, s)
+    bool own = s != 0
+    if s == 0 {
+        ohLock()
+        ohTakePooled(st, s)
+        if s == 0 {
+            ohBump(1, s)
+        }
+        ohUnlock()
+    }
+    out = s
+    if s == 0 {
+        return
+    }
+    int first = 0
+    llvm.ptrReadInt(cb, 1024 + 4 * c, first)
+    if own {
+        pointer head = 28
+        llvm.memset(s, 0, head)
+        pointer mid = 80
+        llvm.memset(s + 32, 0, mid)
+        pointer rest = first - 120
+        llvm.memset(s + 120, 0, rest)
+    } else {
+        pointer all = first
+        llvm.memset(s, 0, all)
+    }
+    int v = 0
+    llvm.ptrPokeInt(s, 0, 1)
+    llvm.ptrPokeInt(s, 4, c)
+    llvm.ptrReadInt(cb, 768 + 4 * c, v)
+    llvm.ptrPokeInt(s, 8, v)
+    long one = 1
+    llvm.ptrPokeLong(s, 72, ((one << 40) + v - 1) / v)
+    llvm.ptrReadInt(cb, 896 + 4 * c, v)
+    llvm.ptrPokeInt(s, 12, v)
+    llvm.ptrPokeInt(s, 52, first)
+    llvm.ptrPokeLong(s, 56, 1)
+    llvm.ptrPokeLong(s, 64, 1)
+    llvm.ptrReadInt(cb, 1152 + 4 * c, v)
+    llvm.ptrPokeInt(s, 84, v)
+    llvm.ptrPokeLong(s, 96, (long)t)
+    llvm.ptrPokeLong(s, 104, (long)ps)
+}
+
+// ohObjRefill — the current span of the state `ps` (size class c) is full, or
+// there is none: the objects other threads deleted first, then a span with room,
+// then an empty one. 0 when the region is full.
+private void ohObjRefill(const int c, const pointer t, const pointer ps, const pointer st, pointer out) {
+    out = 0
+    long cur = 0
+    llvm.ptrReadLong(ps, 0, cur)
+    if cur != 0 {
+        pointer cs = cur
+        int got = 0
+        ohObjCollect(cs, got)
+    }
+    long given = 0
+    llvm.ptrReadLong(t, 960, given)
+    if given != 0 {
+        ohDataDrain(t)
+    }
+    if cur != 0 {
+        pointer now = cur
+        int live = 0
+        llvm.ptrReadInt(now, 16, live)
+        int count = 0
+        llvm.ptrReadInt(now, 12, count)
+        if live < count {
+            out = now
+            return
+        }
+    }
+    long part = 0
+    llvm.ptrReadLong(ps, 8, part)
+    pointer s = part
+    if part != 0 {
+        ohPartialRemove(s, ps + 8)
+    } else {
+        ohObjSpan(c, t, ps, st, s)
+    }
+    if s != 0 {
+        llvm.ptrPokeLong(ps, 0, (long)s)
+    }
+    out = s
+}
+
+// ohObjTake — a slot for an object of `size` bytes (2 KiB at most) of the class
+// `st`, from the spans the calling thread has of that class, in a program that
+// started a thread. 0 inside a wipe call, whose objects go to the call's spans,
+// and when the region is full: obj_alloc_in goes on, under the lock.
+private void ohObjTake(const ulong size, const pointer st, pointer out) {
+    out = 0
+    if ObjHeapState.wipes != 0 {
+        pointer fr = 0
+        ohWipeCur(fr)
+        if fr != 0 {
+            return
+        }
+    }
+    pointer t = 0
+    fly.runtime.tls_get(ObjHeapState.dataKey, t)
+    if t == 0 {
+        ohDataJoin(t)
+    }
+    pointer ps = 0
+    ohMine(t, st, ps)
+    long now = 0
+    llvm.ptrReadLong(ps, 0, now)
+    pointer s = now
+    int live = 0
+    int count = 0
+    if now != 0 {
+        llvm.ptrReadInt(s, 16, live)
+        llvm.ptrReadInt(s, 12, count)
+    }
+    if live == count {
+        int units = (int)((size + 15) / 16)
+        if units == 0 {
+            units = 1
+        }
+        byte cbyte = 0
+        llvm.ptrByteAt(ObjHeapState.base, 1280 + units, cbyte)
+        int c = cbyte & 255
+        ohObjRefill(c, t, ps, st, s)
+    }
+    if s != 0 {
+        ohTakeSlot(s, out)
+    }
+}
+
+// ohObjGive — the object at `a` goes back to span `s`, which belongs to the
+// thread of the data blocks `owner`. That thread clears the slot as a program
+// with one thread does; any other sets the slot's bit in the span's fourth bitmap
+// and, the first to do so since the owner last looked, puts the span on the
+// owner's list. A slot already free, or given back, is ignored, as obj_free does.
+private void ohObjGive(const pointer s, const long a, const long owner) {
+    int idx = 0
+    ohSlot(s, a, idx)
+    if idx < 0 {
+        return
+    }
+    int at = 128 + (idx >> 6) * 8
+    long one = 1
+    long m = one << (idx & 63)
+    long w = 0
+    llvm.ptrReadLong(s, at, w)
+    if (w & m) == 0 {
+        return
+    }
+    pointer t = 0
+    fly.runtime.tls_get(ObjHeapState.dataKey, t)
+    if owner == (long)t {
+        ohClearSlot(s, idx)
+        int hint = 0
+        llvm.ptrReadInt(s, 24, hint)
+        if (idx >> 6) < hint {
+            llvm.ptrPokeInt(s, 24, idx >> 6)
+        }
+        obj_freed(s)
+        return
+    }
+    int bmBytes = 0
+    llvm.ptrReadInt(s, 84, bmBytes)
+    long had = 0
+    llvm.ptrReadLong(s, at + 3 * bmBytes, had)
+    if (had & m) != 0 {
+        return
+    }
+    ohBitsOr(s + at + 3 * bmBytes, m)
+    int was = 0
+    fly.runtime.atomic_cas_i32(s + 28, 0, 1, was)
+    if was != 0 {
+        return
+    }
+    pointer ob = owner
+    long head = 0
+    fly.runtime.atomic_load_i64(ob + 960, head)
+    llvm.ptrPokeLong(s, 112, head)
+    long seen = 0
+    fly.runtime.atomic_cas_i64(ob + 960, head, (long)s, seen)
+    while seen != head {
+        head = seen
+        llvm.ptrPokeLong(s, 112, head)
+        fly.runtime.atomic_cas_i64(ob + 960, head, (long)s, seen)
+    }
+}
+
 // ── release of objects ───────────────────────────────────────────────────────
 
 // obj_begin — `delete` is about to release `p`: 0 go on (live, or not ours), 1 skip it,
@@ -2833,6 +3281,55 @@ public void obj_begin(const pointer p, int out) {
             return
         }
     }
+    if ObjHeapState.objOn != 0 {
+        // a span of a thread (fly-lang/fly#553): the same checks, and the mark its
+        // owner or another thread leaves, in one visit
+        pointer tb = ObjHeapState.base
+        long tend = 0
+        llvm.ptrReadLong(tb, 8, tend)
+        long ta = (long)p
+        if ta < (long)tb + 65536 || ta >= tend {
+            return
+        }
+        pointer ts = ta & (0 - 65536)
+        int tkind = 0
+        llvm.ptrReadInt(ts, 0, tkind)
+        long owner = 0
+        llvm.ptrReadLong(ts, 96, owner)
+        if tkind == 1 && owner != 0 {
+            int ti = 0
+            ohSlot(ts, ta, ti)
+            if ti < 0 {
+                out = 2
+                return
+            }
+            int tat = 128 + (ti >> 6) * 8
+            long tone = 1
+            long tm = tone << (ti & 63)
+            int tbm = 0
+            llvm.ptrReadInt(ts, 84, tbm)
+            long tlive = 0
+            llvm.ptrReadLong(ts, tat, tlive)
+            long tdying = 0
+            llvm.ptrReadLong(ts, tat + tbm, tdying)
+            long theirs = 0
+            llvm.ptrReadLong(ts, tat + 2 * tbm, theirs)
+            long given = 0
+            llvm.ptrReadLong(ts, tat + 3 * tbm, given)
+            if (tlive & tm) == 0 || ((tdying | theirs | given) & tm) != 0 {
+                out = 2
+                return
+            }
+            pointer me = 0
+            fly.runtime.tls_get(ObjHeapState.dataKey, me)
+            if owner == (long)me {
+                llvm.ptrPokeLong(ts, tat + tbm, tdying | tm)
+            } else {
+                ohBitsOr(ts + tat + 2 * tbm, tm)
+            }
+            return
+        }
+    }
     obj_check(p, out)
     if out == 0 {
         obj_dying(p)
@@ -2864,12 +3361,21 @@ public void obj_free(const pointer p) {
         fly.runtime.free(p)
         return
     }
+    pointer s = a & (0 - 65536)
+    int kind = 0
+    llvm.ptrReadInt(s, 0, kind)
+    if kind == 1 && ObjHeapState.objOn != 0 {
+        long owner = 0
+        llvm.ptrReadLong(s, 96, owner)
+        if owner != 0 {
+            ohObjGive(s, a, owner)
+            return
+        }
+    }
     bool locked = ObjHeapState.threaded != 0
     if locked {
         ohLock()
     }
-    pointer s = a & (0 - 65536)
-    int kind = 0
     llvm.ptrReadInt(s, 0, kind)
     if kind == 1 {
         int idx = 0
@@ -2920,11 +3426,36 @@ public void obj_dying(const pointer p) {
     if wiping {
         return
     }
+    int kind = 0
+    llvm.ptrReadInt(s, 0, kind)
+    if kind == 1 && ObjHeapState.objOn != 0 {
+        // a span of a thread: its owner marks the slot as a program with one
+        // thread does, any other in the bitmap of the others (fly-lang/fly#553)
+        long owner = 0
+        llvm.ptrReadLong(s, 96, owner)
+        if owner != 0 {
+            int oidx = 0
+            ohSlot(s, a, oidx)
+            if oidx < 0 {
+                return
+            }
+            int obm = 0
+            llvm.ptrReadInt(s, 84, obm)
+            pointer me = 0
+            fly.runtime.tls_get(ObjHeapState.dataKey, me)
+            if owner == (long)me {
+                ohSetBit(s + 128 + obm, oidx, true)
+            } else {
+                long one = 1
+                ohBitsOr(s + 128 + 2 * obm + (oidx >> 6) * 8, one << (oidx & 63))
+            }
+            return
+        }
+    }
     bool locked = ObjHeapState.threaded != 0
     if locked {
         ohLock()
     }
-    int kind = 0
     llvm.ptrReadInt(s, 0, kind)
     if kind == 1 {
         int idx = 0
@@ -2997,6 +3528,16 @@ public void obj_check(const pointer p, int out) {
             if dying {
                 out = 2
             }
+            if ObjHeapState.threaded != 0 {
+                // another thread is deleting it, or has (fly-lang/fly#553)
+                bool theirs = false
+                ohBit(s + 128 + 2 * bmBytes, idx, theirs)
+                bool given = false
+                ohBit(s + 128 + 3 * bmBytes, idx, given)
+                if theirs || given {
+                    out = 2
+                }
+            }
         }
         return
     }
@@ -3052,7 +3593,14 @@ private void ohLive(const int which, long out) {
                 llvm.ptrReadInt(s, 8, slotSize)
                 each = slotSize
             }
-            out = out + live * each
+            long n = live
+            if kind == 1 && ObjHeapState.threaded != 0 {
+                // deleted by a thread that does not own the span, not taken back yet
+                int given = 0
+                ohObjGiven(s, given)
+                n = n - given
+            }
+            out = out + n * each
         }
         ohNextSpan(s, it)
     }
@@ -3667,6 +4215,26 @@ public void obj_teardown_begin(long out) {
     out = 0
     if ObjHeapState.state != 1 {
         return
+    }
+    // what another thread deleted leaves the live set first: no thread is left
+    // to take it back (fly-lang/fly#553)
+    if ObjHeapState.threaded != 0 {
+        pointer cb = ObjHeapState.base
+        long end = 0
+        llvm.ptrReadLong(cb, 8, end)
+        long it = (long)cb + 65536
+        while it < end {
+            pointer s = it
+            int kind = 0
+            llvm.ptrReadInt(s, 0, kind)
+            long owner = 0
+            llvm.ptrReadLong(s, 96, owner)
+            if kind == 1 && owner != 0 {
+                int got = 0
+                ohObjCollect(s, got)
+            }
+            ohNextSpan(s, it)
+        }
     }
     long reported = 0
     ohReport(reported)
