@@ -27,7 +27,7 @@ import fly.assert
 //
 // Assert codes: 1xx spawn and join, 2xx failures, 3xx Group, 4xx Mutex,
 // 5xx Channel, 6xx wait, 7xx RWMutex, 8xx Once, 9xx Semaphore,
-// 10xx Condition, 11xx atomics.
+// 10xx Condition, 11xx atomics, 12xx the data blocks of the threads.
 // ─────────────────────────────────────────────────────────────────────────────
 
 class SyncBox {
@@ -1076,6 +1076,82 @@ suite SyncSuite {
             assert.assertTrue(a.get() == 6000000000000000, 1131)
             delete g
             delete a
+        }
+    }
+
+    // fly-lang/fly#553: a string comes from the spans of the thread that makes it, and
+    // may be let go by any other
+    void dataTest() {
+        case "strings made by a thread and let go by another, thread after thread": {
+            int good = 0
+            for round in 1..3 {
+                sync.Channel<string> ch = new sync.Channel<string>(64)
+                sync.Thread producer = sync.spawn(() {
+                    for i in 1..100000 {
+                        ch.send("item {i} of round {round}")
+                    }
+                    ch.close()
+                })
+                int n = 0
+                for word in ch {
+                    n = n + 1
+                    if word == "item {n} of round {round}" {
+                        good = good + 1
+                    }
+                }
+                producer.join()
+                delete producer
+                delete ch
+            }
+            assert.assertEqI(good, 300000, 1201)
+        }
+        case "strings made by main and let go by four threads, then made again": {
+            sync.AtomicLong sizes = new sync.AtomicLong(0)
+            long made = 0
+            for round in 1..3 {
+                sync.Channel<string> ch = new sync.Channel<string>(64)
+                sync.Group g = new sync.Group()
+                for k in 1..4 {
+                    g.spawn(() {
+                        for word in ch {
+                            sizes.add(str.len(word))
+                        }
+                    })
+                }
+                for i in 1..100000 {
+                    string word = "word {i}"
+                    made = made + str.len(word)
+                    ch.send(word)
+                }
+                ch.close()
+                g.wait()
+                delete g
+                delete ch
+            }
+            assert.assertTrue(sizes.get() == made, 1202)
+            delete sizes
+        }
+        case "a string that grows in a thread other than the one that made it": {
+            sync.Channel<string> ch = new sync.Channel<string>(8)
+            sync.Thread producer = sync.spawn(() {
+                for i in 1..2000 {
+                    ch.send("x{i}")
+                }
+                ch.close()
+            })
+            long total = 0
+            for word in ch {
+                string grown = word
+                for k in 1..40 {
+                    grown += "-{k}"
+                }
+                total = total + str.len(grown)
+            }
+            producer.join()
+            delete producer
+            delete ch
+            // "x{i}" is 2 to 5 bytes, the 40 parts are 9 * 2 + 31 * 3 = 111
+            assert.assertTrue(total == 2000 * 111 + 9 * 2 + 90 * 3 + 900 * 4 + 1001 * 5, 1203)
         }
     }
 }

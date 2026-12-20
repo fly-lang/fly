@@ -191,9 +191,15 @@ public void tls_key_new(long out) {
     }
 }
 
-// tls_get / tls_set — the calling thread's value of the word `key`.
+// tls_get / tls_set — the calling thread's value of the word `key`. The thread's error code
+// stays as it was: TlsGetValue sets it to 0, and a string is taken or given back, from the
+// thread's own data blocks (fly-lang/fly#553), between a call that failed and the reading of
+// its code.
 public void tls_get(const long key, pointer out) {
+    int e = 0
+    fly.runtime.GetLastError(e)
     fly.runtime.TlsGetValue((int)key, out)
+    fly.runtime.SetLastError(e)
 }
 
 public void tls_set(const long key, const pointer value) {

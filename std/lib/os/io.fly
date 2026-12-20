@@ -284,6 +284,12 @@ public class BufReader : Reader {
         this.pos = this.pos + 1
     }
 
+    // Take `n` bytes from the buffer without reading them: the bytes at `bufAt` that the caller
+    // has already used. `n` is at most `available`.
+    public void skip(const pointer n) {
+        this.pos = this.pos + n
+    }
+
     // Take up to `n` bytes into `buf`. Returns how many, 0 at the end of the data. What is in the
     // buffer is given first, and the reader inside is read only when there is nothing: fewer than
     // `n` are normal.
@@ -872,9 +878,9 @@ public void fill(const BufReader r) {
 // the buffer. A read that fails fails `bufReadLine`.
 public bool, string bufReadLine(const BufReader r) {
     string res = ""
-    pointer cap = 128
+    // The line is looked for in the bytes the reader holds and copied once (fly-lang/fly#562);
+    // `acc` grows only for a line that goes past the end of the reader's buffer.
     pointer acc = 0
-    runtime.str_alloc(cap, acc)
     pointer len = 0
     bool ended = false
     bool done = false
@@ -885,7 +891,9 @@ public bool, string bufReadLine(const BufReader r) {
                 got = r.refill()
             }
             if error {
-                runtime.str_free(acc)
+                if acc != 0 {
+                    runtime.str_free(acc)
+                }
                 fail error
             }
             if got == 0 {
@@ -894,19 +902,35 @@ public bool, string bufReadLine(const BufReader r) {
             }
         }
         if done == false {
+            pointer at = r.bufAt()
+            pointer n = r.available()
+            pointer k = 0
             byte b = 0
-            r.takeByte(b)
-            if b == 10 {
+            bool found = false
+            while k < n && found == false {
+                llvm.ptrByteAt(at, k, b)
+                if b == 10 {
+                    found = true
+                } else {
+                    k = k + 1
+                }
+            }
+            if k > 0 {
+                if acc == 0 {
+                    runtime.str_alloc(k, acc)
+                } else {
+                    pointer bigger = 0
+                    runtime.str_realloc(acc, len + k, bigger)
+                    acc = bigger
+                }
+                llvm.memcpy(acc + len, at, k)
+                len = len + k
+            }
+            if found {
+                r.skip(k + 1)
                 done = true
             } else {
-                if len == cap {
-                    pointer bigger = 0
-                    runtime.str_realloc(acc, cap * 2, bigger)
-                    acc = bigger
-                    cap = cap * 2
-                }
-                llvm.ptrPokeByte(acc, len, b)
-                len = len + 1
+                r.skip(k)
             }
         }
     }
@@ -919,14 +943,13 @@ public bool, string bufReadLine(const BufReader r) {
         }
     }
     if len == 0 {
-        runtime.str_free(acc)
+        if acc != 0 {
+            runtime.str_free(acc)
+        }
         return ended == false, res
     }
-    if len < cap {
-        runtime.str_realloc(acc, len, acc)
-    }
-    int n = (int)len
-    llvm.strMake(acc, n, res)
+    int size = (int)len
+    llvm.strMake(acc, size, res)
     return true, res
 }
 

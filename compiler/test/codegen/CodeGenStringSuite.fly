@@ -38,7 +38,8 @@ suite CodeGenStringSuite {
 
     void interpTest() {
         // fly-lang/fly#390: the literal is built in ONE buffer, its numbers
-        // written in place by the runtime, with no temporary string
+        // written in place by the runtime, with no temporary string; the buffer is
+        // the runtime's (fly-lang/fly#553)
         case "an interpolated literal allocates once": {
             string src = "string f(const int n, const double d, const string s) \{\n" +
                     "    return \"a\{n\} b\{d\} c\{s\}\"\n" +
@@ -47,7 +48,7 @@ suite CodeGenStringSuite {
                     "    string r = f(1, 2.0, \"x\")\n" +
                     "\}\n"
             string ir = cgIR(src)
-            List<string> parts = str.split(ir, "call ptr @malloc(")
+            List<string> parts = str.split(ir, "call i64 @buf_alloc(")
             assert.assertEqI((int)parts.size(), 2, 21)
             delete parts
             assert.assertTrue(str.contains(ir, "@str_put_long("), 22)
@@ -65,7 +66,7 @@ suite CodeGenStringSuite {
                     "    string r = f(1, 2.0, \"x\")\n" +
                     "\}\n"
             string ir = cgIR(src)
-            List<string> parts = str.split(ir, "call ptr @malloc(")
+            List<string> parts = str.split(ir, "call i64 @buf_alloc(")
             assert.assertEqI((int)parts.size(), 2, 31)
             delete parts
             assert.assertTrue(str.contains(ir, "@str_put_base("), 32)

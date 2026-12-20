@@ -416,7 +416,8 @@ public class CodeGenModule {
 
     // emitStrAlloc — a string buffer for `sizeV` (i64) bytes: `[count = 1 | bytes]`,
     // returning the address of the bytes. Not zeroed: every byte is written by
-    // whoever asked for it.
+    // whoever asked for it. The block is the runtime's (buf_alloc, fly-lang/fly#553):
+    // a small one comes from the spans of the calling thread, and is never null.
     public pointer emitStrAlloc(const pointer sizeV) {
         LLVM llvm = this.cg.getLLVM()
         pointer i64t
@@ -427,7 +428,16 @@ public class CodeGenModule {
         llvm.constInt(i64t, 8, false, hdr)
         pointer total
         llvm.buildAdd(this.builder, sizeV, hdr, "sbuf.total", total)
-        pointer raw = this.emitMalloc(total)
+        List<pointer> btys = new List<pointer>()
+        btys.add(i64t)
+        List<pointer> bargs = new List<pointer>()
+        bargs.add(total)
+        // a Fly `pointer` is an integer: the types of the runtime's own definition
+        pointer rawI = this.callRt("buf_alloc", i64t, btys, bargs)
+        delete bargs
+        delete btys
+        pointer raw
+        llvm.buildIntToPtr(this.builder, rawI, this.types.ptrType(), "sbuf.raw", raw)
         pointer one
         llvm.constInt(i64t, 1, false, one)
         llvm.buildStore(this.builder, one, raw)
@@ -441,8 +451,9 @@ public class CodeGenModule {
 
     // emitStrRealloc — grow (or shrink) the string buffer whose bytes are at
     // `dataPtr` to `sizeV` (i64) bytes, keeping the count and the bytes: the
-    // runtime's str_realloc as this compiler lowers it (fly-lang/fly#368).
-    // Returns the address of the bytes, never null (out of memory stops).
+    // runtime's str_realloc as this compiler lowers it (fly-lang/fly#368), the
+    // block grown by the runtime (buf_realloc). Returns the address of the bytes,
+    // never null (out of memory stops).
     public pointer emitStrRealloc(const pointer dataPtr, const pointer sizeV) {
         LLVM llvm = this.cg.getLLVM()
         pointer i64t
@@ -455,28 +466,19 @@ public class CodeGenModule {
         llvm.constInt(i64t, 8, false, eight)
         pointer total
         llvm.buildAdd(this.builder, sizeV, eight, "srea.total", total)
-        pointer rfn
-        llvm.getNamedFunction(this.module, "realloc", rfn)
+        pointer hdrI
+        llvm.buildPtrToInt(this.builder, hdr, i64t, "srea.hdr", hdrI)
         List<pointer> rp = new List<pointer>()
-        rp.add(pty)
         rp.add(i64t)
-        pointer rty
-        this.cg.functionTypeN(pty, rp, false, rty)
-        if rfn == 0 {
-            llvm.addFunction(this.module, "realloc", rty, rfn)
-        }
+        rp.add(i64t)
         List<pointer> rargs = new List<pointer>()
-        rargs.add(hdr)
+        rargs.add(hdrI)
         rargs.add(total)
-        pointer r
-        this.cg.buildCallN(this.builder, rty, rfn, rargs, "srea", r)
+        pointer rI = this.callRt("buf_realloc", i64t, rp, rargs)
         delete rargs
         delete rp
-        pointer nullP
-        llvm.constNull(pty, nullP)
-        pointer isNull
-        llvm.buildICmp(this.builder, 32, r, nullP, "srea.null", isNull)     // 32 = LLVMIntEQ
-        this.emitOomIf(isNull)
+        pointer r
+        llvm.buildIntToPtr(this.builder, rI, pty, "srea", r)
         List<pointer> gi = new List<pointer>()
         gi.add(eight)
         pointer data
@@ -491,7 +493,17 @@ public class CodeGenModule {
         LLVM llvm = this.cg.getLLVM()
         pointer doneBB = this.strLiveBlock(dataPtr, "sfree")
         pointer hdr = this.strCountAddr(dataPtr)
-        this.freeHandle(hdr)
+        pointer i64t
+        llvm.int64TypeInContext(this.ctx, i64t)
+        pointer hdrI
+        llvm.buildPtrToInt(this.builder, hdr, i64t, "sfree.hdr", hdrI)
+        List<pointer> ftys = new List<pointer>()
+        ftys.add(i64t)
+        List<pointer> fargs = new List<pointer>()
+        fargs.add(hdrI)
+        this.callVoidRt("buf_free", ftys, fargs)
+        delete fargs
+        delete ftys
         pointer br
         llvm.buildBr(this.builder, doneBB, br)
         llvm.positionBuilderAtEnd(this.builder, doneBB)

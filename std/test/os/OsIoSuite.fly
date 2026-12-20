@@ -445,6 +445,40 @@ suite OsIoSuite {
             delete br
             delete r
         }
+        // fly-lang/fly#562: the line is looked for in the buffer, whose end may fall anywhere
+        case "bufReadLine with the end of the buffer between CR and LF, and right after a line": {
+            // a 4-byte buffer over `abc\r|\nde\r|\n\nxy|z12\n|q`
+            string p = "fly_io_brl3.txt"
+            fs.writeBytes(p, "abc\r\nde\r\n\nxyz12\nq", 420)
+            File file = fs.open(p)
+            Reader r = io.fileReader(file)
+            BufReader br = io.readerNew(r, 4)
+            bool more = false
+            string line = ""
+            more, line = io.bufReadLine(br)
+            assert.assertTrue(more, 640)
+            assert.assertStr(line, "abc", 641)
+            more, line = io.bufReadLine(br)
+            assert.assertTrue(more, 642)
+            assert.assertStr(line, "de", 643)
+            more, line = io.bufReadLine(br)
+            assert.assertTrue(more, 644)
+            assert.assertEmpty(line, 645)
+            more, line = io.bufReadLine(br)
+            assert.assertTrue(more, 646)
+            assert.assertStr(line, "xyz12", 647)
+            more, line = io.bufReadLine(br)
+            assert.assertTrue(more, 648)                 // the last line has no line end
+            assert.assertStr(line, "q", 649)
+            more, line = io.bufReadLine(br)
+            assert.assertFalse(more, 650)
+            assert.assertEmpty(line, 651)
+            io.bufClose(br)
+            delete file
+            fs.del(p)
+            delete br
+            delete r
+        }
     }
 
     // ── copy / copyN between a Reader and a Writer ───────────────────────────
