@@ -154,6 +154,7 @@ public bool buildDeps(const Manifest m, const Builder b, const string prof, cons
     DepBuilder db = new DepBuilder(m, prof, withDev)
     db.setForce(force)
     db.setLto(b.lto())
+    db.setProjectProfile(b.activeProfile())
     db.setOutBase(path.join(b.outDir(), "deps"))
     if db.prepare() != 0 {
         delete db

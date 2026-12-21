@@ -14,7 +14,9 @@
 #   4. --lto without optimization, or with nothing to link, is an error;
 #   5. `fly build` with `lto = true` in the profile builds the dependencies of the
 #      project that way too; a profile with lto and optLevel 0 is an error, and so
-#      is --lto on one.
+#      is --lto on one;
+#   6. a dependency is built with the profile of the project, whatever its own
+#      manifest declares, and a warning in it stays a warning (fly-lang/fly#566).
 #
 # The sources are in ci/lto_probe. $STAGE selects the self-host under test
 # (default 2, the compiler that ships).
@@ -155,6 +157,36 @@ said="$(cd "$P/app2" && FLYLANG_HOME="$P/home" "$FLY" build --lto 2>&1)" && rc=0
 case "$said" in "error[lto-on-unoptimized-profile]: "*"profile 'debug'"*) ;; *) rc=0 ;; esac
 [ "$rc" != 0 ]
 check "fly build --lto on a profile with optLevel 0 is an error" $?
+
+# 6. a profile of the project's own: `sum3` declares it without optimization, and its code has a warning
+mkdir -p "$P/sum3/src" "$P/app3/src"
+cp "$SRC/sum/ltosum.fly" "$P/sum3/src/"
+printf '\nint ltoTwice(int v) {\n    return v + v\n}\n' >> "$P/sum3/src/ltosum.fly"
+cp "$SRC/app/main.fly" "$P/app3/src/"
+cat > "$P/sum3/Manifest.fly" <<'MAN'
+class Manifest : fly.meta.Manifest {
+    string name = "ltosum"
+    string version = "1.0.0"
+    Profile[] profiles = { { name = "fast", optLevel = 0, warningsAsErrors = true } }
+    Target[] targets = { { name = "ltosum", lib = "static", srcDirs = { "src" } } }
+}
+MAN
+cat > "$P/app3/Manifest.fly" <<'MAN'
+class Manifest : fly.meta.Manifest {
+    string name = "app3"
+    string version = "0.1.0"
+    Dependency[] dependencies = { new Dependency("ltosum", "", "", "", "../sum3") }
+    Profile[] profiles = { { name = "fast", optLevel = 2, debugInfo = false, lto = true, warningsAsErrors = true } }
+    Target[] targets = { { name = "app3", srcDirs = { "src" } } }
+}
+MAN
+said="$(cd "$P/app3" && FLYLANG_HOME="$P/home" "$FLY" build --profile fast 2>&1)" && rc=0 || rc=$?
+[ "$rc" = 0 ] && [ "$("$P/app3/.fly/fast/app3" 2>&1)" = "$WANT" ] && [ "$(names "$P/app3/.fly/fast/app3")" = 0 ] \
+    && [ -n "$(opened "$P/app3/.fly/fast")" ]
+check "a dependency is built with the project's profile, not its own of that name" $?
+case "$said" in *"error["*) rc=1 ;; *"warning[missing-const]: "*) ;; *) rc=1 ;; esac
+[ "$rc" = 0 ]
+check "a warning in a dependency stays a warning under the project's warningsAsErrors" $?
 
 if [ "$failed" -ne 0 ]; then
     echo "test_lto: $failed check(s) failed"

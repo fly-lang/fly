@@ -13,7 +13,9 @@
 #   4. --lto without optimization, or with nothing to link, is an error;
 #   5. `fly build` with `lto = true` in the profile builds the dependencies of the
 #      project that way too; a profile with lto and optLevel 0 is an error, and so
-#      is --lto on one.
+#      is --lto on one;
+#   6. a dependency is built with the profile of the project, whatever its own
+#      manifest declares, and a warning in it stays a warning (fly-lang/fly#566).
 #
 # The sources are in ci\lto_probe. $env:STAGE selects the self-host under test
 # (default 2, the compiler that ships).
@@ -178,6 +180,34 @@ $own    Target[] targets = { { name = "$name", srcDirs = { "src" } } }
     $r = Build "$P\app2" @('--lto')
     Check 'fly build --lto on a profile with optLevel 0 is an error' `
         ($r.Code -ne 0 -and $r.Said.StartsWith('error[lto-on-unoptimized-profile]: ') -and $r.Said.Contains("profile 'debug'"))
+    # 6. a profile of the project's own: `sum3` declares it without optimization, and its code has a warning
+    New-Item -ItemType Directory -Force "$P\sum3\src", "$P\app3\src" | Out-Null
+    Copy-Item "$SRC\sum\ltosum.fly" "$P\sum3\src\"
+    Add-Content "$P\sum3\src\ltosum.fly" "`nint ltoTwice(int v) {`n    return v + v`n}"
+    Copy-Item "$SRC\app\main.fly" "$P\app3\src\"
+    Set-Content "$P\sum3\Manifest.fly" @'
+class Manifest : fly.meta.Manifest {
+    string name = "ltosum"
+    string version = "1.0.0"
+    Profile[] profiles = { { name = "fast", optLevel = 0, warningsAsErrors = true } }
+    Target[] targets = { { name = "ltosum", lib = "static", srcDirs = { "src" } } }
+}
+'@
+    Set-Content "$P\app3\Manifest.fly" @'
+class Manifest : fly.meta.Manifest {
+    string name = "app3"
+    string version = "0.1.0"
+    Dependency[] dependencies = { new Dependency("ltosum", "", "", "", "../sum3") }
+    Profile[] profiles = { { name = "fast", optLevel = 2, debugInfo = false, lto = true, warningsAsErrors = true } }
+    Target[] targets = { { name = "app3", srcDirs = { "src" } } }
+}
+'@
+    $r = Build "$P\app3" @('--profile', 'fast')
+    Check "a dependency is built with the project's profile, not its own of that name" `
+        ($r.Code -eq 0 -and (Run "$P\app3\.fly\fast\app3.exe") -eq $WANT -and -not (Test-Names "$P\app3\.fly\fast\app3.exe") `
+            -and (Get-Open "$P\app3\.fly\fast").Count -gt 0)
+    Check "a warning in a dependency stays a warning under the project's warningsAsErrors" `
+        ($r.Code -eq 0 -and $r.Said.Contains('warning[missing-const]: ') -and -not $r.Said.Contains('error['))
 } finally {
     Remove-Item Env:FLYLANG_HOME -ErrorAction SilentlyContinue
     Remove-Item $OUT -Recurse -Force -ErrorAction SilentlyContinue

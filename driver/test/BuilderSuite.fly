@@ -235,6 +235,42 @@ suite BuilderSuite {
             delete br
             delete m
         }
+        case "a dependency is built with the profile of the project (fly-lang/fly#566)": {
+            // the project's `fast`: -O3, no debug info, warnings as errors
+            BuildProfile fast = new BuildProfile()
+            fast.setOptLevel(3)
+            fast.setDebugInfo(false)
+            fast.setWarningsAsErrors(true)
+            // the dependency declares no `fast`: it used to get the debug defaults
+            Manifest bare = new Manifest()
+            Builder alone = new Builder(bare, "fast", false)
+            assert.assertStr(alone.profileFlags(), "-O0 --debug-symbols", 1323)
+            delete alone
+            Builder dep = new Builder(bare, "fast", false)
+            dep.setProjectProfile(fast)
+            // ... and a warning in its code stays a warning
+            assert.assertStr(dep.profileFlags(), "-O3", 1324)
+            assert.assertFalse(dep.warningsAsErrors(), 1325)
+            delete dep
+            delete bare
+            // a `fast` of its own is not read either
+            Manifest own = new Manifest()
+            BuildProfile slow = new BuildProfile()
+            slow.setOptLevel(1)
+            own.addProfile("fast", slow)
+            Builder dep2 = new Builder(own, "fast", false)
+            dep2.setProjectProfile(fast)
+            assert.assertStr(dep2.profileFlags(), "-O3", 1326)
+            delete dep2
+            // built on its own, the package has its profile, warnings as errors included
+            slow.setWarningsAsErrors(true)
+            Builder self = new Builder(own, "fast", false)
+            assert.assertStr(self.profileFlags(), "-O1 --debug-symbols --warnings-as-errors", 1327)
+            assert.assertTrue(self.warningsAsErrors(), 1328)
+            delete self
+            delete own
+            delete fast
+        }
         case "lto without optimization is an error; a dependency then stays as it is": {
             Manifest m = new Manifest()
             BuildProfile p = new BuildProfile()

@@ -45,6 +45,7 @@ public class Builder {
     string importPkg        // the package's name for --package-name, "" when no rule applies
     List<string> indirectNs // `<ns>=<package>` of the packages it does not depend on (fly-lang/fly#416)
     BuildProfile fallback   // the built-in profile activeProfile hands out, when the manifest has none
+    BuildProfile project    // a dependency: the profile of the project that builds it (fly-lang/fly#566)
     string wsRoot           // the workspace the package belongs to (absolute), "" when none
     Target suiteTarget      // the target whose settings the suites of `fly test` are compiled with
     BuildJob job            // the job being prepared or finished (BuildQueue), null when building alone
@@ -56,6 +57,7 @@ public class Builder {
 
     public Builder(const Manifest m, const string prof, const bool testMode) {
         this.fallback = null
+        this.project = null
         this.manifest = m
         this.profile = prof
         this.isTest = testMode
@@ -315,7 +317,12 @@ public class Builder {
     // manifest wins; otherwise the BUILT-IN defaults (defaultProfile) apply, so
     // `fly build --release` gives -O3/no-debug even when the manifest declares
     // no [profiles] at all (it used to fall back to the debug defaults).
+    // A dependency is built with the profile of the project that builds it,
+    // whatever its own manifest declares (setProjectProfile).
     public BuildProfile activeProfile() {
+        if this.project != null {
+            return this.project
+        }
         if this.manifest.hasProfile(this.profile) {
             return this.manifest.getProfile(this.profile)
         }
@@ -323,6 +330,21 @@ public class Builder {
             this.fallback = fly.compiler.manifest.defaultProfile(this.profile)
         }
         return this.fallback
+    }
+
+    // setProjectProfile — the package is a dependency: it is built with `p`, the
+    // active profile of the project, which stays the project's (fly-lang/fly#566).
+    // The project decides how everything it builds is built; the profiles of a
+    // dependency's manifest count only when that package is built on its own.
+    public void setProjectProfile(const BuildProfile p) {
+        this.project = p
+    }
+
+    // warningsAsErrors — warnings stop the build: what the profile says, for the
+    // code of the project alone. In a dependency a warning stays a warning: the
+    // project cannot correct that code.
+    public bool warningsAsErrors() {
+        return this.project == null && this.activeProfile().getWarningsAsErrors()
     }
 
     // delete() — the built-in profile is the builder's own (fly-lang/fly#238).
@@ -355,8 +377,7 @@ public class Builder {
     }
 
     // lto — the build is one with lto. A dependency follows the project that
-    // builds it, whatever its own profiles say, unless it is built without
-    // optimization: its library then stays as it is.
+    // builds it; without optimization its library stays as it is.
     public bool lto() {
         BuildProfile bp = this.activeProfile()
         if this.ltoDep {
@@ -384,7 +405,7 @@ public class Builder {
         if bp.getDebugInfo() {
             f = str.concat(f, " --debug-symbols")
         }
-        if bp.getWarningsAsErrors() {
+        if this.warningsAsErrors() {
             f = str.concat(f, " --warnings-as-errors")
         }
         if bp.getErrorTrace() == false {
@@ -523,7 +544,7 @@ public class Builder {
         if bp.getDebugInfo() {
             h.add("--debug-symbols")
         }
-        if bp.getWarningsAsErrors() {
+        if this.warningsAsErrors() {
             h.add("--warnings-as-errors")
         }
         if bp.getErrorTrace() == false {

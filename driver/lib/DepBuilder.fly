@@ -30,7 +30,8 @@ import fly.os.path
 //      package, and no dependency declares `fly.*` (fly-lang/fly#415).
 //   5. each is built as a library from its own manifest — every library target
 //      of it, none being an error — into <output>/deps/<name>, with the
-//      libraries of the packages before it.
+//      libraries of the packages before it, and with the profile of the
+//      project: its own profiles are not read (fly-lang/fly#566).
 //
 // What comes out is the list of directories the targets of the project are
 // given with -L, and a stamp of their contents for the fingerprints.
@@ -44,6 +45,7 @@ public class DepBuilder {
     bool includeDev
     bool force
     bool lto                       // the project is built with lto: so are its dependencies
+    BuildProfile projectProfile    // the profile every dependency is built with: the project's, not owned
     string outBase                 // absolute <output>/deps
     List<string> names             // every package of the build
     List<string> versions
@@ -63,6 +65,7 @@ public class DepBuilder {
         this.includeDev = includeDev
         this.force = false
         this.lto = false
+        this.projectProfile = null
         this.outBase = ""
         this.names = new List<string>()
         this.versions = new List<string>()
@@ -142,6 +145,11 @@ public class DepBuilder {
     // setLto — the project is built with lto (fly-lang/fly#547).
     public void setLto(const bool on) {
         this.lto = on
+    }
+    // setProjectProfile — the profile of the project, which every dependency
+    // is built with (fly-lang/fly#566).
+    public void setProjectProfile(const BuildProfile p) {
+        this.projectProfile = p
     }
     public void setOutBase(const string d) {
         this.outBase = d
@@ -462,6 +470,7 @@ public class DepBuilder {
             b.setOutRoot(path.join(this.outBase, name))
             b.setForce(this.force)
             b.setLtoDep(this.lto)
+            b.setProjectProfile(this.projectProfile)
             b.setDeps(this.libDirs, this.stampOf(this.libDirs))
             List<string> rules = this.indirectFor(name, this.manifests.get(idx), false)
             b.setImportRules(name, rules)
