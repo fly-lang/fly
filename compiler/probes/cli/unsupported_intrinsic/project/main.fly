@@ -1,7 +1,0 @@
-namespace fly.probe
-
-// fly.llvm declares bswap, and the code generator has no lowering for it.
-void main() {
-    long r = 0
-    fly.llvm.bswap(1, r)
-}

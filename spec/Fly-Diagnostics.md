@@ -382,7 +382,6 @@ Every diagnostic `fly`, `fly-lsp` and `fly-registry` report, with its name, its 
 | `header-older-abi` | error | `the header '%0' was written by an older Fly, which lays out or passes values in another way: rebuild the library` | `conformance/probes/lib/header_older_abi` |
 | `header-case-clash` | error | `'%0' and '%1' would both write '%2': their namespaces differ only in case` | - |
 | `header-clash` | error | `'%0' and '%1' would both write '%2': give them different namespaces or file names` | - |
-| `unsupported-intrinsic` | error | `'fly.llvm.%0' is not supported by this compiler` | - |
 
 ## Manifest {#manifest}
 
@@ -514,3 +513,4 @@ Every diagnostic `fly`, `fly-lsp` and `fly-registry` report, with its name, its 
 | `bridge-call-arguments` | internal error | `'CLang.call' takes the symbol, the arguments and an optional result` | - |
 | `bridge-call-args-type` | internal error | `the arguments of 'CLang.call' are not an 'Args' struct` | - |
 | `parse-failed` | internal error | `the file does not parse, and the parser reported nothing` | - |
+| `unlowered-intrinsic` | internal error | `'fly.llvm.%0' is declared and the code generator has no lowering for it` | - |

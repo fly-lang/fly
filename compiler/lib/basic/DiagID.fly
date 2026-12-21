@@ -357,7 +357,6 @@ public enum DiagID {
     header_older_abi,
     header_case_clash,
     header_clash,
-    unsupported_intrinsic,
     lowercase_manifest,
     manifest_not_valid,
     no_manifest,
@@ -468,7 +467,8 @@ public enum DiagID {
     unbound_return_slot,
     bridge_call_arguments,
     bridge_call_args_type,
-    parse_failed
+    parse_failed,
+    unlowered_intrinsic
 }
 
 // DiagEntry — one row of the catalogue.
@@ -1155,8 +1155,6 @@ public class DiagCatalogue {
          text = "'%0' and '%1' would both write '%2': their namespaces differ only in case"},
         {id = DiagID.header_clash, level = DiagLevel.Error, area = "build", name = "header-clash",
          text = "'%0' and '%1' would both write '%2': give them different namespaces or file names"},
-        {id = DiagID.unsupported_intrinsic, level = DiagLevel.Error, area = "build", name = "unsupported-intrinsic",
-         text = "'fly.llvm.%0' is not supported by this compiler"},
         {id = DiagID.lowercase_manifest, level = DiagLevel.Error, area = "manifest", name = "lowercase-manifest",
          text = "'%0' is not a project manifest: a manifest is named 'Manifest.fly', rename it"},
         {id = DiagID.manifest_not_valid, level = DiagLevel.Error, area = "manifest", name = "manifest-not-valid",
@@ -1378,7 +1376,9 @@ public class DiagCatalogue {
         {id = DiagID.bridge_call_args_type, level = DiagLevel.Internal, area = "internal", name = "bridge-call-args-type",
          text = "the arguments of 'CLang.call' are not an 'Args' struct"},
         {id = DiagID.parse_failed, level = DiagLevel.Internal, area = "internal", name = "parse-failed",
-         text = "the file does not parse, and the parser reported nothing"}
+         text = "the file does not parse, and the parser reported nothing"},
+        {id = DiagID.unlowered_intrinsic, level = DiagLevel.Internal, area = "internal", name = "unlowered-intrinsic",
+         text = "'fly.llvm.%0' is declared and the code generator has no lowering for it"}
     }
 }
 

@@ -389,40 +389,46 @@ public class CodeGenIntrinsics {
             return
         }
 
-        // ── Math intrinsics → `llvm.<name>.f64` (double math) / `llvm.<name>.i64`
-        //    (integer bit ops). N double inputs, result stored through the trailing
-        //    `out` param. The name is the LLVM intrinsic's, except fmin→minnum and
-        //    fmax→maxnum. ────────────────────────────────────────────────────────────
+        // ── Math intrinsics → `llvm.<name>.f64` (double math), `llvm.<name>.f32` (the
+        //    float forms, named with a trailing `f`) / `llvm.<name>.i64` (integer bit
+        //    ops). N inputs, result stored through the trailing `out` param. The name is
+        //    the LLVM intrinsic's, except fmin→minnum and fmax→maxnum. ─────────────────
         if CodeGenIntrinsics.nameIn(bn, ";fabs;ceil;cos;exp;exp2;floor;log;log10;log2;round;sin;sqrt;tan;trunc;") {
-            CodeGenIntrinsics.floatMath(cge, node, bn, 1)
+            CodeGenIntrinsics.floatMath(cge, node, bn, 1, false)
+            return
+        }
+        if CodeGenIntrinsics.nameIn(bn, ";fabsf;ceilf;floorf;sqrtf;") {
+            CodeGenIntrinsics.floatMath(cge, node, str.substring(bn, 0, str.len(bn) - 1), 1, true)
             return
         }
         if str.equals(bn, "fmin") {
-            CodeGenIntrinsics.floatMath(cge, node, "minnum", 2)
+            CodeGenIntrinsics.floatMath(cge, node, "minnum", 2, false)
             return
         }
         if str.equals(bn, "fmax") {
-            CodeGenIntrinsics.floatMath(cge, node, "maxnum", 2)
+            CodeGenIntrinsics.floatMath(cge, node, "maxnum", 2, false)
             return
         }
         if CodeGenIntrinsics.nameIn(bn, ";pow;copysign;") {
-            CodeGenIntrinsics.floatMath(cge, node, bn, 2)
+            CodeGenIntrinsics.floatMath(cge, node, bn, 2, false)
             return
         }
         if str.equals(bn, "fma") {
-            CodeGenIntrinsics.floatMath(cge, node, "fma", 3)
+            CodeGenIntrinsics.floatMath(cge, node, "fma", 3, false)
             return
         }
         if CodeGenIntrinsics.nameIn(bn, ";ctlz;cttz;") {
             CodeGenIntrinsics.intCount(cge, node, bn, true)
             return
         }
-        if str.equals(bn, "ctpop") {
-            CodeGenIntrinsics.intCount(cge, node, "ctpop", false)
+        if CodeGenIntrinsics.nameIn(bn, ";ctpop;bswap;bitreverse;") {
+            CodeGenIntrinsics.intCount(cge, node, bn, false)
             return
         }
 
-        diagReport(DiagID.unsupported_intrinsic, bn)
+        // every function llvm.fly.h declares is lowered above: a name that reaches here
+        // is a defect of the compiler (fly-lang/fly#568)
+        diagReport(DiagID.unlowered_intrinsic, bn)
     }
 
     // nameIn — membership in a ";a;b;c;" list.
@@ -430,16 +436,24 @@ public class CodeGenIntrinsics {
         return str.contains(list, ";{name};")
     }
 
-    // floatMath — `fly.llvm.<name>(a[, b[, c]], out)` → `out = llvm.<llvmName>.f64(a…)`.
-    // `argc` double inputs precede the trailing out param (index argc).
-    public static void floatMath(const CodeGenExpr cge, const SemaCall node, const string llvmName, const int argc) {
+    // floatMath — `fly.llvm.<name>(a[, b[, c]], out)` → `out = llvm.<llvmName>.f64(a…)`,
+    // or `.f32` when `single` (the float forms). `argc` inputs precede the trailing out
+    // param (index argc).
+    public static void floatMath(const CodeGenExpr cge, const SemaCall node, const string llvmName, const int argc,
+                                 const bool single) {
         LLVM llvm = cge.getLLVM()
         pointer b = cge.getBuilder()
         CodeGenModule cgm = cge.getCgm()
         CodeGenLLVM cg = cgm.getCg()
         List<SemaExpr> args = node.getArgs()
         pointer dbl
-        llvm.doubleTypeInContext(cgm.getCtx(), dbl)
+        string suffix = "f64"
+        if single {
+            llvm.floatTypeInContext(cgm.getCtx(), dbl)
+            suffix = "f32"
+        } else {
+            llvm.doubleTypeInContext(cgm.getCtx(), dbl)
+        }
         List<pointer> inArgs = new List<pointer>()
         List<pointer> ptys = new List<pointer>()
         int i = 0
@@ -448,7 +462,7 @@ public class CodeGenIntrinsics {
             ptys.add(dbl)
             i = i + 1
         }
-        string iname = "llvm.{llvmName}.f64"
+        string iname = "llvm.{llvmName}.{suffix}"
         pointer fty
         cg.functionTypeN(dbl, ptys, false, fty)
         pointer fn
@@ -465,8 +479,9 @@ public class CodeGenIntrinsics {
     }
 
     // intCount — `fly.llvm.<name>(n, out)` → `out = llvm.<name>.i64(n[, false])`. ctlz/
-    // cttz take an extra i1 is_zero_undef (always false); ctpop does not. `n` is widened
-    // to i64; the i64 result is stored (width-adjusted) into the int out param.
+    // cttz take an extra i1 is_zero_undef (always false); ctpop, bswap and bitreverse do
+    // not. `n` is widened to i64; the i64 result is stored (width-adjusted) into the out
+    // param: an int for the counts, a long for bswap and bitreverse.
     public static void intCount(const CodeGenExpr cge, const SemaCall node, const string name, const bool zeroUndef) {
         LLVM llvm = cge.getLLVM()
         pointer b = cge.getBuilder()

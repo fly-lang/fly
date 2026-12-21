@@ -1,2 +1,0 @@
-error[unsupported-intrinsic]
-'fly.llvm.bswap'

@@ -26,3 +26,4 @@ unbound-return-slot        internal: a variable marked as the return slot of a f
 bridge-call-arguments      internal: a call of fly.bridge.c with fewer than two arguments
 bridge-call-args-type      internal: a call of fly.bridge.c whose arguments are not an object
 parse-failed               internal: the parser of fly-lsp fails and reports nothing
+unlowered-intrinsic        internal: a function llvm.fly.h declares reaches the code generator with no lowering

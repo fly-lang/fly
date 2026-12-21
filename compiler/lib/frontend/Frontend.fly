@@ -456,7 +456,7 @@ public class Frontend {
         }
         int reported = DiagReport.errorCount()
         cgm.generate(reg)
-        // an error of the code generator (unsupported-intrinsic) leaves a call out of the
+        // an error of the code generator (unlowered-intrinsic) leaves a call out of the
         // module: nothing is written from it (fly-lang/fly#564)
         if DiagReport.errorCount() > reported {
             delete cgm
