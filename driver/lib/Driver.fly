@@ -254,6 +254,7 @@ public class Driver {
         bool enableTls = false          // --tls: link the real TLS backend + -lssl
         bool cfProtection = true        // --no-cf-protection turns CFG / CET / BTI+PAC off
         bool gcSections = true          // --no-gc-sections keeps the code nothing reaches
+        bool lto = false                // --lto: optimized together with its libraries
         bool errorTrace = true          // --no-error-trace: failures without trace
         bool wipeCheck = true           // --no-wipe-check turns the wipe escape check off
         bool createLibrary = false      // --lib
@@ -462,6 +463,10 @@ public class Driver {
                 // the linker drops what nothing reaches (fly-lang/fly#476): on by
                 // default. For a C library whose parts register themselves.
                 gcSections = false
+            } elsif str.equals(a, "--lto") {
+                // the program is optimized together with the runtime, the standard
+                // library and the libraries that have the form for it (fly-lang/fly#547)
+                lto = true
             } elsif str.equals(a, "--no-error-trace") {
                 // where a failure comes from (fly-lang/fly#446): on by default
                 errorTrace = false
@@ -740,6 +745,12 @@ public class Driver {
             return 1
         }
 
+        int ltoErr = this.ltoError(lto, optLevel, linkStep, createLibrary)
+        if ltoErr != 0 {
+            io.printErrLn(this.axisErrorText(ltoErr))
+            return 1
+        }
+
         // ── Input discovery (directory mode) ──────────────────────────────────
         // The inputs are discovered from the source root (--src-dir, default cwd):
         //   --lib/--lib-dyn        → every source (the directory IS the library)
@@ -902,6 +913,7 @@ public class Driver {
         cgo.setEnableTls(enableTls)
         cgo.setCfProtection(cfProtection)
         cgo.setGcSections(gcSections)
+        cgo.setLto(lto)
         cgo.setErrorTrace(errorTrace)
         cgo.setWipeCheck(wipeCheck)
         cgo.setLibrary(createLibrary || isShared)
@@ -1820,7 +1832,24 @@ public class Driver {
         return 0
     }
 
-    // The message for a code of `axisError`, `entryError` or `suiteError`, "" for 0.
+    // ltoError — 0 when --lto can do what it says, otherwise:
+    //   8 --lto without optimization           9 --lto with nothing to link or archive
+    // Without optimization the link would take longer and fuse nothing: an error,
+    // not an option that is quietly ignored (fly-lang/fly#547).
+    public int ltoError(const bool lto, const int optLevel, const bool linkStep, const bool createLibrary) {
+        if lto == false {
+            return 0
+        }
+        if optLevel == 0 {
+            return 8
+        }
+        if linkStep == false && createLibrary == false {
+            return 9
+        }
+        return 0
+    }
+
+    // The message for a code of `axisError`, `entryError`, `suiteError` or `ltoError`, "" for 0.
     public string axisErrorText(const int code) {
         if code == 1 {
             return diagMessage(DiagID.lib_and_lib_dyn)
@@ -1839,6 +1868,12 @@ public class Driver {
         }
         if code == 7 {
             return diagMessage(DiagID.suite_not_run)
+        }
+        if code == 8 {
+            return diagMessage(DiagID.lto_without_optimization)
+        }
+        if code == 9 {
+            return diagMessage(DiagID.lto_without_link)
         }
         return ""
     }
@@ -1916,6 +1951,9 @@ public class Driver {
         io.printErrLn("                  Control Flow Guard on Windows, Intel CET (IBT, shadow stack) on x86-64 Linux,")
         io.printErrLn("                  BTI and PAC on AArch64 Linux")
         io.printErrLn("  --no-gc-sections  keep the functions and the data nothing in the program reaches (left out by default)")
+        io.printErrLn("  --lto           optimize the program together with the runtime, the standard library and")
+        io.printErrLn("                  the libraries built with --lto (needs -O1 or higher; a slower link);")
+        io.printErrLn("                  with --lib, the library holds also the form that needs")
         io.printErrLn("  --no-error-trace  build without the trace of failures: no origin, no calls, no names (on by default)")
         io.printErrLn("  --no-wipe-check build without the check that no object outlives its wipe call (on by default)")
         io.printErrLn("  --print-stats   print compilation statistics to stderr")
@@ -2009,15 +2047,15 @@ public class Driver {
         }
         if str.equals(cmd, "build") {
             string head = "fly build [--release | --profile <name>] [--target <key>] [--force] [--out-dir <dir>]"
-            string mid = " [--keep-objects] [--coverage] [-j <n> | --jobs <n>] [--refresh] [--update]"
+            string mid = " [--keep-objects] [--coverage] [--lto] [-j <n> | --jobs <n>] [--refresh] [--update]"
             return "{head}{mid} [--platform <platform> [--platform-dir <dir>] [--sysroot <dir>]]"
         }
         if str.equals(cmd, "run") {
-            return "fly run [--release | --profile <name>] [--bin <key>] [--force] [--refresh] [--update]"
+            return "fly run [--release | --profile <name>] [--bin <key>] [--force] [--lto] [--refresh] [--update]"
         }
         if str.equals(cmd, "test") {
             return str.concat("fly test [--release | --profile <name>] [--target <key>] [--force] [--out-dir <dir>]",
-                    " [--coverage] [--fuzz [--fuzz-time <seconds>]] [--refresh] [--update]")
+                    " [--coverage] [--fuzz [--fuzz-time <seconds>]] [--lto] [--refresh] [--update]")
         }
         if str.equals(cmd, "clean") {
             return "fly clean [--release | --profile <name>]"
@@ -2333,13 +2371,14 @@ public class Driver {
         if str.equals(cmd, "init") {
             pr = this.parsePackageArgs(args, n, cmd, ";--name;--version;", ";", 0)
         } elsif str.equals(cmd, "build") {
-            string buildFlags = ";--release;--force;--keep-objects;--coverage;--refresh;--update;"
+            string buildFlags = ";--release;--force;--keep-objects;--coverage;--refresh;--update;--lto;"
             string buildOpts = ";--profile;--target;--out-dir;--jobs;-j;--platform;--platform-dir;--sysroot;"
             pr = this.parsePackageArgs(args, n, cmd, buildOpts, buildFlags, 0)
         } elsif str.equals(cmd, "run") {
-            pr = this.parsePackageArgs(args, n, cmd, ";--profile;--bin;", ";--release;--force;--refresh;--update;", 0)
+            string runFlags = ";--release;--force;--refresh;--update;--lto;"
+            pr = this.parsePackageArgs(args, n, cmd, ";--profile;--bin;", runFlags, 0)
         } elsif str.equals(cmd, "test") {
-            string testFlags = ";--release;--force;--coverage;--fuzz;--refresh;--update;"
+            string testFlags = ";--release;--force;--coverage;--fuzz;--refresh;--update;--lto;"
             pr = this.parsePackageArgs(args, n, cmd, ";--profile;--target;--out-dir;--fuzz-time;", testFlags, 0)
         } elsif str.equals(cmd, "clean") {
             pr = this.parsePackageArgs(args, n, cmd, profOpts, ";--release;", 0)
@@ -2380,6 +2419,7 @@ public class Driver {
         commands.DepOptions.refresh = this.pkgFlag("--refresh")
         commands.DepOptions.update = this.pkgFlag("--update")
         commands.CoverageOption.on = this.pkgFlag("--coverage")
+        commands.LtoOption.on = this.pkgFlag("--lto")
         commands.FuzzOption.on = this.pkgFlag("--fuzz")
         commands.FuzzOption.seconds = 0
         string fuzzTime = this.pkgValue("--fuzz-time")

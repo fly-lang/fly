@@ -314,6 +314,8 @@ Every diagnostic `fly`, `fly-lsp` and `fly-registry` report, with its name, its 
 | `output-without-output` | error | `cannot use '-o' with '--no-output'` | - |
 | `entry-with-lib` | error | `cannot use '--entry' with '--lib' or '--lib-dyn'` | - |
 | `suite-not-run` | error | `cannot use '--suite' with '--no-output', '-c', '--emit-ll', '--emit-bc', '--emit-as', '--lib' or '--lib-dyn': the suite would not run` | - |
+| `lto-without-optimization` | error | `cannot use '--lto' without optimization: add '-O1' or higher` | - |
+| `lto-without-link` | error | `cannot use '--lto' with '-c', '--no-output', '--emit-ll', '--emit-bc' or '--emit-as'` | - |
 | `release-and-profile` | error | `cannot use both '--release' and '--profile'` | - |
 | `jobs-twice` | error | `cannot use both '-j' and '--jobs'` | - |
 | `bad-jobs` | error | `option '%0' takes a number of 1 or more, not '%1'` | - |
@@ -355,6 +357,9 @@ Every diagnostic `fly`, `fly-lsp` and `fly-registry` report, with its name, its 
 | `linker-not-found` | error | `linker not found: '%0' or '%1'` | - |
 | `dsymutil-not-found` | warning | `dsymutil not found: the program has no debug information` | - |
 | `dsymutil-failed` | warning | `dsymutil failed: the program has no debug information` | - |
+| `lto-profile-unoptimized` | error | `profile '%0' has 'lto' and 'optLevel' 0: 'lto' needs 'optLevel' 1 or higher` | - |
+| `lto-on-unoptimized-profile` | error | `cannot use '--lto' with profile '%0', which has 'optLevel' 0: '--lto' needs 'optLevel' 1 or higher` | - |
+| `lto-library-closed` | warning | `'%0' was built without '--lto': %1 is linked as machine code` | - |
 | `archiving-not-ported` | error | `the tool chain does not archive a library: a '--lib' build is written by the compiler` | - |
 | `shared-runtime-not-linked` | error | `cannot link the shared runtime '%0'` | - |
 | `unknown-target` | error | `unknown target triple '%0'` | - |

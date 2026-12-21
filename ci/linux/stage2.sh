@@ -42,6 +42,9 @@ export STAGE=2
 # probes (fly-lang/fly#320).
 # test_gc_sections: a program holds only the code it reaches, and all of it
 # (fly-lang/fly#476).
+# test_lto: a program built with --lto is optimized together with the runtime, the
+# standard library and the libraries built that way, and prints the same
+# (fly-lang/fly#547).
 # test_oom: a program that runs out of memory (string, objects, a container,
 # under ulimit -v) stops with "fatal error: out of memory" (fly-lang/fly#359);
 # a --tls program links (fly-lang/fly#363).
@@ -69,6 +72,7 @@ export STAGE=2
 ./ci/linux/test_dbg.sh
 ./ci/linux/test_hardening.sh
 ./ci/linux/test_gc_sections.sh
+bash ./ci/linux/test_lto.sh
 ./ci/linux/test_oom.sh
 ./ci/linux/test_stop.sh
 ./ci/linux/test_swift.sh

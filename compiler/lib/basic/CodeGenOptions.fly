@@ -61,6 +61,11 @@ public class CodeGenOptions {
     // gcSections (on unless --no-gc-sections) — the linker leaves out the functions
     // and the data nothing in the program reaches (fly-lang/fly#476)
     bool gcSections
+    // lto (--lto, fly-lang/fly#547) — the program is optimized together with the
+    // libraries that come in the form the optimizer reads: its object is written
+    // in that form, and the link takes the open form out of a library that has
+    // one. A library is written as one file with both forms.
+    bool lto
     // wipeCheck (on unless --no-wipe-check) — stop the program when an object
     // created by a `wipe` call would outlive it (fly-lang/fly#431)
     bool wipeCheck
@@ -115,6 +120,7 @@ public class CodeGenOptions {
         this.enableTls = false
         this.cfProtection = true
         this.gcSections = true
+        this.lto = false
         this.wipeCheck = true
         this.library = false
         this.optLevel = 0
@@ -231,6 +237,13 @@ public class CodeGenOptions {
     public void setGcSections(const bool b) {
         this.gcSections = b
     }
+    public bool getLto() {
+        return this.lto
+    }
+    public void setLto(const bool b) {
+        this.lto = b
+    }
+
     public bool getWipeCheck() {
         return this.wipeCheck
     }

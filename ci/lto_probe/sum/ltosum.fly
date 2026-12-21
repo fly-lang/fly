@@ -1,0 +1,8 @@
+namespace probe.ltosum
+
+// Short enough to be fused into its caller: a program built with --lto against
+// this library built with --lto holds no function of this name
+// (ci/*/test_lto, fly-lang/fly#547).
+public int ltoAdd(const int a, const int b) {
+    return a + b
+}

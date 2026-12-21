@@ -802,6 +802,50 @@ public class LLVM {
         delete lib
     }
 
+    // bitcodeBuffer — the module as bitcode in a block LLVM owns, 0 when it cannot be
+    // written. `bufferStart` and `bufferSize` say where the bytes are; `disposeBuffer`
+    // gives the block back.
+    public pointer bitcodeBuffer(const pointer mod) {
+        Ptr1Args a = new Ptr1Args()
+        a.a = mod
+        pointer buf = 0
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMWriteBitcodeToMemoryBuffer", a, buf)
+        delete lib
+        return buf
+    }
+
+    // The address of the bytes of a block of `bitcodeBuffer`.
+    public pointer bufferStart(const pointer buf) {
+        Ptr1Args a = new Ptr1Args()
+        a.a = buf
+        pointer p = 0
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMGetBufferStart", a, p)
+        delete lib
+        return p
+    }
+
+    // How many bytes a block of `bitcodeBuffer` holds.
+    public int bufferSize(const pointer buf) {
+        Ptr1Args a = new Ptr1Args()
+        a.a = buf
+        pointer n = 0
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMGetBufferSize", a, n)
+        delete lib
+        return (int)n
+    }
+
+    // Gives a block of `bitcodeBuffer` back to LLVM.
+    public void disposeBuffer(const pointer buf) {
+        Ptr1Args a = new Ptr1Args()
+        a.a = buf
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMDisposeMemoryBuffer", a)
+        delete lib
+    }
+
     // Whether the module is valid: `ok` is true when it is. `verifyModuleMsg` gives the reason
     // too.
     public void verifyModule(const pointer mod, bool ok) {
@@ -1237,6 +1281,27 @@ public class LLVM {
         a.n = linkage
         CLang lib = new CLang("libLLVM-22.so")
         lib.call("LLVMSetLinkage", a)
+        delete lib
+    }
+
+    // Names the section of the object file the global `val` goes to.
+    public void setSection(const pointer val, const string name) {
+        PtrStrArgs a = new PtrStrArgs()
+        a.a = val
+        a.s = name
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMSetSection", a)
+        delete lib
+    }
+
+    // Gives the global `val` the metadata `md` of kind `kind`.
+    public void globalSetMetadata(const pointer val, const int kind, const pointer md) {
+        PtrIntPtrArgs a = new PtrIntPtrArgs()
+        a.a = val
+        a.n = kind
+        a.b = md
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMGlobalSetMetadata", a)
         delete lib
     }
 
@@ -2273,6 +2338,19 @@ public class LLVM {
         } else {
             a.m = 1
         }
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMConstStringInContext", a, v)
+        delete lib
+    }
+
+    // A constant array with the `length` bytes at `bytes`, nothing after them.
+    public void constBytesInContext(const pointer ctx, const pointer bytes, const int length, pointer v) {
+        // LLVMConstStringInContext(Ctx, Str, Length, DontNullTerminate)
+        PtrPtrIntIntArgs a = new PtrPtrIntIntArgs()
+        a.a = ctx
+        a.b = bytes
+        a.n = length
+        a.p = 1
         CLang lib = new CLang("libLLVM-22.so")
         lib.call("LLVMConstStringInContext", a, v)
         delete lib

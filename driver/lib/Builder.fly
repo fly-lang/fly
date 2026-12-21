@@ -50,6 +50,8 @@ public class Builder {
     BuildJob job            // the job being prepared or finished (BuildQueue), null when building alone
     bool coverage           // --coverage: every compile marks what runs (fly-lang/fly#223)
     bool fuzz               // fly test --fuzz: the suites are built for the fuzzer (fly-lang/fly#533)
+    bool ltoAsked           // --lto on the command line (fly-lang/fly#547)
+    bool ltoDep             // a dependency of a build with lto: its library is written in both forms
     bool ownsManifest       // delete deletes the manifest too
 
     public Builder(const Manifest m, const string prof, const bool testMode) {
@@ -70,6 +72,8 @@ public class Builder {
         this.job = null
         this.coverage = false
         this.fuzz = false
+        this.ltoAsked = false
+        this.ltoDep = false
         this.ownsManifest = false
     }
 
@@ -333,6 +337,46 @@ public class Builder {
         }
     }
 
+    // ── lto (fly-lang/fly#547) ───────────────────────────────────────────────
+    //
+    // A build with lto optimizes each program together with the runtime, the
+    // standard library and the libraries of the project: the profile says so
+    // (`lto = true`), or --lto on the command line. Every compile is then given
+    // --lto: a program is linked that way, a library is written in both forms.
+
+    // setLtoAsked — --lto was given on the command line.
+    public void setLtoAsked(const bool on) {
+        this.ltoAsked = on
+    }
+
+    // setLtoDep — the package is a dependency of a build with lto.
+    public void setLtoDep(const bool on) {
+        this.ltoDep = on
+    }
+
+    // lto — the build is one with lto. A dependency follows the project that
+    // builds it, whatever its own profiles say, unless it is built without
+    // optimization: its library then stays as it is.
+    public bool lto() {
+        BuildProfile bp = this.activeProfile()
+        if this.ltoDep {
+            return bp.getOptLevel() > 0
+        }
+        return this.ltoAsked || bp.getLto()
+    }
+
+    // ltoError — "" when the build can be one with lto or is not one, else the
+    // error: without optimization lto would only make the build slower.
+    public string ltoError() {
+        if this.ltoDep || this.lto() == false || this.activeProfile().getOptLevel() > 0 {
+            return ""
+        }
+        if this.activeProfile().getLto() {
+            return diagMessage(DiagID.lto_profile_unoptimized, this.profile)
+        }
+        return diagMessage(DiagID.lto_on_unoptimized_profile, this.profile)
+    }
+
     // profileFlags — "-O<n> [--debug-symbols]" from the active profile.
     public string profileFlags() {
         BuildProfile bp = this.activeProfile()
@@ -354,6 +398,9 @@ public class Builder {
         }
         if this.fuzz {
             f = str.concat(f, " --fuzz")
+        }
+        if this.lto() {
+            f = str.concat(f, " --lto")
         }
         if str.isEmpty(bp.getDebugPrefixMap()) == false {
             f += " --debug-prefix-map={bp.getDebugPrefixMap()}"
@@ -492,6 +539,9 @@ public class Builder {
         }
         if this.fuzz {
             h.add("--fuzz")
+        }
+        if this.lto() {
+            h.add("--lto")
         }
         List<string> pairs = this.prefixMapPairs(bp.getDebugPrefixMap())
         int pk = 0

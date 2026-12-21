@@ -43,6 +43,7 @@ public class DepBuilder {
     string profile
     bool includeDev
     bool force
+    bool lto                       // the project is built with lto: so are its dependencies
     string outBase                 // absolute <output>/deps
     List<string> names             // every package of the build
     List<string> versions
@@ -61,6 +62,7 @@ public class DepBuilder {
         this.profile = profile
         this.includeDev = includeDev
         this.force = false
+        this.lto = false
         this.outBase = ""
         this.names = new List<string>()
         this.versions = new List<string>()
@@ -136,6 +138,10 @@ public class DepBuilder {
 
     public void setForce(const bool f) {
         this.force = f
+    }
+    // setLto — the project is built with lto (fly-lang/fly#547).
+    public void setLto(const bool on) {
+        this.lto = on
     }
     public void setOutBase(const string d) {
         this.outBase = d
@@ -455,6 +461,7 @@ public class DepBuilder {
             Builder b = new Builder(this.manifests.get(idx), this.profile, false)
             b.setOutRoot(path.join(this.outBase, name))
             b.setForce(this.force)
+            b.setLtoDep(this.lto)
             b.setDeps(this.libDirs, this.stampOf(this.libDirs))
             List<string> rules = this.indirectFor(name, this.manifests.get(idx), false)
             b.setImportRules(name, rules)

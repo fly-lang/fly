@@ -252,6 +252,20 @@ suite DriverCliSuite {
             assert.assertTrue(str.startsWith(d.axisErrorText(7), "error[suite-not-run]: cannot use '--suite' with"), 194)
             delete d
         }
+        case "--lto without optimization or with nothing to link is an error (fly-lang/fly#547)": {
+            // ltoError(lto, optLevel, linkStep, createLibrary)
+            Driver d = new Driver()
+            assert.assertEqI(d.ltoError(false, 0, false, false), 0, 1960)
+            assert.assertEqI(d.ltoError(true, 2, true, false), 0, 1961)
+            assert.assertEqI(d.ltoError(true, 1, false, true), 0, 1962)
+            assert.assertEqI(d.ltoError(true, 0, true, false), 8, 1963)
+            assert.assertEqI(d.ltoError(true, 0, false, true), 8, 1964)
+            assert.assertEqI(d.ltoError(true, 2, false, false), 9, 1965)
+            assert.assertStr(d.axisErrorText(8),
+                    "error[lto-without-optimization]: cannot use '--lto' without optimization: add '-O1' or higher", 1966)
+            assert.assertTrue(str.startsWith(d.axisErrorText(9), "error[lto-without-link]: cannot use '--lto' with '-c'"), 1967)
+            delete d
+        }
     }
 
     void stageAxisTest() {

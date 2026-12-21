@@ -131,13 +131,15 @@ public class Target {
 // - `bool traceCalls`: log every call with its values through `fly.log`
 // - `string debugPrefixMap`: `OLD=NEW` for the paths in the debug information, several separated by
 //   `;`
-// - `bool assertions`, `bool lto`, `bool strip`: read, but with no effect yet
+// - `bool lto`: each program is optimized together with the runtime, the standard library and the
+//   dependencies of the project, which takes a longer build; `optLevel` must be 1 or higher
+// - `bool assertions`, `bool strip`: read, but with no effect yet
 public class Profile {
     string name         // profile name (was the [profiles] table key)
     int    optLevel     // -O<n>
     bool   debugInfo    // emit debug symbols
     bool   assertions   // keep assertions
-    bool   lto          // link-time optimisation
+    bool   lto          // programs optimized together with their libraries (--lto)
     bool   strip        // strip the output
     bool   warningsAsErrors  // a warning fails the build
     bool   errorTrace   // a failure keeps its trace (on unless written false)

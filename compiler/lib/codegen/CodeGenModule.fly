@@ -40,6 +40,7 @@ public class CodeGenModule {
     CodeGenLLVM cg
     CodeGenType types
     pointer ctx
+    pointer openForm        // the global of embedOpenForm, 0 when there is none
     pointer module
     pointer builder
     pointer errorTy        // the `%error = { i32 code, i32 at, ptr str, ptr info }` named struct
@@ -201,6 +202,7 @@ public class CodeGenModule {
         pointer c
         llvm.contextCreate(c)
         this.ctx = c
+        this.openForm = 0
         pointer m
         llvm.moduleCreateWithNameInContext(name, c, m)
         this.module = m
@@ -6221,6 +6223,77 @@ public class CodeGenModule {
         return ok
     }
 
+    // emitLtoChecked — write the module in the form the optimizer of a link reads
+    // (--lto, fly-lang/fly#547): LLVM bitcode. false when the file could not be
+    // written.
+    public bool emitLtoChecked(const TargetInfo ti, const string filename) {
+        this.stampTargetCpu(ti)
+        return this.emitBitcodeChecked(filename)
+    }
+
+    // embedOpenForm — a library built with --lto is one file with both forms: put
+    // the module, as the bitcode the optimizer of a link reads, in a section of
+    // the object about to be written: `.llvm.lto` in an ELF object and
+    // `__LLVM,__bitcode` in a Mach-O one, the names Clang uses, and `.flylto` in a
+    // COFF one (LLVM takes the mark below away from a section named `.llvmbc`).
+    // The section is marked for the linker to leave out, so a program linked
+    // without --lto has none of it; with --lto the link takes it out of the file
+    // (OpenForm.fly in the driver). false when LLVM cannot write the bitcode.
+    public bool embedOpenForm(const TargetInfo ti) {
+        LLVM llvm = this.cg.getLLVM()
+        this.stampTargetCpu(ti)
+        pointer buf = llvm.bitcodeBuffer(this.module)
+        if buf == 0 {
+            return false
+        }
+        pointer bytes
+        llvm.constBytesInContext(this.ctx, llvm.bufferStart(buf), llvm.bufferSize(buf), bytes)
+        pointer ty
+        llvm.typeOf(bytes, ty)
+        pointer g
+        llvm.addGlobal(this.module, ty, "llvm.embedded.module", g)
+        llvm.setInitializer(g, bytes)
+        llvm.setGlobalConstant(g, true)
+        llvm.setLinkage(g, 9)
+        llvm.setAlignment(g, 1)
+        if this.machO {
+            llvm.setSection(g, "__LLVM,__bitcode")
+        } elsif this.windowsTarget {
+            llvm.setSection(g, ".flylto")
+        } else {
+            llvm.setSection(g, ".llvm.lto")
+        }
+        this.openForm = g
+        llvm.globalSetMetadata(g, llvm.mdKind(this.ctx, "exclude"), llvm.mdNode(this.ctx, 0, 0))
+        llvm.disposeBuffer(buf)
+        return true
+    }
+
+    // stampTargetCpu — each function with a body names the processor --target-cpu
+    // asked for: the optimizer of a link has no other way to know it.
+    void stampTargetCpu(const TargetInfo ti) {
+        LLVM llvm = this.cg.getLLVM()
+        string cpu = ti.getCPU()
+        if str.isEmpty(cpu) == false {
+            string features = ti.getFeatures()
+            pointer fn = 0
+            llvm.getFirstFunction(this.module, fn)
+            while fn != 0 {
+                bool decl = false
+                llvm.isDeclaration(fn, decl)
+                if decl == false {
+                    llvm.addFunctionStringAttr(fn, "target-cpu", cpu)
+                    if str.isEmpty(features) == false {
+                        llvm.addFunctionStringAttr(fn, "target-features", features)
+                    }
+                }
+                pointer next = 0
+                llvm.getNextFunction(fn, next)
+                fn = next
+            }
+        }
+    }
+
     // configureTarget — stamp the LLVM module with the target triple + data layout
     // from `ti`, and record what the rest of the codegen asks about the target
     // (Mach-O, Windows, pointer width). After this the emitted .ll carries
@@ -6487,11 +6560,12 @@ public class CodeGenModule {
         LLVM llvm = this.cg.getLLVM()
         bool decl = false
         llvm.isDeclaration(val, decl)
-        if decl {
+        if decl || val == this.openForm {
             return
         }
-        // no section to give: available_externally (1) is not written, appending (7)
-        // is LLVM's own lists, common (14) cannot be in a group
+        // no section to give: the open form has its own (embedOpenForm),
+        // available_externally (1) is not written, appending (7) is LLVM's own lists,
+        // common (14) cannot be in a group
         int linkage = 0
         llvm.getLinkage(val, linkage)
         if linkage == 1 || linkage == 7 || linkage == 14 {

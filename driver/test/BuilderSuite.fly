@@ -215,6 +215,54 @@ suite BuilderSuite {
             delete b
             delete m
         }
+        case "a profile with lto, or --lto, builds with --lto (fly-lang/fly#547)": {
+            Manifest m = new Manifest()
+            BuildProfile p = new BuildProfile()
+            p.setOptLevel(2)
+            p.setDebugInfo(false)
+            p.setLto(true)
+            m.addProfile("fast", p)
+            Builder b = new Builder(m, "fast", false)
+            assert.assertTrue(b.lto(), 1313)
+            assert.assertStr(b.profileFlags(), "-O2 --lto", 1314)
+            assert.assertStr(b.ltoError(), "", 1315)
+            delete b
+            // the built-in release profile has none: the command line asks for it
+            Builder br = new Builder(m, "release", false)
+            assert.assertFalse(br.lto(), 1316)
+            br.setLtoAsked(true)
+            assert.assertStr(br.profileFlags(), "-O3 --lto", 1317)
+            delete br
+            delete m
+        }
+        case "lto without optimization is an error; a dependency then stays as it is": {
+            Manifest m = new Manifest()
+            BuildProfile p = new BuildProfile()
+            p.setLto(true)
+            m.addProfile("slow", p)
+            Builder b = new Builder(m, "slow", false)
+            assert.assertStr(b.ltoError(),
+                    str.concat("error[lto-profile-unoptimized]: profile 'slow' has 'lto' and 'optLevel' 0: ",
+                            "'lto' needs 'optLevel' 1 or higher"), 1318)
+            delete b
+            Builder bd = new Builder(m, "debug", false)
+            bd.setLtoAsked(true)
+            assert.assertStr(bd.ltoError(),
+                    str.concat("error[lto-on-unoptimized-profile]: cannot use '--lto' with profile 'debug', ",
+                            "which has 'optLevel' 0: '--lto' needs 'optLevel' 1 or higher"), 1319)
+            delete bd
+            // a dependency follows the project: with lto at -O3, without at -O0
+            Builder dep = new Builder(m, "release", false)
+            dep.setLtoDep(true)
+            assert.assertTrue(dep.lto(), 1320)
+            delete dep
+            Builder dep0 = new Builder(m, "debug", false)
+            dep0.setLtoDep(true)
+            assert.assertFalse(dep0.lto(), 1321)
+            assert.assertStr(dep0.ltoError(), "", 1322)
+            delete dep0
+            delete m
+        }
         case "lib passes use --lib-dyn / --lib (never the removed --shared)": {
             // Regression: buildTarget once passed `--shared`, which the driver
             // dropped — under the unknown-option hard error every dynamic lib

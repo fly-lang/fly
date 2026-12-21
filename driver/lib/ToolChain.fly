@@ -213,6 +213,8 @@ public class ToolChain {
     bool linkingRt      // the link in progress builds the shared runtime itself
     int keys            // macOS: the keys of fly.crypto the program names (namedKeys)
     VersionInfo info    // what a Windows program or library says about itself (the caller's)
+    string ltoOut       // --lto: the artifact being linked, which names the files of ltoTemps
+    string ltoTemps     // --lto: the open forms taken out of the libraries for this link (";"-list)
 
     public ToolChain(const Triple t, const CodeGenOptions codeGenOpts) {
         this.t = t
@@ -221,6 +223,8 @@ public class ToolChain {
         this.linkingRt = false
         this.keys = 0
         this.info = null
+        this.ltoOut = ""
+        this.ltoTemps = ";"
     }
 
     // setVersionInfo — the version data of the Windows program or library linked
@@ -390,12 +394,19 @@ public class ToolChain {
         // Only the archive path used to filter it, so every LINKING build that also
         // emitted a header (--lib-dyn, or --header alongside a normal link) handed
         // lld the .fly.h and died with "unknown file type".
-        string objFiles = this.dropHeaders(inFilesSemi)
         if frontendOpts.getCreateLibrary() {
             // The ToolChain archives nothing: a --lib build is not linked (Driver.run).
             diagReport(DiagID.archiving_not_ported)
             return false
         }
+        this.ltoOut = outFileName
+        bool ok = this.linkOutput(this.ltoInputs(this.dropHeaders(inFilesSemi)), outFileName, frontendOpts)
+        this.dropLtoTemps()
+        return ok
+    }
+
+    // linkOutput — BuildOutput once the files to link are the ones the linker reads.
+    bool linkOutput(const string objFiles, const string outFileName, const FrontendOptions frontendOpts) {
         if this.t.isOSDarwin() {
             this.keys = this.namedKeys(objFiles)
         }
@@ -592,16 +603,102 @@ public class ToolChain {
         if this.linkingRt && forceLoad {
             h.add("-force_load")
         }
-        h.add(this.GetStdLibPath())
+        // the shared runtime is built from the archives; a program under --lto
+        // takes the form its optimizer reads
+        if this.linkingRt {
+            h.add(this.GetStdLibPath())
+        } else {
+            h.add(this.ltoFlyLib(this.GetStdLibPath(), "the standard library"))
+        }
         if this.linkingRt && forceLoad {
             h.add("-force_load")
         }
-        h.add(this.GetRuntimeLibPath())
+        if this.linkingRt {
+            h.add(this.GetRuntimeLibPath())
+        } else {
+            h.add(this.ltoFlyLib(this.GetRuntimeLibPath(), "the runtime"))
+        }
         if this.linkingRt && str.isEmpty(wholeOff) == false {
             h.add(wholeOff)
         }
         this.addTlsArchives(h, tls1, tls2)
         return true
+    }
+
+    // ── --lto (fly-lang/fly#547) ─────────────────────────────────────────────
+    //
+    // The object of a program built with --lto is in the form the optimizer
+    // reads, and LLD optimizes it together with every input that is in that form
+    // too. A library built with --lto, as the runtime and the standard library of
+    // a release are, is one file with both forms (OpenForm.fly): the link takes
+    // the open one out of it, into a file beside the artifact that goes when the
+    // link ends, and gives the linker that. A library built without is linked as
+    // it is, and stays closed to the optimizer.
+
+    // ltoPick — the file the link reads for the library `lib`: under --lto its
+    // open form, when it has one, else `lib`.
+    public string ltoPick(const string lib) {
+        if this.codeGenOpts.getLto() == false || str.isEmpty(lib) || fs.exists(lib) == false {
+            return lib
+        }
+        OpenForm form = new OpenForm(quiet.readBytes(lib))
+        string bitcode = form.bitcode()
+        delete form
+        if str.isEmpty(bitcode) {
+            return lib
+        }
+        string open = "{this.ltoOut}.lto{strlist.segCount(this.ltoTemps)}.{path.basename(lib)}.bc"
+        fs.writeBytes(open, bitcode, 420)
+        this.ltoTemps = strlist.segAppend(this.ltoTemps, open)
+        return open
+    }
+
+    // dropLtoTemps — the link is over: the files of ltoPick go.
+    void dropLtoTemps() {
+        int n = strlist.segCount(this.ltoTemps)
+        int i = 0
+        while i < n {
+            quiet.del(strlist.segAt(this.ltoTemps, i))
+            i = i + 1
+        }
+        this.ltoTemps = ";"
+    }
+
+    // ltoInputs — the files to link (";"-list), each archive through ltoPick.
+    public string ltoInputs(const string filesSemi) {
+        if this.codeGenOpts.getLto() == false {
+            return filesSemi
+        }
+        string acc = ";"
+        int n = strlist.segCount(filesSemi)
+        int i = 0
+        while i < n {
+            string f = strlist.segAt(filesSemi, i)
+            if str.endsWith(f, ".a") || str.endsWith(f, ".lib") {
+                f = this.ltoPick(f)
+            }
+            acc = strlist.segAppend(acc, f)
+            i = i + 1
+        }
+        return acc
+    }
+
+    // ltoFlyLib — ltoPick for the runtime or the standard library, which a
+    // release has in both forms: built without --lto the program still links,
+    // with that library as machine code, and a warning says so.
+    public string ltoFlyLib(const string lib, const string what) {
+        string pick = this.ltoPick(lib)
+        if this.codeGenOpts.getLto() && str.equals(pick, lib) {
+            diagReport(DiagID.lto_library_closed, lib, what)
+        }
+        return pick
+    }
+
+    // addLtoFlags — the level the link optimizes at under --lto: the one of -O.
+    public void addLtoFlags(const List<string> h) {
+        if this.codeGenOpts.getLto() {
+            h.add("--lto-O{this.codeGenOpts.getOptLevel()}")
+        }
     }
 
     // namedKeys — which keys of fly.crypto the files to link name: 0 none, 1 a
@@ -692,6 +789,7 @@ public class ToolChain {
         if this.codeGenOpts.getGcSections() {
             h.add("--gc-sections")
         }
+        this.addLtoFlags(h)
 
         // Hardening (fly-lang/fly#320): full RELRO (the GOT and the other
         // relocated data turn read-only once the loader has bound every symbol,
@@ -919,6 +1017,7 @@ public class ToolChain {
         if this.codeGenOpts.getGcSections() {
             h.add("-dead_strip")
         }
+        this.addLtoFlags(h)
         h.add("-o")
         h.add(machOut)
         this.addRpaths(h, true)
@@ -1142,6 +1241,7 @@ public class ToolChain {
         if this.codeGenOpts.getGcSections() {
             h.add("--gc-sections")
         }
+        this.addLtoFlags(h)
         // The objects of the mingw CRT carry debug information: only a program that
         // asked for its own keeps it. The names of the functions stay in the symbol
         // table (fly-lang/fly#476).

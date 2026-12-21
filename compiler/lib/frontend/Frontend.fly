@@ -582,7 +582,12 @@ public class Frontend {
         if action == 3 {
             this.trace(str.concat("emitting ", objPath))
             bool eok = false
-            cgm.emitObjectOrAsm(ti, objPath, 1, eok)     // 1 = object
+            if this.ci.getCodeGenOptions().getLto() {
+                // --lto: the link optimizes the program with its libraries
+                eok = cgm.emitLtoChecked(ti, objPath)
+            } else {
+                cgm.emitObjectOrAsm(ti, objPath, 1, eok)     // 1 = object
+            }
             if eok == false {
                 diagReport(DiagID.output_not_written, objPath)
                 delete cgm
@@ -632,8 +637,29 @@ public class Frontend {
                 if action == 2 { // assembly
                     fileType = 0
                 }
+                // A library built with --lto is one file with both forms: the one the
+                // optimizer reads goes in a section of the object.
+                bool lok = true
+                if fileType == 1 && fo.getCreateLibrary() && this.ci.getCodeGenOptions().getLto() {
+                    lok = cgm.embedOpenForm(ti)
+                    if lok == false {
+                        diagReport(DiagID.output_not_written, outPath)
+                    }
+                }
                 bool eok = false
-                cgm.emitObjectOrAsm(ti, outPath, fileType, eok)
+                if lok {
+                    cgm.emitObjectOrAsm(ti, outPath, fileType, eok)
+                }
+                if lok == false {
+                    delete cgm
+                    delete ctx
+                    delete mods
+                    delete entryNs
+                    delete diags
+                    delete opts
+                    delete entryMods
+                    return 1
+                }
                 if eok == false {
                     diagReport(DiagID.output_not_written, outPath)
                     delete cgm

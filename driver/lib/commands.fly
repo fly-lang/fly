@@ -143,10 +143,17 @@ public void manifestError(const int e) {
 // dev-dependencies (`fly test`). False with the error printed.
 public bool buildDeps(const Manifest m, const Builder b, const string prof, const bool withDev, const bool force) {
     // the versions, locks and fetch results built on the way go with this call
+    b.setLtoAsked(LtoOption.on)
+    string ltoErr = b.ltoError()
+    if str.isEmpty(ltoErr) == false {
+        io.printErrLn(ltoErr)
+        return false
+    }
     Pool scope = new Pool()
     scope.activate()
     DepBuilder db = new DepBuilder(m, prof, withDev)
     db.setForce(force)
+    db.setLto(b.lto())
     db.setOutBase(path.join(b.outDir(), "deps"))
     if db.prepare() != 0 {
         delete db
@@ -503,6 +510,12 @@ bool runtimeIn(const string lib) {
 public class FuzzOption {
     public static bool on = false
     public static int seconds = 0
+}
+
+// LtoOption — whether this run of `fly build`, `fly run` or `fly test` was given --lto
+// (fly-lang/fly#547).
+public class LtoOption {
+    public static bool on = false
 }
 
 // CoverageOption — whether this run of `fly build` or `fly test` was given --coverage

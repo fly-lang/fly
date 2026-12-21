@@ -88,6 +88,7 @@ coverage-not-cleared
 linker-not-found
 dsymutil-not-found
 dsymutil-failed
+lto-library-closed
 archiving-not-ported
 shared-runtime-not-linked
 unknown-target
