@@ -1,0 +1,5 @@
+import fly.meta.*
+
+class Workspace : fly.meta.Workspace {
+    string[] pkgs = { "a" }
+}

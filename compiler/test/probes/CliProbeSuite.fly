@@ -1,0 +1,238 @@
+namespace fly.compiler.test.probes
+
+import fly.compiler.basic.quiet
+import fly.os.env
+import fly.os.fs
+import fly.os.path
+import fly.str
+import fly.assert
+import fly.data.List
+
+// ─────────────────────────────────────────────────────────────────────────────
+// CliProbeSuite — what `fly` says when a command cannot do what it is asked: an
+// option, a manifest, a package, a build that has nothing to build
+// (compiler/probes/cli, fly-lang/fly#564). The probes of the language compile one
+// program; these run one command, from outside, as a user types it. Each probe is a
+// directory with
+//   args.txt     the arguments of `fly`, one per line;
+//   program.txt  when present, the tool run instead of `fly`, found next to it:
+//                `fly-lsp` or `fly-registry`;
+//   project/     when present, the files of the directory the command runs in, copied
+//                to .fly/bootstrap/test/probes/cli/<name>/project; else it runs in
+//                that directory, empty;
+//   expect.txt   what the output must hold, in the form of the sema probes
+//                (expectMissing): `error[<name>]` names a diagnostic, the lines
+//                under it its values, `!text` must not appear;
+//   exit.txt     when present, the exit code of the command; else any;
+//   env.txt      when present, `NAME=value` lines: the environment of the command
+//                (`NAME=` takes the variable away);
+//   unreadable.txt  when present, files of the project made unreadable for the
+//                command (POSIX permissions: a probe with one runs on Linux and
+//                macOS, not as root);
+//   hosts.txt    when present, the systems the probe runs on, one per line
+//                (`windows`, `linux`, `macos`), or the ones it does not run on
+//                (`!macos`).
+// In args.txt and env.txt, `{dir}` is the probe's own directory under
+// .fly/bootstrap/test/probes/cli, as an absolute path.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// copyTree — every file below `src` copied below `dst`, directories made as needed.
+void copyTree(const string src, const string dst) {
+    fs.dirCreateAll(dst, 493)
+    List<string> dirs = entryNames(src, true)
+    for d in dirs {
+        copyTree(path.join(src, d), path.join(dst, d))
+    }
+    delete dirs
+    List<string> files = entryNames(src, false)
+    for f in files {
+        fs.copy(path.join(src, f), path.join(dst, f))
+    }
+    delete files
+}
+
+// setModes — the permission bits of the files `names` of `work` set to `mode`: 0 makes
+// them unreadable (unreadable.txt), 420 (0644) readable again.
+void setModes(const string work, const List<string> names, const int mode) {
+    for n in names {
+        if str.isEmpty(n) == false {
+            fs.chmod(path.join(work, n), mode)
+        }
+    }
+}
+
+// programOf — the program the probe in `src` runs: `fly`, or the tool its program.txt
+// names, in the directory of `fly`.
+string programOf(const string src, const string fly) {
+    string p = path.join(src, "program.txt")
+    if fs.exists(p) == false {
+        return fly
+    }
+    return path.join(path.dirname(fly), exeName(str.trim(readText(p))))
+}
+
+// runsHere — does hosts.txt of the probe in `src` let it run on this system?
+bool runsHere(const string src) {
+    string p = path.join(src, "hosts.txt")
+    if fs.exists(p) == false {
+        return true
+    }
+    string here = env.osname()
+    bool listed = false
+    bool only = false
+    List<string> ls = fileLines(p)
+    for l in ls {
+        string t = str.trim(l)
+        if str.startsWith(t, "!") {
+            if str.equals(str.substring(t, 1, str.len(t)), here) {
+                delete ls
+                return false
+            }
+        } elsif str.isEmpty(t) == false {
+            only = true
+            if str.equals(t, here) {
+                listed = true
+            }
+        }
+    }
+    delete ls
+    return only == false || listed
+}
+
+// saveVar — the variable `name` as it is now, added to `saved` for restoreEnv.
+void saveVar(List<string> saved, const string name) {
+    bool was = false
+    string old = ""
+    was, old = env.find(name)
+    if was {
+        saved.add("{name}={old}")
+    } else {
+        saved.add(name)
+    }
+}
+
+// setEnv — FLYLANG_HOME set to <dir>/home, so that no probe reads or starts the
+// registry of the user who runs the suite, then the variables of env.txt set as it
+// says; returns what they were, as `NAME=value` lines (`NAME` alone when it was not
+// set), for restoreEnv.
+List<string> setEnv(const string src, const string dir) {
+    List<string> saved = new List<string>()
+    saveVar(saved, "FLYLANG_HOME")
+    env.set("FLYLANG_HOME", path.join(dir, "home"))
+    string p = path.join(src, "env.txt")
+    if fs.exists(p) == false {
+        return saved
+    }
+    List<string> ls = fileLines(p)
+    for l in ls {
+        bool has = false
+        int eq = 0
+        has, eq = str.find(l, "=")
+        if has && eq > 0 {
+            string name = str.substring(l, 0, eq)
+            string value = str.replace(str.substring(l, eq + 1, str.len(l)), "\{dir\}", dir)
+            if str.equals(name, "FLYLANG_HOME") == false {
+                saveVar(saved, name)
+            }
+            if str.isEmpty(value) {
+                env.del(name)
+            } else {
+                env.set(name, value)
+            }
+        }
+    }
+    delete ls
+    return saved
+}
+
+// restoreEnv — the variables setEnv changed, as they were.
+void restoreEnv(const List<string> saved) {
+    for s in saved {
+        bool has = false
+        int eq = 0
+        has, eq = str.find(s, "=")
+        if has {
+            env.set(str.substring(s, 0, eq), str.substring(s, eq + 1, str.len(s)))
+        } else {
+            env.del(s)
+        }
+    }
+}
+
+// cliProbes — every probe of compiler/probes/cli run, its output and exit code
+// checked. Returns the probes that failed ("" when none).
+string cliProbes() {
+    begin()
+    string fly = flyUnderTest()
+    string root = "compiler/probes/cli"
+    string repo = env.cwdGet()
+    List<string> names = entryNames(root, true)
+    string failed = noProbes(root, names)
+    for name in names {
+        string what = "cli/{name}"
+        string src = path.absolute(path.join(root, name))
+        if runsHere(src) == false {
+            ok("{what} skipped - not on {env.osname()}")
+            continue
+        }
+        string dir = freshOut("cli", name)
+        string work = path.join(dir, "project")
+        if path.isDir(path.join(src, "project")) {
+            copyTree(path.join(src, "project"), work)
+        } else {
+            fs.dirCreateAll(work, 493)
+        }
+        List<string> args = new List<string>()
+        List<string> ls = fileLines(path.join(src, "args.txt"))
+        for l in ls {
+            if str.isEmpty(l) == false {
+                args.add(str.replace(l, "\{dir\}", dir))
+            }
+        }
+        delete ls
+        List<string> hidden = fileLines(path.join(src, "unreadable.txt"))
+        setModes(work, hidden, 0)
+        List<string> saved = setEnv(src, dir)
+        env.cwdSet(work)
+        int code = 0
+        string out = ""
+        string err = ""
+        code, out, err = run(programOf(src, fly), args, dir, "command")
+        env.cwdSet(repo)
+        setModes(work, hidden, 420)
+        delete hidden
+        restoreEnv(saved)
+        delete saved
+        delete args
+        string text = str.concat(out, err)
+        List<string> want = fileLines(path.join(src, "expect.txt"))
+        string why = expectMissing(text, want)
+        delete want
+        string exitFile = path.join(src, "exit.txt")
+        if str.isEmpty(why) && fs.exists(exitFile) {
+            string wantText = str.trim(readText(exitFile))
+            int wantCode = 0 - 1
+            handle {
+                wantCode = exitCode(str.toInt(wantText))
+            }
+            if wantCode != code {
+                why = "exit {code}, expected {wantText}"
+            }
+        }
+        if judge(what, src, why) {
+            show(text, 6)
+            failed = addFail(failed, what)
+        }
+    }
+    delete names
+    return failed
+}
+
+suite CliProbeSuite {
+
+    void cliTest() {
+        case "every command probe reports its diagnostic": {
+            assert.assertStr(cliProbes(), "", 1)
+        }
+    }
+}

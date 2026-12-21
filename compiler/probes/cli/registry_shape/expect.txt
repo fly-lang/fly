@@ -1,0 +1,2 @@
+error[registry-shape]
+error[manifest-not-valid]

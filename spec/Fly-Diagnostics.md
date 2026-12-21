@@ -17,7 +17,7 @@ Every diagnostic `fly`, `fly-lsp` and `fly-registry` report, with its name, its 
 |---|---|
 | 0 | the command did what it was asked |
 | 1 | an error was reported; `fly fmt --check` found a file to reformat; a test failed |
-| 2 | `fly fmt` was given no path, or a path it could not format; the command is not implemented yet |
+| 2 | `fly fmt` was given no path, or a path it could not format |
 | 3 | `fly new`: the project exists already, or its manifest would not be valid |
 | 210 | the manifest does not parse |
 | 211 | the manifest declares no class that extends `fly.meta.Manifest` |
@@ -28,24 +28,24 @@ Every diagnostic `fly`, `fly-lsp` and `fly-registry` report, with its name, its 
 | Name | Level | Text | Example |
 |---|---|---|---|
 | `unexpected-token` | error | `unexpected token: it does not begin a statement or a declaration` | - |
-| `expected-name` | error | `expected a name` | - |
+| `expected-name` | error | `expected a name` | `conformance/probes/sema/reject/expected_name` |
 | `reserved-word` | error | `'%0' is a reserved word: it cannot be used as a name` | `conformance/probes/sema/reject/enum_reserved_const` |
 | `empty-type-parameters` | error | `empty type parameter list: a generic type names at least one type parameter ('<T>'), and a type that is not generic has no '<>'` | `conformance/probes/sema/reject/generic_empty` |
 | `empty-enum` | error | `enum '%0' declares no constant: an enum has at least one` | `conformance/probes/sema/reject/enum_empty` |
 | `expected-ternary-colon` | error | `expected ':' in the conditional expression` | - |
 | `expected-expression` | error | `expected an expression: a value, a variable or an expression in parentheses` | `conformance/probes/sema/reject/expr_error_in_block` |
 | `expected-type` | error | `expected a type` | `conformance/probes/sema/reject/top_level_modifier` |
-| `expected-parameter` | error | `expected a parameter: a type followed by a name` | - |
-| `expected-greater` | error | `expected '>' to close the type arguments` | - |
-| `expected-left-brace` | error | `expected '{' to open a block` | - |
-| `unclosed-block` | error | `unclosed block: expected '}'` | - |
-| `unclosed-paren` | error | `unclosed '(': expected ')'` | - |
-| `duplicate-default` | error | `the switch has two 'default' labels` | - |
-| `expected-class-after-new` | error | `expected a class name after 'new'` | - |
+| `expected-parameter` | error | `expected a parameter: a type followed by a name` | `conformance/probes/sema/reject/expected_parameter` |
+| `expected-greater` | error | `expected '>' to close the type arguments` | `conformance/probes/sema/reject/expected_greater` |
+| `expected-left-brace` | error | `expected '{' to open a block` | `conformance/probes/sema/reject/expected_left_brace` |
+| `unclosed-block` | error | `unclosed block: expected '}'` | `conformance/probes/sema/reject/unclosed_block` |
+| `unclosed-paren` | error | `unclosed '(': expected ')'` | `conformance/probes/sema/reject/unclosed_paren` |
+| `duplicate-default` | error | `the switch has two 'default' labels` | `conformance/probes/sema/reject/duplicate_default` |
+| `expected-class-after-new` | error | `expected a class name after 'new'` | `conformance/probes/sema/reject/expected_class_after_new` |
 | `removed-allocation` | error | `'%0' was removed from the language: create the object with 'new' and delete it with 'delete'` | `conformance/probes/sema/reject/removed_new_shared` |
 | `enum-destructor` | error | `destructor '%0': only a class has a destructor, not an enum` | `conformance/probes/sema/reject/destructor_enum` |
 | `fail-too-many-values` | error | `'fail' takes at most 2 values: a code and a message` | `conformance/probes/sema/reject/fail_too_many_args` |
-| `multi-assign-not-call` | error | `the right side of a multi-assignment must be a call of a function or a method` | - |
+| `multi-assign-not-call` | error | `the right side of a multi-assignment must be a call of a function or a method` | `conformance/probes/sema/reject/multi_assign_not_call` |
 | `namespace-not-first` | error | `'namespace' must be the first declaration of a file, before every import` | `conformance/probes/sema/reject/namespace_after_import` |
 | `namespace-twice` | error | `a file has one 'namespace' declaration at most` | - |
 | `alias-with-wildcard` | error | `an alias names one namespace or symbol: it cannot be combined with a wildcard ('.*')` | `conformance/probes/sema/reject/alias_with_wildcard` |
@@ -91,25 +91,25 @@ Every diagnostic `fly`, `fly-lsp` and `fly-registry` report, with its name, its 
 | `no-matching-function` | error | `no function or method named '%0' matches this call` | `conformance/probes/lib/default_ns_lib/reject_default` |
 | `unknown-member` | error | `'%0' is not a member of this type` | `conformance/probes/sema/reject/member_of_array` |
 | `abstract-not-implemented` | error | `class '%0' does not implement the inherited abstract method '%1'` | `conformance/probes/lib/generic_interface_args/reject_partial` |
-| `bad-type-arguments` | error | `invalid type arguments for '%0': the count is wrong, the type is not generic or an argument is unknown` | - |
-| `error-variable-read` | error | `'%0' has the type 'error' and cannot be read: test the variable 'error' after a handle block instead` | - |
-| `namespace-as-value` | error | `'%0' is a namespace, not a value: use it as a qualifier, for example '%0.function(...)'` | - |
-| `type-as-value` | error | `'%0' is a type, not a value: a type is written in a declaration, after 'new' or before a member` | - |
+| `bad-type-arguments` | error | `invalid type arguments for '%0': the count is wrong, the type is not generic or an argument is unknown` | `conformance/probes/sema/reject/bad_type_arguments` |
+| `error-variable-read` | error | `'%0' has the type 'error' and cannot be read: test the variable 'error' after a handle block instead` | `conformance/probes/sema/reject/error_variable_read` |
+| `namespace-as-value` | error | `'%0' is a namespace, not a value: use it as a qualifier, for example '%0.function(...)'` | `conformance/probes/sema/reject/namespace_as_value` |
+| `type-as-value` | error | `'%0' is a type, not a value: a type is written in a declaration, after 'new' or before a member` | `conformance/probes/sema/reject/type_as_value` |
 | `method-as-value` | error | `'%0' is a method, not a value: call it with '%0(...)'` | `conformance/probes/sema/reject/fn_value_method` |
-| `multiple-base-classes` | error | `class '%0' extends several classes: a class extends one class and any number of interfaces` | - |
+| `multiple-base-classes` | error | `class '%0' extends several classes: a class extends one class and any number of interfaces` | `conformance/probes/sema/reject/multiple_base_classes` |
 | `not-iterable` | error | `'%0' cannot be iterated: 'for ... in' takes an array or a class that implements 'Iterable<T>' (fly.data)` | `conformance/probes/sema/reject/forin_not_iterable` |
-| `empty-array-type` | error | `cannot infer the element type of an empty array literal: write the type of the target, for example 'int[] a = {}'` | - |
+| `empty-array-type` | error | `cannot infer the element type of an empty array literal: write the type of the target, for example 'int[] a = {}'` | `conformance/probes/sema/reject/empty_array_type` |
 | `type-mismatch` | error | `cannot assign a value of type '%0' to a variable of type '%1'` | `conformance/probes/sema/reject/bool_arithmetic` |
 | `invalid-cast` | error | `invalid cast: '%0' cannot be converted to '%1'` | `conformance/probes/sema/reject/null_values` |
-| `multi-assign-count` | error | `the receivers of the multi-assignment do not match the values of '%0'` | - |
-| `main-not-void` | error | `'main' must be declared 'void': the exit code comes from a 'fail' that is not handled, not from a returned value` | - |
-| `return-without-value` | error | `'return' needs a value: this function declares %0 return values` | - |
-| `return-value-in-void` | error | `'return' cannot carry a value in a function declared 'void': write 'return' alone to leave it early` | - |
-| `return-count` | error | `'return' carries %0 values: this function declares %1` | - |
+| `multi-assign-count` | error | `the receivers of the multi-assignment do not match the values of '%0'` | `conformance/probes/sema/reject/multi_assign_count` |
+| `main-not-void` | error | `'main' must be declared 'void': the exit code comes from a 'fail' that is not handled, not from a returned value` | `conformance/probes/sema/reject/main_not_void` |
+| `return-without-value` | error | `'return' needs a value: this function declares %0 return values` | `conformance/probes/sema/reject/return_without_value` |
+| `return-value-in-void` | error | `'return' cannot carry a value in a function declared 'void': write 'return' alone to leave it early` | `conformance/probes/sema/reject/return_value_in_void` |
+| `return-count` | error | `'return' carries %0 values: this function declares %1` | `conformance/probes/sema/reject/return_count` |
 | `missing-return` | error | `'%0' does not return a value on every path: the end of its body can be reached without a 'return'` | `conformance/probes/sema/reject/exhaustive_switch_break` |
 | `array-without-size` | error | `an array declaration needs a size or an initializer: for example 'int[10] a' or 'int[] a = {1, 2, 3}'` | `conformance/probes/sema/reject/array_no_size` |
-| `subscript-not-array` | error | `'%0' is not an array: only an array is indexed with '[]'` | - |
-| `subscript-not-integer` | error | `the index of an array is an integer, not '%0'` | - |
+| `subscript-not-array` | error | `'%0' is not an array: only an array is indexed with '[]'` | `conformance/probes/sema/reject/subscript_not_array` |
+| `subscript-not-integer` | error | `the index of an array is an integer, not '%0'` | `conformance/probes/sema/reject/subscript_not_integer` |
 | `array-element-no-constructor` | error | `cannot create a sized array of '%0': every element would be built with '%0()', and '%0' has no constructor taking no arguments; write an array literal with the elements instead` | `conformance/probes/lib/default_values/reject_array` |
 | `generic-without-body` | error | `generic '%0' is declared without a body: its template must be shipped as source to be specialized` | - |
 | `type-arguments-not-inferred` | error | `cannot infer the type arguments of '%0' from the arguments of the call: write them, for example '%0<int>(...)'` | `conformance/probes/sema/reject/generic_method_lambda_return` |
@@ -122,7 +122,7 @@ Every diagnostic `fly`, `fly-lsp` and `fly-registry` report, with its name, its 
 | `override-const` | error | `parameter '%0' differs in 'const' from the method it overrides in '%1': 'const' decides how an argument is passed, so an override declares it as that method does` | `conformance/probes/sema/reject/override_const_added` |
 | `override-nofail` | error | `'%0' must be declared 'nofail': the method it overrides in '%1' is, and its callers do not check for a failure` | `conformance/probes/lib/nofail/reject_impl` |
 | `fail-in-nofail` | error | `'fail' cannot leave the nofail function '%0': handle the failure inside, or remove 'nofail'` | `conformance/probes/sema/reject/lambda_nofail_fail` |
-| `overridden-method` | note | `the method '%0' it overrides is declared here` | - |
+| `overridden-method` | note | `the method '%0' it overrides is declared here` | `conformance/probes/sema/reject/overridden_method` |
 | `break-outside-loop` | error | `'break' is written only inside a loop or a switch` | `conformance/probes/sema/reject/break_outside` |
 | `continue-outside-loop` | error | `'continue' is written only inside a loop` | `conformance/probes/sema/reject/continue_outside` |
 | `duplicate-name` | error | `'%0' is already declared in this scope` | `conformance/probes/sema/reject/redefinition` |
@@ -133,7 +133,7 @@ Every diagnostic `fly`, `fly-lsp` and `fly-registry` report, with its name, its 
 | `duplicate-overload` | error | `'%0' is already declared in %1 with the same parameter types: overloads must differ in their parameters` | `conformance/probes/lib/program_extends_ns/reject_again` |
 | `duplicate-type` | error | `a type named '%0' is already declared in %1: the classes, structs, interfaces and enums of one namespace need different names` | `conformance/probes/sema/reject/default_ns_dup_type` |
 | `previous-definition` | note | `the previous declaration of '%0' is here` | `conformance/probes/sema/reject/dup_type_files` |
-| `override-return` | error | `'%0' returns another type than the method it overrides in '%1': an override has the same signature, return types included` | `conformance/probes/sema/reject/override_return_base` |
+| `override-return` | error | `'%0' returns another type than the method it overrides in '%1': an override has the same signature, return types included` | `conformance/probes/sema/reject/overridden_method` |
 | `privileged-call` | error | `'%0' is called only from the standard library (namespace 'fly.*'): use 'fly.mem' or a function of the standard library` | `conformance/probes/sema/reject/priv_llvm` |
 | `ambiguous-prefix` | error | `'%0' is a namespace and also the import of '%1': write the full name of the one you mean` | `conformance/probes/sema/reject/ns_prefix_ambiguous_call` |
 | `unused-variable` | warning | `unused variable '%0'` | `conformance/probes/sema/warn/unused_variable` |
@@ -209,7 +209,7 @@ Every diagnostic `fly`, `fly-lsp` and `fly-registry` report, with its name, its 
 | `range-bounds` | error | `the bounds of a range 'a..b' are integers, here '%0' and '%1'` | `conformance/probes/sema/reject/range_double` |
 | `loop-variable-assign` | error | `cannot assign to '%0': it is the variable of a 'for ... in'` | `conformance/probes/sema/reject/forin_var_assign` |
 | `restricted-not-implemented` | error | `'%0' needs '%1' to implement '%2'` | `conformance/probes/sema/reject/restricted_generic_unsatisfied` |
-| `restricted-not-subclass` | error | `'%0' needs '%1' to be '%2' or a subclass of it` | - |
+| `restricted-not-subclass` | error | `'%0' needs '%1' to be '%2' or a subclass of it` | `conformance/probes/sema/reject/restricted_not_subclass` |
 | `restricted-ambiguous` | error | `both constraints of the type parameter '%1' declare '%0': the call is ambiguous` | `conformance/probes/sema/reject/restricted_ambiguous` |
 | `parameter-not-const` | note | `parameter '%0' of '%1' is not 'const': the call may write '%2', so declare it 'const' or pass a copy` | `conformance/probes/sema/reject/const_out_arg` |
 | `removed-bridge` | error | `'%0' was removed: the C bridge is the namespace 'fly.bridge.c', write 'import %1'` | `conformance/probes/sema/reject/bridge_removed` |
@@ -229,7 +229,7 @@ Every diagnostic `fly`, `fly-lsp` and `fly-registry` report, with its name, its 
 | `struct-bad-base` | error | `'%0' cannot extend %1: a struct extends only a struct` | `conformance/probes/sema/reject/base_struct_from_class` |
 | `interface-bad-base` | error | `'%0' cannot extend %1: an interface extends only interfaces` | `conformance/probes/sema/reject/base_iface_from_class` |
 | `base-twice` | error | `'%0' lists '%1' twice among its bases` | `conformance/probes/sema/reject/base_twice` |
-| `fuzz-method-signature` | error | `fuzz method '%0' has the wrong signature: a method whose name ends in 'Fuzz' takes one 'const string', the input, and returns nothing` | - |
+| `fuzz-method-signature` | error | `fuzz method '%0' has the wrong signature: a method whose name ends in 'Fuzz' takes one 'const string', the input, and returns nothing` | `conformance/probes/sema/reject/fuzz_method_signature` |
 | `interface-field` | error | `'%0' is a field: an interface declares only methods` | `conformance/probes/sema/reject/iface_field` |
 | `duplicate-field` | error | `field '%0' is already declared in '%1'` | `conformance/probes/sema/reject/dup_field` |
 | `duplicate-method` | error | `method '%0' with the same parameter types is already declared in '%1'` | `conformance/probes/sema/reject/dup_iface_method` |
@@ -251,7 +251,6 @@ Every diagnostic `fly`, `fly-lsp` and `fly-registry` report, with its name, its 
 | `generic-method-abstract` | error | `generic method '%0' cannot be abstract: a generic method is not virtual` | `conformance/probes/sema/reject/generic_method_abstract` |
 | `default-value-missing` | error | `parameter '%0' needs a default value: it follows '%1', which has one` | `conformance/probes/sema/reject/default_method_mandatory` |
 | `default-value-not-constant` | error | `the default value of '%0' is not a constant: it is a literal, 'null', '{}', an enum constant, a 'static const' field or an operation on them` | `conformance/probes/sema/reject/default_call` |
-| `default-value-range` | error | `the default value of '%0' is out of range` | - |
 | `destructor-outside-class` | error | `destructor 'delete()': only a class has a destructor, not a struct or an interface` | `conformance/probes/sema/reject/destructor_interface` |
 | `destructor-parameters` | error | `destructor 'delete()' takes no parameters` | `conformance/probes/sema/reject/destructor_params` |
 | `destructor-return-type` | error | `destructor 'delete()' has no return type` | `conformance/probes/sema/reject/destructor_return` |
@@ -267,11 +266,11 @@ Every diagnostic `fly`, `fly-lsp` and `fly-registry` report, with its name, its 
 | `wait-constructor` | error | `constructor '%0' cannot be 'wait': it builds an object, and its threads outlive it` | `conformance/probes/sema/reject/wait_constructor` |
 | `super-without-base` | error | `'super' names the base class: '%0' has no base class` | `conformance/probes/sema/reject/super_field_no_base` |
 | `super-outside-method` | error | `'super' names the base class: it is written only in a method of a class that has one` | `conformance/probes/sema/reject/super_field_outside_class` |
-| `struct-literal-without-type` | error | `a struct literal needs a struct type to go to: declare it as 'T v = {...}'` | - |
+| `struct-literal-without-type` | error | `a struct literal needs a struct type to go to: declare it as 'T v = {...}'` | `conformance/probes/sema/reject/struct_literal_without_type` |
 | `delete-this` | error | `'this' cannot be deleted` | `conformance/probes/sema/reject/delete_this` |
-| `delete-not-variable` | error | `'delete' takes a variable or a field, which it sets to null` | - |
+| `delete-not-variable` | error | `'delete' takes a variable or a field, which it sets to null` | `conformance/probes/sema/reject/delete_not_variable` |
 | `delete-not-object` | error | `'delete' takes a reference to an object of a class or an interface` | `conformance/probes/sema/reject/delete_int` |
-| `delete-struct` | error | `'%0' is a struct: it is released at the end of its scope, not with 'delete'` | - |
+| `delete-struct` | error | `'%0' is a struct: it is released at the end of its scope, not with 'delete'` | `conformance/probes/sema/reject/delete_struct` |
 | `delete-captured` | error | `cannot delete a captured variable: the lambda cannot set it to null` | `conformance/probes/sema/reject/lambda_capture_delete` |
 | `delete-const` | error | `cannot delete a variable declared 'const'` | `conformance/probes/sema/reject/const_field_delete` |
 
@@ -279,9 +278,9 @@ Every diagnostic `fly`, `fly-lsp` and `fly-registry` report, with its name, its 
 
 | Name | Level | Text | Example |
 |---|---|---|---|
-| `header-private` | warning | `private '%0' is shipped as readable source in '%1': a generic template of this module uses it` | - |
-| `header-private-method` | warning | `private method '%0' is declared in '%1': a generic method of its class calls it` | - |
-| `lib-default-namespace` | warning | `a library does not export the default namespace: '%0' is not visible to programs, so declare a namespace` | - |
+| `header-private` | warning | `private '%0' is shipped as readable source in '%1': a generic template of this module uses it` | `conformance/probes/lib/case_file_names/lib` |
+| `header-private-method` | warning | `private method '%0' is declared in '%1': a generic method of its class calls it` | `conformance/probes/lib/generic_methods/lib` |
+| `lib-default-namespace` | warning | `a library does not export the default namespace: '%0' is not visible to programs, so declare a namespace` | `conformance/probes/lib/default_ns_lib/lib` |
 
 ## Command line {#options}
 
@@ -338,7 +337,6 @@ Every diagnostic `fly`, `fly-lsp` and `fly-registry` report, with its name, its 
 | `removed-lock-command` | error | `'fly lock' was removed: 'fly build' writes Lock.fly, and 'fly build --update' takes the new versions` | - |
 | `removed-add-command` | error | `'fly add' was removed: write the dependency in Manifest.fly, then run 'fly build'` | - |
 | `removed-remove-command` | error | `'fly remove' was removed: delete the dependency from Manifest.fly, then run 'fly build'` | - |
-| `not-ported` | error | `'fly %0' is not implemented yet` | - |
 
 ## Build {#build}
 
@@ -361,11 +359,9 @@ Every diagnostic `fly`, `fly-lsp` and `fly-registry` report, with its name, its 
 | `lto-on-unoptimized-profile` | error | `cannot use '--lto' with profile '%0', which has 'optLevel' 0: '--lto' needs 'optLevel' 1 or higher` | - |
 | `lto-library-closed` | warning | `'%0' was built without '--lto': %1 is linked as machine code` | - |
 | `lto-library-newer` | warning | `'%0' was built with '--lto' by a newer Fly (LLVM %1, this one has LLVM %2): it is linked as machine code` | - |
-| `archiving-not-ported` | error | `the tool chain does not archive a library: a '--lib' build is written by the compiler` | - |
 | `shared-runtime-not-linked` | error | `cannot link the shared runtime '%0'` | - |
 | `unknown-target` | error | `unknown target triple '%0'` | - |
 | `builtins-not-found` | error | `compiler-rt builtins not found for '%0'` | - |
-| `unsupported-object-format` | error | `unsupported object format for the target '%0'` | - |
 | `no-macos-sdk` | warning | `no macOS SDK found: linking without '-syslibroot', 'xcode-select --install' installs it` | - |
 | `no-mingw-sysroot` | error | `mingw sysroot not found: it is '<fly_dir>/mingw', or name it with '--mingw-sysroot <dir>'` | - |
 | `cross-libc-missing` | error | `cannot find '%0', a start-up file of the C library for '%1': install the C library of the target (on Debian and Ubuntu: '%2') or name it with '--sysroot'` | - |
@@ -376,14 +372,14 @@ Every diagnostic `fly`, `fly-lsp` and `fly-registry` report, with its name, its 
 | `not-installed` | error | `the installer did not install this fly, so nothing was changed: '%0', and 'https://flylang.org/install' tells how to install Fly with it` | - |
 | `program-not-run` | error | `cannot run '%0'` | - |
 | `no-install-script` | error | `there is no '%0' next to this fly to download Fly %1 for '%2'` | - |
-| `stats-file-unwritable` | warning | `cannot open the statistics file '%0'` | - |
+| `stats-file-unwritable` | warning | `the statistics file was not written: %0` | - |
 | `no-matching-test` | error | `the test filter '%0' matches no test method in the selected suites` | - |
 | `coverage-not-written` | error | `cannot write the coverage data: %0` | - |
 | `output-not-written` | error | `cannot write the output file '%0'` | - |
-| `log-file-unwritable` | warning | `cannot open the log file '%0'` | - |
+| `log-file-unwritable` | warning | `the log file was not written: %0` | - |
 | `header-without-abi` | error | `the header '%0' has no '// fly-abi' line, so it was not written by 'fly --lib' or was cut: rebuild the library with this Fly` | `conformance/probes/lib/header_no_abi` |
 | `header-newer-abi` | error | `the header '%0' was written by a newer Fly (headers of version %1, this Fly reads version %2): rebuild the library with this Fly` | `conformance/probes/lib/header_newer_abi` |
-| `header-older-abi` | error | `the header '%0' was written by an older Fly, which lays out or passes values in another way: rebuild the library` | - |
+| `header-older-abi` | error | `the header '%0' was written by an older Fly, which lays out or passes values in another way: rebuild the library` | `conformance/probes/lib/header_older_abi` |
 | `header-case-clash` | error | `'%0' and '%1' would both write '%2': their namespaces differ only in case` | - |
 | `header-clash` | error | `'%0' and '%1' would both write '%2': give them different namespaces or file names` | - |
 | `unsupported-intrinsic` | error | `'fly.llvm.%0' is not supported by this compiler` | - |
@@ -446,7 +442,6 @@ Every diagnostic `fly`, `fly-lsp` and `fly-registry` report, with its name, its 
 |---|---|---|---|
 | `old-lock` | error | `Lock.fly was written by an earlier release of Fly: 'fly build --update' writes it again, with the versions it chooses now` | - |
 | `version-conflict` | error | `version conflict for '%0'` | - |
-| `dependency-not-fetched` | error | `dependency '%0' was not fetched` | - |
 | `changed-package` | error | `'%0' %1 is not the package Lock.fly holds: Lock.fly has %2, the registry %3, and 'fly build --refresh' downloads it again and takes it as it is now` | - |
 | `release-not-built` | error | `the project does not build: no release was made` | - |
 | `release-tests-fail` | error | `the tests of the project do not pass: no release was made` | - |
@@ -484,7 +479,7 @@ Every diagnostic `fly`, `fly-lsp` and `fly-registry` report, with its name, its 
 | `dependency-manifest-unreadable` | error | `the Manifest.fly of dependency '%0' cannot be read` | - |
 | `reserved-namespace-dependency` | error | `package '%0' declares the namespace '%1' in '%2': 'fly.*' belongs to the Fly toolchain` | - |
 | `namespace-two-packages` | error | `namespace '%0' is declared by package '%1' ('%2') and by package '%3' ('%4')` | - |
-| `dependency-not-locked` | error | `dependency '%0' of %1 is not in Lock.fly` | - |
+| `dependency-not-locked` | error | `dependency '%0' of %1 was not resolved: a Manifest.fly changed during the build` | - |
 | `dependency-cycle` | error | `dependency '%0' depends on itself` | - |
 | `dependency-not-built` | error | `dependency '%0' does not build` | - |
 | `dependency-no-library` | error | `dependency '%0' has no library target: a target with 'lib = "static"', '"dynamic"' or '"both"'` | - |
@@ -517,6 +512,5 @@ Every diagnostic `fly`, `fly-lsp` and `fly-registry` report, with its name, its 
 | `missing-struct-type` | internal error | `cannot create an object of '%0': the class has no LLVM struct type` | - |
 | `unbound-return-slot` | internal error | `the return slot of the local '%0' is not bound` | - |
 | `bridge-call-arguments` | internal error | `'CLang.call' takes the symbol, the arguments and an optional result` | - |
-| `bridge-call-symbol` | internal error | `the symbol of 'CLang.call' is not a string literal` | - |
 | `bridge-call-args-type` | internal error | `the arguments of 'CLang.call' are not an 'Args' struct` | - |
 | `parse-failed` | internal error | `the file does not parse, and the parser reported nothing` | - |

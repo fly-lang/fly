@@ -1,0 +1,2 @@
+error[registry-not-started]
+'nowhere'

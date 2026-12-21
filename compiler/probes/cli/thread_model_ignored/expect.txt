@@ -1,0 +1,2 @@
+warning[thread-model-ignored]
+!warning[bad-thread-model]

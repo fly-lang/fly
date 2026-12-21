@@ -1,0 +1,5 @@
+--log-file
+blocker/log.txt
+--src-dir
+src
+--no-output

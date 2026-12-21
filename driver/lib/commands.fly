@@ -24,9 +24,7 @@ import fly.driver.platform.PlatformOption
 // ─────────────────────────────────────────────────────────────────────────────
 // commands — the implementations of the project subcommands: init, version,
 // build, run, test, clean, and the dependency ones (resolveDeps, over the local
-// registry, Lockfile and the resolver; why, registry clean). The remaining
-// subcommands (update/deploy/…) are not implemented: cmdNotPorted prints a
-// notice for them.
+// registry, Lockfile and the resolver; why, registry clean).
 // ─────────────────────────────────────────────────────────────────────────────
 
 // manifestPath — the project manifest in the current directory, `Manifest.fly`;
@@ -1242,20 +1240,17 @@ public int resolveDeps(const Manifest root, const List<string> names, const List
     int k = 0
     while rc == 0 && k < resolved.size() {
         ResolvedPackage rp = resolved.get(k)
+        // every package resolved was fetched: a fetch that fails records its error,
+        // and then nothing is resolved
         FetchResult fr = fetcher.resultFor(rp.getName())
-        if fr == null {
-            diagReport(DiagID.dependency_not_fetched, rp.getName())
-            rc = 1
-        } else {
-            LockedPackage p = new LockedPackage()
-            p.setName(rp.getName())
-            p.setVersion(fr.getVersion())
-            p.setChecksum(fr.getChecksum())
-            lf.addPackage(p)
-            names.add(rp.getName())
-            versions.add(fr.getVersion())
-            dirs.add(path.absolute(fr.getLocalPath()))
-        }
+        LockedPackage p = new LockedPackage()
+        p.setName(rp.getName())
+        p.setVersion(fr.getVersion())
+        p.setChecksum(fr.getChecksum())
+        lf.addPackage(p)
+        names.add(rp.getName())
+        versions.add(fr.getVersion())
+        dirs.add(path.absolute(fr.getLocalPath()))
         k = k + 1
     }
     if rc == 0 {
@@ -1696,9 +1691,3 @@ public int cmdWhy(const string name) {
     return 0
 }
 
-// cmdNotPorted — placeholder for the commands not implemented (update/upgrade/
-// deploy/vendor/search/publish/workspace/doctor).
-public int cmdNotPorted(const string name) {
-    diagReport(DiagID.not_ported, name)
-    return 2
-}

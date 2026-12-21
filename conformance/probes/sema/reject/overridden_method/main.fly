@@ -1,0 +1,16 @@
+// An override returns the same type as the method it overrides: the note points at that method.
+
+class A {
+    public int f() {
+        return 1
+    }
+}
+
+class B : A {
+    public long f() {
+        return 2
+    }
+}
+
+void main() {
+}

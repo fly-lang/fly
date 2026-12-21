@@ -1,0 +1,5 @@
+// 'new' is followed by the name of a class.
+
+void main() {
+    int x = new 5
+}

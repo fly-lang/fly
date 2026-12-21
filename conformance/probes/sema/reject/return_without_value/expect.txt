@@ -1,0 +1,2 @@
+main.fly:4:5: error[return-without-value]
+declares 1

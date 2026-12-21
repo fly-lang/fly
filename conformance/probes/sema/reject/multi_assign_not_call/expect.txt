@@ -1,0 +1,1 @@
+main.fly:10:12: error[multi-assign-not-call]

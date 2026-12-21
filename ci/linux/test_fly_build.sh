@@ -1175,4 +1175,29 @@ if ! has "$po" 'rc=0' || [ "$(steps "$po")" != '  fly a|  up-to-date b|  fly app
 fi
 echo "  ok    a failed target skips the one that reads its output, builds the one beside it; lines in the manifest order"
 
+# A fly whose installation is not whole (fly-lang/fly#564): the program and the
+# libraries it loads, and nothing else - no linker, no fly-registry, no installer
+# script in its lib/. Each missing piece is named when a command needs it.
+S="$(cd ".fly/bootstrap/stage$STAGE" && pwd)"
+X="$(cd "$OUT" && pwd)/partial"
+rm -rf "$X"
+mkdir -p "$X/fly/bin" "$X/p" "$X/home"
+ln "$S/bin/fly" "$X/fly/bin/fly"
+cp -al "$S/lib" "$X/fly/lib" 2> /dev/null || cp -R "$S/lib" "$X/fly/lib"
+rm -f "$X/fly/lib/install.sh" "$X/fly/lib/install.ps1"
+printf 'void main() {\n}\n' > "$X/p/main.fly"
+po="$(env -u LD_LIBRARY_PATH -u DYLD_LIBRARY_PATH -u LIBRARY_PATH PATH=/nonexistent "$X/fly/bin/fly" --src-dir "$X/p" -o "$X/p/a" 2>&1)" || true
+if ! grep -qF 'error[linker-not-found]' <<< "$po"; then
+    echo "  FAIL  a fly with no linker next to it and none on PATH:"; echo "$po"; exit 1
+fi
+po="$(FLYLANG_HOME="$X/home" "$X/fly/bin/fly" registry list 2>&1)" || true
+if ! grep -qF 'error[registry-program-missing]' <<< "$po"; then
+    echo "  FAIL  a fly with no fly-registry next to it:"; echo "$po"; exit 1
+fi
+po="$(cd "$X/p" && FLYLANG_HOME="$X/home" "$X/fly/bin/fly" build --platform win-x64 2>&1)" || true
+if ! grep -qF 'error[no-install-script]' <<< "$po"; then
+    echo "  FAIL  a fly with no installer script in its lib/:"; echo "$po"; exit 1
+fi
+echo "  ok    a fly with no linker, no fly-registry or no installer script names the piece that is missing"
+
 echo "test_fly_build: all checks passed"

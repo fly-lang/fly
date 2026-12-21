@@ -1,0 +1,2 @@
+Manifest.fly:6:12: error[manifest-unknown-field]
+error[manifest-not-valid]

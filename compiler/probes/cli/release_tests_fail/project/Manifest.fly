@@ -1,0 +1,6 @@
+class Manifest : fly.meta.Manifest {
+    string name = "mylib"
+    string version = "0.6.0"
+
+    Target[] targets = { { name = "mylib", lib = "static", srcDirs = { "src/main" } } }
+}

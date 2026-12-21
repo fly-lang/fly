@@ -1,0 +1,7 @@
+namespace alpha
+
+import beta
+
+public int one() {
+    return beta.two() - 1
+}

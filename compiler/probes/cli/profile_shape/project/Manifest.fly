@@ -1,0 +1,7 @@
+import fly.meta.*
+
+class Manifest : fly.meta.Manifest {
+    string name = "app"
+    string version = "0.1.0"
+    Profile[] profiles = { "release" }
+}

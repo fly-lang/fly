@@ -1,0 +1,9 @@
+// A suite method whose name ends in 'Fuzz' takes one 'const string', the input, and returns nothing.
+
+suite ParseSuite {
+    void parseFuzz(int input) {
+    }
+}
+
+void main() {
+}

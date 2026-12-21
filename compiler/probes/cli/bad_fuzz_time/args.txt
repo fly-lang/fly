@@ -1,0 +1,3 @@
+test
+--fuzz-time
+5

@@ -154,6 +154,46 @@ public class RegistryMock : ManifestFetcher {
     }
 }
 
+// A registry whose choices never settle (fly-lang/fly#564): libA 1.0.0 needs libB 1.0.0 and
+// libA 1.1.0 needs libB 1.1.0; libB 1.0.0 needs nothing and libB 1.1.0 needs libA 1.0.0.
+// Each round undoes the one before: (1.0, 1.1), (1.0, 1.0), (1.1, 1.0), (1.1, 1.1), ...
+public class CycleMock : ManifestFetcher {
+    List<Manifest> fetched      // what fetch handed out: the resolver does not own it
+
+    public CycleMock() {
+        this.fetched = new List<Manifest>()
+    }
+
+    delete() {
+        dropManifests(this.fetched)
+        delete this.fetched
+    }
+
+    public Manifest fetch(const string name, const GitDep dep) {
+        return this.fetchAt(name, dep, "1.0.0")
+    }
+
+    public Manifest fetchAt(const string name, const GitDep dep, const string version) {
+        Manifest m = new Manifest()
+        this.fetched.add(m)
+        m.setName(name)
+        m.setVersion(version)
+        if str.equals(name, "libA") {
+            m.addDep("libB", regDep(version))
+        } elsif str.equals(version, "1.1.0") {
+            m.addDep("libA", regDep("1.0.0"))
+        }
+        return m
+    }
+
+    public List<string> versions(const string name, const GitDep dep) {
+        List<string> res = new List<string>()
+        res.add("1.0.0")
+        res.add("1.1.0")
+        return res
+    }
+}
+
 // Always returns null (fetch failure / no deps).
 public class NullFetcher : ManifestFetcher {
     public NullFetcher() { }
@@ -355,6 +395,25 @@ suite MVSResolverSuite {
     // fly-lang/fly#417: from a registry, the highest version within every range;
     // none is a conflict that names each requirement and who asks for it.
     void registryTest() {
+        case "choices that undo each other end in an error, not in a loop (fly-lang/fly#564)": {
+            Pool casePool = new Pool()
+            casePool.activate()
+            MVSResolver r = new MVSResolver(false)
+            Manifest root = new Manifest()
+            root.setName("app")
+            root.setVersion("0.1.0")
+            root.addDep("libA", regDep("^1.0"))
+            root.addDep("libB", regDep("^1.0"))
+            CycleMock f = new CycleMock()
+            List<ResolvedPackage> res = r.resolve(root, f)
+            assert.assertFalse(r.errorsEmpty(), 98)
+            assert.assertTrue(str.startsWith(r.errorAt(0).getMessage(), "error[versions-do-not-settle]: "), 99)
+            delete res
+            delete f
+            delete root
+            delete r
+            delete casePool
+        }
         case "compatible ranges: the highest version within all of them": {
             Pool casePool = new Pool()
             casePool.activate()

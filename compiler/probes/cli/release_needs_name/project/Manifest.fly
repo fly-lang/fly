@@ -1,0 +1,4 @@
+class Manifest : fly.meta.Manifest {
+    string name = "lib"
+    Target[] targets = { { name = "lib", lib = "static", srcDirs = { "src" } } }
+}

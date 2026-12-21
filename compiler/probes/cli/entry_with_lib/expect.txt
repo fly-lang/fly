@@ -1,0 +1,1 @@
+error[entry-with-lib]

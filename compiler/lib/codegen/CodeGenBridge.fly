@@ -138,13 +138,9 @@ public class CodeGenBridge {
             return
         }
 
-        // 0) the C symbol must be a compile-time string literal
+        // 0) the C symbol: a string literal, as ResolverCall.checkBridge requires
+        // (bridge-function-literal)
         SemaExpr symE = args.get(0)
-        if symE.getKind() != SemaKind.VALUE {
-            diagReport(DiagID.bridge_call_symbol)
-            node.setLlvmValue(0)
-            return
-        }
         pointer _symV = cge.gen(symE)             // records the text in lastStrLit
         string sym = cge.getLastStrLit()
 

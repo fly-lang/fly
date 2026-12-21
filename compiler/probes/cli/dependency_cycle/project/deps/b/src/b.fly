@@ -1,0 +1,5 @@
+namespace b
+
+public int answer() {
+    return 2
+}

@@ -401,11 +401,6 @@ public class ToolChain {
         // Only the archive path used to filter it, so every LINKING build that also
         // emitted a header (--lib-dyn, or --header alongside a normal link) handed
         // lld the .fly.h and died with "unknown file type".
-        if frontendOpts.getCreateLibrary() {
-            // The ToolChain archives nothing: a --lib build is not linked (Driver.run).
-            diagReport(DiagID.archiving_not_ported)
-            return false
-        }
         this.ltoOut = outFileName
         bool ok = this.linkOutput(this.ltoInputs(this.dropHeaders(inFilesSemi)), outFileName, frontendOpts)
         this.dropLtoTemps()
@@ -981,12 +976,8 @@ public class ToolChain {
             }
         }
 
-        bool ok = false
-        if this.t.isOSBinFormatELF() {
-            ok = this.runLinker("ld.lld", "ld", h)
-        } else {
-            diagReport(DiagID.unsupported_object_format, this.t.getTriple())
-        }
+        // ELF: linkOutput sends here the targets that are neither Mach-O nor COFF
+        bool ok = this.runLinker("ld.lld", "ld", h)
         delete h
         return ok
     }
@@ -1075,17 +1066,12 @@ public class ToolChain {
         }
         h.add("-lSystem")
 
-        bool ok = false
-        if this.t.isOSBinFormatMachO() {
-            ok = this.runLinker("ld64.lld", "ld", h)
-            // Mach-O keeps no DWARF in the executable: it points at the objects,
-            // which the driver deletes. dsymutil gathers it into <out>.dSYM next
-            // to the program, where lldb looks for it.
-            if ok && this.codeGenOpts.getDebugSymbols() {
-                this.runDsymutil(machOut)
-            }
-        } else {
-            diagReport(DiagID.unsupported_object_format, this.t.getTriple())
+        bool ok = this.runLinker("ld64.lld", "ld", h)
+        // Mach-O keeps no DWARF in the executable: it points at the objects,
+        // which the driver deletes. dsymutil gathers it into <out>.dSYM next
+        // to the program, where lldb looks for it.
+        if ok && this.codeGenOpts.getDebugSymbols() {
+            this.runDsymutil(machOut)
         }
         delete h
         return ok
@@ -1178,17 +1164,12 @@ public class ToolChain {
             li = li + 1
         }
 
-        bool ok = false
-        if this.t.isOSBinFormatCOFF() {
-            string res = this.writeResource(outPath, buildDll)
-            if str.isEmpty(res) == false {
-                h.add(res)
-            }
-            ok = this.runLinker("lld-link", "link", h)
-            this.dropResource(res)
-        } else {
-            diagReport(DiagID.unsupported_object_format, this.t.getTriple())
+        string res = this.writeResource(outPath, buildDll)
+        if str.isEmpty(res) == false {
+            h.add(res)
         }
+        bool ok = this.runLinker("lld-link", "link", h)
+        this.dropResource(res)
         delete h
         return ok
     }

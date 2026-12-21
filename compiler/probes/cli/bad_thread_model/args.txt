@@ -1,0 +1,3 @@
+--mthread-model
+foo
+--no-output

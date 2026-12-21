@@ -1,0 +1,3 @@
+--target
+bogus-unknown-linux
+--no-output

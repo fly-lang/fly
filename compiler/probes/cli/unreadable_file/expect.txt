@@ -1,0 +1,2 @@
+error[unreadable-file]
+'main.fly'

@@ -1,181 +1,28 @@
-# The diagnostics of the catalogue (compiler/lib/basic/DiagID.fly) that no test names yet,
-# one name per line (fly-lang/fly#563). CatalogueSuite fails for a diagnostic with no test
-# that is not here, and for a name here that a test names: write the test, then remove the
-# line. An internal error is not provoked by a test: it says the compiler is wrong.
+# The diagnostics of the catalogue (compiler/lib/basic/DiagID.fly) that no test can give,
+# one a line: the name, then why (fly-lang/fly#563, fly-lang/fly#564). CatalogueSuite fails
+# for a diagnostic with no test that is not here, and for a name here that a test names.
+# Every other diagnostic has a test: a probe, a suite case or a check of ci/.
 
-# syntax
-expected-name
-expected-parameter
-expected-greater
-expected-left-brace
-unclosed-block
-unclosed-paren
-duplicate-default
-expected-class-after-new
-multi-assign-not-call
-# semantics
-bad-type-arguments
-error-variable-read
-namespace-as-value
-type-as-value
-multiple-base-classes
-empty-array-type
-multi-assign-count
-main-not-void
-return-without-value
-return-value-in-void
-return-count
-subscript-not-array
-subscript-not-integer
-generic-without-body
-overridden-method
-restricted-not-subclass
-indirect-import
-fuzz-method-signature
-default-value-range
-struct-literal-without-type
-delete-not-variable
-delete-struct
-# header
-header-private
-header-private-method
-lib-default-namespace
-# options
-working-dir-ignored
-bad-prefix-map
-removed-static-option
-unknown-warning
-unknown-option
-unexpected-argument
-entry-not-found
-time-report-ignored
-thread-model-ignored
-bad-thread-model
-lib-and-lib-dyn
-lib-with-emit
-lib-without-link
-output-without-output
-entry-with-lib
-version-and-all
-version-needed
-registry-stop-argument
-registry-command-arguments
-registry-command-needed
-unknown-registry-command
-package-name-version
-platform-run
-bad-fuzz-time
-platform-options-alone
-unknown-platform
-macos-on-mac-only
-sysroot-not-linux
-home-not-set
-no-platform-release
-no-sysroot
-removed-lock-command
-removed-add-command
-removed-remove-command
-not-ported
 # build
-no-sources
-no-matching-suite
-several-mains
-no-main
-unreadable-file
-suite-program-missing
-no-coverage-report
-coverage-not-cleared
-linker-not-found
-dsymutil-not-found
-dsymutil-failed
-lto-library-closed
-archiving-not-ported
-shared-runtime-not-linked
-unknown-target
-builtins-not-found
-unsupported-object-format
-no-macos-sdk
-no-mingw-sysroot
-cross-libc-missing
-libc-dev-missing
-std-archive-not-found
-runtime-archive-not-found
-copy-not-found
-not-installed
-program-not-run
-no-install-script
-stats-file-unwritable
-no-matching-test
-coverage-not-written
-log-file-unwritable
-header-older-abi
-header-case-clash
-header-clash
-unsupported-intrinsic
-# manifest
-lowercase-manifest
-manifest-not-valid
-no-manifest
-target-not-source
-no-workspace-class
-registry-shape
-dependencies-not-list
-profiles-not-list
-profile-shape
+suite-program-missing      the linker reports success and writes no program: --suite runs only for the machine fly runs on
+dsymutil-not-found         macOS only: dsymutil is missing from next to fly and from PATH
+dsymutil-failed            macOS only: dsymutil runs and fails
 # package
-old-lock
-version-conflict
-dependency-not-fetched
-release-not-built
-release-tests-fail
-release-needs-name
-release-path-dependency
-release-outside
-release-missing
-release-no-src
-no-lock
-packages-changed
-registry-answer-unreadable
-package-not-found
-no-registry-home
-registry-not-started
-registry-start-timeout
-registry-runs-elsewhere
-registry-program-missing
-registry-cannot-start
-registry-not-stopped
-registry-no-answer
-registry-refused
-registry-status
-dependency-fetch-failed
-dependency-no-manifest
-unknown-dependency-registry
-no-satisfying-version
-fetched-manifest-not-valid
-fetched-no-manifest
-fetched-manifest-unreadable
-relative-git-url
-versions-do-not-settle
-dependency-manifest-unreadable
-dependency-not-locked
-dependency-cycle
-dependency-not-built
+registry-answer-unreadable the local registry answers 200 with a body that is not JSON: fly-registry never does
+registry-start-timeout     fly-registry starts and never writes its address, nor an error
+registry-not-stopped       the local registry takes the request to stop and goes on running
+registry-no-answer         the local registry accepts a connection and never answers
+registry-status            the local registry fails a request with no JSON error: fly-registry never does
+dependency-manifest-unreadable the Manifest.fly of a dependency, read and checked once, changes before the build reads it again
+dependency-not-locked      a Manifest.fly of a dependency changes between the resolution and the build
 # tools
-format-parse-failed
-undocumented-namespace
-tool-arguments
-request-failed
-cannot-listen
-registry-server-failed
-bad-listen-address
-directory-not-made
-store-not-opened
-# internal
-verification-failed
-optimization-failed
-missing-struct-type
-unbound-return-slot
-bridge-call-arguments
-bridge-call-symbol
-bridge-call-args-type
-parse-failed
+request-failed             a notification to fly-lsp fails while it is handled: a defect of fly-lsp
+registry-server-failed     the loop of fly-registry fails to poll or accept: a fault of the system
+# internal: each says the compiler is wrong, no correct program gives it
+verification-failed        internal: LLVM refuses the module the code generator made
+optimization-failed        internal: LLVM cannot optimize or emit the module
+missing-struct-type        internal: a class reaches the code generator with no layout
+unbound-return-slot        internal: a variable marked as the return slot of a function that has none
+bridge-call-arguments      internal: a call of fly.bridge.c with fewer than two arguments
+bridge-call-args-type      internal: a call of fly.bridge.c whose arguments are not an object
+parse-failed               internal: the parser of fly-lsp fails and reports nothing

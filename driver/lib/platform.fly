@@ -103,6 +103,21 @@ public string hostPlatform() {
     return platformOf(env.osname(), env.arch())
 }
 
+// runsHere — does a program for the target triple `triple` run on the machine fly
+// runs on? The same system and the same processor, however the triple spells them
+// (`x86_64-pc-linux-gnu` and `x86_64-unknown-linux-gnu` are one machine).
+public bool runsHere(const string triple) {
+    string os = "linux"
+    if str.contains(triple, "windows") || str.contains(triple, "mingw") {
+        os = "windows"
+    } elsif str.contains(triple, "apple") || str.contains(triple, "darwin") || str.contains(triple, "macos") {
+        os = "macos"
+    }
+    bool arm = str.startsWith(triple, "aarch64") || str.startsWith(triple, "arm64")
+    bool hostArm = str.equals(env.arch(), "aarch64") || str.equals(env.arch(), "arm64")
+    return str.equals(os, env.osname()) && arm == hostArm
+}
+
 // The platform this run of `fly build` builds for, from its command line
 // (Driver.runPackage): read by every Builder of the run, the dependencies' too.
 public class PlatformOption {

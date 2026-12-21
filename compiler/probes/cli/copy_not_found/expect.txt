@@ -1,0 +1,2 @@
+error[copy-not-found]
+'missing.txt'

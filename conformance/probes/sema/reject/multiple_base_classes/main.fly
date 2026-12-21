@@ -1,0 +1,13 @@
+// A class extends one class, and any number of interfaces.
+
+class A {
+}
+
+class B {
+}
+
+class C : A, B {
+}
+
+void main() {
+}

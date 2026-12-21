@@ -1,0 +1,11 @@
+// A 'return' carries as many values as the function declares.
+
+int, int pair() {
+    return 1
+}
+
+void main() {
+    int a = 0
+    int b = 0
+    a, b = pair()
+}

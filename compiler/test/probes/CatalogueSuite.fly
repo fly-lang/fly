@@ -17,8 +17,8 @@ import fly.str
 //     again and fails, so the new file goes with the change that made it;
 //   - every name a test gives (`error[<name>]`, `warning[<name>]`, `note[<name>]` in
 //     conformance/, the suites and ci/) is one of the catalogue;
-//   - every diagnostic of the catalogue has a test, but the ones
-//     conformance/diagnostics-untested.txt lists, and that list names only
+//   - every diagnostic of the catalogue has a test, but the few no test can give
+//     (conformance/diagnostics-untested.txt, each with the reason), and that list names only
 //     diagnostics with no test: it cannot go stale;
 //   - no source of `fly`, `fly-lsp` or `fly-registry` writes `error: ` or
 //     `warning: ` by hand: every diagnostic comes from the catalogue.
@@ -29,7 +29,7 @@ string censusPath() {
     return "spec/Fly-Diagnostics.md"
 }
 
-// untestedPath — the diagnostics that have no test yet, one name per line.
+// untestedPath — the diagnostics no test can give, one a line: the name, then why.
 string untestedPath() {
     return "conformance/diagnostics-untested.txt"
 }
@@ -171,6 +171,13 @@ string untested() {
     for l in ls {
         string t = str.trim(l)
         if str.isEmpty(t) == false && str.startsWith(t, "#") == false {
+            // the name, then why no test can give it
+            bool spaced = false
+            int sp = 0
+            spaced, sp = str.find(t, " ")
+            if spaced {
+                t = str.substring(t, 0, sp)
+            }
             res += "{t};"
         }
     }
@@ -218,7 +225,7 @@ string census() {
     t += "| Code | When |\n|---|---|\n"
     t += "| 0 | the command did what it was asked |\n"
     t += "| 1 | an error was reported; `fly fmt --check` found a file to reformat; a test failed |\n"
-    t += "| 2 | `fly fmt` was given no path, or a path it could not format; the command is not implemented yet |\n"
+    t += "| 2 | `fly fmt` was given no path, or a path it could not format |\n"
     t += "| 3 | `fly new`: the project exists already, or its manifest would not be valid |\n"
     t += "| 210 | the manifest does not parse |\n"
     t += "| 211 | the manifest declares no class that extends `fly.meta.Manifest` |\n"

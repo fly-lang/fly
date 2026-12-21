@@ -1,0 +1,2 @@
+error[unknown-target]
+'bogus-unknown-linux'

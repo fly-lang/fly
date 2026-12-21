@@ -1,0 +1,3 @@
+error[platform-run]
+'fly --suite'
+!suite-program-missing

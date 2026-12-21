@@ -270,22 +270,22 @@ void main() {
     Check (-not (Get-Text (Join-Path $app 'Lock.fly')).Contains($hGit)) 'Lock.fly has its new checksum'
 
     # 7. what cannot be
-    function Try-Manifest([string]$Text, [string]$Want, [string]$What) {
+    function Try-Manifest([string]$Text, [string]$Want, [string]$What, [string]$Name = '') {
         $dir = Join-Path $D 'refused'
         Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
         Write-Text (Join-Path $dir 'Manifest.fly') $Text
         Write-Text (Join-Path $dir 'src/main/main.fly') "void main() {`n}`n"
         $r = Invoke-Fly $dir @('build')
-        Check ($r.Code -ne 0 -and $r.Out.Contains($Want)) "$What ($((($r.Out.Trim() -split "`n") | Where-Object { $_ -match 'error' } | Select-Object -First 1)))"
+        Check ($r.Code -ne 0 -and $r.Out.Contains($Want) -and ($Name -eq '' -or $r.Out.Contains($Name))) "$What ($((($r.Out.Trim() -split "`n") | Where-Object { $_ -match 'error' } | Select-Object -First 1)))"
     }
     $head = "class Manifest : fly.meta.Manifest {`n    string name = `"refused`"`n    string version = `"0.1.0`"`n"
     $tail = "    Target[] targets = { { name = `"refused`", srcDirs = { `"src/main`" } } }`n}`n"
     $gitUrl = $repo.Replace('\', '/')
-    Try-Manifest "$head    Dependency[] dependencies = { new Dependency(`"gitlib`", `"main`", `"`", `"$gitUrl`") }`n$tail" "'main' is not a tag of" 'a git dependency on a branch is an error'
+    Try-Manifest "$head    Dependency[] dependencies = { new Dependency(`"gitlib`", `"main`", `"`", `"$gitUrl`") }`n$tail" "'main' is not a tag of" 'a git dependency on a branch is an error' 'error[dependency-fetch-failed]'
     Try-Manifest "$head    Dependency[] dependencies = { new Dependency(`"gitlib`", `"^1.2`", `"`", `"$gitUrl`") }`n$tail" 'is not a tag: a git dependency names one tag' 'a git dependency takes no operator'
     Try-Manifest "$head    Dependency[] dependencies = { new Dependency(`"gitlib`", `"`", `"`", `"$gitUrl`", `"v1.2.0`") }`n$tail" 'names more than one of' 'the tag is the version, not an argument of its own'
-    Try-Manifest "$head    Registry[] registries = { { name = `"corp`", url = `"$U`" } }`n    Dependency[] dependencies = { new Dependency(`"locallib`", `"^0.3`", `"corp`") }`n$tail" "has no version of 'locallib'" 'a package its registry does not have is never taken from a release of this machine'
-    Try-Manifest "$head    Dependency[] dependencies = { new Dependency(`"mypkg`", `"^1.0`") }`n$tail" "the local registry has no version of 'mypkg'" 'nor one the local registry does not have from a server'
+    Try-Manifest "$head    Registry[] registries = { { name = `"corp`", url = `"$U`" } }`n    Dependency[] dependencies = { new Dependency(`"locallib`", `"^0.3`", `"corp`") }`n$tail" "has no version of 'locallib'" 'a package its registry does not have is never taken from a release of this machine' 'error[no-satisfying-version]'
+    Try-Manifest "$head    Dependency[] dependencies = { new Dependency(`"mypkg`", `"^1.0`") }`n$tail" "the local registry has no version of 'mypkg'" 'nor one the local registry does not have from a server' 'error[no-satisfying-version]'
     Try-Manifest "$head    Registry[] registries = { { name = `"local`", url = `"$U`" } }`n$tail" "registry 'local' is the local registry of the machine" 'no manifest defines a registry named local'
     # a Lock.fly an earlier release wrote says where each package comes from, and no format
     Write-Text (Join-Path $app 'Lock.fly') @'
@@ -322,8 +322,34 @@ class Lockfile : fly.meta.Lockfile {
     Write-Text (Join-Path $bare 'readme.txt') "not a package`n"
     $gitb = @('-C', $bare, '-c', 'user.name=fly', '-c', 'user.email=fly@localhost')
     & git -C $bare init --quiet --initial-branch=main; & git @gitb add -A; & git @gitb commit --quiet -m one; & git @gitb tag v1.0.0
-    Try-Manifest "$head    Dependency[] dependencies = { new Dependency(`"nomanifest`", `"v1.0.0`", `"`", `"$($bare.Replace('\', '/'))`") }`n$tail" 'has no Manifest.fly' 'a repository that is no package is an error'
+    Try-Manifest "$head    Dependency[] dependencies = { new Dependency(`"nomanifest`", `"v1.0.0`", `"`", `"$($bare.Replace('\', '/'))`") }`n$tail" 'has no Manifest.fly' 'a repository that is no package is an error' 'error[dependency-fetch-failed]'
     Check (-not (Test-Path (Join-Path $HOMEDIR 'registry/packages/nomanifest')) -and @(Get-ChildItem (Join-Path $HOMEDIR 'registry/tmp')).Count -eq 0) 'and nothing of it is left in the registry'
+
+    # 9b. a package of the registry whose manifest cannot be used (fly-lang/fly#564): a
+    # release made by hand with another Manifest.fly, or none ($Text = $null)
+    function Set-ReleaseManifest([string]$Name, [string]$Version, $Text) {
+        $null = New-Release $HOMEDIR $Name $Version 1
+        $dir = Join-Path $HOMEDIR "registry/packages/$Name/$Version"
+        if ($null -eq $Text) { Remove-Item (Join-Path $dir 'files/Manifest.fly') } else { Write-Text (Join-Path $dir 'files/Manifest.fly') $Text }
+        $hash = Get-TreeHash (Join-Path $dir 'files')
+        Write-Text (Join-Path $dir 'info') "{`"name`":`"$Name`",`"version`":`"$Version`",`"released`":true,`"hash`":`"$hash`"}"
+    }
+    $pkgHead = "class Manifest : fly.meta.Manifest {`n    string version = `"1.0.0`"`n"
+    $pkgTail = "    Target[] targets = { { name = `"pkg`", lib = `"static`", srcDirs = { `"src/main`" } } }`n}`n"
+    Set-ReleaseManifest 'badfield' '1.0.0' "$pkgHead    string name = `"badfield`"`n    string nmae = `"x`"`n$pkgTail"
+    Try-Manifest "$head    Dependency[] dependencies = { new Dependency(`"badfield`", `"^1.0`") }`n$tail" "'badfield'" 'a package whose manifest is not valid is an error' 'error[fetched-manifest-not-valid]'
+    Set-ReleaseManifest 'noclass' '1.0.0' "class Settings {`n}`n"
+    Try-Manifest "$head    Dependency[] dependencies = { new Dependency(`"noclass`", `"^1.0`") }`n$tail" "'noclass'" 'a package whose manifest declares no manifest is an error' 'error[fetched-manifest-unreadable]'
+    Set-ReleaseManifest 'gone' '1.0.0' $null
+    Try-Manifest "$head    Dependency[] dependencies = { new Dependency(`"gone`", `"^1.0`") }`n$tail" "'gone'" 'a package of the registry with no Manifest.fly is an error' 'error[fetched-no-manifest]'
+    Set-ReleaseManifest 'relgit' '1.0.0' "$pkgHead    string name = `"relgit`"`n    Dependency[] dependencies = { new Dependency(`"gitlib`", `"v1.2.0`", `"`", `"../gitlib`") }`n$pkgTail"
+    Try-Manifest "$head    Dependency[] dependencies = { new Dependency(`"relgit`", `"^1.0`") }`n$tail" "'../gitlib'" 'a package that names a git repository by a relative path is an error' 'error[relative-git-url]'
+    Set-ReleaseManifest 'usescorp' '1.0.0' "$pkgHead    string name = `"usescorp`"`n    Registry[] registries = { { name = `"corp`", url = `"$U`" } }`n    Dependency[] dependencies = { new Dependency(`"mypkg`", `"^1.0`", `"corp`") }`n$pkgTail"
+    Try-Manifest "$head    Dependency[] dependencies = { new Dependency(`"usescorp`", `"^1.0`") }`n$tail" "'corp'" 'a package that takes a dependency from a registry the project does not declare is an error' 'error[unknown-dependency-registry]'
+    $repo2 = Join-Path $D 'gitlib2'
+    & git clone --quiet $repo $repo2
+    Set-ReleaseManifest 'usesgit' '1.0.0' "$pkgHead    string name = `"usesgit`"`n    Dependency[] dependencies = { new Dependency(`"gitlib`", `"v1.2.0`", `"`", `"$($repo2.Replace('\', '/'))`") }`n$pkgTail"
+    Try-Manifest "$head    Dependency[] dependencies = {`n        new Dependency(`"gitlib`", `"v1.2.0`", `"`", `"$gitUrl`"),`n        new Dependency(`"usesgit`", `"^1.0`")`n    }`n$tail" "'gitlib'" 'one package from two repositories is a conflict' 'error[version-conflict]'
 
     # 10. two builds at once, with no registry running
     $s = Invoke-Fly $app @('registry', 'stop')
@@ -409,7 +435,7 @@ class Manifest : fly.meta.Manifest {
     $b = Invoke-Fly $user @('build')
     Check ($b.Code -eq 0 -and (Run-Program (Join-Path $user '.fly/debug/user.exe')) -eq 'mylib 5') 'another project of the machine uses it at once'
     $r = Invoke-Fly $lib @('release')
-    Check ($r.Code -ne 0 -and $r.Out.Contains("'mylib' 0.5.0 is already released: 'fly release --override' replaces it")) 'a version already released is an error'
+    Check ($r.Code -ne 0 -and $r.Out.Contains("'mylib' 0.5.0 is already released: 'fly release --override' replaces it") -and $r.Out.Contains('error[registry-refused]')) 'a version already released is an error'
     Check ((Get-Text (Join-Path $HOMEDIR 'registry/packages/mylib/0.5.0/info')).Contains($relInfo.hash)) 'and changes nothing'
     Write-Text (Join-Path $lib 'src/main/extra.fly') "namespace mylib`n`npublic int more() {`n    return 1`n}`n"
     $r = Invoke-Fly $lib @('release', '--override')
@@ -455,13 +481,13 @@ class Manifest : fly.meta.Manifest {
     $s = Invoke-Fly $app @('registry', 'start')
     Check ($s.Code -eq 0 -and $s.Out.Contains("the local registry already runs at $page")) 'a second start says it runs already'
     $s = Invoke-Fly $app @('registry', 'start', '127.0.0.1:1')
-    Check ($s.Code -eq 1 -and $s.Out.Contains("'fly registry stop' stops it")) 'asked for another address while it runs, it says how to stop it'
+    Check ($s.Code -eq 1 -and $s.Out.Contains("'fly registry stop' stops it") -and $s.Out.Contains('error[registry-runs-elsewhere]')) 'asked for another address while it runs, it says how to stop it'
     $l = Invoke-Fly $app @('registry', 'list')
     Check ($l.Code -eq 0 -and $l.Out -match 'mylib\s+0\.5\.0\s+released here' -and $l.Out -match 'gitlib\s+1\.2\.0\s+downloaded' -and $l.Out -match 'locallib\s+0\.3\.0\s+released here') 'fly registry list tells the releases made here from what was downloaded'
     $l = Invoke-Fly $app @('registry', 'list', 'gitlib')
     Check ($l.Code -eq 0 -and $l.Out -match 'repository\s+\S+gitlib \(git\)' -and $l.Out -match 'head\s+[0-9a-f]{40}' -and $l.Out -match 'hash\s+sha256:[0-9a-f]{64}' -and -not $l.Out.Contains('mylib')) 'fly registry list <name> shows where a package came from, its commit and its checksum'
     $l = Invoke-Fly $app @('registry', 'list', 'nothing')
-    Check ($l.Code -eq 1 -and $l.Out.Contains("no package 'nothing' in the local registry")) 'a package that is not there is an error'
+    Check ($l.Code -eq 1 -and $l.Out.Contains("error[package-not-found]: no package 'nothing' in the local registry")) 'a package that is not there is an error'
     $r = Get-Url "$page/"
     Check ($r.Status -eq 200 -and $r.Text.Contains('released here') -and $r.Text.Contains('downloaded') -and $r.Text.Contains('gitlib') -and -not $r.Text.Contains('<script')) 'the page shows the same, with no token and no script'
     Check ((Get-Url "$page/" '' 'POST').Status -eq 405) 'and takes nothing'
@@ -478,7 +504,7 @@ class Manifest : fly.meta.Manifest {
     $was = Get-Text $tampered
     Write-Text $tampered $was.Replace('return 8', 'return 666')
     $v = Invoke-Fly $app @('verify')
-    Check ($v.Code -eq 1 -and $v.Out -match 'CHANGED\s+gitlib 1\.2\.0' -and $v.Out -match 'ok\s+mypkg 1\.1\.0' -and $v.Out.Contains('1 package is not what Lock.fly holds')) 'a file of a package changed on the disk fails fly verify, which names the package'
+    Check ($v.Code -eq 1 -and $v.Out -match 'CHANGED\s+gitlib 1\.2\.0' -and $v.Out -match 'ok\s+mypkg 1\.1\.0' -and $v.Out.Contains('error[packages-changed]: 1 package is not what Lock.fly holds')) 'a file of a package changed on the disk fails fly verify, which names the package'
     $b = Invoke-Fly $app @('build')
     Check ($b.Code -ne 0 -and $b.Out.Contains("error[changed-package]: 'gitlib' 1.2.0")) 'and fails the build'
     $b = Invoke-Fly $app @('build', '--refresh')
@@ -486,7 +512,7 @@ class Manifest : fly.meta.Manifest {
     Check ($b.Code -eq 0 -and -not $b.Out.Contains('refreshed') -and $v.Code -eq 0 -and (Get-Text $tampered) -eq $was) '--refresh downloads it again as it was: Lock.fly has nothing to change'
     $null = Invoke-Fly $app @('registry', 'clean', 'gitlib', '1.2.0')
     $v = Invoke-Fly $app @('verify')
-    Check ($v.Code -eq 1 -and $v.Out -match 'missing\s+gitlib 1\.2\.0') 'a package that is not in the registry is told, and nothing is downloaded for it'
+    Check ($v.Code -eq 1 -and $v.Out -match 'missing\s+gitlib 1\.2\.0' -and $v.Out.Contains('error[packages-changed]')) 'a package that is not in the registry is told, and nothing is downloaded for it'
     Check (-not (Test-Path (Join-Path $HOMEDIR 'registry/packages/gitlib'))) 'fly verify writes nothing'
     $null = Invoke-Fly $app @('registry', 'stop')
 } finally {

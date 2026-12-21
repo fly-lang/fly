@@ -49,6 +49,11 @@ int runDriver() {
     int result = d.run(args)
     delete d
     delete args
+    // an error printed is a failed command, also one an option made of a warning
+    // (--warnings-as-errors) or one after which the command went on (fly-lang/fly#564)
+    if result == 0 && DiagReport.errorCount() > 0 {
+        result = 1
+    }
     return result
 }
 
@@ -860,6 +865,12 @@ public class Driver {
         string effTriple = targetTriple
         if str.isEmpty(effTriple) {
             effTriple = hostTriple
+        }
+        // --suite runs what it built: a program for another machine is built, never run here,
+        // as for `fly run` and `fly test` with --platform (fly-lang/fly#564)
+        if suiteRun && platform.runsHere(effTriple) == false {
+            diagReport(DiagID.platform_run, "--suite")
+            return 1
         }
         // --target-cpu native: the processor of the machine fly runs on, its name and its features
         // as clang -march=native takes them; meaningless for code built for another machine
@@ -2036,8 +2047,7 @@ public class Driver {
 
     // ── Package mode (Manifest.fly) ───────────────────────────────────────────────
     // runPackage is invoked from run() when argv[1] is a project subcommand; it
-    // dispatches to the cmd* functions of commands.fly (a subcommand with no
-    // implementation goes to cmdNotPorted, which prints a notice).
+    // dispatches to the cmd* functions of commands.fly.
 
     // packageUsage — the options a subcommand takes, printed with an error and
     // by `fly <cmd> --help`; "" for a subcommand without a parser here.
@@ -2395,7 +2405,9 @@ public class Driver {
         } elsif str.equals(cmd, "doc") {
             pr = this.parsePackageArgs(args, n, cmd, ";--out-dir;", ";", 0 - 1)
         } else {
-            return commands.cmdNotPorted(cmd)
+            // run() hands over the subcommands above only
+            diagReport(DiagID.unexpected_argument, cmd)
+            return 1
         }
         if pr < 0 {
             return 0

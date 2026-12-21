@@ -1,0 +1,6 @@
+// An empty array literal takes its element type from where it goes.
+
+void main() {
+    for x in {} {
+    }
+}

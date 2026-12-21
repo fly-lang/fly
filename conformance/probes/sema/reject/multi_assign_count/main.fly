@@ -1,0 +1,10 @@
+// A multi-assignment has as many receivers as the function returns values.
+
+void pair(int a, int b) {
+}
+
+void main() {
+    int a = 0
+    int b = 0
+    a, b = pair()
+}

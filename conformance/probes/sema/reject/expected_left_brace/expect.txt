@@ -1,0 +1,1 @@
+main.fly:4:5: error[expected-left-brace]

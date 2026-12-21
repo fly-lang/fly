@@ -1,0 +1,8 @@
+namespace pkg.lock
+import fly.meta.*
+
+class Lockfile : fly.meta.Lockfile {
+  string flyVersion = "0.22.0"
+  string checksum = "sha256:aa"
+  LockedPackage[] packages = { new LockedPackage("a", "1.0.0", "path+deps/a", "", "", "sha256:bb") }
+}

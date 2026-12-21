@@ -1,0 +1,5 @@
+build
+--platform
+win-x64
+--sysroot
+x

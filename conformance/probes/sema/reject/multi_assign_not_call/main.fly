@@ -1,0 +1,11 @@
+// The values of a multi-assignment come from one call of a function.
+
+int, int pair() {
+    return 1, 2
+}
+
+void main() {
+    int a = 0
+    int b = 0
+    a, b = 5
+}

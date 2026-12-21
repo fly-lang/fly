@@ -237,9 +237,13 @@ public class Frontend {
     // writeStatsFile — write statsJson() to the --stats-file path; failure warns
     // and is non-fatal.
     public void writeStatsFile(const string path) {
-        fs.writeStr(path, this.statsJson(), 420)
-        if fs.exists(path) == false {
-            diagReport(DiagID.stats_file_unwritable, path)
+        // fs.writeStr fails when the file cannot be opened: the warning carries why, and the
+        // command goes on (fly-lang/fly#564)
+        handle {
+            fs.writeStr(path, this.statsJson(), 420)
+        }
+        if error {
+            diagReport(DiagID.stats_file_unwritable, error.message)
         }
     }
 
@@ -450,7 +454,20 @@ public class Frontend {
                 delete map
             }
         }
+        int reported = DiagReport.errorCount()
         cgm.generate(reg)
+        // an error of the code generator (unsupported-intrinsic) leaves a call out of the
+        // module: nothing is written from it (fly-lang/fly#564)
+        if DiagReport.errorCount() > reported {
+            delete cgm
+            delete ctx
+            delete mods
+            delete entryNs
+            delete diags
+            delete opts
+            delete entryMods
+            return 1
+        }
         bool ok = false
         cgm.verify(ok)
         if ok == false {
@@ -1870,9 +1887,12 @@ public class Frontend {
         } else {
             text = this.logger.toTextReport(this.inputsJoined(fo), fo.getOutputFile())
         }
-        fs.writeStr(path, text, 420)
-        if fs.exists(path) == false {
-            diagReport(DiagID.log_file_unwritable, path)
+        // as for the statistics file: a log that cannot be written warns, it does not stop
+        handle {
+            fs.writeStr(path, text, 420)
+        }
+        if error {
+            diagReport(DiagID.log_file_unwritable, error.message)
         }
     }
 }

@@ -1,0 +1,7 @@
+// The type parameters of a generic class are closed by '>'.
+
+class Box<T {
+}
+
+void main() {
+}

@@ -1,0 +1,5 @@
+class Manifest : fly.meta.Manifest {
+    string name = "p"
+    string version = "1.0.0"
+    Target[] targets = { { name = "data", dir = "lib", copy = { "missing.txt" } } }
+}

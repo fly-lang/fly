@@ -1,0 +1,2 @@
+warning[bad-thread-model]
+'foo'

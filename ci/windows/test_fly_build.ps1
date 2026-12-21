@@ -1229,5 +1229,32 @@ if ($po -notmatch 'rc=0' -or $po -notmatch '(?s)  fly a\s+  up-to-date b\s+  fly
 }
 Write-Host '  ok    a failed target skips the one that reads its output, builds the one beside it; lines in the manifest order'
 
+# A fly whose installation is not whole (fly-lang/fly#564): the program and the
+# libraries it loads, and nothing else - no linker, no fly-registry, no lib\ with the
+# installer's script. Each missing piece is named when a command needs it.
+$X = Join-Path (Resolve-Path $OUT).Path 'partial'
+Remove-Item $X -Recurse -Force -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force "$X/fly", "$X/p", "$X/home" | Out-Null
+foreach ($f in 'fly.exe', 'fly_compiler.dll', 'fly_runtime.dll', 'LLVM-C.dll') {
+    New-Item -ItemType HardLink -Path "$X/fly/$f" -Target (Join-Path (Resolve-Path ".fly/bootstrap/stage$STAGE").Path $f) | Out-Null
+}
+"void main() {`n}" | Set-Content "$X/p/main.fly" -Encoding UTF8
+$xfly = "$X/fly/fly.exe"
+$lib = (Resolve-Path ".fly/bootstrap/stage$STAGE/lib").Path
+$mingw = (Resolve-Path ".fly/bootstrap/stage$STAGE/mingw").Path
+$po = Invoke-Bare "& '$xfly' --src-dir '$X/p' --runtime-lib-dir '$lib' --mingw-sysroot '$mingw' -o '$X/p/a.exe'"
+if ($po -notmatch 'error\[linker-not-found\]') { Write-Host '  FAIL  a fly with no linker next to it and none on PATH:'; Write-Host $po; exit 1 }
+$env:FLYLANG_HOME = "$X/home"
+try {
+    $po = (& $xfly registry list 2>&1 | Out-String)
+    if ($po -notmatch 'error\[registry-program-missing\]') { Write-Host '  FAIL  a fly with no fly-registry next to it:'; Write-Host $po; exit 1 }
+    Push-Location "$X/p"
+    try { $po = (& $xfly build --platform linux-x86_64 2>&1 | Out-String) } finally { Pop-Location }
+    if ($po -notmatch 'error\[no-install-script\]') { Write-Host '  FAIL  a fly with no installer script in its lib\:'; Write-Host $po; exit 1 }
+} finally {
+    Remove-Item Env:FLYLANG_HOME -ErrorAction SilentlyContinue
+}
+Write-Host '  ok    a fly with no linker, no fly-registry or no installer script names the piece that is missing'
+
 Write-Host 'test_fly_build: all checks passed'
 exit 0

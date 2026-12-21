@@ -142,18 +142,15 @@ public class ResolverDefault {
         SemaConstFold fold = new SemaConstFold()
         fold.setRunTimeShifts(true)
         SemaConstValue v = fold.fold(e)
-        bool over = fold.isOverflowed()
         delete fold
         if v != null {
             p.setDefaultValue(ResolverDefault.literal(v, t, de.getLoc()), ResolverDefault.text(v, t))
             return
         }
+        // a constant out of range was reported as the value was resolved (constant-overflow,
+        // constant-shift-range, constant-division-by-zero): what is left is not a constant
         p.setBadDefault(true)
-        if over {
-            r.diagStr(de.getLoc(), DiagID.default_value_range, p.getName())
-        } else {
-            r.diagStr(de.getLoc(), DiagID.default_value_not_constant, p.getName())
-        }
+        r.diagStr(de.getLoc(), DiagID.default_value_not_constant, p.getName())
     }
 
     // literal — the value `v` as an expression written at `loc`. An enum constant

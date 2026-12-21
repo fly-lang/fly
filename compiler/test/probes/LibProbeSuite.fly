@@ -24,6 +24,9 @@ import fly.data.List
 //              lib/uses-libs.txt, when present (in dyn/ too): it is built with
 //              the -L of the libraries before it, by name, the dynamic ones
 //              first (fly-lang/fly#529);
+//              lib/build-expect.txt, when present (in dyn/ too): what the output of
+//              its build must hold, in the form of the sema probes (expectMissing):
+//              the warnings a library gets (fly-lang/fly#564);
 //              lib/header-expect.txt, when present: fragments its .fly.h must hold
 //              (`!fragment`: must not), fly-lang/fly#317;
 //              lib/headers-only.txt, when present: the archive is dropped and
@@ -141,6 +144,22 @@ string headerExpect(const string srcDir, const string libDir, const string sub) 
     return why
 }
 
+// buildExpect — <lib source>/build-expect.txt, when present: what the output `text` of the
+// library's build must hold (expectMissing). Returns "" or what is wrong.
+string buildExpect(const string srcDir, const string text, const string sub) {
+    string want = path.join(srcDir, "build-expect.txt")
+    if fs.exists(want) == false {
+        return ""
+    }
+    List<string> lines = fileLines(want)
+    string why = expectMissing(text, lines)
+    delete lines
+    if str.isEmpty(why) {
+        return ""
+    }
+    return "{sub}: {why}"
+}
+
 // editFirstLines — <lib source>/header-first-line.txt, when present: the first line
 // of every header written into `libDir` is replaced by the line it holds, or
 // removed when it holds none.
@@ -227,6 +246,7 @@ string buildLibs(const string fly, const string src, const string dir, const str
                 } elsif fs.exists(path.join(dir, dynName(libStem))) == false || hasHeader(dir) == false {
                     why = str.concat(str.concat("--lib-dyn ", sub), " produced no library or no header")
                 } else {
+                    why = buildExpect(path.join(src, sub), str.concat(out, err), sub)
                     libArgs.add("-L")
                     libArgs.add(dir)
                 }
@@ -260,7 +280,10 @@ string buildLibs(const string fly, const string src, const string dir, const str
                     if fs.exists(archive) == false || hasHeader(libDir) == false {
                         why = str.concat(str.concat("--lib ", sub), " produced no archive or no header")
                     } else {
-                        why = headerExpect(path.join(src, sub), libDir, sub)
+                        why = buildExpect(path.join(src, sub), str.concat(out, err), sub)
+                        if str.isEmpty(why) {
+                            why = headerExpect(path.join(src, sub), libDir, sub)
+                        }
                         editFirstLines(path.join(src, sub), libDir)
                         if fs.exists(path.join(path.join(src, sub), "headers-only.txt")) {
                             quiet.del(archive)
