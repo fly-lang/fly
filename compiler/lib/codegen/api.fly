@@ -815,6 +815,23 @@ public class LLVM {
         return buf
     }
 
+    // versionMajor — the major version of the LLVM that is loaded: 22 for 22.1.8.
+    public int versionMajor() {
+        // LLVMGetVersion(unsigned *Major, unsigned *Minor, unsigned *Patch)
+        pointer buf = mem.alloc(12)
+        mem.writeInt(buf, 0, 0)
+        Ptr3Args a = new Ptr3Args()
+        a.a = buf
+        a.b = buf + 4
+        a.c = buf + 8
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMGetVersion", a)
+        delete lib
+        int major = mem.readInt(buf, 0)
+        mem.free(buf, 12)
+        return major
+    }
+
     // The address of the bytes of a block of `bitcodeBuffer`.
     public pointer bufferStart(const pointer buf) {
         Ptr1Args a = new Ptr1Args()

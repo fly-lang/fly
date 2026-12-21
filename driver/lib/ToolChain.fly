@@ -44,7 +44,12 @@ import fly.str
 
 // llvmMajor — the LLVM major version the self-host targets (libLLVM-22).
 public string llvmMajor() {
-    return "22"
+    return "{llvmMajorNumber()}"
+}
+
+// llvmMajorNumber — the same, as a number.
+public int llvmMajorNumber() {
+    return 22
 }
 
 // notStarted — `rc`, from proc.exec, says that the program was not found or could
@@ -215,6 +220,7 @@ public class ToolChain {
     VersionInfo info    // what a Windows program or library says about itself (the caller's)
     string ltoOut       // --lto: the artifact being linked, which names the files of ltoTemps
     string ltoTemps     // --lto: the open forms taken out of the libraries for this link (";"-list)
+    bool ltoSaid        // --lto: ltoPick has just said why it left a library as it is
 
     public ToolChain(const Triple t, const CodeGenOptions codeGenOpts) {
         this.t = t
@@ -225,6 +231,7 @@ public class ToolChain {
         this.info = null
         this.ltoOut = ""
         this.ltoTemps = ";"
+        this.ltoSaid = false
     }
 
     // setVersionInfo — the version data of the Windows program or library linked
@@ -643,8 +650,16 @@ public class ToolChain {
         }
         OpenForm form = new OpenForm(quiet.readBytes(lib))
         string bitcode = form.bitcode()
+        int wrote = form.llvmMajor()
         delete form
         if str.isEmpty(bitcode) {
+            return lib
+        }
+        // bitcode of a later LLVM is not read by this one: the library is linked
+        // as machine code, and a warning says so (fly-lang/fly#565)
+        if wrote > llvmMajorNumber() {
+            diagReport(DiagID.lto_library_newer, lib, "{wrote}", llvmMajor())
+            this.ltoSaid = true
             return lib
         }
         string open = "{this.ltoOut}.lto{strlist.segCount(this.ltoTemps)}.{path.basename(lib)}.bc"
@@ -687,8 +702,9 @@ public class ToolChain {
     // release has in both forms: built without --lto the program still links,
     // with that library as machine code, and a warning says so.
     public string ltoFlyLib(const string lib, const string what) {
+        this.ltoSaid = false
         string pick = this.ltoPick(lib)
-        if this.codeGenOpts.getLto() && str.equals(pick, lib) {
+        if this.codeGenOpts.getLto() && str.equals(pick, lib) && this.ltoSaid == false {
             diagReport(DiagID.lto_library_closed, lib, what)
         }
         return pick

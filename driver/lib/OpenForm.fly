@@ -10,6 +10,11 @@ import fly.str
 // COFF one, `__LLVM,__bitcode` in a Mach-O one). A link with --lto gives the
 // linker the bitcode in place of the file.
 //
+// Bitcode is read by the LLVM that wrote it or by a later one. A second section
+// says which one wrote it, as the text `fly-lto-llvm=22`, the major version
+// (`.flylto.v`, `.flyltv`, `__LLVM,__flyltov`): a `fly` with an earlier LLVM
+// links the machine code of the library instead (fly-lang/fly#565).
+//
 // The file is read as what it is, whatever the system `fly` runs on: an ELF
 // object (64-bit, little endian), a COFF object (also in the form for many
 // sections) or a Mach-O object (64-bit). Anything else, and an object without
@@ -32,14 +37,7 @@ public class OpenForm {
         if this.size < 64 {
             return ""
         }
-        string bc = ""
-        if this.is4(0, 127, 69, 76, 70) {                   // 0x7F "ELF"
-            bc = this.elf()
-        } elsif this.is4(0, 207, 250, 237, 254) {           // 0xFEEDFACF
-            bc = this.machO()
-        } else {
-            bc = this.coff()
-        }
+        string bc = this.section(".llvm.lto", ".flylto", "__bitcode")
         // what the section holds starts as bitcode does: "BC" 0xC0 0xDE, or the
         // number 0x0B17C0DE of the header LLVM puts before it for macOS
         OpenForm found = new OpenForm(bc)
@@ -51,8 +49,50 @@ public class OpenForm {
         return bc
     }
 
-    // The section `.llvm.lto` of an ELF object.
-    string elf() {
+    // llvmMajor — the major version of the LLVM that wrote the bitcode, 0 when
+    // the file does not say.
+    public int llvmMajor() {
+        string text = this.section(".flylto.v", ".flyltv", "__flyltov")
+        string head = "fly-lto-llvm="
+        if str.startsWith(text, head) == false {
+            return 0
+        }
+        string digits = str.substring(text, str.len(head), str.len(text))
+        int n = str.len(digits)
+        if n == 0 || n > 4 {
+            return 0
+        }
+        int major = 0
+        int i = 0
+        while i < n {
+            int d = (int)str.byteAt(digits, i) - 48
+            if d < 0 || d > 9 {
+                return 0
+            }
+            major = major * 10 + d
+            i = i + 1
+        }
+        return major
+    }
+
+    // section — what a section of the file holds, "" when it has none: the one
+    // named `elfName` in an ELF object, `coffName` in a COFF one, `machName` of
+    // the segment `__LLVM` in a Mach-O one.
+    string section(const string elfName, const string coffName, const string machName) {
+        if this.size < 64 {
+            return ""
+        }
+        if this.is4(0, 127, 69, 76, 70) {                   // 0x7F "ELF"
+            return this.elf(elfName)
+        }
+        if this.is4(0, 207, 250, 237, 254) {                // 0xFEEDFACF
+            return this.machO(machName)
+        }
+        return this.coff(coffName)
+    }
+
+    // The section `wanted` of an ELF object.
+    string elf(const string wanted) {
         if this.u8(4) != 2 || this.u8(5) != 1 {             // 64-bit, little endian
             return ""
         }
@@ -83,7 +123,7 @@ public class OpenForm {
         while i < count {
             long sh = shoff + i * entry
             long name = this.u32(sh)
-            if name < namesSize && this.nameIs(names + name, ".llvm.lto") {
+            if name < namesSize && this.nameIs(names + name, wanted) {
                 return this.slice(this.u64(sh + 24), this.u64(sh + 32))
             }
             i = i + 1
@@ -91,8 +131,8 @@ public class OpenForm {
         return ""
     }
 
-    // The section `.flylto` of a COFF object for x86-64 or ARM64.
-    string coff() {
+    // The section `wanted` of a COFF object for x86-64 or ARM64.
+    string coff(const string wanted) {
         long machine = this.u16(0)
         long count = this.u16(2)
         long at = 20 + this.u16(16)
@@ -114,7 +154,7 @@ public class OpenForm {
         long i = 0
         while i < count {
             long sh = at + i * 40
-            if this.nameIs(sh, ".flylto") {
+            if this.nameIs(sh, wanted) {
                 return this.slice(this.u32(sh + 20), this.u32(sh + 16))
             }
             i = i + 1
@@ -122,8 +162,8 @@ public class OpenForm {
         return ""
     }
 
-    // The section `__LLVM,__bitcode` of a Mach-O object.
-    string machO() {
+    // The section `wanted` of the segment `__LLVM` of a Mach-O object.
+    string machO(const string wanted) {
         long commands = this.u32(16)
         long at = 32
         long c = 0
@@ -141,7 +181,7 @@ public class OpenForm {
                 long s = 0
                 while s < sections {
                     long sh = at + 72 + s * 80
-                    if this.nameIs(sh, "__bitcode") && this.nameIs(sh + 16, "__LLVM") {
+                    if this.nameIs(sh, wanted) && this.nameIs(sh + 16, "__LLVM") {
                         return this.slice(this.u32(sh + 48), this.u64(sh + 40))
                     }
                     s = s + 1

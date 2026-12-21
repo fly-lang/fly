@@ -65,6 +65,14 @@ string bitcodeOf(const string file) {
     return bc
 }
 
+// majorOf — the LLVM `OpenForm` says wrote the bitcode of `file`.
+int majorOf(const string file) {
+    OpenForm form = new OpenForm(file)
+    int major = form.llvmMajor()
+    delete form
+    return major
+}
+
 // payload — eleven bytes that start as LLVM bitcode does, and end with `tail`.
 string payload(const string tail) {
     ObjectBytes o = new ObjectBytes(11)
@@ -107,10 +115,10 @@ string elfWith(const string name, const string data, const bool many) {
     return s
 }
 
-// coffWith — a COFF object for `machine` whose second section, `.flylto`, holds
+// coffWith — a COFF object for `machine` whose second section, `name`, holds
 // `data` after the section headers, where the file ends. `big` writes the header
 // of an object with many sections.
-string coffWith(const int machine, const string data, const bool big) {
+string coffWith(const int machine, const string name, const string data, const bool big) {
     int at = 20
     if big {
         at = 56
@@ -127,7 +135,7 @@ string coffWith(const int machine, const string data, const bool big) {
         o.put(2, 2, 2)
     }
     o.text(at, ".text")
-    o.text(at + 40, ".flylto")
+    o.text(at + 40, name)
     o.put(at + 40 + 16, 4, str.len(data))
     o.put(at + 40 + 20, 4, dataAt)
     o.text(dataAt, data)
@@ -184,14 +192,14 @@ suite OpenFormSuite {
     void coffTest() {
         case "the section .flylto of a COFF object, in both headers": {
             string bc = payload("coffone")
-            assert.assertStr(bitcodeOf(coffWith(34404, bc, false)), bc, 10)     // x86-64
-            assert.assertStr(bitcodeOf(coffWith(43620, bc, false)), bc, 11)     // ARM64
-            assert.assertStr(bitcodeOf(coffWith(34404, bc, true)), bc, 12)
+            assert.assertStr(bitcodeOf(coffWith(34404, ".flylto", bc, false)), bc, 10)     // x86-64
+            assert.assertStr(bitcodeOf(coffWith(43620, ".flylto", bc, false)), bc, 11)     // ARM64
+            assert.assertStr(bitcodeOf(coffWith(34404, ".flylto", bc, true)), bc, 12)
         }
         case "another machine, or a file cut short: nothing": {
             string bc = payload("cofftwo")
-            assert.assertStr(bitcodeOf(coffWith(332, bc, false)), "", 13)
-            string whole = coffWith(34404, bc, true)
+            assert.assertStr(bitcodeOf(coffWith(332, ".flylto", bc, false)), "", 13)
+            string whole = coffWith(34404, ".flylto", bc, true)
             int n = 0
             while n < str.len(whole) {
                 assert.assertStr(bitcodeOf(str.substring(whole, 0, n)), "", 14)
@@ -223,6 +231,23 @@ suite OpenFormSuite {
                 assert.assertStr(bitcodeOf(str.substring(whole, 0, n)), "", 23)
                 n = n + 7
             }
+        }
+    }
+
+    void llvmMajorTest() {
+        case "the section that says which LLVM wrote the bitcode (fly-lang/fly#565)": {
+            assert.assertEqI(majorOf(elfWith(".flylto.v", "fly-lto-llvm=22", false)), 22, 40)
+            assert.assertEqI(majorOf(coffWith(34404, ".flyltv", "fly-lto-llvm=23", false)), 23, 41)
+            assert.assertEqI(majorOf(coffWith(43620, ".flyltv", "fly-lto-llvm=100", true)), 100, 42)
+            assert.assertEqI(majorOf(machOWith("__LLVM", "__flyltov", "fly-lto-llvm=9")), 9, 43)
+        }
+        case "no such section, or one that is not a number: the file does not say": {
+            assert.assertEqI(majorOf(elfWith(".llvm.lto", payload("no-mark"), false)), 0, 44)
+            assert.assertEqI(majorOf(elfWith(".flylto.v", "fly-lto-llvm=2x", false)), 0, 45)
+            assert.assertEqI(majorOf(elfWith(".flylto.v", "fly-lto-llvm=22222", false)), 0, 46)
+            assert.assertEqI(majorOf(machOWith("__TEXT", "__flyltov", "fly-lto-llvm=22")), 0, 47)
+            assert.assertEqI(majorOf(elfWith(".flylto.v", "22", false)), 0, 48)
+            assert.assertEqI(majorOf(""), 0, 49)
         }
     }
 

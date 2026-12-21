@@ -11,6 +11,8 @@
 #      and a short function of a library built with --lto is fused into it; a
 #      library without that form is linked as it is; no program holds the second
 #      form, nor does the shared runtime, and the link leaves no file behind;
+#      a library whose bitcode a later LLVM wrote is linked as machine code, with a
+#      warning (fly-lang/fly#565);
 #   4. --lto without optimization, or with nothing to link, is an error;
 #   5. `fly build` with `lto = true` in the profile builds the dependencies of the
 #      project that way too; a profile with lto and optLevel 0 is an error, and so
@@ -96,6 +98,23 @@ for f in $(find "$OUT/dyn" -type f); do
 done
 [ "$rc" -eq 0 ] && [ -n "$(find "$OUT/dyn" -name '*fly_runtime*')" ] && [ "$held" = 0 ]
 check "nor does the shared runtime, which is built from the two libraries" $?
+
+# a library whose bitcode says a later LLVM wrote it (fly-lang/fly#565)
+mkdir -p "$OUT/newer"
+cp -R "$OUT/open/." "$OUT/newer/"
+held=0
+for f in plain fused closed kept; do
+    LC_ALL=C grep -aq 'fly-lto-llvm=' "$OUT/p/$f" && held=1
+done
+LC_ALL=C grep -aq 'fly-lto-llvm=[0-9][0-9]' "$OUT/open/ltosum.a" && [ "$held" = 0 ]
+check "a library built with --lto says which LLVM wrote its bitcode, a program does not" $?
+LC_ALL=C perl -pi -e 's/fly-lto-llvm=[0-9][0-9]/fly-lto-llvm=99/' "$OUT/newer/ltosum.a"
+said="$("$FLY" -O2 --lto --src-dir "$SRC/app" -L "$OUT/newer" -o newer --out-dir "$OUT/p" 2>&1)" && rc=0 || rc=$?
+case "$said" in "warning[lto-library-newer]: "*"ltosum.a"*"LLVM 99"*) ;; *) rc=1 ;; esac
+[ "$rc" = 0 ] && [ "$("$OUT/p/newer" 2>&1)" = "$WANT" ] && [ "$(names "$OUT/p/newer")" != 0 ]
+check "a library from a later LLVM is linked as machine code, and a warning names it" $?
+[ "$(ls "$OUT/p" | tr '\n' ' ')" = "closed fused kept newer plain " ]
+check "and that link leaves no file behind either" $?
 
 # 4. errors
 said="$("$FLY" --lto --src-dir "$SRC/app" -L "$OUT/open" -o bad --out-dir "$OUT/p" 2>&1)" && rc=0 || rc=$?

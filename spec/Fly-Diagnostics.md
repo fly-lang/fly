@@ -360,6 +360,7 @@ Every diagnostic `fly`, `fly-lsp` and `fly-registry` report, with its name, its 
 | `lto-profile-unoptimized` | error | `profile '%0' has 'lto' and 'optLevel' 0: 'lto' needs 'optLevel' 1 or higher` | - |
 | `lto-on-unoptimized-profile` | error | `cannot use '--lto' with profile '%0', which has 'optLevel' 0: '--lto' needs 'optLevel' 1 or higher` | - |
 | `lto-library-closed` | warning | `'%0' was built without '--lto': %1 is linked as machine code` | - |
+| `lto-library-newer` | warning | `'%0' was built with '--lto' by a newer Fly (LLVM %1, this one has LLVM %2): it is linked as machine code` | - |
 | `archiving-not-ported` | error | `the tool chain does not archive a library: a '--lib' build is written by the compiler` | - |
 | `shared-runtime-not-linked` | error | `cannot link the shared runtime '%0'` | - |
 | `unknown-target` | error | `unknown target triple '%0'` | - |

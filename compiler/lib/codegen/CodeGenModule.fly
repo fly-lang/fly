@@ -41,6 +41,7 @@ public class CodeGenModule {
     CodeGenType types
     pointer ctx
     pointer openForm        // the global of embedOpenForm, 0 when there is none
+    pointer openMark        // ... and the one that says which LLVM wrote it
     pointer module
     pointer builder
     pointer errorTy        // the `%error = { i32 code, i32 at, ptr str, ptr info }` named struct
@@ -203,6 +204,7 @@ public class CodeGenModule {
         llvm.contextCreate(c)
         this.ctx = c
         this.openForm = 0
+        this.openMark = 0
         pointer m
         llvm.moduleCreateWithNameInContext(name, c, m)
         this.module = m
@@ -6239,6 +6241,12 @@ public class CodeGenModule {
     // The section is marked for the linker to leave out, so a program linked
     // without --lto has none of it; with --lto the link takes it out of the file
     // (OpenForm.fly in the driver). false when LLVM cannot write the bitcode.
+    //
+    // Bitcode is read by the LLVM that wrote it or by a later one, so a second
+    // section, left out the same way, says which one wrote it, as the text
+    // `fly-lto-llvm=22` (the major version): `.flylto.v` (ELF), `.flyltv` (COFF) or
+    // `__LLVM,__flyltov` (Mach-O). A link with an earlier LLVM then takes the
+    // machine code of the library instead (fly-lang/fly#565).
     public bool embedOpenForm(const TargetInfo ti) {
         LLVM llvm = this.cg.getLLVM()
         this.stampTargetCpu(ti)
@@ -6266,6 +6274,26 @@ public class CodeGenModule {
         this.openForm = g
         llvm.globalSetMetadata(g, llvm.mdKind(this.ctx, "exclude"), llvm.mdNode(this.ctx, 0, 0))
         llvm.disposeBuffer(buf)
+        string wrote = "fly-lto-llvm={llvm.versionMajor()}"
+        pointer digits
+        llvm.constBytesInContext(this.ctx, cbuf(wrote), str.len(wrote), digits)
+        pointer markTy
+        llvm.typeOf(digits, markTy)
+        pointer mark
+        llvm.addGlobal(this.module, markTy, "fly.embedded.llvm", mark)
+        llvm.setInitializer(mark, digits)
+        llvm.setGlobalConstant(mark, true)
+        llvm.setLinkage(mark, 9)
+        llvm.setAlignment(mark, 1)
+        if this.machO {
+            llvm.setSection(mark, "__LLVM,__flyltov")
+        } elsif this.windowsTarget {
+            llvm.setSection(mark, ".flyltv")
+        } else {
+            llvm.setSection(mark, ".flylto.v")
+        }
+        this.openMark = mark
+        llvm.globalSetMetadata(mark, llvm.mdKind(this.ctx, "exclude"), llvm.mdNode(this.ctx, 0, 0))
         return true
     }
 
@@ -6560,7 +6588,7 @@ public class CodeGenModule {
         LLVM llvm = this.cg.getLLVM()
         bool decl = false
         llvm.isDeclaration(val, decl)
-        if decl || val == this.openForm {
+        if decl || val == this.openForm || val == this.openMark {
             return
         }
         // no section to give: the open form has its own (embedOpenForm),

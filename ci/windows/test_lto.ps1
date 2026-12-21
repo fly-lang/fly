@@ -10,6 +10,8 @@
 #      and a short function of a library built with --lto is fused into it; a
 #      library without that form is linked as it is; no program holds the second
 #      form, nor does the shared runtime, and the link leaves no file behind;
+#      a library whose bitcode a later LLVM wrote is linked as machine code, with a
+#      warning (fly-lang/fly#565);
 #   4. --lto without optimization, or with nothing to link, is an error;
 #   5. `fly build` with `lto = true` in the profile builds the dependencies of the
 #      project that way too; a profile with lto and optLevel 0 is an error, and so
@@ -124,6 +126,22 @@ try {
     $held = @($files | Where-Object { Test-Open $_.FullName })
     Check 'nor does the shared runtime, which is built from the two libraries' `
         ($r.Code -eq 0 -and @($files | Where-Object { $_.Name -like '*fly_runtime*' }).Count -gt 0 -and $held.Count -eq 0)
+
+    # a library whose bitcode says a later LLVM wrote it (fly-lang/fly#565)
+    New-Item -ItemType Directory -Force "$OUT\newer" | Out-Null
+    Copy-Item "$OUT\open\*" "$OUT\newer\" -Recurse
+    $bytes = $latin1.GetString([IO.File]::ReadAllBytes("$OUT\open\ltosum.lib"))
+    $says = [regex]::Match($bytes, 'fly-lto-llvm=(\d\d)')
+    $inProgram = @('plain', 'fused', 'closed', 'kept' | Where-Object {
+        $latin1.GetString([IO.File]::ReadAllBytes("$OUT\p\$_.exe")).Contains('fly-lto-llvm=') })
+    Check 'a library built with --lto says which LLVM wrote its bitcode, a program does not' ($says.Success -and $inProgram.Count -eq 0)
+    [IO.File]::WriteAllBytes("$OUT\newer\ltosum.lib", $latin1.GetBytes(($bytes -replace 'fly-lto-llvm=\d\d', 'fly-lto-llvm=99')))
+    $r = Fly @('-O2', '--lto', '--src-dir', "$SRC\app", '-L', "$OUT\newer", '-o', 'newer', '--out-dir', "$OUT\p")
+    Check 'a library from a later LLVM is linked as machine code, and a warning names it' `
+        ($r.Code -eq 0 -and (Run "$OUT\p\newer.exe") -eq $WANT -and (Test-Names "$OUT\p\newer.exe") `
+            -and $r.Said.StartsWith('warning[lto-library-newer]: ') -and $r.Said.Contains('ltosum.lib') -and $r.Said.Contains('LLVM 99'))
+    $left = @(Get-ChildItem "$OUT\p" -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -ne '.exe' })
+    Check 'and that link leaves no file behind either' ($left.Count -eq 0)
 
     # 4. errors
     $r = Fly @('--lto', '--src-dir', "$SRC\app", '-L', "$OUT\open", '-o', 'bad', '--out-dir', "$OUT\p")
