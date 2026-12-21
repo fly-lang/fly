@@ -1,6 +1,7 @@
 namespace fly.driver
 
 import fly.compiler.basic.quiet
+import fly.compiler.basic.*
 import fly.compiler.manifest.*
 import fly.str
 import fly.os.env
@@ -236,7 +237,7 @@ public class BuildQueue {
         delete args
         j.nextRun = j.nextRun + 1
         if p == null {
-            j.errLine(str.concat("error: cannot start ", bin))
+            j.errLine(diagMessage(DiagID.program_not_run, bin))
             j.dropRuns()
             j.state = FAILED
             this.ok = false

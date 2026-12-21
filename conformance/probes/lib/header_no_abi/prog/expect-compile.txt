@@ -1,2 +1,1 @@
-has no '// fly-abi' line
-rebuild the library
+error[header-without-abi]

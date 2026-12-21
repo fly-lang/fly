@@ -1,1 +1,4 @@
-'A' has no constructor taking no arguments
+main.fly:9:17: error[array-element-no-constructor]
+'A'
+A
+'A'

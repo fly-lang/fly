@@ -1,1 +1,3 @@
-a function of type '(int)(const int)' can fail: the type '(int)(const int) nofail' expects a nofail function
+main.fly:12:33: error[function-value-can-fail]
+'(int)(const int)'
+'(int)(const int) nofail'

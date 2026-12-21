@@ -119,13 +119,13 @@ suite DiagnosticsNegativeSuite {
     }
 
     // A cast is not a reinterpret: sema rejects the incompatible combinations
-    // (err_sema_invalid_cast). The compiler used to wave them through and let
+    // (invalid_cast). The compiler used to wave them through and let
     // the LLVM verifier fail the whole module
     // with "SExt only operates on integer" — a backend message carrying no
     // source location at all. `(pointer)classRef` is the shape that exposed it.
     // NOTE: class-to-class casts are NOT covered here. `(Base)d` never reaches
     // the cast resolution in the self-host — the parser reads a parenthesised
-    // CLASS name as an expression, so it comes back as err_sema_type_not_a_value
+    // CLASS name as an expression, so it comes back as type_as_value
     // (a separate, pre-existing gap). checkCastTypes still carries the
     // derivation rule for the day that parse gap closes.
     void castCompatibilityTest() {

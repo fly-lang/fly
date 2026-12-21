@@ -1,1 +1,1 @@
-must be declared 'nofail'
+error[override-nofail]

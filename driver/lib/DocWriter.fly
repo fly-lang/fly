@@ -1,5 +1,6 @@
 namespace fly.driver
 
+import fly.compiler.basic.*
 import fly.compiler.parser.Parser
 import fly.compiler.parser.stringscan
 import fly.compiler.frontend.DocComment
@@ -7,7 +8,6 @@ import fly.compiler.frontend.HeaderGen
 import fly.compiler.ast.*
 import fly.data.List
 import fly.os.fs
-import fly.os.io
 import fly.os.path
 import fly.str
 
@@ -83,7 +83,7 @@ public class DocWriter {
             failed = true
         }
         if failed {
-            io.printErrLn("doc: cannot read '{f}'")
+            diagReport(DiagID.unreadable_file, f)
             this.broken = this.broken + 1
             return
         }
@@ -102,7 +102,7 @@ public class DocWriter {
             fm.setFile(f)
             fm.reportParseErrors(p)
             delete fm
-            io.printErrLn("doc: does not parse, left out: {f}")
+            diagReport(DiagID.doc_parse_failed, f)
             this.broken = this.broken + 1
             delete p
             return
@@ -166,7 +166,7 @@ public class DocWriter {
         while i < this.names.size() {
             string name = this.names.get(i)
             if str.isEmpty(this.intros.get(i)) {
-                io.printErrLn("{this.places.get(i)}: warning: the namespace '{name}' has no comment")
+                diagReportAt(this.places.get(i), 0, 0, DiagID.undocumented_namespace, name)
                 this.missing = this.missing + 1
             }
             fs.writeBytes(path.join(outDir, "{name}.md"), this.page(i), 420)
@@ -284,7 +284,7 @@ public class DocWriter {
         string doc = DocComment.above(this.src, nd.getLoc().getOffset())
         if str.isEmpty(doc) {
             string at = this.place(nd.getNameLoc().getOffset())
-            io.printErrLn("{at}: warning: '{shown}' is public and has no comment")
+            diagReportAt(at, 0, 0, DiagID.undocumented, shown)
             this.missing = this.missing + 1
         }
         return doc

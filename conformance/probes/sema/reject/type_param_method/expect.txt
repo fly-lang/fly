@@ -1,1 +1,2 @@
-no function or method named 'size' matches this call
+main.fly:6:23: error[no-matching-function]
+'size'

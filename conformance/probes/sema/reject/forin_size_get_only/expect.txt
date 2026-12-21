@@ -1,1 +1,2 @@
-for-in requires an array or a class that implements 'Iterable<T>' (fly.data); type 'Row' does not
+main.fly:14:5: error[not-iterable]
+'Row'

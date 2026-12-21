@@ -1,1 +1,2 @@
-a value of type 'T' cannot be interpolated
+main.fly:10:27: error[interpolation-type]
+'T'

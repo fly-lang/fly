@@ -1,1 +1,2 @@
-abstract
+error[abstract-new]
+'Shape'

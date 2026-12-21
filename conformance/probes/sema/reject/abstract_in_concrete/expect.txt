@@ -1,1 +1,1 @@
-only an abstract class declares one
+main.fly:7:18: error[missing-method-body]

@@ -1,2 +1,2 @@
-expected a value, variable, or sub-expression
+main.fly:8:10: error[expected-expression]
 !unclosed block

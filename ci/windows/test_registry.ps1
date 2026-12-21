@@ -158,7 +158,7 @@ $served = $null
 try {
     # 1. a command line it cannot read stops it before it listens, and the message
     # names what is wrong
-    foreach ($bad in @(@('--idle x', "option '--idle' needs a number"), @('--port 80', '--port'),
+    foreach ($bad in @(@('--idle x', "error[bad-idle]"), @('--port 80', '--port'),
             @('nowhere', "'nowhere' is not an address"), @('127.0.0.1:99999', 'is not an address'),
             @('127.0.0.1:0 extra', "unexpected argument 'extra'"))) {
         $r = Start-Registry $CORP $bad[0]
@@ -262,7 +262,7 @@ void main() {
     $c = Invoke-Fly $app @('registry', 'clean', 'gitlib', '1.2.0')
     Check ($c.Code -eq 0 -and $c.Out.Contains('removed 1 package')) "fly registry clean <name> <version> removes that one ($($c.Out.Trim()))"
     $b = Invoke-Fly $app @('build')
-    Check ($b.Code -ne 0 -and $b.Out.Contains("error: 'gitlib' 1.2.0 is not the package Lock.fly holds") -and $b.Out.Contains('--refresh')) 'downloaded again, it is not the package Lock.fly holds: the build stops and names --refresh'
+    Check ($b.Code -ne 0 -and $b.Out.Contains("error[changed-package]: 'gitlib' 1.2.0") -and $b.Out.Contains('--refresh')) 'downloaded again, it is not the package Lock.fly holds: the build stops and names --refresh'
     Check ((Get-Text (Join-Path $app 'Lock.fly')).Contains($hGit)) 'and Lock.fly is as it was'
     $b = Invoke-Fly $app @('build', '--refresh')
     Check ($b.Code -eq 0 -and $b.Out.Contains('refreshed gitlib 1.2.0') -and -not $b.Out.Contains('refreshed mypkg')) "--refresh takes it as it is now, with a line for the package that changed"
@@ -413,7 +413,7 @@ class Manifest : fly.meta.Manifest {
     Check ((Get-Text (Join-Path $HOMEDIR 'registry/packages/mylib/0.5.0/info')).Contains($relInfo.hash)) 'and changes nothing'
     Write-Text (Join-Path $lib 'src/main/extra.fly') "namespace mylib`n`npublic int more() {`n    return 1`n}`n"
     $r = Invoke-Fly $lib @('release', '--override')
-    Check ($r.Code -eq 0 -and $r.Out.Contains('warning: mylib 0.5.0 was in the local registry: this release replaced it')) '--override replaces it, with a warning'
+    Check ($r.Code -eq 0 -and $r.Out.Contains('warning[release-replaced]: mylib 0.5.0')) '--override replaces it, with a warning'
     Check ((Get-Released '0.5.0').Contains('src/main/extra.fly')) 'and the release is the new one'
     # what stops a release: nothing is written
     Write-Lib '0.6.0' 5 "    Dependency[] dependencies = { new Dependency(`"gitlib`", `"`", `"`", `"`", `"../gitlib`") }`n"
@@ -434,7 +434,7 @@ class Manifest : fly.meta.Manifest {
     Check ($r.Code -eq 0 -and -not $r.Out.Contains('not committed')) 'with everything committed in git the release says nothing more'
     Write-Text (Join-Path $lib 'notes.txt') "changed`n"
     $r = Invoke-Fly $lib @('release', '--override')
-    Check ($r.Code -eq 0 -and $r.Out.Contains('warning: the project has changes that are not committed in git')) 'changes that are not committed give a warning, and the release is made'
+    Check ($r.Code -eq 0 -and $r.Out.Contains('warning[release-uncommitted]')) 'changes that are not committed give a warning, and the release is made'
     # the manifest says what a release holds
     Write-Lib '0.7.0' 5 "    string[] release = { `"src/main`", `"notes.txt`" }`n"
     $r = Invoke-Fly $lib @('release')
@@ -480,7 +480,7 @@ class Manifest : fly.meta.Manifest {
     $v = Invoke-Fly $app @('verify')
     Check ($v.Code -eq 1 -and $v.Out -match 'CHANGED\s+gitlib 1\.2\.0' -and $v.Out -match 'ok\s+mypkg 1\.1\.0' -and $v.Out.Contains('1 package is not what Lock.fly holds')) 'a file of a package changed on the disk fails fly verify, which names the package'
     $b = Invoke-Fly $app @('build')
-    Check ($b.Code -ne 0 -and $b.Out.Contains("error: 'gitlib' 1.2.0 is not the package Lock.fly holds")) 'and fails the build'
+    Check ($b.Code -ne 0 -and $b.Out.Contains("error[changed-package]: 'gitlib' 1.2.0")) 'and fails the build'
     $b = Invoke-Fly $app @('build', '--refresh')
     $v = Invoke-Fly $app @('verify')
     Check ($b.Code -eq 0 -and -not $b.Out.Contains('refreshed') -and $v.Code -eq 0 -and (Get-Text $tampered) -eq $was) '--refresh downloads it again as it was: Lock.fly has nothing to change'

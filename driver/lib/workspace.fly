@@ -1,5 +1,6 @@
 namespace fly.driver.workspace
 import fly.compiler.basic.quiet
+import fly.compiler.basic.*
 import fly.driver.*
 
 import fly.compiler.manifest.*
@@ -53,16 +54,14 @@ public List<string> readFile(const string file, int errOut) {
     int i = 0
     while i < r.issueCount() {
         ManifestIssue mi = r.issueAt(i)
-        string at = "{file}:{mi.getLine()}"
-        at += ":{mi.getCol()}"
-        io.printErrLn("{at}: error: {mi.getMessage()}")
+        io.printErrLn(diagHead(file, mi.getLine(), mi.getCol(), DiagLevel.Error, mi.getName(), mi.getMessage()))
         i = i + 1
     }
     delete r
     if e == 211 {
-        io.printErrLn("error: {file} declares no class extending fly.meta.Workspace")
+        diagReport(DiagID.no_workspace_class, file)
     } elsif e != 0 {
-        io.printErrLn("error: {file} is not valid")
+        diagReport(DiagID.manifest_not_valid, file)
     }
     errOut = e
     return pkgs
@@ -134,7 +133,7 @@ public bool inherit(const Manifest m) {
         }
         m.setWorkspace(root)
     } else {
-        io.printErrLn("error: the manifest of the workspace, {mf}, is not valid")
+        diagReport(DiagID.manifest_not_valid, mf)
     }
     delete root
     return ok
@@ -157,8 +156,7 @@ public List<string> packages(int errOut) {
             return pkgs
         }
         if manifestState(pkgs.get(i)) != 0 {
-            string head = "error: package '{pkgs.get(i)}' of Workspace.fly has no "
-            io.printErrLn(str.concat(head, "Manifest.fly"))
+            diagReport(DiagID.workspace_package_no_manifest, pkgs.get(i))
             errOut = 1
             return pkgs
         }

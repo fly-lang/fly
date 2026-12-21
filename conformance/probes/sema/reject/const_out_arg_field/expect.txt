@@ -1,2 +1,5 @@
-cannot assign to 'limit': it is declared 'const'
-parameter 'x' of 'bump' is not 'const'
+main.fly:13:14: error[const-assign]
+'limit'
+main.fly:1:15: note[parameter-not-const]
+'x'
+'bump'

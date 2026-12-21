@@ -1,1 +1,4 @@
-cannot assign a value of type 'int' to a variable of type 'ulong' without a cast
+main.fly:5:18: error[narrowing]
+'int'
+'ulong'
+ulong

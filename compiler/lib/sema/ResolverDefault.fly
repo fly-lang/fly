@@ -87,8 +87,7 @@ public class ResolverDefault {
                 SemaParam sp = sps.get(i)
                 ResolverDefault.checkValue(r, fb, cls, mod, p, sp.getType())
             } elsif str.isEmpty(before) == false {
-                r.diagStr2(p.getNameLoc(), DiagID.err_sema_declaration, p.getName(),
-                    "a parameter after one with a default value ('{before}') needs a default value too")
+                r.diagStr2(p.getNameLoc(), DiagID.default_value_missing, p.getName(), before)
             }
             i = i + 1
         }
@@ -150,12 +149,11 @@ public class ResolverDefault {
             return
         }
         p.setBadDefault(true)
-        string allowed = "a literal, 'null', '\{\}', an enum constant, a 'static const' field or an operation on them"
-        string why = "its default value is not a constant ({allowed})"
         if over {
-            why = "its default value is out of range"
+            r.diagStr(de.getLoc(), DiagID.default_value_range, p.getName())
+        } else {
+            r.diagStr(de.getLoc(), DiagID.default_value_not_constant, p.getName())
         }
-        r.diagStr2(de.getLoc(), DiagID.err_sema_declaration, p.getName(), why)
     }
 
     // literal — the value `v` as an expression written at `loc`. An enum constant

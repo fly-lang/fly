@@ -1,1 +1,2 @@
-cannot be applied to operands of type 'string' and 'int'
+main.fly:2:20: error[binary-operand-types]
+'string' and 'int'

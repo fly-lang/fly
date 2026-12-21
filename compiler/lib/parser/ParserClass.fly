@@ -36,7 +36,7 @@ public class ParserClass {
             nm = p.curText()
             p.bump()
         } else {
-            p.reportErr(DiagID.err_parser_identifier_expected)
+            p.reportErr(DiagID.expected_name)
         }
         // generic type parameters: `class Box<T, U : Bound>`
         List<ASTType> typeParams = new List<ASTType>()
@@ -137,7 +137,7 @@ public class ParserClass {
             nm = p.curText()
             p.bump()
         } else {
-            p.reportErr(DiagID.err_parser_identifier_expected)
+            p.reportErr(DiagID.expected_name)
             delete mmods            // no member took the modifiers
             delete retTypes
             return
@@ -154,14 +154,14 @@ public class ParserClass {
         // above it is a field
         bool opens = ParserExpr.callOpens(p)
         if mtps.size() > 0 && opens == false {
-            p.reportErr(DiagID.err_parser_identifier_expected)
+            p.reportErr(DiagID.expected_name)
             delete mmods
             delete retTypes
             delete mtps
             return
         }
         if retTypes.size() > 1 && opens == false {
-            p.reportErr(DiagID.err_parser_identifier_expected)
+            p.reportErr(DiagID.expected_name)
             delete mmods
             delete retTypes
             return

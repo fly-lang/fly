@@ -1,1 +1,4 @@
-private method 'size' cannot override 'size' of 'Sized'
+main.fly:7:13: error[private-override]
+'size'
+'size'
+'Sized'

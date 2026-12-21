@@ -1,6 +1,7 @@
 namespace fly.driver
 
 import fly.compiler.basic.quiet
+import fly.compiler.basic.*
 import fly.compiler.manifest.*
 import fly.str
 import fly.os.env
@@ -447,7 +448,7 @@ public class Builder {
         if str.isEmpty(key) {
             return true
         }
-        io.printErrLn("error: no target '{key}' in Manifest.fly")
+        diagReport(DiagID.unknown_target_name, key)
         return false
     }
 
@@ -702,25 +703,23 @@ public class Builder {
         return ""
     }
 
-    // pathError — what is wrong with the `path` of a positional target, "" when
-    // nothing is: it names a source file, which exists, inside the project. An
+    // pathError — what is wrong with the `path` of a positional target, as the
+    // diagnostic is printed, "" when nothing is: it names a source file, which exists, inside the project. An
     // empty path used to root the build in the directory ABOVE the project
     // (the directory of the absolute "") (fly-lang/fly#347).
     public string pathError(const Target t) {
-        string what = "target '{t.getKey()}': "
         string p = t.getPath()
         if str.isEmpty(p) {
-            return str.concat(what, "no path (the source file to build)")
+            return diagMessage(DiagID.target_without_path, t.getKey())
         }
-        string quoted = "path '{p}'"
         if this.insideProject(p) == false {
-            return "{what}{quoted} is outside the project"
+            return diagMessage(DiagID.target_outside, t.getKey(), p)
         }
         if fs.exists(p) == false {
-            return "{what}{quoted} does not exist"
+            return diagMessage(DiagID.target_path_missing, t.getKey(), p)
         }
         if path.isFile(p) == false || str.endsWith(p, ".fly") == false {
-            return "{what}{quoted} is not a .fly source file"
+            return diagMessage(DiagID.target_not_source, t.getKey(), p)
         }
         return ""
     }
@@ -1027,7 +1026,7 @@ public class Builder {
                 fs.dirCreateAll(od, 493)
                 this.copyOne(src, path.join(od, base))
             } else {
-                this.sayErr(str.concat("error: copy: not found: ", cl.get(i)))
+                this.sayErr(diagMessage(DiagID.copy_not_found, cl.get(i)))
                 return false
             }
             i = i + 1
@@ -1559,7 +1558,7 @@ public class Builder {
     public bool buildTarget(const string key) {
         Target t = this.findTarget(key)
         if t == null {
-            io.printErrLn("error: no target named '{key}' in the manifest")
+            diagReport(DiagID.unknown_target_name, key)
             return false
         }
         return this.beginTarget(t) == 0
@@ -1586,7 +1585,7 @@ public class Builder {
         if this.isNamed(t) == false {
             string pe = this.pathError(t)
             if str.isEmpty(pe) == false {
-                this.sayErr(str.concat("error: ", pe))
+                this.sayErr(pe)
                 return 1
             }
         }

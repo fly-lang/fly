@@ -144,7 +144,7 @@ bad_line() {
     FLYLANG_HOME="$CORP" "$REG" "$@" > "$TMP/bad.out" 2>&1; local rc=$?
     check "$([ $rc -eq 1 ] && has "$TMP/bad.out" "$want" && echo 1 || echo 0)" "fly-registry $* stops: $(tail -1 "$TMP/bad.out")"
 }
-bad_line "option '--idle' needs a number" --idle x
+bad_line "error[bad-idle]" --idle x
 bad_line "--port" --port 80
 bad_line "'nowhere' is not an address" nowhere
 bad_line "is not an address" 127.0.0.1:99999
@@ -254,7 +254,7 @@ check "$([ $rc -eq 0 ] && [ "$("$EXE" 2>&1)" = "mypkg 11 gitlib 7 locallib 3" ] 
 fly_in "$APP" "$LOG" registry clean gitlib 1.2.0; rc=$?
 check "$([ $rc -eq 0 ] && has "$LOG" "removed 1 package" && echo 1 || echo 0)" "fly registry clean <name> <version> removes that one ($(tail -1 "$LOG"))"
 fly_in "$APP" "$LOG" build; rc=$?
-check "$([ $rc -ne 0 ] && has "$LOG" "error: 'gitlib' 1.2.0 is not the package Lock.fly holds" && has "$LOG" "--refresh" && echo 1 || echo 0)" "downloaded again, it is not the package Lock.fly holds: the build stops and names --refresh"
+check "$([ $rc -ne 0 ] && has "$LOG" "error[changed-package]: 'gitlib' 1.2.0" && has "$LOG" "--refresh" && echo 1 || echo 0)" "downloaded again, it is not the package Lock.fly holds: the build stops and names --refresh"
 check "$(yes_if has "$APP/Lock.fly" "$HGIT")" "and Lock.fly is as it was"
 fly_in "$APP" "$LOG" build --refresh; rc=$?
 check "$([ $rc -eq 0 ] && has "$LOG" "refreshed gitlib 1.2.0" && ! has "$LOG" "refreshed mypkg" && echo 1 || echo 0)" "--refresh takes it as it is now, with a line for the package that changed"
@@ -414,7 +414,7 @@ check "$([ $rc -ne 0 ] && has "$LOG" "'mylib' 0.5.0 is already released: 'fly re
 check "$(yes_if has "$RELINFO" "$RELHASH")" "and changes nothing"
 printf 'namespace mylib\n\npublic int more() {\n    return 1\n}\n' > "$LIB/src/main/extra.fly"
 fly_in "$LIB" "$LOG" release --override; rc=$?
-check "$([ $rc -eq 0 ] && has "$LOG" "warning: mylib 0.5.0 was in the local registry: this release replaced it" && echo 1 || echo 0)" "--override replaces it, with a warning"
+check "$([ $rc -eq 0 ] && has "$LOG" "warning[release-replaced]: mylib 0.5.0" && echo 1 || echo 0)" "--override replaces it, with a warning"
 check "$(released 0.5.0 | grep -q 'src/main/extra.fly' && echo 1 || echo 0)" "and the release is the new one"
 # what stops a release: nothing is written
 write_lib 0.6.0 5 '    Dependency[] dependencies = { new Dependency("gitlib", "", "", "", "../gitlib") }'
@@ -436,7 +436,7 @@ fly_in "$LIB" "$LOG" release; rc=$?
 check "$([ $rc -eq 0 ] && ! has "$LOG" "not committed" && echo 1 || echo 0)" "with everything committed in git the release says nothing more"
 printf 'changed\n' > "$LIB/notes.txt"
 fly_in "$LIB" "$LOG" release --override; rc=$?
-check "$([ $rc -eq 0 ] && has "$LOG" "warning: the project has changes that are not committed in git" && echo 1 || echo 0)" "changes that are not committed give a warning, and the release is made"
+check "$([ $rc -eq 0 ] && has "$LOG" "warning[release-uncommitted]" && echo 1 || echo 0)" "changes that are not committed give a warning, and the release is made"
 # the manifest says what a release holds
 write_lib 0.7.0 5 '    string[] release = { "src/main", "notes.txt" }'
 fly_in "$LIB" "$LOG" release; rc=$?
@@ -484,7 +484,7 @@ sed 's/return 8/return 666/' "$TMP/was.fly" > "$TAMPERED"
 fly_in "$APP" "$LOG" verify; rc=$?
 check "$([ $rc -eq 1 ] && grep -qE 'CHANGED +gitlib 1\.2\.0' "$LOG" && grep -qE 'ok +mypkg 1\.1\.0' "$LOG" && has "$LOG" "1 package is not what Lock.fly holds" && echo 1 || echo 0)" "a file of a package changed on the disk fails fly verify, which names the package"
 fly_in "$APP" "$LOG" build; rc=$?
-check "$([ $rc -ne 0 ] && has "$LOG" "error: 'gitlib' 1.2.0 is not the package Lock.fly holds" && echo 1 || echo 0)" "and fails the build"
+check "$([ $rc -ne 0 ] && has "$LOG" "error[changed-package]: 'gitlib' 1.2.0" && echo 1 || echo 0)" "and fails the build"
 fly_in "$APP" "$LOG" build --refresh; rc=$?
 fly_in "$APP" "$TMP/verify.log" verify; vrc=$?
 check "$([ $rc -eq 0 ] && ! has "$LOG" "refreshed" && [ $vrc -eq 0 ] && cmp -s "$TAMPERED" "$TMP/was.fly" && echo 1 || echo 0)" "--refresh downloads it again as it was: Lock.fly has nothing to change"

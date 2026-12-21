@@ -1,1 +1,1 @@
-'delete()' cannot be 'wipe': a destructor already releases what its object owns
+main.fly:10:5: error[wipe-destructor]

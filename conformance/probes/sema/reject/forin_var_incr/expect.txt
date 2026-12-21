@@ -1,1 +1,2 @@
-cannot assign to 'x': it is the variable of a 'for … in'
+main.fly:8:9: error[loop-variable-assign]
+'x'

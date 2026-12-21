@@ -1,1 +1,3 @@
-'size' is a method, not a value
+main.fly:11:21: error[method-as-value]
+'size'
+size

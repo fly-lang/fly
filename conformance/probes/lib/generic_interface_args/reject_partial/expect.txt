@@ -1,1 +1,3 @@
-class 'Half' must implement inherited abstract method 'put(string)'
+error[abstract-not-implemented]
+'Half'
+'put(string)'

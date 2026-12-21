@@ -1,1 +1,1 @@
-'void' is not the type of a value
+main.fly:2:8: error[void-value]

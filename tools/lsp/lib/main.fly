@@ -1,5 +1,6 @@
 namespace fly.lsp
 
+import fly.compiler.basic.*
 import fly.args.Args
 import fly.str
 import fly.os.io
@@ -42,7 +43,7 @@ void main() {
     bool help = a.has("help")
     delete a
     if problem != "" {
-        io.printErrLn("error: {problem} (see fly-lsp --help)")
+        diagReport(DiagID.tool_arguments, "fly-lsp", problem)
         env.exit(1)
         return
     }

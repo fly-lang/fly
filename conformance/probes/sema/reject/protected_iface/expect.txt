@@ -1,1 +1,2 @@
-'protected' cannot be written on a member of an interface
+main.fly:2:5: error[protected-placement]
+a member of an interface

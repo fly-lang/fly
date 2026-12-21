@@ -1,1 +1,1 @@
-that restricts its class's type parameter, and such a method is not overridden
+main.fly:14:16: error[restricted-method-overridden]

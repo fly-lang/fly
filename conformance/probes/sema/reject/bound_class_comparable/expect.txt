@@ -1,1 +1,3 @@
-'Sock' does not implement 'Comparable<Sock>'
+main.fly:15:14: error[constraint-not-implemented]
+'Sock'
+'Comparable<Sock>'

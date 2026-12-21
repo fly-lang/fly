@@ -1,6 +1,7 @@
 namespace fly.driver
 
 import fly.compiler.basic.quiet
+import fly.compiler.basic.*
 import fly.compiler.frontend.sourceNamespace
 import fly.compiler.manifest.*
 import fly.driver.shell
@@ -164,7 +165,7 @@ public class DepBuilder {
             return 1
         }
         if this.readManifests() == false {
-            io.printErrLn("error: the Manifest.fly of dependency '{this.missing}' cannot be read")
+            diagReport(DiagID.dependency_manifest_unreadable, this.missing)
             return 1
         }
         if this.walkRoot() == false {
@@ -238,21 +239,14 @@ public class DepBuilder {
                 int at = this.nsIndex(nss, ns)
                 if at < 0 {
                     if isDep && (str.equals(ns, "fly") || str.startsWith(ns, "fly.")) {
-                        string a = "error: package '{pkg}' declares namespace '"
-                        string b = str.concat(ns, "': 'fly.*' belongs to the Fly toolchain")
-                        msgs.add(str.concat(a, b))
-                        msgs.add(str.concat("  ", f))
+                        msgs.add(diagMessage(DiagID.reserved_namespace_dependency, pkg, ns, f))
                         ok = false
                     }
                     nss.add(ns)
                     owners.add(pkg)
                     files.add(f)
                 } elsif str.equals(owners.get(at), pkg) == false {
-                    string a = "error: namespace '{ns}' is declared by package '"
-                    string b = "{owners.get(at)}' and by package '{pkg}'"
-                    msgs.add(str.concat(a, b))
-                    msgs.add("  {owners.get(at)}: {files.get(at)}")
-                    msgs.add("  {pkg}: {f}")
+                    msgs.add(diagMessage(DiagID.namespace_two_packages, ns, owners.get(at), files.get(at), pkg, f))
                     // reported once per pair: the namespace is the second one's from now on
                     owners.set(at, pkg)
                     files.set(at, f)
@@ -426,12 +420,11 @@ public class DepBuilder {
         }
         int idx = this.indexOf(name)
         if idx < 0 {
-            string what = "error: dependency '{name}' of "
-            io.printErrLn("{what}{from} is not in Lock.fly")
+            diagReport(DiagID.dependency_not_locked, name, from)
             return false
         }
         if this.inList(this.visiting, name) {
-            io.printErrLn("error: dependency '{name}' depends on itself")
+            diagReport(DiagID.dependency_cycle, name)
             return false
         }
         this.visiting.add(name)
@@ -470,11 +463,10 @@ public class DepBuilder {
             List<string> made = b.libOutDirs()
             env.cwdSet(back)
             if built < 0 {
-                io.printErrLn("error: dependency '{name}' does not build")
+                diagReport(DiagID.dependency_not_built, name)
                 rc = 1
             } elsif built == 0 {
-                string what = "error: dependency '{name}' has no library target"
-                io.printErrLn(str.concat(what, " (a target with lib = \"static\", \"dynamic\" or \"both\")"))
+                diagReport(DiagID.dependency_no_library, name)
                 rc = 1
             } else {
                 int k = 0

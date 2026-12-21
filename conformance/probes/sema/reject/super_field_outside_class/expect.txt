@@ -1,2 +1,1 @@
-main.fly:4:12: error
-'super' names the base class
+main.fly:4:12: error[super-outside-method]

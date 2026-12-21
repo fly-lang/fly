@@ -1,1 +1,3 @@
-'half' is protected in 'Box'
+error[protected-access]
+'half'
+'Box'

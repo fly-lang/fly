@@ -1,1 +1,3 @@
-both constraints of the type parameter 'T' declare 'key': the call is ambiguous
+main.fly:15:23: error[restricted-ambiguous]
+'T'
+'key'

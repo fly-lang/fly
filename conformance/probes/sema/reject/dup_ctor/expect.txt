@@ -1,1 +1,4 @@
-constructor 'Box' with the same parameter types is already declared in 'Box'
+main.fly:9:12: error[duplicate-constructor]
+'Box'
+'Box'
+'Box'

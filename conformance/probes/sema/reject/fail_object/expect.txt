@@ -1,4 +1,7 @@
-main.fly:9:17: error: a fail carries no object ('D')
-main.fly:14:13: error: a fail carries no object ('C')
-main.fly:18:10: error: a fail carries no object ('C')
+main.fly:9:17: error[fail-object]
+'D'
+main.fly:14:13: error[fail-object]
+'C'
+main.fly:18:10: error[fail-object]
+'C'
 !can only be a receiver

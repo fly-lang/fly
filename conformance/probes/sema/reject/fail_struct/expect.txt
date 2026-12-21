@@ -1,1 +1,2 @@
-a 'P' cannot be an operand of fail
+main.fly:9:10: error[fail-operand]
+'P'

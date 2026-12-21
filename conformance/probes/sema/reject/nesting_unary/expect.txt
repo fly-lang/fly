@@ -1,1 +1,3 @@
-nesting too deep (limit 256)
+main.fly:3:269: error[nesting-too-deep]
+256
+256

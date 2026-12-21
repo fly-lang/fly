@@ -1,1 +1,2 @@
-'fly.llvm.strSize' can only be called from the standard library
+main.fly:3:14: error[privileged-call]
+'fly.llvm.strSize'

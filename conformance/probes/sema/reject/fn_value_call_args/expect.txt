@@ -1,1 +1,3 @@
-the arguments do not fit the function value 'f' of type '(int)(const int)'
+main.fly:7:13: error[function-value-arguments]
+'f'
+'(int)(const int)'

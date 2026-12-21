@@ -1,1 +1,2 @@
-a value of type 'Point' cannot be interpolated
+main.fly:12:21: error[interpolation-type]
+'Point'

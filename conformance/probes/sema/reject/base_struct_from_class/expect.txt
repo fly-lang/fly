@@ -1,1 +1,2 @@
-a struct extends only a struct, not the class 'Box'
+main.fly:8:16: error[struct-bad-base]
+the class 'Box'

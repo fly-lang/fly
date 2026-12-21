@@ -1,1 +1,1 @@
-a lambda needs a function type to go to
+main.fly:2:13: error[lambda-without-type]

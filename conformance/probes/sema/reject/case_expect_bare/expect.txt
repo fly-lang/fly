@@ -1,1 +1,1 @@
-after a case names how the case's process must end
+main.fly:9:5: error[bad-case-expect]

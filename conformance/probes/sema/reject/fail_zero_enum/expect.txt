@@ -1,1 +1,2 @@
-the code of a fail cannot be 0, which means no failure ('Step.START')
+main.fly:8:15: error[fail-zero]
+'Step.START'

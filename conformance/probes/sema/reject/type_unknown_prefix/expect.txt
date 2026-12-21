@@ -1,1 +1,2 @@
-unknown type 'P'
+main.fly:6:5: error[unknown-type]
+'P'

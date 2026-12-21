@@ -1,17 +1,34 @@
-main.fly:8:19: error: this operator cannot be applied to operands of type 'string' and 'string'
-main.fly:9:19: error: this operator cannot be applied to operands of type 'string' and 'string'
-main.fly:10:19: error: this operator cannot be applied to operands of type 'string' and 'string'
-main.fly:11:19: error: this operator cannot be applied to operands of type 'string' and 'string'
-main.fly:12:17: error: this operator cannot be applied to operands of type 'string' and 'string'
-main.fly:13:17: error: this operator cannot be applied to operands of type 'int' and 'string'
-main.fly:14:17: error: this operator cannot be applied to operands of type 'string' and 'int'
-main.fly:15:19: error: this operator cannot be applied to operands of type 'array' and 'array'
-main.fly:16:17: error: this operator cannot be applied to operands of type 'array' and 'int'
-main.fly:17:16: error: this operator cannot be applied to operands of type 'int' and 'array'
-main.fly:18:18: error: this operator cannot be applied to operands of type 'int' and 'array'
-main.fly:19:19: error: this operator cannot be applied to operands of type 'array' and 'int'
-main.fly:20:15: error: this operator cannot be applied to an operand of type 'string'
-main.fly:21:15: error: this operator cannot be applied to an operand of type 'array'
-main.fly:22:6: error: this operator cannot be applied to an operand of type 'string'
-main.fly:23:20: error: cannot assign a value of type 'string' to a variable of type 'int'
+main.fly:8:19: error[binary-operand-types]
+'string' and 'string'
+main.fly:9:19: error[binary-operand-types]
+'string' and 'string'
+main.fly:10:19: error[binary-operand-types]
+'string' and 'string'
+main.fly:11:19: error[binary-operand-types]
+'string' and 'string'
+main.fly:12:17: error[binary-operand-types]
+'string' and 'string'
+main.fly:13:17: error[binary-operand-types]
+'int' and 'string'
+main.fly:14:17: error[binary-operand-types]
+'string' and 'int'
+main.fly:15:19: error[binary-operand-types]
+'array' and 'array'
+main.fly:16:17: error[binary-operand-types]
+'array' and 'int'
+main.fly:17:16: error[binary-operand-types]
+'int' and 'array'
+main.fly:18:18: error[binary-operand-types]
+'int' and 'array'
+main.fly:19:19: error[binary-operand-types]
+'array' and 'int'
+main.fly:20:15: error[unary-operand-type]
+'string'
+main.fly:21:15: error[unary-operand-type]
+'array'
+main.fly:22:6: error[unary-operand-type]
+'string'
+main.fly:23:20: error[type-mismatch]
+'string'
+'int'
 !backend

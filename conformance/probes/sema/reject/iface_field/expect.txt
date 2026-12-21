@@ -1,1 +1,1 @@
-an interface declares only methods, not fields
+main.fly:3:9: error[interface-field]

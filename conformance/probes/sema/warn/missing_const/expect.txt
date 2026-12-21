@@ -1,8 +1,13 @@
-main.fly:30:13: warning: parameter 'a' is never modified; consider declaring it 'const' [missing-const]
-main.fly:15:33: warning: parameter 'n' is never modified; consider declaring it 'const' [missing-const]
-main.fly:20:27: warning: parameter 'n' is never modified; consider declaring it 'const' [missing-const]
-main.fly:70:19: warning: parameter 'p' is never modified; consider declaring it 'const' [missing-const]
-main.fly:74:17: warning: parameter 'a' is never modified; consider declaring it 'const' [missing-const]
+main.fly:30:13: warning[missing-const]
+'a'
+main.fly:15:33: warning[missing-const]
+'n'
+main.fly:20:27: warning[missing-const]
+'n'
+main.fly:70:19: warning[missing-const]
+'p'
+main.fly:74:17: warning[missing-const]
+'a'
 !main.fly:10:25: warning
 !main.fly:35:
 !main.fly:40:

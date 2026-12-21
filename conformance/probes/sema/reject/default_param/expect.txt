@@ -1,1 +1,2 @@
-'b': its default value is not a constant
+main.fly:2:34: error[default-value-not-constant]
+'b'

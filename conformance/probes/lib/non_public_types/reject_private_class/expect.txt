@@ -1,1 +1,3 @@
-'Hidden' is private to 'shapes.fly'
+error[private-other-file]
+'Hidden'
+'shapes.fly'

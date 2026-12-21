@@ -1,1 +1,1 @@
-a generic method is not virtual, and an interface declares only virtual methods
+main.fly:4:12: error[generic-method-in-interface]

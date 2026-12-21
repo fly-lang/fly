@@ -1,1 +1,3 @@
-'one' is already defined in the default namespace
+b/p.fly:1:8: error[duplicate-overload]
+'one'
+the default namespace

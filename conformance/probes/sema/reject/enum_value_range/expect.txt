@@ -1,2 +1,4 @@
-the value of the enum constant 'WIDE' does not fit an 'int'
-the value of the enum constant 'NEXT' does not fit an 'int'
+main.fly:4:12: error[enum-value-range]
+'WIDE'
+main.fly:6:5: error[enum-value-range]
+'NEXT'

@@ -1,2 +1,1 @@
-main.fly:6:12: error
-constructor
+main.fly:6:12: error[suite-constructor]

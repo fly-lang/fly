@@ -1,17 +1,51 @@
-main.fly:16:5: error: cannot assign a value of type 'Node' to a variable of type 'long'
-main.fly:21:19: error: cannot assign a value of type 'Node' to a variable of type 'byte'
-main.fly:22:21: error: cannot assign a value of type 'Node' to a variable of type 'short'
-main.fly:23:23: error: cannot assign a value of type 'Node' to a variable of type 'ushort'
-main.fly:24:17: error: cannot assign a value of type 'Node' to a variable of type 'int'
-main.fly:25:19: error: cannot assign a value of type 'Node' to a variable of type 'uint'
-main.fly:26:19: error: cannot assign a value of type 'Node' to a variable of type 'long'
-main.fly:27:21: error: cannot assign a value of type 'Node' to a variable of type 'ulong'
-main.fly:28:25: error: cannot assign a value of type 'Node' to a variable of type 'pointer'
-main.fly:29:21: error: cannot assign a value of type 'Node' to a variable of type 'float'
-main.fly:30:23: error: cannot assign a value of type 'Node' to a variable of type 'double'
-main.fly:32:7: error: cannot assign a value of type 'Node' to a variable of type 'long'
-main.fly:34:9: error: cannot assign a value of type 'Node' to a variable of type 'long'
-main.fly:35:19: error: cannot assign a value of type 'Node' to a variable of type 'long'
-main.fly:37:11: error: cannot assign a value of type 'Node' to a variable of type 'long'
-main.fly:38:21: error: cannot assign a value of type 'Node' to a variable of type 'long'
-main.fly:39:7: error: cannot assign a value of type 'Node' to a variable of type 'long'
+main.fly:16:5: error[type-mismatch]
+'Node'
+'long'
+main.fly:21:19: error[type-mismatch]
+'Node'
+'byte'
+main.fly:22:21: error[type-mismatch]
+'Node'
+'short'
+main.fly:23:23: error[type-mismatch]
+'Node'
+'ushort'
+main.fly:24:17: error[type-mismatch]
+'Node'
+'int'
+main.fly:25:19: error[type-mismatch]
+'Node'
+'uint'
+main.fly:26:19: error[type-mismatch]
+'Node'
+'long'
+main.fly:27:21: error[type-mismatch]
+'Node'
+'ulong'
+main.fly:28:25: error[type-mismatch]
+'Node'
+'pointer'
+main.fly:29:21: error[type-mismatch]
+'Node'
+'float'
+main.fly:30:23: error[type-mismatch]
+'Node'
+'double'
+main.fly:32:7: error[type-mismatch]
+'Node'
+'long'
+main.fly:34:9: error[type-mismatch]
+'Node'
+'long'
+main.fly:35:19: error[type-mismatch]
+'Node'
+'long'
+main.fly:37:11: error[type-mismatch]
+'Node'
+'long'
+main.fly:38:21: error[type-mismatch]
+'Node'
+'long'
+main.fly:39:7: error[type-mismatch]
+'Node'
+'long'

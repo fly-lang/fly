@@ -1,1 +1,3 @@
-'f' is already defined in namespace 'probe.twice' with the same parameter types
+error[duplicate-overload]
+'f'
+namespace 'probe.twice'

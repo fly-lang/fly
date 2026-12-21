@@ -1,1 +1,3 @@
-integer overflow in '+': the result of these constants does not fit 'int'
+main.fly:3:25: error[constant-overflow]
+'+'
+'int'

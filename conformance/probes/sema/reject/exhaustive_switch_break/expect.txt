@@ -1,2 +1,3 @@
-'pick' must return a value on every path
+main.fly:7:1: error[missing-return]
+'pick'
 !does not handle

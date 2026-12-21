@@ -1,1 +1,2 @@
-':8q' is not a format
+main.fly:4:19: error[bad-format]
+8q

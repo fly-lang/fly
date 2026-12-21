@@ -30,7 +30,7 @@ public class ResolverFunctionValue {
         List<SemaFunction> cands = ResolverFunctionValue.candidates(r, node.getName())
         if cands.size() == 0 {
             // a method: not a value in this issue
-            r.diagStr(node.getLoc(), DiagID.err_sema_function_not_a_value, node.getName())
+            r.diagStr(node.getLoc(), DiagID.method_as_value, node.getName())
             delete cands
             r.setCurrentExpr(null)
             return
@@ -116,7 +116,7 @@ public class ResolverFunctionValue {
             i = i + 1
         }
         if tpl == null {
-            r.diagStr(self.getLoc(), DiagID.err_sema_not_generic, name)
+            r.diagStr(self.getLoc(), DiagID.not_generic, name)
             r.setCurrentExpr(null)
             return false
         }
@@ -155,7 +155,7 @@ public class ResolverFunctionValue {
             if only != null {
                 ResolverFunctionValue.bindRef(r, fr, only, self.getLoc())
             } elsif r.getPendingRefArg() != self {
-                r.diagStr(self.getLoc(), DiagID.err_sema_function_value_needs_type, name)
+                r.diagStr(self.getLoc(), DiagID.function_value_ambiguous, name)
             }
         }
         r.setCurrentExpr(fr)
@@ -264,7 +264,7 @@ public class ResolverFunctionValue {
             found = ResolverFunctionValue.single(cands)
         }
         if found == null {
-            r.diagStr2(loc, DiagID.err_sema_function_value_no_match, fr.getName(), t.getName())
+            r.diagStr2(loc, DiagID.function_value_no_match, fr.getName(), t.getName())
             return
         }
         ResolverFunctionValue.bindRef(r, fr, found, loc)
@@ -424,7 +424,7 @@ public class ResolverFunctionValue {
                     if pft != null {
                         ResolverFunctionValue.bindTo(r, fr, pft, loc)
                     } else {
-                        r.diagStr(loc, DiagID.err_sema_function_value_needs_type, fr.getName())
+                        r.diagStr(loc, DiagID.function_value_ambiguous, fr.getName())
                     }
                 }
             }
@@ -435,7 +435,7 @@ public class ResolverFunctionValue {
                     aft = at.asFunctionType()
                 }
                 if aft != null && aft.isNofail() == false {
-                    r.diagStr(loc, DiagID.err_sema_fn_arg_can_fail, ResolverFunctionValue.valueName(aa))
+                    r.diagStr(loc, DiagID.function_argument_can_fail, ResolverFunctionValue.valueName(aa))
                 }
             }
             i = i + 1
@@ -500,7 +500,7 @@ public class ResolverFunctionValue {
         } elsif t != null {
             ResolverFunctionValue.bindTo(r, fr, t, loc)
         } else {
-            r.diagStr(loc, DiagID.err_sema_function_value_needs_type, fr.getName())
+            r.diagStr(loc, DiagID.function_value_ambiguous, fr.getName())
         }
     }
 
@@ -654,7 +654,7 @@ public class ResolverFunctionValue {
             i = i + 1
         }
         if ok == false {
-            r.diagStr2(node.getLoc(), DiagID.err_sema_fn_value_call_args, node.getName(), ct.getName())
+            r.diagStr2(node.getLoc(), DiagID.function_value_arguments, node.getName(), ct.getName())
             return null
         }
         SemaCall sc = SemaBuilder.CreateCall(node, ResolverCall.callResultType(sig), sig)

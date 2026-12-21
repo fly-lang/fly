@@ -1,1 +1,2 @@
-parameter 'a' is declared twice
+main.fly:2:30: error[duplicate-parameter]
+'a'

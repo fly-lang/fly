@@ -1,1 +1,3 @@
-'int' does not implement 'Cmp'
+main.fly:12:13: error[constraint-not-implemented]
+'int'
+'Cmp'

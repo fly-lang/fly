@@ -74,12 +74,19 @@ public int manifestState(const string dir) {
 public class ManifestIssue {
     int line
     int col
+    string name         // the name of the diagnostic in the catalogue
     string message
 
-    public ManifestIssue(const int line, const int col, const string message) {
+    public ManifestIssue(const int line, const int col, const string name, const string message) {
         this.line = line
         this.col = col
+        this.name = name
         this.message = message
+    }
+
+    // getName — the name of the diagnostic, `manifest-unknown-field`.
+    public string getName() {
+        return this.name
     }
 
     public int getLine() {
@@ -183,8 +190,9 @@ public class FlyManifestReader {
         return m
     }
 
-    // issue — record `msg` at `loc`.
-    void issue(const SourceLocation loc, const string msg) {
+    // issue — record the diagnostic `id`, with its arguments, at `loc`.
+    void issue(const SourceLocation loc, const DiagID id, const string a0 = "", const string a1 = "",
+               const string a2 = "") {
         int line = 1
         int col = 1
         SourceManager sm = loc.getSourceManager()
@@ -192,7 +200,7 @@ public class FlyManifestReader {
             line = sm.getLineNumber(loc)
             col = sm.getColumnNumber(loc)
         }
-        this.issues.add(new ManifestIssue(line, col, msg))
+        this.issues.add(new ManifestIssue(line, col, diagName(id), diagText(id, a0, a1, a2)))
     }
 
     // msg3 — a + b + c.
@@ -242,9 +250,9 @@ public class FlyManifestReader {
             ASTVar v = members.get(i).asVar()
             if v != null {
                 if this.seen(written, v.getName()) {
-                    this.issue(v.getNameLoc(), this.msg3("field '", v.getName(), "' is written twice"))
+                    this.issue(v.getNameLoc(), DiagID.manifest_field_twice, v.getName())
                 } elsif str.equals(v.getName(), "packages") == false {
-                    this.issue(v.getNameLoc(), this.msg3("unknown field '", v.getName(), "' in the workspace"))
+                    this.issue(v.getNameLoc(), DiagID.manifest_unknown_field, v.getName(), "the workspace")
                 } elsif v.getExpr() != null {
                     this.readPackages(v.getExpr(), packages)
                 }
@@ -269,32 +277,33 @@ public class FlyManifestReader {
         int i = 0
         while i < vals.size() {
             string dir = this.strOf(vals.get(i))
-            string bad = this.packageDirError(dir)
-            if str.isEmpty(bad) == false {
-                this.issue(vals.get(i).getLoc(), bad)
-            } elsif this.seen(out, dir) {
-                this.issue(vals.get(i).getLoc(), this.msg3("package '", dir, "' is written twice"))
+            bool bad = this.packageDirIssue(vals.get(i).getLoc(), dir)
+            if bad == false && this.seen(out, dir) {
+                this.issue(vals.get(i).getLoc(), DiagID.workspace_package_twice, dir)
             }
             i = i + 1
         }
     }
 
-    // packageDirError — what is wrong with a directory of `packages`, "" when
-    // nothing is: it is relative, below the workspace, and written with '/'.
-    string packageDirError(const string dir) {
-        string quoted = this.msg3("package '", dir, "'")
+    // packageDirIssue — report, at `loc`, what is wrong with a directory of `packages`,
+    // and tell whether something is: it is relative, below the workspace, and written
+    // with '/'.
+    bool packageDirIssue(const SourceLocation loc, const string dir) {
         if str.isEmpty(dir) {
-            return "a package is a directory, not ''"
+            this.issue(loc, DiagID.workspace_package_empty)
+            return true
         }
         if str.contains(dir, "\\") {
-            return str.concat(quoted, ": write the directory with '/'")
+            this.issue(loc, DiagID.workspace_package_backslash, dir)
+            return true
         }
         string padded = this.msg3("/", dir, "/")
         bool outside = str.startsWith(dir, "/") || str.contains(dir, ":")
         if outside || str.contains(padded, "/../") || str.contains(padded, "/./") || str.contains(padded, "//") {
-            return str.concat(quoted, " is not a directory below the workspace")
+            this.issue(loc, DiagID.workspace_package_outside, dir)
+            return true
         }
-        return ""
+        return false
     }
 
     // parsed — `p`'s module, its tree kept by the reader; null when it does not
@@ -312,7 +321,7 @@ public class FlyManifestReader {
         while di < sink.count() {
             int line = this.positionOf(sink.getLine(di))
             int col = this.positionOf(sink.getCol(di))
-            this.issues.add(new ManifestIssue(line, col, sink.getText(di)))
+            this.issues.add(new ManifestIssue(line, col, sink.getName(di), sink.getText(di)))
             di = di + 1
         }
         return null
@@ -378,7 +387,7 @@ public class FlyManifestReader {
             ASTVar v = members.get(i).asVar()
             if v != null {
                 if this.seen(written, v.getName()) {
-                    this.issue(v.getNameLoc(), this.msg3("field '", v.getName(), "' is written twice"))
+                    this.issue(v.getNameLoc(), DiagID.manifest_field_twice, v.getName())
                 } else {
                     this.readField(v, m)
                 }
@@ -398,7 +407,7 @@ public class FlyManifestReader {
         string def = m.getDefaultRegistry()
         if this.defaultRegistryLoc != null && str.isEmpty(def) == false && str.equals(def, "local") == false {
             if str.isEmpty(m.getRepo(def)) {
-                this.issue(this.defaultRegistryLoc, this.msg3("registry '", def, "' is not one of 'registries'"))
+                this.issue(this.defaultRegistryLoc, DiagID.unknown_registry, def)
                 return
             }
         }
@@ -406,7 +415,7 @@ public class FlyManifestReader {
         while i < this.depRegistries.size() {
             string reg = this.depRegistries.get(i)
             if str.isEmpty(reg) == false && str.equals(reg, "local") == false && str.isEmpty(m.getRepo(reg)) {
-                this.issue(this.depLocs.get(i), this.msg3("registry '", reg, "' is not one of 'registries'"))
+                this.issue(this.depLocs.get(i), DiagID.unknown_registry, reg)
             }
             i = i + 1
         }
@@ -453,7 +462,7 @@ public class FlyManifestReader {
         string name = v.getName()
         int kind = this.manifestField(name)
         if kind == 0 {
-            this.issue(v.getNameLoc(), this.msg3("unknown field '", name, "' in the manifest"))
+            this.issue(v.getNameLoc(), DiagID.manifest_unknown_field, name, "the manifest")
             return
         }
         ASTExpr init = v.getExpr()
@@ -502,10 +511,9 @@ public class FlyManifestReader {
     // readRegistries — `{ { name = "central", url = "https://..." }, ... }`: the
     // servers dependencies are fetched from, each under the name it is called by.
     void readRegistries(const ASTExpr e, const Manifest m) {
-        string shape = "a registry is written '\{ name = ..., url = ... \}'"
         ASTArrayValue arr = e.asArrayValue()
         if arr == null {
-            this.issue(e.getLoc(), "registries are a list, '\{ \{ name = ..., url = ... \}, ... \}'")
+            this.issue(e.getLoc(), DiagID.registries_not_list)
             return
         }
         List<string> seenNames = new List<string>()
@@ -514,19 +522,18 @@ public class FlyManifestReader {
         while i < vals.size() {
             ASTStructValue sv = vals.get(i).asStructValue()
             if sv == null {
-                this.issue(vals.get(i).getLoc(), shape)
+                this.issue(vals.get(i).getLoc(), DiagID.registry_shape)
             } elsif this.registryFieldsOk(sv) {
                 string rn = this.fieldStr(sv, "name")
                 string ru = this.fieldStr(sv, "url")
                 if str.isEmpty(rn) {
-                    this.issue(vals.get(i).getLoc(), "a registry needs a name")
+                    this.issue(vals.get(i).getLoc(), DiagID.registry_without_name)
                 } elsif str.isEmpty(ru) {
-                    this.issue(vals.get(i).getLoc(), this.msg3("registry '", rn, "' needs a url"))
+                    this.issue(vals.get(i).getLoc(), DiagID.registry_without_url, rn)
                 } elsif str.equals(rn, "local") {
-                    string what = "registry 'local' is the local registry of the machine:"
-                    this.issue(vals.get(i).getLoc(), str.concat(what, " a manifest cannot define it"))
+                    this.issue(vals.get(i).getLoc(), DiagID.registry_local_defined)
                 } elsif this.seen(seenNames, rn) {
-                    this.issue(vals.get(i).getLoc(), this.msg3("registry '", rn, "' is declared twice"))
+                    this.issue(vals.get(i).getLoc(), DiagID.registry_twice, rn)
                 } else {
                     m.addRepo(rn, ru)
                 }
@@ -549,10 +556,10 @@ public class FlyManifestReader {
             string fn = names.get(i)
             bool known = str.equals(fn, "name") || str.equals(fn, "url")
             if known == false {
-                this.issue(locs.get(i), this.msg3("unknown field '", fn, "' in a registry"))
+                this.issue(locs.get(i), DiagID.manifest_unknown_field, fn, "a registry")
                 ok = false
             } elsif this.seen(written, fn) {
-                this.issue(locs.get(i), this.msg3("field '", fn, "' is written twice"))
+                this.issue(locs.get(i), DiagID.manifest_field_twice, fn)
                 ok = false
             } elsif this.wantStr(exprs.get(i), fn, "a registry") == false {
                 ok = false
@@ -568,8 +575,7 @@ public class FlyManifestReader {
         string val = this.strOf(init)
         if str.equals(name, "name") {
             if nameValid(val) == false {
-                this.issue(init.getLoc(), this.msg3("'", val,
-                        "' is not a package name (lower-case letters, digits, '-' and '_')"))
+                this.issue(init.getLoc(), DiagID.bad_package_name, val)
                 return
             }
             m.setName(val)
@@ -577,8 +583,7 @@ public class FlyManifestReader {
         }
         if str.equals(name, "version") {
             if versionValid(val) == false {
-                this.issue(init.getLoc(), this.msg3("'", val,
-                        "' is not a version (letters, digits, '.', '-' and '_')"))
+                this.issue(init.getLoc(), DiagID.bad_version, val)
                 return
             }
             m.setVersion(val)
@@ -615,18 +620,12 @@ public class FlyManifestReader {
         m.setDefaultRegistry(val)
     }
 
-    // shapeMsg — "field '<field>' of <owner> takes <what>".
-    string shapeMsg(const string field, const string owner, const string what) {
-        string head = this.msg3("field '", field, "' of ")
-        return str.concat(head, this.msg3(owner, " takes ", what))
-    }
-
     // wantStr — `e` must be a string literal; an issue and false when it is not.
     bool wantStr(const ASTExpr e, const string field, const string owner) {
         if e.asStringValue() != null {
             return true
         }
-        this.issue(e.getLoc(), this.shapeMsg(field, owner, "a string"))
+        this.issue(e.getLoc(), DiagID.manifest_field_type, field, owner, "a string")
         return false
     }
 
@@ -646,7 +645,7 @@ public class FlyManifestReader {
             }
         }
         if ok == false {
-            this.issue(e.getLoc(), this.shapeMsg(field, owner, "a list of strings"))
+            this.issue(e.getLoc(), DiagID.manifest_field_type, field, owner, "a list of strings")
         }
         return ok
     }
@@ -656,7 +655,7 @@ public class FlyManifestReader {
         if e.asBoolValue() != null {
             return true
         }
-        this.issue(e.getLoc(), this.shapeMsg(field, owner, "true or false"))
+        this.issue(e.getLoc(), DiagID.manifest_field_type, field, owner, "'true' or 'false'")
         return false
     }
 
@@ -693,7 +692,7 @@ public class FlyManifestReader {
     }
 
     // callArgsOk — the arguments of `new T(...)`: from 1 to `max` string literals.
-    bool callArgsOk(const ASTCall call, const int max, const string what) {
+    bool callArgsOk(const ASTCall call, const int max, const DiagID what) {
         List<ASTArg> args = call.getArgs()
         bool ok = args.size() > 0 && args.size() <= max
         int i = 0
@@ -716,10 +715,9 @@ public class FlyManifestReader {
     // git repository or a registry. For a git repository the version is the tag
     // to take, and nothing else names what to take (fly-lang/fly#494).
     void readDeps(const ASTExpr e, const Manifest m, const bool dev) {
-        string shape = "a dependency is written 'new Dependency(name, version, ...)', from 1 to 5 strings"
         ASTArrayValue arr = e.asArrayValue()
         if arr == null {
-            this.issue(e.getLoc(), "dependencies are a list, '\{ new Dependency(name, version), ... \}'")
+            this.issue(e.getLoc(), DiagID.dependencies_not_list)
             return
         }
         List<string> names = new List<string>()
@@ -729,9 +727,9 @@ public class FlyManifestReader {
             ASTCall call = vals.get(i).asCall()
             bool ok = call != null
             if ok {
-                ok = this.callArgsOk(call, 5, shape)
+                ok = this.callArgsOk(call, 5, DiagID.dependency_shape)
             } else {
-                this.issue(vals.get(i).getLoc(), shape)
+                this.issue(vals.get(i).getLoc(), DiagID.dependency_shape)
             }
             if ok {
                 List<ASTArg> args = call.getArgs()
@@ -755,7 +753,7 @@ public class FlyManifestReader {
                 if args.size() > 4 {
                     dpath = this.argStr(args, 4)
                 }
-                string where = this.placeIssue(dn, dv, dreg, dgit, dpath)
+                bool misplaced = this.placeIssue(call.getLoc(), dn, dv, dreg, dgit, dpath)
                 GitDep g = new GitDep()
                 if str.isEmpty(dpath) == false {
                     g.setPath(dpath)
@@ -768,23 +766,22 @@ public class FlyManifestReader {
                     }
                     g.setRegistry(dreg, dn, dv)
                 }
-                string reqIssue = ""
+                bool reqBad = false
+                DiagID reqIssue = DiagID.bad_requirement
                 if g.isRegistryDep() {
-                    reqIssue = requirementIssue(dv)
+                    reqBad, reqIssue = requirementIssue(dv)
                 }
                 // a dependency refused here is not the manifest's: it goes now
                 if str.isEmpty(dn) {
-                    this.issue(call.getLoc(), "a dependency needs a name")
+                    this.issue(call.getLoc(), DiagID.dependency_without_name)
                     delete g
                 } elsif this.seen(names, dn) {
-                    this.issue(call.getLoc(), this.msg3("dependency '", dn, "' is declared twice"))
+                    this.issue(call.getLoc(), DiagID.dependency_twice, dn)
                     delete g
-                } elsif str.isEmpty(where) == false {
-                    this.issue(call.getLoc(), where)
+                } elsif misplaced {
                     delete g
-                } elsif str.isEmpty(reqIssue) == false {
-                    string head = this.msg3("the version '", dv, "' of dependency '")
-                    this.issue(call.getLoc(), str.concat(head, this.msg3(dn, "' ", reqIssue)))
+                } elsif reqBad {
+                    this.issue(call.getLoc(), reqIssue, dv, dn)
                     delete g
                 } elsif dev {
                     m.addDevDep(dn, g)
@@ -799,10 +796,11 @@ public class FlyManifestReader {
         delete names
     }
 
-    // placeIssue — what is wrong in where dependency `dn` comes from, "" when
-    // nothing is: it names one place, and a git repository comes with a tag.
-    string placeIssue(const string dn, const string dv, const string dreg, const string dgit,
-            const string dpath) {
+    // placeIssue — report, at `loc`, what is wrong in where dependency `dn` comes from,
+    // and tell whether something is: it names one place, and a git repository comes
+    // with a tag.
+    bool placeIssue(const SourceLocation loc, const string dn, const string dv, const string dreg,
+            const string dgit, const string dpath) {
         int places = 0
         if str.isEmpty(dreg) == false {
             places = places + 1
@@ -814,22 +812,22 @@ public class FlyManifestReader {
             places = places + 1
         }
         if places > 1 {
-            return this.msg3("dependency '", dn, "' names more than one of a registry, a git repository and a path")
+            this.issue(loc, DiagID.dependency_several_places, dn)
+            return true
         }
         if str.isEmpty(dgit) {
-            return ""
+            return false
         }
         string tag = str.trim(dv)
         if str.isEmpty(tag) || str.equals(tag, "*") {
-            string head = this.msg3("dependency '", dn, "' comes from a git repository:")
-            return str.concat(head, " its version is the tag to take, as \"v1.2.0\"")
+            this.issue(loc, DiagID.git_dependency_without_tag, dn)
+            return true
         }
         if this.isTagName(tag) == false {
-            string head = this.msg3("the version '", dv, "' of dependency '")
-            string tail = this.msg3(dn, "' is not a tag:", " a git dependency names one tag, with no operator")
-            return str.concat(head, tail)
+            this.issue(loc, DiagID.git_version_not_tag, dv, dn)
+            return true
         }
-        return ""
+        return false
     }
 
     // isTagName — a tag a git dependency may name: letters, digits, '.', '-',
@@ -862,10 +860,9 @@ public class FlyManifestReader {
     // readTargets — `{ { name = "app", ... }, ... }` or `{ new Target("name",
     // "path", "lib"), ... }`.
     void readTargets(const ASTExpr e, const Manifest m) {
-        string shape = "a target is written '\{ name = ..., ... \}' or 'new Target(name, path, lib)'"
         ASTArrayValue arr = e.asArrayValue()
         if arr == null {
-            this.issue(e.getLoc(), "targets are a list, '\{ \{ name = ..., ... \}, ... \}'")
+            this.issue(e.getLoc(), DiagID.targets_not_list)
             return
         }
         List<string> names = new List<string>()
@@ -881,7 +878,7 @@ public class FlyManifestReader {
                     t = this.targetOf(sv)
                 }
             } elsif call != null {
-                if this.callArgsOk(call, 3, shape) {
+                if this.callArgsOk(call, 3, DiagID.target_shape) {
                     List<ASTArg> args = call.getArgs()
                     string tn = this.argStr(args, 0)
                     string tp = ""
@@ -895,18 +892,18 @@ public class FlyManifestReader {
                     if this.libOk(tl) {
                         t = new Target(tn, tn, tp, tl)
                     } else {
-                        this.issue(call.getLoc(), this.libMsg(tl))
+                        this.issue(call.getLoc(), DiagID.bad_library_kind, tl)
                     }
                 }
             } else {
-                this.issue(el.getLoc(), shape)
+                this.issue(el.getLoc(), DiagID.target_shape)
             }
             if t != null {
                 if str.isEmpty(t.getName()) {
-                    this.issue(el.getLoc(), "a target needs a name")
+                    this.issue(el.getLoc(), DiagID.target_without_name)
                     delete t
                 } elsif this.seen(names, t.getName()) {
-                    this.issue(el.getLoc(), this.msg3("target '", t.getName(), "' is declared twice"))
+                    this.issue(el.getLoc(), DiagID.target_twice, t.getName())
                     delete t
                 } else {
                     m.addTarget(t)
@@ -949,10 +946,6 @@ public class FlyManifestReader {
         return str.equals(v, "dynamic") || str.equals(v, "both")
     }
 
-    string libMsg(const string v) {
-        return this.msg3("'", v, "' is not a kind of library (static, dynamic or both)")
-    }
-
     // The systems a target may name; "" is for all of them.
     bool osOk(const string v) {
         if str.isEmpty(v) || str.equals(v, "linux") {
@@ -975,23 +968,22 @@ public class FlyManifestReader {
             ASTExpr fe = exprs.get(i)
             int kind = this.targetField(fn)
             if kind == 0 {
-                this.issue(locs.get(i), this.msg3("unknown field '", fn, "' in a target"))
+                this.issue(locs.get(i), DiagID.manifest_unknown_field, fn, "a target")
                 ok = false
             } elsif this.seen(written, fn) {
-                this.issue(locs.get(i), this.msg3("field '", fn, "' is written twice"))
+                this.issue(locs.get(i), DiagID.manifest_field_twice, fn)
                 ok = false
             } elsif kind == 1 {
                 if this.wantStr(fe, fn, "a target") == false {
                     ok = false
                 } elsif str.equals(fn, "lib") {
                     if this.libOk(this.strOf(fe)) == false {
-                        this.issue(fe.getLoc(), this.libMsg(this.strOf(fe)))
+                        this.issue(fe.getLoc(), DiagID.bad_library_kind, this.strOf(fe))
                         ok = false
                     }
                 } elsif str.equals(fn, "os") {
                     if this.osOk(this.strOf(fe)) == false {
-                        this.issue(fe.getLoc(), this.msg3("'", this.strOf(fe),
-                                "' is not an operating system (linux, windows or macos)"))
+                        this.issue(fe.getLoc(), DiagID.bad_os, this.strOf(fe))
                         ok = false
                     }
                 }
@@ -1053,7 +1045,7 @@ public class FlyManifestReader {
             ok = str.equals(v, "0") || str.equals(v, "1") || str.equals(v, "2") || str.equals(v, "3")
         }
         if ok == false {
-            this.issue(e.getLoc(), "field 'optLevel' of a profile takes 0, 1, 2 or 3")
+            this.issue(e.getLoc(), DiagID.bad_opt_level)
         }
         return ok
     }
@@ -1071,10 +1063,10 @@ public class FlyManifestReader {
             ASTExpr fe = exprs.get(i)
             int kind = this.profileField(fn)
             if kind == 0 {
-                this.issue(locs.get(i), this.msg3("unknown field '", fn, "' in a profile"))
+                this.issue(locs.get(i), DiagID.manifest_unknown_field, fn, "a profile")
                 ok = false
             } elsif this.seen(written, fn) {
-                this.issue(locs.get(i), this.msg3("field '", fn, "' is written twice"))
+                this.issue(locs.get(i), DiagID.manifest_field_twice, fn)
                 ok = false
             } elsif kind == 1 {
                 if this.wantStr(fe, fn, "a profile") == false {
@@ -1097,10 +1089,9 @@ public class FlyManifestReader {
     // warningsAsErrors = true, debugPrefixMap = "@out=lib" }, ... }`. A field left
     // out keeps the built-in default of that profile (defaultProfile).
     void readProfiles(const ASTExpr e, const Manifest m) {
-        string shape = "a profile is written '\{ name = ..., ... \}'"
         ASTArrayValue arr = e.asArrayValue()
         if arr == null {
-            this.issue(e.getLoc(), "profiles are a list, '\{ \{ name = ..., ... \}, ... \}'")
+            this.issue(e.getLoc(), DiagID.profiles_not_list)
             return
         }
         List<string> names = new List<string>()
@@ -1112,7 +1103,7 @@ public class FlyManifestReader {
             if ok {
                 ok = this.profileFieldsOk(sv)
             } else {
-                this.issue(vals.get(i).getLoc(), shape)
+                this.issue(vals.get(i).getLoc(), DiagID.profile_shape)
             }
             if ok {
                 string pn = this.fieldStr(sv, "name")
@@ -1143,10 +1134,10 @@ public class FlyManifestReader {
                 }
                 p.setDebugPrefixMap(this.fieldStr(sv, "debugPrefixMap"))
                 if str.isEmpty(pn) {
-                    this.issue(vals.get(i).getLoc(), "a profile needs a name")
+                    this.issue(vals.get(i).getLoc(), DiagID.profile_without_name)
                     delete p
                 } elsif this.seen(names, pn) {
-                    this.issue(vals.get(i).getLoc(), this.msg3("profile '", pn, "' is declared twice"))
+                    this.issue(vals.get(i).getLoc(), DiagID.profile_twice, pn)
                     delete p
                 } else {
                     m.addProfile(pn, p)

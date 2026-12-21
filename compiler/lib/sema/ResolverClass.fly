@@ -84,8 +84,7 @@ public class ResolverClass {
         // `final` closes the hierarchy, `abstract` needs a subclass (fly-lang/fly#340)
         if cls.isAbstract() && cls.isFinal() {
             ASTClass fa = cls.getAST()
-            r.diagStr2(fa.getNameLoc(), DiagID.err_sema_declaration, cls.getName(),
-                "a class cannot be both 'final' and 'abstract'")
+            r.diagStr(fa.getNameLoc(), DiagID.final_abstract_class, cls.getName())
         }
         ResolverClass.resolveBaseClasses(r, cls)
         r.setCurrentScope(cls.getSymbols())
@@ -140,7 +139,7 @@ public class ResolverClass {
         }
         ASTFunction fa = m.getAST()
         if fa != null {
-            r.diagStr(fa.getNameLoc(), DiagID.warn_sema_free_not_destructor, cls.getName())
+            r.diagStr(fa.getNameLoc(), DiagID.free_not_destructor, cls.getName())
         }
     }
 
@@ -196,7 +195,7 @@ public class ResolverClass {
     // classes): a method with that name and those parameters. One with the name
     // alone left an empty entry in the method table, which a call through the
     // interface then read (fly-lang/fly#527). Emits
-    // err_sema_abstract_not_implemented per missing method.
+    // abstract_not_implemented per missing method.
     public static void checkAbstractMethods(const Resolver r, const SemaClassType cls) {
         if cls.isAbstract() {
             return
@@ -221,7 +220,7 @@ public class ResolverClass {
         while j < required.size() {
             SemaClassMethod m = required.get(j)
             if ResolverClass.hasConcreteMethod(cls, m.getName(), m.getParamTypes()) == false {
-                r.diagStr2(loc, DiagID.err_sema_abstract_not_implemented, cn, ResolverClass.signatureLabel(m))
+                r.diagStr2(loc, DiagID.abstract_not_implemented, cn, ResolverClass.signatureLabel(m))
             }
             j = j + 1
         }
@@ -288,7 +287,7 @@ public class ResolverClass {
                 if oc != null {
                     owner = oc.getName()
                 }
-                r.diagStr2(loc, DiagID.err_sema_override_nofail, nm.getName(), owner)
+                r.diagStr2(loc, DiagID.override_nofail, nm.getName(), owner)
             }
             j = j + 1
         }
@@ -519,13 +518,10 @@ public class ResolverClass {
             SemaClassType bc = null
             if st != null {
                 bc = st.asClass()
-                string why = ResolverClass.baseKindError(cls, st, bc)
-                if str.isEmpty(why) == false {
-                    r.diagStr2(bt.getLoc(), DiagID.err_sema_declaration, cls.getName(), why)
+                if ResolverClass.reportBaseKind(r, bt.getLoc(), cls, st, bc) {
                     bc = null
                 } elsif bc != null && ResolverClass.hasBase(cls, bc) {
-                    r.diagStr2(bt.getLoc(), DiagID.err_sema_declaration, cls.getName(),
-                        str.concat(str.concat("'", bc.getName()), "' is listed twice among the bases"))
+                    r.diagStr2(bt.getLoc(), DiagID.base_twice, cls.getName(), bc.getName())
                     bc = null
                 }
             }
@@ -538,7 +534,7 @@ public class ResolverClass {
                 cycle = ResolverClass.basePath(bc, cls)
                 if str.isEmpty(cycle) == false {
                     string path = "{cls.getName()} -> {cycle}"
-                    r.diagStr2(ac.getNameLoc(), DiagID.err_sema_inheritance_cycle, ResolverClass.kindAndName(cls), path)
+                    r.diagStr2(ac.getNameLoc(), DiagID.inheritance_cycle, ResolverClass.kindAndName(cls), path)
                     bc = null
                 }
             }
@@ -555,7 +551,7 @@ public class ResolverClass {
                 }
                 // a `final` class is a leaf of the hierarchy
                 if bc.isFinal() {
-                    r.diagStr2(ac.getLoc(), DiagID.err_sema_final_class_subclassed, cls.getName(), bc.getName())
+                    r.diagStr2(ac.getLoc(), DiagID.final_extended, cls.getName(), bc.getName())
                 }
                 // single inheritance (Reference 6.1): at most ONE non-interface
                 // base — the layout/vtable flatten only the first one, so a second
@@ -563,7 +559,7 @@ public class ResolverClass {
                 if bc.getClassKind() != SemaClassKind.INTERFACE {
                     concreteBases = concreteBases + 1
                     if concreteBases > 1 {
-                        r.diagStr(ac.getLoc(), DiagID.err_sema_multiple_inheritance, cls.getName())
+                        r.diagStr(ac.getLoc(), DiagID.multiple_base_classes, cls.getName())
                     }
                 }
             }
@@ -571,20 +567,23 @@ public class ResolverClass {
         }
     }
 
-    // baseKindError — why `st` cannot be a base of `cls` ("" when it can): a class
-    // extends a class or a struct and implements interfaces, a struct extends
-    // only a struct, an interface only interfaces (Reference 6.1-6.3); nothing
-    // extends an enum, a builtin type, an array or its own type parameter.
-    public static string baseKindError(const SemaClassType cls, const SemaType st, const SemaClassType bc) {
+    // reportBaseKind — report, at `loc`, that `st` cannot be a base of `cls`, and tell
+    // whether it did: a class extends a class or a struct and implements interfaces,
+    // a struct extends only a struct, an interface only interfaces (Reference
+    // 6.1-6.3); nothing extends an enum, a builtin type, an array or its own type
+    // parameter.
+    public static bool reportBaseKind(const Resolver r, const SourceLocation loc, const SemaClassType cls,
+            const SemaType st, const SemaClassType bc) {
         if st.getKind() == SemaKind.TYPE_PARAM {
-            return "a type cannot extend its type parameter '{st.getName()}'"
+            r.diagStr2(loc, DiagID.extends_type_parameter, cls.getName(), st.getName())
+            return true
         }
         SemaClassKind k = cls.getClassKind()
-        string rule = "a class extends a class or a struct and implements interfaces"
+        DiagID id = DiagID.class_bad_base
         if k == SemaClassKind.STRUCT {
-            rule = "a struct extends only a struct"
+            id = DiagID.struct_bad_base
         } elsif k == SemaClassKind.INTERFACE {
-            rule = "an interface extends only interfaces"
+            id = DiagID.interface_bad_base
         }
         string what = ""
         if bc == null {
@@ -604,11 +603,12 @@ public class ResolverClass {
                 ok = bk != SemaClassKind.SUITE
             }
             if ok {
-                return ""
+                return false
             }
             what = "{ResolverClass.kindWord(bk)} '{bc.getName()}'"
         }
-        return "{rule}, not {what}"
+        r.diagStr2(loc, id, cls.getName(), what)
+        return true
     }
 
     // needsBody — must a method of `cls` have a body? Yes in a class, a struct or
@@ -693,10 +693,10 @@ public class ResolverClass {
         if oc != null {
             owner = oc.getName()
         }
-        r.diagStr2(node.getNameLoc(), DiagID.err_sema_override_return, meth.getName(), owner)
+        r.diagStr2(node.getNameLoc(), DiagID.override_return, meth.getName(), owner)
         ASTFunction ba = base.getAST()
         if ba != null {
-            r.diagStr(ba.getNameLoc(), DiagID.note_sema_overridden_method, base.getName())
+            r.diagStr(ba.getNameLoc(), DiagID.overridden_method, base.getName())
         }
     }
 
@@ -789,7 +789,7 @@ public class ResolverClass {
                     }
                     text += " -> {root.getName()}"
                     ASTClass ac = root.getAST()
-                    r.diagStr2(ac.getNameLoc(), DiagID.err_sema_struct_contains_itself, root.getName(), text)
+                    r.diagStr2(ac.getNameLoc(), DiagID.recursive_struct, root.getName(), text)
                     reported.add(root)
                 }
                 delete path
@@ -936,11 +936,11 @@ public class ResolverClass {
             SemaParam q = bp.get(i)
             if p.isConstant() != q.isConstant() {
                 ASTVar pa = p.getAST()
-                r.diagStr2(pa.getNameLoc(), DiagID.err_sema_override_const, p.getName(), owner)
+                r.diagStr2(pa.getNameLoc(), DiagID.override_const, p.getName(), owner)
                 if noted == false {
                     ASTFunction ba = base.getAST()
                     if ba != null {
-                        r.diagStr(ba.getLoc(), DiagID.note_sema_overridden_method, base.getName())
+                        r.diagStr(ba.getLoc(), DiagID.overridden_method, base.getName())
                     }
                     noted = true
                 }
@@ -1025,8 +1025,7 @@ public class ResolverClass {
             i = i + 1
         }
         if good == false || inputs != 1 || meth.isStatic() {
-            r.diagStr2(node.getNameLoc(), DiagID.err_sema_declaration, node.getName(),
-                "a fuzz method (its name ends in 'Fuzz') takes one 'const string', the input, and returns nothing")
+            r.diagStr(node.getNameLoc(), DiagID.fuzz_method_signature, node.getName())
         }
     }
 
@@ -1084,15 +1083,13 @@ public class ResolverClass {
         ResolverClass.checkMemberPlacement(r, cls, node.getModifiers())
         // an interface has no fields; a field is declared once (fly-lang/fly#340)
         if cls.getClassKind() == SemaClassKind.INTERFACE {
-            r.diagStr2(node.getNameLoc(), DiagID.err_sema_declaration, node.getName(),
-                "an interface declares only methods, not fields")
+            r.diagStr(node.getNameLoc(), DiagID.interface_field, node.getName())
         }
         SemaClassAttribute twin = ResolverClass.ownField(cls, node.getName())
         if twin != null {
-            r.diagStr2(node.getNameLoc(), DiagID.err_sema_duplicate_member,
-                str.concat(str.concat("field '", node.getName()), "'"), cls.getName())
+            r.diagStr2(node.getNameLoc(), DiagID.duplicate_field, node.getName(), cls.getName())
             ASTVar ta = twin.getAST()
-            r.diagStr(ta.getNameLoc(), DiagID.note_sema_previous_definition, node.getName())
+            r.diagStr(ta.getNameLoc(), DiagID.previous_definition, node.getName())
         } else {
             // an object has one field of a name at every level (Reference 6.8): a field
             // a base declares is not declared again, with its type or another
@@ -1102,10 +1099,9 @@ public class ResolverClass {
                 inherited = bases.get(0).LookupAttribute(node.getName())
             }
             if inherited != null {
-                r.diagStr2(node.getNameLoc(), DiagID.err_sema_duplicate_member,
-                    "field '{node.getName()}'", inherited.getClass().getName())
+                r.diagStr2(node.getNameLoc(), DiagID.duplicate_field, node.getName(), inherited.getClass().getName())
                 ASTVar ia = inherited.getAST()
-                r.diagStr(ia.getNameLoc(), DiagID.note_sema_previous_definition, node.getName())
+                r.diagStr(ia.getNameLoc(), DiagID.previous_definition, node.getName())
             }
         }
         cls.addAttribute(attr)
@@ -1116,9 +1112,7 @@ public class ResolverClass {
         if attr.isStatic() && cls.isGeneric() {
             string tp = ResolverClass.typeParamNamed(t)
             if str.isEmpty(tp) == false {
-                string why = "a static field of a generic class is one for all its instances: its type cannot name '"
-                r.diagStr2(node.getNameLoc(), DiagID.err_sema_declaration, node.getName(),
-                    str.concat(str.concat(why, tp), "'"))
+                r.diagStr2(node.getNameLoc(), DiagID.generic_static_field, node.getName(), tp)
             }
         }
 
@@ -1335,7 +1329,7 @@ public class ResolverClass {
                 if cv != null {
                     attr.setConstInit(cv)
                 } elsif cf.isOverflowed() {
-                    r.diagStr(ie.getLoc(), DiagID.err_sema_static_init_overflow, node.getName())
+                    r.diagStr(ie.getLoc(), DiagID.static_init_overflow, node.getName())
                 }
                 delete cf
             }
@@ -1344,22 +1338,17 @@ public class ResolverClass {
 
     // checkDestructor — `delete()` (fly-lang/fly#322): only in a class, with no parameters, no return type and no modifier, one per class.
     public static void checkDestructor(const Resolver r, const SemaClassType cls, const ASTMethod node) {
-        string written = "delete()"
         SourceLocation loc = node.getNameLoc()
-        string why = ""
         if cls.getClassKind() != SemaClassKind.CLASS {
-            why = "only a class has a destructor, not a struct or an interface"
+            r.diag(loc, DiagID.destructor_outside_class)
         } elsif node.getParams().size() > 0 {
-            why = "a destructor takes no parameters"
+            r.diag(loc, DiagID.destructor_parameters)
         } elsif node.getReturnType() != null {
-            why = "a destructor has no return type"
+            r.diag(loc, DiagID.destructor_return_type)
         } elsif node.getModifiers() != null && node.getModifiers().size() > 0 {
-            why = "a destructor takes no modifier: every 'delete' runs it"
+            r.diag(loc, DiagID.destructor_modifier)
         } elsif cls.getDestructor() != null {
-            why = "a class has at most one destructor"
-        }
-        if str.isEmpty(why) == false {
-            r.diagStr2(loc, DiagID.err_sema_destructor, written, why)
+            r.diag(loc, DiagID.destructor_twice)
         }
     }
 
@@ -1416,15 +1405,11 @@ public class ResolverClass {
         SemaBuilderModifiers bmods = SemaBuilderModifiers.Build(node.getModifiers())
         if meth.isDestructor() == false {
             if body != null && cls.getClassKind() == SemaClassKind.INTERFACE {
-                r.diagStr2(node.getNameLoc(), DiagID.err_sema_declaration, node.getName(),
-                    "a method of an interface has no body: an interface declares only signatures")
+                r.diagStr(node.getNameLoc(), DiagID.interface_method_body, node.getName())
             } elsif body != null && bmods.isAbstract() {
-                r.diagStr2(node.getNameLoc(), DiagID.err_sema_declaration, node.getName(),
-                    "an abstract method has no body")
+                r.diagStr(node.getNameLoc(), DiagID.abstract_method_body, node.getName())
             } elsif body == null && ResolverClass.needsBody(cls) {
-                string fix = "declare '{cls.getName()}' abstract or give the method a body"
-                r.diagStr2(node.getNameLoc(), DiagID.err_sema_declaration, node.getName(),
-                    str.concat("a method without a body is abstract, and only an abstract class declares one: ", fix))
+                r.diagStr2(node.getNameLoc(), DiagID.missing_method_body, node.getName(), cls.getName())
             }
         }
         if body == null {
@@ -1446,35 +1431,23 @@ public class ResolverClass {
         // on a constructor, whose objects outlive it, nor on a destructor, nor
         // without a body
         if node.isWipe() {
-            string wipeWhy = ""
-            string wipeName = node.getName()
             if meth.isDestructor() {
-                wipeName = "delete()"
-                wipeWhy = "a destructor already releases what its object owns"
+                r.diag(node.getNameLoc(), DiagID.wipe_destructor)
             } elsif meth.isConstructor() {
-                wipeWhy = "a constructor builds an object that outlives it"
+                r.diagStr(node.getNameLoc(), DiagID.wipe_constructor, node.getName())
             } elsif body == null {
-                wipeWhy = "a method without a body has nothing to free"
-            }
-            if str.isEmpty(wipeWhy) == false {
-                r.diagStr2(node.getNameLoc(), DiagID.err_sema_wipe_placement, wipeName, wipeWhy)
+                r.diagStr(node.getNameLoc(), DiagID.wipe_without_body, node.getName())
             }
         }
         // `wait` waits, at its end, for the threads a body started
         // (fly-lang/fly#433): the same places as `wipe`
         if node.isWait() {
-            string waitWhy = ""
-            string waitName = node.getName()
             if meth.isDestructor() {
-                waitName = "delete()"
-                waitWhy = "a destructor starts no thread to wait for"
+                r.diag(node.getNameLoc(), DiagID.wait_destructor)
             } elsif meth.isConstructor() {
-                waitWhy = "a constructor builds an object, its threads outlive it"
+                r.diagStr(node.getNameLoc(), DiagID.wait_constructor, node.getName())
             } elsif body == null {
-                waitWhy = "a method without a body starts no thread"
-            }
-            if str.isEmpty(waitWhy) == false {
-                r.diagStr2(node.getNameLoc(), DiagID.err_sema_wait_placement, waitName, waitWhy)
+                r.diagStr(node.getNameLoc(), DiagID.wait_without_body, node.getName())
             }
         }
         // a destructor's shape (fly-lang/fly#322), before addMethod records it
@@ -1482,16 +1455,14 @@ public class ResolverClass {
             ResolverClass.checkDestructor(r, cls, node)
         } elsif cls.getClassKind() == SemaClassKind.STRUCT {
             // a struct declares only fields (fly-lang/fly#399): no method, no constructor
-            string member = "a method"
             if str.equals(node.getName(), cls.getName()) {
-                member = "a constructor"
+                r.diagStr(node.getNameLoc(), DiagID.struct_constructor, node.getName())
+            } else {
+                r.diagStr(node.getNameLoc(), DiagID.struct_method, node.getName())
             }
-            r.diagStr2(node.getNameLoc(), DiagID.err_sema_declaration, node.getName(),
-                str.concat("a struct declares only fields, not ", member))
         } elsif cls.getClassKind() == SemaClassKind.SUITE && str.equals(node.getName(), cls.getName()) {
             // nothing builds a suite with arguments or runs its constructor (Reference 9.8.2)
-            r.diagStr2(node.getNameLoc(), DiagID.err_sema_declaration, node.getName(),
-                "a suite has no constructor: its fields start at their initializers")
+            r.diagStr(node.getNameLoc(), DiagID.suite_constructor, node.getName())
         }
         // a generic method is a template: only its instances are methods with
         // code (ResolverCall.genericMethodCall)
@@ -1530,8 +1501,7 @@ public class ResolverClass {
             if bgc != null {
                 bgo = bgc.getName()
             }
-            r.diagStr2(node.getNameLoc(), DiagID.err_sema_declaration, mn,
-                str.concat(str.concat("it is a generic method of '", bgo), "', and a generic method is not overridden"))
+            r.diagStr2(node.getNameLoc(), DiagID.generic_method_override, mn, bgo)
         }
 
         // a method that restricts its class's type parameter is not virtual
@@ -1545,12 +1515,11 @@ public class ResolverClass {
                 if roc != null {
                     ro = roc.getName()
                 }
-                string why = "it restricts the type parameter of its class, and such a method overrides nothing"
                 if rinh.isRestricted() {
-                    why = str.concat(str.concat("it is a method of '", ro),
-                        "' that restricts its class's type parameter, and such a method is not overridden")
+                    r.diagStr2(node.getNameLoc(), DiagID.restricted_method_overridden, mn, ro)
+                } else {
+                    r.diagStr(node.getNameLoc(), DiagID.restricted_method_override, mn)
                 }
-                r.diagStr2(node.getNameLoc(), DiagID.err_sema_declaration, mn, why)
             }
         }
 
@@ -1566,7 +1535,7 @@ public class ResolverClass {
                     if foc != null {
                         fo = foc.getName()
                     }
-                    r.diagStr2(node.getLoc(), DiagID.err_sema_final_method_overridden, mn, fo)
+                    r.diagStr2(node.getLoc(), DiagID.final_override, mn, fo)
                 }
             }
             // A `private` method has no slot of the method table and is called
@@ -1581,7 +1550,7 @@ public class ResolverClass {
                     if oc != null {
                         owner = oc.getName()
                     }
-                    r.diagStr2(node.getLoc(), DiagID.err_sema_private_override, mn, owner)
+                    r.diagStr2(node.getLoc(), DiagID.private_override, mn, owner)
                 }
             } elsif meth.isStatic() == false {
                 SemaClassMethod base = ResolverClass.inheritedMethod(cls, mn, meth.getParamTypes())
@@ -1597,15 +1566,14 @@ public class ResolverClass {
         if meth.isDestructor() == false && generic == false {
             SemaClassMethod twin = ResolverClass.ownTwin(cls, meth)
             if twin != null {
-                string what = "method '"
                 if meth.isConstructor() {
-                    what = "constructor '"
+                    r.diagStr2(node.getNameLoc(), DiagID.duplicate_constructor, mn, cn)
+                } else {
+                    r.diagStr2(node.getNameLoc(), DiagID.duplicate_method, mn, cn)
                 }
-                r.diagStr2(node.getNameLoc(), DiagID.err_sema_duplicate_member,
-                    str.concat(str.concat(what, mn), "' with the same parameter types"), cn)
                 ASTFunction tfa = twin.getAST()
                 if tfa != null {
-                    r.diagStr(tfa.getNameLoc(), DiagID.note_sema_previous_definition, mn)
+                    r.diagStr(tfa.getNameLoc(), DiagID.previous_definition, mn)
                 }
             }
         }
@@ -1757,12 +1725,9 @@ public class ResolverClass {
         SemaBuilderModifiers rm = SemaBuilderModifiers.Build(node.getModifiers())
         if meth.getTypeParams().size() == 0 {
             if cls.getClassKind() == SemaClassKind.INTERFACE {
-                r.diagStr2(node.getNameLoc(), DiagID.err_sema_declaration, node.getName(),
-                    str.concat("a method that restricts its class's type parameter is not virtual, and an ",
-                        "interface declares only virtual methods"))
+                r.diagStr(node.getNameLoc(), DiagID.restricted_method_in_interface, node.getName())
             } elsif rm.isAbstract() {
-                r.diagStr2(node.getNameLoc(), DiagID.err_sema_declaration, node.getName(),
-                    "a method that restricts its class's type parameter is not virtual: it cannot be abstract")
+                r.diagStr(node.getNameLoc(), DiagID.restricted_method_abstract, node.getName())
             }
         }
         SymbolTable sc = r.getCurrentScope()
@@ -1785,9 +1750,7 @@ public class ResolverClass {
         string name = tp.getName()
         ASTType bt = tp.getBound()
         if bt == null {
-            r.diagStr2(at.getLoc(), DiagID.err_sema_declaration, node.getName(),
-                str.concat(str.concat("'", name),
-                    "' is a type parameter of its class: a method restates it only to add a constraint"))
+            r.diagStr2(at.getLoc(), DiagID.type_parameter_restated, node.getName(), name)
             return
         }
         // what T is here: the class's parameter, or an instance's argument
@@ -1805,7 +1768,7 @@ public class ResolverClass {
         }
         SemaClassType bcls = ResolverBound.boundClass(st)
         if bcls == null {
-            r.diagStr(bt.getLoc(), DiagID.err_sema_bound_not_type, ResolverBound.display(st))
+            r.diagStr(bt.getLoc(), DiagID.bad_constraint, ResolverBound.display(st))
             return
         }
         SemaTypeParam ctp = cur.asTypeParam()
@@ -1848,12 +1811,9 @@ public class ResolverClass {
             const ASTMethod node, const List<ASTType> tps) {
         SemaBuilderModifiers gm = SemaBuilderModifiers.Build(node.getModifiers())
         if cls.getClassKind() == SemaClassKind.INTERFACE {
-            r.diagStr2(node.getNameLoc(), DiagID.err_sema_declaration, node.getName(),
-                str.concat("a generic method is not virtual, and an interface declares only virtual methods: ",
-                    "give the interface the type parameter"))
+            r.diagStr(node.getNameLoc(), DiagID.generic_method_in_interface, node.getName())
         } elsif gm.isAbstract() {
-            r.diagStr2(node.getNameLoc(), DiagID.err_sema_declaration, node.getName(),
-                "a generic method is not virtual: it cannot be abstract")
+            r.diagStr(node.getNameLoc(), DiagID.generic_method_abstract, node.getName())
         }
         SymbolTable sc = r.getCurrentScope()
         int i = 0
@@ -2063,13 +2023,13 @@ public class ResolverClass {
                     next = cv.getInt()
                     known = true
                 } elsif vt != null && fold.isOverflowed() == false {
-                    r.diagStr(loc, DiagID.err_sema_enum_value_constant, e.getName())
+                    r.diagStr(loc, DiagID.enum_value_not_constant, e.getName())
                 }
             }
             // a ulong literal above the long range is a negative long: no `int`
             bool wide = known && ve != null && next < 0 && ve.getExprKind() == ASTExprKind.EXPR_VALUE
             if known && (wide || fold.fits(next, it) == false) {
-                r.diagStr(loc, DiagID.err_sema_enum_value_range, e.getName())
+                r.diagStr(loc, DiagID.enum_value_range, e.getName())
                 next = 0
                 known = false
             }
@@ -2079,7 +2039,7 @@ public class ResolverClass {
                 for p in before {
                     if p.getValue() == next && told == false {
                         told = true
-                        r.diagStr3(loc, DiagID.err_sema_enum_value_twice, e.getName(), p.getName(), "{next}")
+                        r.diagStr3(loc, DiagID.enum_value_twice, e.getName(), p.getName(), "{next}")
                     }
                 }
                 before.add(e)

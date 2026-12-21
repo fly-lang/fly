@@ -1,1 +1,1 @@
-only a class has a destructor, not an enum
+main.fly:5:5: error[enum-destructor]

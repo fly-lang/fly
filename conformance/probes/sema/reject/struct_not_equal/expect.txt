@@ -1,1 +1,2 @@
-two structs ('P') cannot be compared with this operator
+main.fly:7:14: error[struct-compare]
+'P'

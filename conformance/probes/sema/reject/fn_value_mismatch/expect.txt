@@ -1,1 +1,3 @@
-cannot assign a value of type '(int)(const string)' to a variable of type '(int)(const int)'
+main.fly:6:26: error[type-mismatch]
+'(int)(const string)'
+'(int)(const int)'

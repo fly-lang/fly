@@ -1,1 +1,1 @@
-'_' cannot be declared
+main.fly:3:9: error[discard-declared]

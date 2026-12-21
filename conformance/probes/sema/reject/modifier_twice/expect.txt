@@ -1,1 +1,2 @@
-modifier 'private' is written twice
+main.fly:3:13: error[modifier-twice]
+'private'

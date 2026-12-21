@@ -1,1 +1,3 @@
-a case label of type 'Size' in a switch over 'Color'
+main.fly:15:19: error[case-type]
+'Size'
+'Color'

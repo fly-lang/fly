@@ -100,7 +100,7 @@ public class ParserExpr {
             if p.curIsPunct(":") {
                 p.bump()
             } else {
-                p.reportErr(DiagID.err_parser_ternary_expr)
+                p.reportErr(DiagID.expected_ternary_colon)
             }
             if p.enterNest() == false {
                 return ASTBuilder.CreateNullValue(p.curLoc())
@@ -243,7 +243,7 @@ public class ParserExpr {
                     nm = p.curText()
                     p.bump()
                 } else {
-                    p.reportErr(DiagID.err_parser_identifier_expected)
+                    p.reportErr(DiagID.expected_name)
                     go = false
                 }
                 List<ASTType> mtargs = ParserExpr.parseTypeArgsAfterName(p)
@@ -484,7 +484,7 @@ public class ParserExpr {
         // `(s) {`: a lambda whose parameters have no type, refused here, once,
         // and read as a lambda with none (fly-lang/fly#530)
         if p.curIsPunct("(") && p.untypedLambdaAhead() {
-            p.reportErrAt(p.nxtLoc(), DiagID.err_parser_lambda_param_type, p.untypedName)
+            p.reportErrAt(p.nxtLoc(), DiagID.lambda_parameter_type, p.untypedName)
             while p.curIsPunct(")") == false {
                 p.bump()
             }
@@ -530,7 +530,7 @@ public class ParserExpr {
             delete targs
             return id
         }
-        p.reportErr(DiagID.err_parser_expr_expected_primary)
+        p.reportErr(DiagID.expected_expression)
         return ASTBuilder.CreateNullValue(loc)
     }
 
@@ -622,7 +622,7 @@ public class ParserExpr {
                 nm = p.curText()
                 p.bump()
             } else {
-                p.reportErr(DiagID.err_parser_identifier_expected)
+                p.reportErr(DiagID.expected_name)
                 go = false
             }
             if go {
@@ -682,7 +682,7 @@ public class ParserExpr {
                 p.bump()
             }
         } else {
-            p.reportErr(DiagID.err_parser_new_instance)
+            p.reportErr(DiagID.expected_class_after_new)
         }
         // optional generic type args: new Wrapper<int>(...)
         List<ASTType> targs = new List<ASTType>()

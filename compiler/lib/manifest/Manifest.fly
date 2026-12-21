@@ -1,5 +1,6 @@
 namespace fly.compiler.manifest
 
+import fly.compiler.basic.*
 import fly.data.List
 import fly.str
 
@@ -797,21 +798,21 @@ public bool requirementIsFree(const string req) {
     return true
 }
 
-// requirementIssue — what is wrong with the version requirement of a
-// dependency, or "" (fly-lang/fly#300). A requirement is `*`, one version
+// requirementIssue — is the version requirement of a dependency wrong, and the
+// diagnostic that says why (fly-lang/fly#300). A requirement is `*`, one version
 // (canonical or free: had by that very text), or operators on canonical
 // versions joined by `,` (`^1.2`, `~1.2.3`, `>=1.0,<2.0`, `1.x`). An operator
 // on a free version asks for an order it does not have.
-public string requirementIssue(const string req) {
+public bool, DiagID requirementIssue(const string req) {
     string t = str.trim(req)
     if str.isEmpty(t) || str.equals(t, "*") {
-        return ""
+        return false, DiagID.bad_requirement
     }
     if requirementIsFree(t) {
         if versionValid(t) {
-            return ""
+            return false, DiagID.bad_requirement
         }
-        return "is not a version (letters, digits, '.', '-' and '_') nor a requirement on one"
+        return true, DiagID.bad_requirement
     }
     int n = str.len(t)
     int start = 0
@@ -843,12 +844,12 @@ public string requirementIssue(const string req) {
                 ver = str.substring(ver, 0, str.len(ver) - 2)
             }
             if versionIsCanonical(ver) == false {
-                return "applies an operator to a version that is not numbers and dots"
+                return true, DiagID.operator_on_free_version
             }
             start = i + 1
         }
     }
-    return ""
+    return false, DiagID.bad_requirement
 }
 
 // ── parse ─────────────────────────────────────────────────────────────────────

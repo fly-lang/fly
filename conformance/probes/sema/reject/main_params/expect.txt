@@ -1,1 +1,1 @@
-'main' takes no parameters
+main.fly:1:17: error[main-parameters]

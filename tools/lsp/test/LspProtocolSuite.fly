@@ -8,8 +8,6 @@ import fly.lsp.mkDiagnostic
 import fly.lsp.LspText
 import fly.lsp.completionKindOf
 import fly.lsp.tokenTypeOf
-import fly.lsp.severityOfWord
-import fly.lsp.parseRendered
 import fly.compiler.sema.SymbolKind
 import fly.str
 import fly.mem
@@ -21,7 +19,7 @@ import fly.data.List
 
 // ─────────────────────────────────────────────────────────────────────────────
 // LspProtocolSuite — coverage of tools/lsp/lib/LspDiag.fly: the URI and
-// position conversions, the JSON builders, parseRendered and the kind maps.
+// position conversions, the JSON builders and the kind maps.
 //
 // Every public symbol of the module is exercised. The JSON builders return
 // fly.json node handles: each case serializes with json.write and asserts on
@@ -33,7 +31,7 @@ import fly.data.List
 // off-by-one here is invisible in a screenshot and wrong in every editor.
 //
 // Assert codes: 1xx uri/path, 2xx positions/ranges, 3xx diagnostics,
-// 4xx kind maps, 5xx parseRendered, 7xx diagFileSet.
+// 4xx kind maps, 7xx diagFileSet.
 // ─────────────────────────────────────────────────────────────────────────────
 
 // bytes2 / bytes4 — a string of the given bytes (a letter of UTF-8 written by
@@ -263,6 +261,15 @@ cd")
             assert.assertFalse(str.contains(j, "a.fly"), 307)
             delete d
         }
+        case "a diagnostic carries the name of its entry in the catalogue as its code": {
+            LspDiag d = new LspDiag(1, 1, 1, "cannot find 'y' in this scope", "a.fly", "undeclared-name")
+            string j = jsonOf(lsp.mkDiagnostic(d, null))
+            assert.assertStr(strAt(j, "code"), "undeclared-name", 314)
+            LspDiag n = new LspDiag(1, 1, 1, "boom", "a.fly")
+            assert.assertFalse(hasKey(jsonOf(lsp.mkDiagnostic(n, null)), "code"), 315)
+            delete n
+            delete d
+        }
         case "warning and hint severities pass through unchanged": {
             LspDiag w = new LspDiag(1, 1, 2, "w", "")
             assert.assertEqI(intAt(jsonOf(lsp.mkDiagnostic(w, null)), "severity"), 2, 308)
@@ -328,50 +335,6 @@ cd")
             assert.assertEqI(lsp.tokenTypeOf(SymbolKind.ENUM), 7, 417)
             // -1 means "emit no token" — the caller must skip it.
             assert.assertEqI(lsp.tokenTypeOf(SymbolKind.VALUE), 0 - 1, 418)
-        }
-        case "severity words map to LSP severities": {
-            assert.assertEqI(lsp.severityOfWord("error"), 1, 419)
-            assert.assertEqI(lsp.severityOfWord("fatal"), 1, 420)
-            assert.assertEqI(lsp.severityOfWord("warning"), 2, 421)
-            assert.assertEqI(lsp.severityOfWord("note"), 3, 422)
-            assert.assertEqI(lsp.severityOfWord(""), 3, 423)
-        }
-    }
-
-    // ── parseRendered ────────────────────────────────────────────────────────
-    void parseRenderedTest() {
-        case "the engine's short form decodes into a structured diagnostic": {
-            // "line:col: level: message" is produced by exactly one function
-            // (DiagnosticsEngine.emitDiagnostic), which is what makes parsing it
-            // a contract rather than screen-scraping. This is how PARSE
-            // diagnostics are recovered — the Parser keeps only the rendered
-            // string.
-            LspDiag d = lsp.parseRendered("12:34: error: something broke", "a.fly")
-            assert.assertTrue(d != null, 501)
-            assert.assertEqI(d.line, 12, 502)
-            assert.assertEqI(d.col, 34, 503)
-            assert.assertEqI(d.severity, 1, 504)
-            assert.assertStr(d.message, "something broke", 505)
-            assert.assertStr(d.file, "a.fly", 506)
-            delete d
-        }
-        case "warnings keep their severity and a message with colons survives": {
-            LspDiag w = lsp.parseRendered("1:1: warning: a: b: c", "f")
-            assert.assertTrue(w != null, 507)
-            assert.assertEqI(w.severity, 2, 508)
-            // Only the FIRST ": " after the level ends the level word; the rest
-            // belongs to the message.
-            assert.assertStr(w.message, "a: b: c", 509)
-            delete w
-        }
-        case "anything not in that shape returns null, never a bogus diagnostic": {
-            assert.assertTrue(lsp.parseRendered("", "f") == null, 510)
-            assert.assertTrue(lsp.parseRendered("no numbers here", "f") == null, 511)
-            assert.assertTrue(lsp.parseRendered("12", "f") == null, 512)
-            assert.assertTrue(lsp.parseRendered("12:", "f") == null, 513)
-            assert.assertTrue(lsp.parseRendered("12:34", "f") == null, 514)
-            assert.assertTrue(lsp.parseRendered("12:34: nolevel", "f") == null, 515)
-            assert.assertTrue(lsp.parseRendered("12:x: error: m", "f") == null, 516)
         }
     }
 

@@ -1,1 +1,3 @@
-'base' is not public in namespace 'lib'
+main.fly:8:30: error[not-public]
+'base'
+namespace 'lib'

@@ -1,1 +1,1 @@
-without a cast
+main.fly:6:20: error[narrowing]

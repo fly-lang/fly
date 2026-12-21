@@ -45,7 +45,8 @@ import fly.data.List
 //              prog/expect-compile.txt, when present: the program must NOT
 //              compile, and the compiler's output holds each of its lines;
 //   reject_<x>/  a program that must NOT compile against the same libraries,
-//              and expect.txt with a fragment of its diagnostic (fly-lang/fly#292);
+//              and expect.txt naming its diagnostic, in the form of the sema probes
+//              (expectMissing; fly-lang/fly#292);
 //   suite/     built with --test against them; its cases must pass.
 //
 // --lib writes the library's object under the bare name; it is given the
@@ -382,7 +383,8 @@ string libProbe(const string fly, const string stdLib, const string src, const s
             string sub = subs.get(i)
             if str.startsWith(sub, "reject_") {
                 string rej = path.join(src, sub)
-                string expect = str.trim(readText(path.join(rej, "expect.txt")))
+                List<string> want = fileLines(path.join(rej, "expect.txt"))
+                string expect = want.get(0)
                 List<string> extra = new List<string>()
                 extra.add("--src-dir")
                 extra.add(rej)
@@ -391,10 +393,11 @@ string libProbe(const string fly, const string stdLib, const string src, const s
                 delete extra
                 if code == 0 {
                     why = str.concat(sub, str.concat(" - ACCEPTED (expected: ", str.concat(expect, ")")))
-                } elsif str.contains(text, expect) == false {
-                    why = str.concat(sub, str.concat(" - WRONG MSG (expected: ", str.concat(expect, ")")))
+                } elsif str.isEmpty(expectMissing(text, want)) == false {
+                    why = "{sub} - WRONG MSG ({expectMissing(text, want)})"
                     show(text, 5)
                 }
+                delete want
             }
             i = i + 1
         }

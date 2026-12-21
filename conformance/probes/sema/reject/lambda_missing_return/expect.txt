@@ -1,1 +1,2 @@
-'lambda' must return a value on every path
+main.fly:2:26: error[missing-return]
+'lambda'

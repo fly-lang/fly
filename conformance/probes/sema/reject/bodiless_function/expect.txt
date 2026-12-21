@@ -1,2 +1,1 @@
-main.fly:3:5: error
-no body
+main.fly:3:5: error[function-without-body]

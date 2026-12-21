@@ -1,1 +1,2 @@
-'weak' was removed from the language: create the object with 'new' and release it with an explicit 'delete'
+main.fly:12:13: error[removed-allocation]
+'weak'

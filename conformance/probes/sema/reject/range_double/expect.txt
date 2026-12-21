@@ -1,1 +1,2 @@
-the bounds of a range 'a..b' are integers; here 'int' and 'double'
+main.fly:3:5: error[range-bounds]
+'int' and 'double'

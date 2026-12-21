@@ -1,1 +1,3 @@
-struct 'B' contains itself by value: B -> S -> B
+main.fly:2:8: error[recursive-struct]
+'B'
+B -> S -> B

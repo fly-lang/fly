@@ -1,1 +1,4 @@
-a signed 'int' and an unsigned 'uint' cannot be mixed in arithmetic
+main.fly:4:14: error[sign-mix]
+'int'
+'uint'
+'uint'

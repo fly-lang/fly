@@ -1,2 +1,1 @@
-main.fly:2:1: error
-wildcard
+main.fly:2:1: error[wildcard-not-namespace]

@@ -1,1 +1,3 @@
-to a variable of type 'byte' without a cast
+main.fly:2:14: error[narrowing]
+'byte'
+byte

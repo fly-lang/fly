@@ -1,2 +1,4 @@
-the value of the enum constant 'LATE' must be a constant integer
-the value of the enum constant 'TEXT' must be a constant integer
+main.fly:7:12: error[enum-value-not-constant]
+'LATE'
+main.fly:8:12: error[enum-value-not-constant]
+'TEXT'

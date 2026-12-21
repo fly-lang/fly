@@ -160,17 +160,13 @@ public class Formatter {
         return result
     }
 
-    // reportParseErrors — `<file>:line:col: error: <message>` for each parse error
-    // (the file left out when the formatter was given none).
+    // reportParseErrors — each parse error as the compiler prints it, with the formatter's
+    // file in its head (left out when the formatter was given none).
     public void reportParseErrors(const Parser p) {
         StoringDiagnosticConsumer sink = p.getSink()
         int di = 0
         while di < sink.count() {
-            string at = "{sink.getLine(di)}:{sink.getCol(di)}"
-            if str.isEmpty(this.file) == false {
-                at = "{this.file}:{at}"
-            }
-            io.printErrLn("{at}: error: {sink.getText(di)}")
+            io.printErrLn(sink.printedIn(di, this.file))
             di = di + 1
         }
     }

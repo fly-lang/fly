@@ -1,1 +1,3 @@
-'made' is private to 'Box'
+error[private-access]
+'made'
+'Box'

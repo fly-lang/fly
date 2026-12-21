@@ -1,1 +1,2 @@
-'size' is not a member of this type
+main.fly:3:17: error[unknown-member]
+'size'

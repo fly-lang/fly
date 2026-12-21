@@ -1,4 +1,8 @@
-invalid number literal '12abc'
-invalid number literal '7L'
-invalid number literal '3.abc'
-invalid number literal '1e'
+main.fly:4:13: error[bad-number]
+'12abc'
+main.fly:5:14: error[bad-number]
+'7L'
+main.fly:6:16: error[bad-number]
+'3.abc'
+main.fly:7:16: error[bad-number]
+'1e'

@@ -1,3 +1,4 @@
-main.fly:5:1: error: unexpected '$' at top level
+main.fly:5:1: error[unexpected-top-level]
+'$'
 !expected an identifier
 !not deleted

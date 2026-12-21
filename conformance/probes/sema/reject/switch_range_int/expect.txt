@@ -1,1 +1,3 @@
-the case label 4294967299 does not fit 'int', the type of the switch value
+main.fly:6:14: error[case-range]
+4294967299
+'int'

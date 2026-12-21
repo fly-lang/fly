@@ -1,1 +1,3 @@
-'Plain' is not public in namespace 'lib.util'
+main.fly:9:5: error[not-public]
+'Plain'
+namespace 'lib.util'

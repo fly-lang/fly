@@ -1,2 +1,6 @@
-'area' must be declared 'nofail': the method it overrides of 'Shape' is
-'name' must be declared 'nofail': the method it overrides of 'Named' is
+main.fly:14:16: error[override-nofail]
+'area'
+'Shape'
+main.fly:26:19: error[override-nofail]
+'name'
+'Named'

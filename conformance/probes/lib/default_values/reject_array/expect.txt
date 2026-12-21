@@ -1,1 +1,2 @@
-'Strict' has no constructor taking no arguments
+error[array-element-no-constructor]
+'Strict'

@@ -1,1 +1,2 @@
-a switch selects on an integer, 'bool' or enum value, not on a 'double'
+main.fly:4:12: error[switch-type]
+'double'

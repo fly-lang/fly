@@ -1,1 +1,2 @@
-it is a generic method of 'Shelf', and a generic method is not overridden
+error[generic-method-override]
+'Shelf'

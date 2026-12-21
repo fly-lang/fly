@@ -1,1 +1,3 @@
-'inner' is not public in namespace 'lib.util'
+main.fly:9:32: error[not-public]
+'inner'
+namespace 'lib.util'

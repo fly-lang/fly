@@ -1,1 +1,2 @@
-'Doc' cannot be 'wipe': a constructor builds an object that outlives it
+main.fly:6:12: error[wipe-constructor]
+'Doc'

@@ -1,1 +1,3 @@
-'b': a parameter after one with a default value ('a') needs a default value too
+main.fly:1:34: error[default-value-missing]
+'b'
+'a'

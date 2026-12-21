@@ -1,1 +1,3 @@
-to a variable of type 'int' without a cast
+main.fly:3:10: error[narrowing]
+'int'
+int

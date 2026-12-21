@@ -1,1 +1,3 @@
-'A' is declared 'final'
+main.fly:2:1: error[final-extended]
+'A'
+'A'

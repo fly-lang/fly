@@ -1,22 +1,44 @@
-main.fly:16:17: error: this operator cannot be applied to operands of type 'int' and 'null'
-main.fly:17:20: error: this operator cannot be applied to operands of type 'null' and 'double'
-main.fly:18:17: error: this operator cannot be applied to operands of type 'string' and 'null'
-main.fly:19:17: error: this operator cannot be applied to operands of type 'bool' and 'null'
-main.fly:20:17: error: this operator cannot be applied to operands of type 'Color' and 'null'
-main.fly:21:18: error: this operator cannot be applied to operands of type 'array' and 'null'
-main.fly:22:16: error: this operator cannot be applied to operands of type 'int' and 'null'
-main.fly:23:19: error: this operator cannot be applied to operands of type 'null' and 'int'
-main.fly:24:20: error: this operator cannot be applied to operands of type 'pointer' and 'null'
-main.fly:25:16: error: this operator cannot be applied to operands of type 'int' and 'null'
-main.fly:26:16: error: this operator cannot be applied to operands of type 'int' and 'null'
-main.fly:27:19: error: this operator cannot be applied to operands of type 'string' and 'null'
-main.fly:28:20: error: this operator cannot be applied to operands of type 'null' and 'bool'
-main.fly:29:17: error: this operator cannot be applied to operands of type 'int' and 'null'
-main.fly:30:17: error: this operator cannot be applied to operands of type 'bool' and 'null'
-main.fly:31:7: error: this operator cannot be applied to operands of type 'int' and 'null'
-main.fly:32:7: error: this operator cannot be applied to operands of type 'int' and 'null'
-main.fly:33:15: error: this operator cannot be applied to an operand of type 'null'
-main.fly:34:14: error: this operator cannot be applied to an operand of type 'null'
-main.fly:35:8: error: a condition must be a 'bool' or a number, not 'null'
-main.fly:39:14: error: a case label of type 'null' in a switch over 'int': a label has the type of the switch value
+main.fly:16:17: error[binary-operand-types]
+'int' and 'null'
+main.fly:17:20: error[binary-operand-types]
+'null' and 'double'
+main.fly:18:17: error[binary-operand-types]
+'string' and 'null'
+main.fly:19:17: error[binary-operand-types]
+'bool' and 'null'
+main.fly:20:17: error[binary-operand-types]
+'Color' and 'null'
+main.fly:21:18: error[binary-operand-types]
+'array' and 'null'
+main.fly:22:16: error[binary-operand-types]
+'int' and 'null'
+main.fly:23:19: error[binary-operand-types]
+'null' and 'int'
+main.fly:24:20: error[binary-operand-types]
+'pointer' and 'null'
+main.fly:25:16: error[binary-operand-types]
+'int' and 'null'
+main.fly:26:16: error[binary-operand-types]
+'int' and 'null'
+main.fly:27:19: error[binary-operand-types]
+'string' and 'null'
+main.fly:28:20: error[binary-operand-types]
+'null' and 'bool'
+main.fly:29:17: error[binary-operand-types]
+'int' and 'null'
+main.fly:30:17: error[binary-operand-types]
+'bool' and 'null'
+main.fly:31:7: error[binary-operand-types]
+'int' and 'null'
+main.fly:32:7: error[binary-operand-types]
+'int' and 'null'
+main.fly:33:15: error[unary-operand-type]
+'null'
+main.fly:34:14: error[unary-operand-type]
+'null'
+main.fly:35:8: error[condition-type]
+'null'
+main.fly:39:14: error[case-type]
+'null'
+'int'
 !backend

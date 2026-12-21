@@ -1,5 +1,6 @@
 namespace fly.driver.doc
 
+import fly.compiler.basic.*
 import fly.compiler.basic.strlist
 import fly.compiler.manifest.*
 import fly.data.List
@@ -57,10 +58,10 @@ int addPaths(const DocWriter w, const string pathsSemi) {
     while i < strlist.segCount(pathsSemi) {
         string arg = strlist.segAt(pathsSemi, i)
         if fs.exists(arg) == false {
-            io.printErrLn("doc: no such file or directory: '{arg}'")
+            diagReport(DiagID.no_such_path, arg)
             bad = 2
         } elsif path.isDir(arg) == false && str.endsWith(arg, ".fly") == false {
-            io.printErrLn("doc: not a Fly source file: '{arg}'")
+            diagReport(DiagID.not_fly_source, arg)
             bad = 2
         } else {
             format.collectFlyFiles(arg, files)

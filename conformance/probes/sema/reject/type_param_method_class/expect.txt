@@ -1,1 +1,2 @@
-no function or method named 'run' matches this call
+main.fly:19:18: error[no-matching-function]
+'run'

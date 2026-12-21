@@ -1,12 +1,12 @@
 namespace fly.lsp
 
+import fly.compiler.basic.*
 import fly.compiler.basic.quiet
 import fly.str
 import fly.json
 import fly.json.JsonValue
 import fly.hash
 import fly.os.fs
-import fly.os.io
 import fly.data.List
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -172,7 +172,7 @@ public class LspServer {
             if isRequest {
                 this.transport.sendError(idJson, 0 - 32603, str.concat("fly-lsp failed on ", method))
             } else {
-                io.printErrLn(str.concat("fly-lsp: failed on ", method))
+                diagReport(DiagID.request_failed, method)
             }
         }
         this.dropTexts()

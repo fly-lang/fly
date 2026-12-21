@@ -1,5 +1,6 @@
 namespace fly.compiler.codegen
 
+import fly.compiler.basic.*
 import fly.compiler.sema.*
 import fly.compiler.codegen.CodeGenModule
 import fly.compiler.codegen.CodeGenLLVM
@@ -9,7 +10,6 @@ import fly.compiler.codegen.CodeGenClass
 import llvm.api.*
 import fly.data.List
 import fly.str
-import fly.os.io
 
 // ─────────────────────────────────────────────────────────────────────────────
 // CodeGenBridge — compile-time interception of the fly.bridge.c.CLang FFI
@@ -133,7 +133,7 @@ public class CodeGenBridge {
         cgm.getEffects().touch(cge.getFailNode())
 
         if args.size() < 2 {
-            io.printErrLn("error: CLang.call needs (sym, args[, out])")
+            diagReport(DiagID.bridge_call_arguments)
             node.setLlvmValue(0)
             return
         }
@@ -141,7 +141,7 @@ public class CodeGenBridge {
         // 0) the C symbol must be a compile-time string literal
         SemaExpr symE = args.get(0)
         if symE.getKind() != SemaKind.VALUE {
-            io.printErrLn("error: CLang.call symbol must be a string literal")
+            diagReport(DiagID.bridge_call_symbol)
             node.setLlvmValue(0)
             return
         }
@@ -154,7 +154,7 @@ public class CodeGenBridge {
         SemaType at = argsE.getType()
         SemaClassType acls = at.asClass()
         if acls == null {
-            io.printErrLn("error: CLang.call args must be an Args struct")
+            diagReport(DiagID.bridge_call_args_type)
             node.setLlvmValue(0)
             return
         }

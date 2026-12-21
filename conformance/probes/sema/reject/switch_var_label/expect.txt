@@ -1,1 +1,1 @@
-a case label must be a constant
+main.fly:7:14: error[case-not-constant]

@@ -1,1 +1,2 @@
-operands of type 'array' and 'array'
+main.fly:4:16: error[binary-operand-types]
+'array' and 'array'

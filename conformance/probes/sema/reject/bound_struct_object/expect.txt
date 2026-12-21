@@ -1,1 +1,3 @@
-'Holder' does not implement 'Equatable<Holder>'
+main.fly:20:14: error[constraint-not-implemented]
+'Holder'
+'Equatable<Holder>'

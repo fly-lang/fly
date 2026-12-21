@@ -1,1 +1,4 @@
-cannot assign a value of type 'long' to a variable of type 'int' without a cast
+main.fly:8:10: error[narrowing]
+'long'
+'int'
+int

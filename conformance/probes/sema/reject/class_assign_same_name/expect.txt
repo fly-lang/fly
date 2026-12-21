@@ -1,1 +1,3 @@
-cannot assign a value of type 'probe.right.P' to a variable of type 'probe.left.P'
+main.fly:7:34: error[type-mismatch]
+'probe.right.P'
+'probe.left.P'

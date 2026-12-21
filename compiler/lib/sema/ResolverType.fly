@@ -27,7 +27,7 @@ public class ResolverType {
                 // downstream is built on a `void` value (`List<void>` would
                 // specialize a class around it)
                 if r.isVoidReported(node) == false {
-                    r.diag(node.getLoc(), DiagID.err_sema_void_type)
+                    r.diag(node.getLoc(), DiagID.void_value)
                     r.setVoidReported(node)
                 }
                 t = SemaBuiltin.getIntType()
@@ -140,7 +140,7 @@ public class ResolverType {
             if t != null {
                 if names.size() > 0 {
                     ASTName last2 = names.get(names.size() - 1)
-                    r.diagStr(node.getLoc(), DiagID.err_sema_bad_type_args, last2.getName())
+                    r.diagStr(node.getLoc(), DiagID.bad_type_arguments, last2.getName())
                 }
                 r.setCurrentType(null)
                 return
@@ -151,7 +151,7 @@ public class ResolverType {
         if t == null {
             if names.size() > 0 {
                 ASTName last = names.get(names.size() - 1)
-                r.diagStr(node.getLoc(), DiagID.err_sema_unknown_type, last.getName())
+                r.diagStr(node.getLoc(), DiagID.unknown_type, last.getName())
             }
         }
 
@@ -370,7 +370,7 @@ public class ResolverType {
         // lib ships a generic as a bare declaration, which is exactly what
         // HeaderGen's `.fly` companion exists to prevent.
         if ResolverClass.templateHasNoBodies(template) {
-            r.diagStr(template.getAST().getNameLoc(), DiagID.err_sema_generic_template_no_body, template.getName())
+            r.diagStr(template.getAST().getNameLoc(), DiagID.generic_without_body, template.getName())
             delete typeArgs
             return null
         }

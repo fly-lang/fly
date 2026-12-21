@@ -1,1 +1,3 @@
-struct 'T' inherits from itself: T -> T
+main.fly:2:8: error[inheritance-cycle]
+struct 'T'
+T -> T

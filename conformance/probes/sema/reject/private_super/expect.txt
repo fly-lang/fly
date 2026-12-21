@@ -1,1 +1,3 @@
-'v' is private to 'Base'
+main.fly:15:22: error[private-access]
+'v'
+'Base'

@@ -1,1 +1,1 @@
-the target is not a class or interface reference
+main.fly:3:5: error[delete-not-object]

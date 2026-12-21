@@ -1,1 +1,2 @@
-division by zero in '%'
+main.fly:2:14: error[constant-division-by-zero]
+'%'

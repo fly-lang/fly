@@ -1,1 +1,2 @@
-no operator applies to the type parameter 'T'
+main.fly:9:33: error[type-parameter-operator]
+'T'

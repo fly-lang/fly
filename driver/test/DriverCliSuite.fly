@@ -249,7 +249,7 @@ suite DriverCliSuite {
             assert.assertEqI(d.suiteError(true, false, false), 7, 191)
             assert.assertEqI(d.suiteError(true, true, true), 7, 192)
             assert.assertEqI(d.suiteError(false, false, true), 0, 193)
-            assert.assertTrue(str.startsWith(d.axisErrorText(7), "error: cannot specify --suite with"), 194)
+            assert.assertTrue(str.startsWith(d.axisErrorText(7), "error[suite-not-run]: cannot use '--suite' with"), 194)
             delete d
         }
     }

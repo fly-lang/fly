@@ -1,1 +1,4 @@
-'split' returns 2 values
+main.fly:20:15: error[multi-value-call]
+'split'
+2
+split

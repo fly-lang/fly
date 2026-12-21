@@ -1,1 +1,1 @@
-'break' can only appear inside a loop or a switch
+main.fly:2:5: error[break-outside-loop]

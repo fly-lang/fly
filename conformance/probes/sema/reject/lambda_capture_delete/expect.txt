@@ -1,1 +1,1 @@
-the variable is captured by the lambda, which cannot set it to null
+main.fly:8:9: error[delete-captured]

@@ -1,2 +1,2 @@
-main.fly:4:16: error: unterminated string literal
+main.fly:4:16: error[unterminated-string]
 !unclosed block

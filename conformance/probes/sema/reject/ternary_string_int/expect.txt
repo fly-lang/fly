@@ -1,1 +1,2 @@
-the two branches of '?:' have no common type: 'string' and 'int'
+main.fly:4:12: error[ternary-types]
+'string' and 'int'

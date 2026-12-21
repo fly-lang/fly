@@ -1,3 +1,4 @@
-invalid number literal '0x10'
-invalid number literal '0b101'
-no hexadecimal, binary or suffixed literals
+main.fly:4:13: error[bad-number]
+'0x10'
+main.fly:5:13: error[bad-number]
+'0b101'

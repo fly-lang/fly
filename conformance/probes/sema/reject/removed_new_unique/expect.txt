@@ -1,1 +1,2 @@
-'new unique' was removed from the language: create the object with 'new' and release it with an explicit 'delete'
+main.fly:10:13: error[removed-allocation]
+'new unique'

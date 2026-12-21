@@ -1,1 +1,2 @@
-cannot assign to 'v'
+main.fly:6:13: error[const-assign]
+'v'

@@ -1,1 +1,4 @@
-'divmod' returns 2 values
+main.fly:8:8: error[multi-value-call]
+'divmod'
+2
+divmod

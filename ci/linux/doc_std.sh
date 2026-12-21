@@ -33,6 +33,6 @@ if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
             echo '```'
         fi
     } >> "$GITHUB_STEP_SUMMARY"
-    sed -nE 's/^([^:]+):([0-9]+):([0-9]+): warning: (.*)$/::warning file=\1,line=\2,col=\3::\4/p' "$OUT/warnings.txt"
+    sed -nE 's/^([^:]+):([0-9]+):([0-9]+): warning\[[a-z0-9-]+\]: (.*)$/::warning file=\1,line=\2,col=\3::\4/p' "$OUT/warnings.txt"
 fi
 exit "$rc"

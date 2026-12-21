@@ -1,2 +1,4 @@
-struct 'S' contains itself by value: S -> P -> S
+main.fly:2:8: error[recursive-struct]
+'S'
+S -> P -> S
 !struct 'P' contains

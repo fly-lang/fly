@@ -1,1 +1,2 @@
-cannot assign to 'k'
+main.fly:6:5: error[const-assign]
+'k'

@@ -1,1 +1,2 @@
-'Leaf' is declared 'final'
+error[final-extended]
+'Leaf'

@@ -24,13 +24,12 @@ public class TextDiagnosticBuffer : DiagnosticConsumer {
         this.all = new List<string>()
     }
 
-    // Keeps the rendered text under its level. A fatal error counts as an error; a remark is only
-    // in the stream of them all.
+    // Keeps the rendered text under its level, and in the stream of them all.
     public void handleDiagnostic(const Diagnostic diag) {
         string text = diag.getRendered()
         this.all.add(text)
         DiagLevel level = diag.getLevel()
-        if level == DiagLevel.Error || level == DiagLevel.Fatal {
+        if level == DiagLevel.Error || level == DiagLevel.Internal {
             this.errors.add(text)
         } elsif level == DiagLevel.Warning {
             this.warnings.add(text)
@@ -50,8 +49,7 @@ public class TextDiagnosticBuffer : DiagnosticConsumer {
     public int noteCount() {
         return (int)this.notes.size()
     }
-    // Every diagnostic, the remarks included: it can be more than errors, warnings and notes
-    // together.
+    // Every diagnostic: errors, warnings and notes together.
     public int count() {
         return (int)this.all.size()
     }

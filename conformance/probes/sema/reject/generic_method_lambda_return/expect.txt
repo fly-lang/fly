@@ -1,1 +1,3 @@
-cannot infer the type arguments of 'apply' from the call's arguments
+main.fly:17:15: error[type-arguments-not-inferred]
+'apply'
+apply

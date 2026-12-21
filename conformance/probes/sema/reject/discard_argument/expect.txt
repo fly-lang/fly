@@ -1,1 +1,1 @@
-'_' is not a variable
+main.fly:9:22: error[discard-read]

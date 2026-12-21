@@ -1,1 +1,3 @@
-'one' is already defined in namespace 'probe.extend' with the same parameter types
+error[duplicate-overload]
+'one'
+namespace 'probe.extend'

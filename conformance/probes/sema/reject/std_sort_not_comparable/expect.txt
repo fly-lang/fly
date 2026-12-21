@@ -1,1 +1,4 @@
-'sort' needs 'Sock' to implement 'Comparable<Sock>'
+main.fly:12:7: error[restricted-not-implemented]
+'sort'
+'Sock'
+'Comparable<Sock>'

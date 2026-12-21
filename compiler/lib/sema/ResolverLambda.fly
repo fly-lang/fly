@@ -42,7 +42,7 @@ public class ResolverLambda {
             eft = exp.asFunctionType()
         }
         if eft == null && ResolverLambda.isPendingArg(r, node) == false {
-            r.diag(node.getLoc(), DiagID.err_sema_lambda_needs_type)
+            r.diag(node.getLoc(), DiagID.lambda_without_type)
             r.setCurrentExpr(null)
             return
         }
@@ -69,7 +69,7 @@ public class ResolverLambda {
         ASTExpr ae = fr.getAST()
         ASTLambda node = ae.asLambda()
         if pt == null {
-            r.diag(loc, DiagID.err_sema_lambda_needs_type)
+            r.diag(loc, DiagID.lambda_without_type)
             return
         }
         ResolverLambda.bind(r, fr, node, pt)
@@ -85,7 +85,7 @@ public class ResolverLambda {
         fr.bind(fn)
         SemaFunctionType lt = new SemaFunctionType(fn)
         if SemaFunctionType.sameShape(t, lt, true) == false {
-            r.diagStr2(node.getLoc(), DiagID.err_sema_lambda_mismatch, lt.getName(), t.getName())
+            r.diagStr2(node.getLoc(), DiagID.lambda_type_mismatch, lt.getName(), t.getName())
             fr.setType(t)
         }
     }

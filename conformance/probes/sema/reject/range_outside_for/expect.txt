@@ -1,1 +1,1 @@
-a range 'a..b' is written only after 'for x in': it is not a value
+main.fly:2:14: error[range-outside-for]

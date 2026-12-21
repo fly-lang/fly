@@ -1,1 +1,2 @@
-no function or method named 'divmod' matches this call
+main.fly:9:15: error[no-matching-function]
+'divmod'

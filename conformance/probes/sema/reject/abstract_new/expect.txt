@@ -1,1 +1,2 @@
-cannot instantiate 'A'
+main.fly:3:11: error[abstract-new]
+'A'

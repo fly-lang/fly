@@ -1,1 +1,2 @@
-the code of a fail is an 'int': a 'uint' needs a cast
+main.fly:4:10: error[fail-code-type]
+'uint'

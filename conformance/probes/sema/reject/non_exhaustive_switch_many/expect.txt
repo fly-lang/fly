@@ -1,1 +1,2 @@
-does not handle: MON, TUE, WED, THU and 1 more
+main.fly:7:5: error[non-exhaustive-switch]
+MON, TUE, WED, THU and 1 more

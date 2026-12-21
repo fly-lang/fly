@@ -1,1 +1,1 @@
-a destructor takes no parameters
+main.fly:7:5: error[destructor-parameters]

@@ -1,1 +1,2 @@
-this operator cannot be applied to operands of type '(int)(const int)' and '(int)(const int)'
+main.fly:8:19: error[binary-operand-types]
+'(int)(const int)' and '(int)(const int)'

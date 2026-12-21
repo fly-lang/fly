@@ -1,1 +1,1 @@
-closes nothing
+main.fly:3:18: error[lone-closing-brace]

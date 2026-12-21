@@ -1,1 +1,4 @@
-'f' returns 2 values
+main.fly:9:13: error[multi-value-call]
+'f'
+2
+f

@@ -22,6 +22,7 @@ import fly.compiler.target.ve
 import fly.compiler.target.wasm
 import fly.compiler.target.x86
 import fly.compiler.target.xcore
+import fly.compiler.basic.*
 import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -303,14 +304,15 @@ public int codeModelValue(const string name) {
 }
 
 // codeModelError — "" when the --mcmodel `name` is one LLVM builds code for on
-// `triple`, otherwise what is wrong. LLVM stops the process (report_fatal_error)
+// `triple`, otherwise the diagnostic that says what is wrong, as it is printed. LLVM stops the process (report_fatal_error)
 // on a code model its backend does not support, so the driver asks first:
 // x86 takes small, kernel, medium and large; AArch64 small and large, and tiny
 // on ELF; every other target its default, small.
 public string codeModelError(const string name, const string triple) {
     int cm = codeModelValue(name)
     if cm < 0 {
-        return "invalid --mcmodel '{name}' (expected tiny, small, kernel, medium, large or default)"
+        return diagMessage(DiagID.bad_option_value, name, "--mcmodel",
+                           "'tiny', 'small', 'kernel', 'medium', 'large' or 'default'")
     }
     if cm == 0 {
         return ""
@@ -327,5 +329,5 @@ public string codeModelError(const string name, const string triple) {
     if ok {
         return ""
     }
-    return "--mcmodel {name} is not supported for target {triple}"
+    return diagMessage(DiagID.code_model_unsupported, name, triple)
 }

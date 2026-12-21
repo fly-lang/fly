@@ -1,1 +1,2 @@
-'Only' is private to 'Only'
+error[private-access]
+'Only'

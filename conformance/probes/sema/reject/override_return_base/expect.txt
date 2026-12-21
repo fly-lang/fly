@@ -1,1 +1,3 @@
-'size' returns another type than the method it overrides in 'Base'
+main.fly:17:19: error[override-return]
+'size'
+'Base'

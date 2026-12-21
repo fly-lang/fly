@@ -1,1 +1,1 @@
-a class has at most one destructor
+main.fly:10:5: error[destructor-twice]

@@ -1,1 +1,1 @@
-a struct declares only fields, not a method
+main.fly:5:23: error[struct-method]

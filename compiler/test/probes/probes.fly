@@ -240,6 +240,54 @@ bool hasLine(const string text, const string want) {
     return found
 }
 
+// isNamedLine — does a line of expect.txt name a diagnostic, `main.fly:8:17: error[undeclared-name]`?
+bool isNamedLine(const string line) {
+    return str.contains(line, "error[") || str.contains(line, "warning[") || str.contains(line, "note[")
+}
+
+// expectMissing — what of the lines of an expect.txt the compiler's output `text` does not
+// hold, "" when it holds them all (fly-lang/fly#563):
+//   `main.fly:8:17: error[<name>]`   names a diagnostic: some line of the output holds it;
+//   `'bool' and 'int'`             a value: it is on the same line of the output as the line
+//                                  named above it (anywhere, when none is named above);
+//   `!text`                        appears nowhere in the output.
+string expectMissing(const string text, const List<string> want) {
+    List<string> outs = str.split(norm(text), "\n")
+    string named = ""
+    string why = ""
+    int k = 0
+    while k < want.size() && str.isEmpty(why) {
+        string line = want.get(k)
+        if str.startsWith(line, "!") {
+            string absent = str.substring(line, 1, str.len(line))
+            if str.contains(text, absent) {
+                why = "UNEXPECTED: {absent}"
+            }
+        } elsif isNamedLine(line) {
+            named = line
+            if str.contains(text, line) == false {
+                why = "MISSING: {line}"
+            }
+        } elsif str.isEmpty(line) == false {
+            bool found = false
+            int i = 0
+            while i < outs.size() && found == false {
+                string o = outs.get(i)
+                found = str.contains(o, line) && (str.isEmpty(named) || str.contains(o, named))
+                i = i + 1
+            }
+            if found == false && str.isEmpty(named) {
+                why = "MISSING: {line}"
+            } elsif found == false {
+                why = "MISSING: {line} (on the line of {named})"
+            }
+        }
+        k = k + 1
+    }
+    delete outs
+    return why
+}
+
 // show — the first `n` lines of `text`, each indented under a probe's report.
 void show(const string text, const int n) {
     List<string> ls = str.split(norm(text), "\n")

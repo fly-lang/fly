@@ -239,7 +239,7 @@ public class Frontend {
     public void writeStatsFile(const string path) {
         fs.writeStr(path, this.statsJson(), 420)
         if fs.exists(path) == false {
-            io.printErrLn("warning: unable to open statistics output file '{path}'")
+            diagReport(DiagID.stats_file_unwritable, path)
         }
     }
 
@@ -261,7 +261,7 @@ public class Frontend {
         this.target = targetInfoCreate(topts)
         TargetInfo ti = this.target
         if ti.isValid() == false {
-            io.printErrLn(str.concat("error: unsupported target: ", topts.getTriple()))
+            diagReport(DiagID.unknown_target, topts.getTriple())
             return 1
         }
 
@@ -293,7 +293,7 @@ public class Frontend {
                 // nothing read from a file that is not empty: it could not be
                 // read (an empty file is an empty module, like one of blank lines)
                 if str.isEmpty(isrc) && quiet.size(ipath) != 0 {
-                    io.printErrLn(str.concat("error: cannot read input file: ", ipath))
+                    diagReport(DiagID.unreadable_file, ipath)
                     delete entryMods
                     return 1
                 }
@@ -403,7 +403,7 @@ public class Frontend {
             }
             if str.isEmpty(tf0) == false {
                 if this.checkTestFilter(reg, cgo0.getSuiteName(), tf0) == false {
-                    io.printErrLn("error: --test filter '{tf0}' matches no test method in the selected suites")
+                    diagReport(DiagID.no_matching_test, tf0)
                     delete ctx
                     delete mods
                     delete entryNs
@@ -454,12 +454,9 @@ public class Frontend {
         bool ok = false
         cgm.verify(ok)
         if ok == false {
-            io.printErrLn("error: backend module verification failed")
-            // reason via a second verify, consumed DIRECTLY as a call argument
-            // (binding the returned string to a method-frame local double-frees
-            // under the bootstrap — the trace() arg pattern is safe)
+            // the reason comes from a second verify
             bool ok2 = false
-            io.printErrLn(cgm.verifyMsg(ok2))
+            diagReport(DiagID.verification_failed, cgm.verifyMsg(ok2))
             delete cgm
             delete ctx
             delete mods
@@ -557,7 +554,7 @@ public class Frontend {
                 cgm.getCoverage().writeMap()
             }
             if error {
-                io.printErrLn("error: cannot write the coverage data: {error.message}")
+                diagReport(DiagID.coverage_not_written, error.message)
                 delete cgm
                 delete ctx
                 delete mods
@@ -571,7 +568,7 @@ public class Frontend {
         // optimize (-O1..-O3) once, before the module is written in any form
         string optErr = cgm.optimize(ti)
         if str.isEmpty(optErr) == false {
-            io.printErrLn(str.concat("error: optimization failed: ", optErr))
+            diagReport(DiagID.optimization_failed, optErr)
             delete cgm
             delete ctx
             delete mods
@@ -587,7 +584,7 @@ public class Frontend {
             bool eok = false
             cgm.emitObjectOrAsm(ti, objPath, 1, eok)     // 1 = object
             if eok == false {
-                io.printErrLn("error: object emission failed: cannot write '{objPath}'")
+                diagReport(DiagID.output_not_written, objPath)
                 delete cgm
                 delete ctx
                 delete mods
@@ -606,7 +603,7 @@ public class Frontend {
                 // exit 0 with no .ll produced
                 bool iok = cgm.emitIRChecked(outPath)
                 if iok == false {
-                    io.printErrLn(str.concat("error: cannot write LLVM IR to ", outPath))
+                    diagReport(DiagID.output_not_written, outPath)
                     delete cgm
                     delete ctx
                     delete mods
@@ -620,7 +617,7 @@ public class Frontend {
                 // real LLVM bitcode (--emit-bc)
                 bool bok = cgm.emitBitcodeChecked(outPath)
                 if bok == false {
-                    io.printErrLn(str.concat("error: cannot write LLVM bitcode to ", outPath))
+                    diagReport(DiagID.output_not_written, outPath)
                     delete cgm
                     delete ctx
                     delete mods
@@ -638,7 +635,7 @@ public class Frontend {
                 bool eok = false
                 cgm.emitObjectOrAsm(ti, outPath, fileType, eok)
                 if eok == false {
-                    io.printErrLn("error: object/assembly emission failed: cannot write '{outPath}'")
+                    diagReport(DiagID.output_not_written, outPath)
                     delete cgm
                     delete ctx
                     delete mods
@@ -808,11 +805,11 @@ public class Frontend {
     // those files (fly-lang/fly#284). The walk goes on, so every such path is
     // reported; its caller fails on walkFailed.
     public void reportUnreadable(const string p, const bool isDir) {
-        string what = "error: cannot read '"
         if isDir {
-            what = "error: cannot read directory '"
+            diagReport(DiagID.unreadable_directory, p)
+        } else {
+            diagReport(DiagID.unreadable_file, p)
         }
-        io.printErrLn("{what}{p}'")
         this.walkFailed = true
     }
 
@@ -906,15 +903,15 @@ public class Frontend {
                     // its first line, which it would not read at all, or one of a later
                     // Fly, whose layout it does not know
                     int abi = HeaderGen.abiOf(src)
-                    string refused = ""
+                    bool refused = false
                     if abi < 0 && HeaderGen.bridgeText(src) == false {
-                        refused = "has no '// fly-abi' line, so it was not written by 'fly --lib' or was cut"
+                        diagReport(DiagID.header_without_abi, full)
+                        refused = true
                     } elsif abi > HeaderGen.abiVersion() {
-                        refused = "was written by a newer Fly (headers of version {abi}, this Fly reads "
-                            + "version {HeaderGen.abiVersion()})"
+                        diagReport(DiagID.header_newer_abi, full, "{abi}", "{HeaderGen.abiVersion()}")
+                        refused = true
                     }
-                    if str.isEmpty(refused) == false {
-                        io.printErrLn("error: '{full}' {refused}: rebuild the library with this Fly")
+                    if refused {
                         this.walkFailed = true
                         delete parts
                         continue
@@ -1004,8 +1001,7 @@ public class Frontend {
                         skip = true
                     }
                     if skip == false && older && HeaderGen.abiExempt(hnsStr) == false {
-                        io.printErrLn(str.concat(str.concat("error: '", full),
-                                "' was written by an older Fly, which lays out or passes values in another way: rebuild the library"))
+                        diagReport(DiagID.header_older_abi, full)
                         this.walkFailed = true
                         skip = true
                     }
@@ -1383,7 +1379,7 @@ public class Frontend {
                         string src = quiet.readStr(p)
                         // nothing read from a file that is not empty: it could not be read
                         if str.isEmpty(src) && quiet.size(p) > 0 {
-                            io.printErrLn(str.concat("error: cannot read input file: ", p))
+                            diagReport(DiagID.unreadable_file, p)
                             return false
                         }
                         Parser dp = new Parser(src)
@@ -1668,10 +1664,7 @@ public class Frontend {
                 bool bothNs = mods.get(i).getNameSpace() != null && mods.get(k).getNameSpace() != null
                 bool caseOnly = str.equals(res.get(k), res.get(i)) == false
                 if bothNs && caseOnly && str.equalsIgnoreCase(res.get(k), res.get(i)) {
-                    string msg = str.concat("error: ", mods.get(i).getName())
-                    string msg2 = "{msg} and {mods.get(k).getName()}"
-                    string msg3 = "{msg2} would both write {res.get(i)}"
-                    io.printErrLn(str.concat(msg3, ": their namespaces differ only in case"))
+                    diagReport(DiagID.header_case_clash, mods.get(i).getName(), mods.get(k).getName(), res.get(i))
                     return false
                 }
                 k = k + 1
@@ -1755,10 +1748,7 @@ public class Frontend {
             int k = i + 1
             while k < res.size() {
                 if str.equalsIgnoreCase(res.get(k), res.get(i)) {
-                    string msg = str.concat("error: ", mods.get(i).getName())
-                    string msg2 = "{msg} and {mods.get(k).getName()}"
-                    string msg3 = "{msg2} would both write {res.get(i)}"
-                    io.printErrLn(str.concat(msg3, ": give them different namespaces or file names"))
+                    diagReport(DiagID.header_clash, mods.get(i).getName(), mods.get(k).getName(), res.get(i))
                     delete plain
                     return false
                 }
@@ -1803,31 +1793,15 @@ public class Frontend {
         return false
     }
 
-    // printDiags — dump every stored parser message to stderr. When --log-file is
-    // active the messages are also collected: parser diagnostics bypass the
-    // DiagnosticsEngine (pre-rendered "line:col: …" strings), so file/line/col
-    // arrive embedded in the message and the structured fields stay "0".
-    // printDiags — report the diagnostics a Parser collected in its own sink.
-    // Rendered field by field, in the SAME shape as a Sema diagnostic
-    // (`file:line:col: level: message`, TextDiagnostic.header): these used to be
-    // printed as the engine's short form, which carries no filename, so an editor
-    // or problem matcher could not tell WHICH file failed to parse — and the log
-    // recorded every parse error as file "" at 0:0. The short form stays the
-    // fallback for an unnamed buffer (its contract is decoded by the LSP, so it
-    // must keep starting with the line number).
+    // printDiags — report the diagnostics a Parser collected in its own sink, in the
+    // same form as a Sema diagnostic (head, source line, caret: getPrinted), and log them.
     public void printDiags(const StoringDiagnosticConsumer sink) {
         int n = sink.count()
         int i = 0
         while i < n {
-            string file = sink.getFile(i)
-            if str.isEmpty(file) {
-                io.printErrLn(sink.getMessage(i))
-            } else {
-                string head = "{file}:{sink.getLine(i)}:{sink.getCol(i)}: "
-                io.printErrLn("{head}{sink.getLevelName(i)}: {sink.getText(i)}")
-            }
+            io.printErrLn(sink.getPrinted(i))
             if this.logger != null {
-                this.logger.add(sink.getLevelName(i), file, sink.getLine(i),
+                this.logger.add(sink.getLevelName(i), sink.getName(i), sink.getFile(i), sink.getLine(i),
                                 sink.getCol(i), sink.getText(i))
             }
             i = i + 1
@@ -1872,7 +1846,7 @@ public class Frontend {
         }
         fs.writeStr(path, text, 420)
         if fs.exists(path) == false {
-            io.printErrLn("warning: unable to open log file '{path}'")
+            diagReport(DiagID.log_file_unwritable, path)
         }
     }
 }

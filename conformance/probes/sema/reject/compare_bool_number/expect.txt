@@ -1,2 +1,3 @@
-this operator cannot be applied to operands of type 'bool' and 'int'
+main.fly:8:20: error[binary-operand-types]
+'bool' and 'int'
 !backend

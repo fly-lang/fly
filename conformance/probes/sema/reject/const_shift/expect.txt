@@ -1,1 +1,3 @@
-shift count 40 out of range for 'int'
+main.fly:2:15: error[constant-shift-range]
+40
+'int'

@@ -142,11 +142,32 @@ This document is the **specification** of Fly: it defines the language, as the r
 
 A program the compiler rejects gets an error for each fault it finds. An error names the
 file, the line and the column where the fault is, also when the file is not the one
-compiled but one it imports:
+compiled but one it imports. Every diagnostic of the compiler and of the `fly` tools has
+one form: the place, the level, the name of the diagnostic in brackets and its text, then
+the line of the source with a caret under the column:
 
 ```text
-./util/util.fly:5:18: error: cannot assign a value of type 'long' to a variable of type 'int' without a cast: …
+./util/util.fly:5:18: error[narrowing]: cannot assign a value of type 'long' to a variable of type 'int' without a cast: …
+    int n = total
+            ^~~~~
 ```
+
+The level is `error`, `warning` or `note`; a note follows the diagnostic it completes and
+points at another place, such as the first declaration of a name declared twice. A
+diagnostic of a tool that is about no place in a file (an option, a file it cannot read)
+has the level, the name and the text only. The **name** is the fault, in lower case words
+joined by `-`: it stays the same from one version to the next when the text is reworded,
+`--log-format json` and the language server give it as the `code` of the diagnostic, and a
+warning is switched off by it ([14](#warnings)). Every diagnostic Fly reports, with its
+name, its level and its text, and the exit codes of `fly`, are listed in
+[Diagnostics](@/docs/Fly-Diagnostics.md).
+
+**How the texts are written.** A text starts in lower case and has no final period. A
+name from the program is quoted, `'x'`. The fault comes first, then `: ` and the
+explanation or the remedy, never `;`. It says "cannot" and "expected X", and "for
+example" before an example. It is ASCII only (`...`, not an ellipsis character). One fault
+is said with the same words wherever it is reported, and a remedy is a piece of code in
+quotes, `write 'void'`.
 
 **One fault, one error.** An expression that is already an error does not make the
 code around it an error too: in `io.printLn(nope)` the error is `cannot find 'nope' in
@@ -177,7 +198,7 @@ uint        ulong       ushort      void        while
 **No reserved word can be used as a declared name**: a variable, a parameter, a
 field, a method, a function, a class, an enum or one of its constants.
 `int delete = 3` and `int while = 3` are errors
-(`'delete' is a reserved word and cannot be used as a name`).
+(`'delete' is a reserved word: it cannot be used as a name`).
 
 `complex` names the type of complex numbers, which are not implemented: see
 [3.1.3](#other-built-in-types).
@@ -1342,9 +1363,9 @@ A parameter with `= value` may be left out of a call, which then passes that val
 
 The rules are checked where the function is declared, whether or not a call leaves the argument out:
 
-- **The value is a constant**: a literal, `null`, the empty array `{}`, an enum constant, a `static const` field with a constant value, or an operation on them (`60 * 60`, `-1`, `!false`, a cast between integer types): what a [`case` label](#switch-statement) accepts, and strings, floating-point literals and `null` besides. A call, `new`, another parameter or a variable is `'attempts': its default value is not a constant (…)`.
+- **The value is a constant**: a literal, `null`, the empty array `{}`, an enum constant, a `static const` field with a constant value, or an operation on them (`60 * 60`, `-1`, `!false`, a cast between integer types): what a [`case` label](#switch-statement) accepts, and strings, floating-point literals and `null` besides. A call, `new`, another parameter or a variable is `the default value of 'attempts' is not a constant: …`.
 - **It fits the parameter**, like a written argument: `const int n = "three"` is `cannot assign a value of type 'string' to a variable of type 'int'`.
-- **Every parameter after one with a default value has one too**: `int f(const int a = 1, const int b)` is `'b': a parameter after one with a default value ('a') needs a default value too`.
+- **Every parameter after one with a default value has one too**: `int f(const int a = 1, const int b)` is `parameter 'b' needs a default value: it follows 'a', which has one`.
 
 ```fly
 class Limits {
@@ -1639,7 +1660,7 @@ error: 'main()' must be declared 'void': the exit code comes from an unhandled '
 ```
 
 `main` takes no parameters either: `void main(const int x)` is the
-compile error `'main' takes no parameters: the command line is read with fly.os.env`,
+compile error `'main' takes no parameters: the command line is read with 'fly.os.env'`,
 and the arguments are read with `fly.os.env`. The program sees every argument it was
 started with, as many and as long as the system passes, in order and each whole (spaces
 included): `env.argsGet()` gives the program first, then each argument, and
@@ -1804,13 +1825,13 @@ class Widget : BaseStruct, Drawable, Resizable {
 
 > `abstract` and `final` may be applied as class modifiers (see [Section 11](#modifiers)); a class that is both `final` and `abstract` is an error. What a class inherits from its bases, and how its methods override theirs, is in [6.8](#inheritance).
 
-**What a base can be.** A class extends a class or a struct and implements interfaces; a struct extends only a struct ([6.2](#structure-declaration)); an interface extends only interfaces ([6.3](#interface-declaration)). Nothing extends an enum, a builtin type (`int`, `string`), an array or its own type parameter (`class Box<T> : T`), and a base is listed once. Each of these is a compile error at the base, for example `'Point': a struct extends only a struct, not the class 'Box'` or `'Square': 'Shape' is listed twice among the bases`.
+**What a base can be.** A class extends a class or a struct and implements interfaces; a struct extends only a struct ([6.2](#structure-declaration)); an interface extends only interfaces ([6.3](#interface-declaration)). Nothing extends an enum, a builtin type (`int`, `string`), an array or its own type parameter (`class Box<T> : T`), and a base is listed once. Each of these is a compile error at the base, for example `'Point' cannot extend the class 'Box': a struct extends only a struct` or `'Square' lists 'Shape' twice among its bases`.
 
 ### 6.2 Structure Declaration {#structure-declaration}
 
 Structures are value types similar to classes. A struct can only extend another struct.
 
-**A struct declares only fields.** A method (a `static` one too), a constructor or a destructor in a struct is a compile error: `'hasNext': a struct declares only fields, not a method`, `'Point': a struct declares only fields, not a constructor`, `destructor 'delete()': only a class has a destructor, not a struct or an interface`. A struct is filled with a brace literal (`Point p = {x = 3, y = 4}`) or field by field; code that works on it is a function, and a type that needs methods is a class.
+**A struct declares only fields.** A method (a `static` one too), a constructor or a destructor in a struct is a compile error: `'hasNext' is a method: a struct declares only fields`, `'Point' is a constructor: a struct declares only fields`, `destructor 'delete()': only a class has a destructor, not a struct or an interface`. A struct is filled with a brace literal (`Point p = {x = 3, y = 4}`) or field by field; code that works on it is a function, and a type that needs methods is a class.
 
 **Syntax:**
 ```
@@ -1940,7 +1961,7 @@ void main() {
 Sink<string>` has the methods of both, and a call through a `Sink<string>` runs the ones
 for `string`.
 
-The compiler checks all of it: a method of an interface with a body (`'sides': a method of an interface has no body: an interface declares only signatures`) and a field in an interface (`'count': an interface declares only methods, not fields`) are errors. So is a method that implements an interface method, or overrides a method of a base class, with another return type: `'name' returns another type than the method it overrides in 'Named': an override has the same signature, return types included`, with a note at the method it overrides.
+The compiler checks all of it: a method of an interface with a body (`method 'sides' has a body: a method of an interface declares only its signature`) and a field in an interface (`'count' is a field: an interface declares only methods`) are errors. So is a method that implements an interface method, or overrides a method of a base class, with another return type: `'name' returns another type than the method it overrides in 'Named': an override has the same signature, return types included`, with a note at the method it overrides.
 
 **Examples:**
 ```fly
@@ -1980,7 +2001,7 @@ interface, for example) is one method.
 
 Classes can contain fields (attributes) and methods.
 
-**Each member is declared once.** Two fields with one name, two methods (or two constructors) with the same parameter types, two parameters with one name, are errors at the second, with a note at the first: `field 'f' is already declared in 'Box'`, `method 'k' with the same parameter types is already declared in 'Box'`, `parameter 'a' is declared twice`. Two methods that differ only in the return type are the same method declared twice. The same holds for the fields of a struct and the methods of an interface. A field and a method may share a name (`int size` and `int size()`), and overloads differ in their parameter types.
+**Each member is declared once.** Two fields with one name, two methods (or two constructors) with the same parameter types, two parameters with one name, are errors at the second, with a note at the first: `field 'f' is already declared in 'Box'`, `method 'k' with the same parameter types is already declared in 'Box'`, `parameter 'a' is already declared`. Two methods that differ only in the return type are the same method declared twice. The same holds for the fields of a struct and the methods of an interface. A field and a method may share a name (`int size` and `int size()`), and overloads differ in their parameter types.
 
 **A method without a body is abstract**, and only an abstract class (or an interface) declares one: in any other class it is an error (`declare 'Shape' abstract or give the method a body`); an `abstract` method has no body, and one written with a body is an error ([11.5](#abstract-and-final)).
 
@@ -2165,7 +2186,7 @@ void main() {
 
 ### 6.5 Object Creation {#object-creation}
 
-Objects are created with `new`, which invokes a constructor. A class that declares no constructor has one that takes no arguments and does nothing. An `abstract` class has no objects of its own: `new` on it is an error, `cannot instantiate 'Shape': it is declared 'abstract'`; a variable of its type holds an object of a subclass. A class that declares constructors is created only through them: `new A()` is `no function or method named 'A' matches this call` when every constructor of `A` wants an argument (one whose parameters all have default values takes none). How the memory is reclaimed depends on whether the type is a `struct` or a `class`: a struct goes at the end of its scope, an object of a class goes at the `delete` statement that releases it (see [§6.6](#allocation-and-lifetime)).
+Objects are created with `new`, which invokes a constructor. A class that declares no constructor has one that takes no arguments and does nothing. An `abstract` class has no objects of its own: `new` on it is an error, `cannot create 'Shape' with 'new': it is declared 'abstract'`; a variable of its type holds an object of a subclass. A class that declares constructors is created only through them: `new A()` is `no function or method named 'A' matches this call` when every constructor of `A` wants an argument (one whose parameters all have default values takes none). How the memory is reclaimed depends on whether the type is a `struct` or a `class`: a struct goes at the end of its scope, an object of a class goes at the `delete` statement that releases it (see [§6.6](#allocation-and-lifetime)).
 
 **Examples:**
 ```fly fragment
@@ -2353,7 +2374,7 @@ void main() {
 
 A class releases what it owns in its **destructor**, `delete()`: a member written like a constructor, named by the reserved word `delete` — the statement that runs it.
 
-- **Shape.** `delete` and empty parentheses, no parameters, no return type, no modifier (`public`, `private` or `protected` on it is an error: every `delete` can run it). A class has at most one. A struct, an interface or an enum has none. Each of these is a compile-time error: `destructor 'delete()': a destructor takes no parameters`. `delete` is a reserved word, so no method can have that name: `void delete()` is a destructor written with a return type (an error), never a method.
+- **Shape.** `delete` and empty parentheses, no parameters, no return type, no modifier (`public`, `private` or `protected` on it is an error: every `delete` can run it). A class has at most one. A struct, an interface or an enum has none. Each of these is a compile-time error: `destructor 'delete()' takes no parameters`. `delete` is a reserved word, so no method can have that name: `void delete()` is a destructor written with a return type (an error), never a method.
 - **Only `delete` runs it.** It is never called (`x.delete()` does not exist). `delete x` runs the destructor of the object's dynamic class through the release entry of its method table, then frees the object: no cost beyond the call.
 - **The base classes.** After its own body, a destructor runs its base class's destructor, and so on up the hierarchy: derived first, base last. A class without a destructor whose base has one runs the base's. A base destructor is never called by hand.
 - **A destructor that fails** is a failure of the `delete` (see [A destructor that fails](#class-allocation)): the base destructors still run and the object is still freed.
@@ -2411,7 +2432,7 @@ public class Leaf : Base {
 **`new unique`, `new shared` and `weak h` are errors** that name the replacement:
 
 ```
-main.fly:8:13: error: 'new unique' was removed from the language: create the object with 'new' and release it with an explicit 'delete'
+main.fly:8:13: error[removed-allocation]: 'new unique' was removed from the language: create the object with 'new' and delete it with 'delete'
 ```
 
 > **A `new` requires `delete`.** An object belongs to the program until a `delete` releases it: leaving the scope of the variable that holds it releases nothing, and an object that is never deleted is reported at the end of `main` (see below).
@@ -2824,7 +2845,7 @@ void main() {
 
 `Wrapper<string>` and `Wrapper<int>` are entirely separate types: the compiler emits a distinct LLVM struct and a distinct set of methods for each instantiation. An object or a library holds only the instantiations its own code uses: one that a header merely names, in a field or a signature, costs a program nothing.
 
-**Static fields are one per generic class.** A `static` field of a generic class is a single variable shared by all its instantiations, named through the generic class (`Tally.made`), or bare inside it. Its initializer runs once, before `main` (see Field initializers in [§6.4](#class-members)). Because the field is shared, its type cannot name a type parameter: `static T last` is an error (`a static field of a generic class is one for all its instances: its type cannot name 'T'`).
+**Static fields are one per generic class.** A `static` field of a generic class is a single variable shared by all its instantiations, named through the generic class (`Tally.made`), or bare inside it. Its initializer runs once, before `main` (see Field initializers in [§6.4](#class-members)). Because the field is shared, its type cannot name a type parameter: `static T last` is an error (`static field 'x' cannot have a type that names 'T': a static field of a generic class is one for all its instances`).
 
 ```fly fragment
 class Tally<T> {
@@ -2985,10 +3006,10 @@ int    z     = Util.zero<int>()
 ```
 
 - Its type arguments are inferred from the arguments, or written (`map<string>(…)`), every one or none, as for a generic function ([6.7.3](#generic-functions)). A named function given as an argument gives the types of its signature. A lambda gives none: it takes its return type from the parameter, so `map` with a lambda is written `map<string>(…)`.
-- **A generic method is not virtual.** Each instance (`map<string>`, `map<int>`) is a method of its own, called directly; a class's table of virtual methods has a fixed number of slots, and a class compiled into a library could never hold one for every type a program picks. So an interface does not declare one (`a generic method is not virtual, and an interface declares only virtual methods: give the interface the type parameter`), it is not `abstract`, it overrides nothing and nothing overrides it (`it is a generic method of 'A', and a generic method is not overridden`). This is the rule of C++ and Rust; Go has no generic methods at all.
-- Its type parameters are new names. One with the name of a type parameter of its class is that parameter, restricted ([6.7.7](#restricted-methods)); written without a constraint it is an error (`'T' is a type parameter of its class: a method restates it only to add a constraint`).
+- **A generic method is not virtual.** Each instance (`map<string>`, `map<int>`) is a method of its own, called directly; a class's table of virtual methods has a fixed number of slots, and a class compiled into a library could never hold one for every type a program picks. So an interface does not declare one (`generic method 'm' in an interface: a generic method is not virtual, and an interface declares only virtual methods, so give the interface the type parameter`), it is not `abstract`, it overrides nothing and nothing overrides it (`'m' overrides a generic method of 'A': a generic method is not overridden`). This is the rule of C++ and Rust; Go has no generic methods at all.
+- Its type parameters are new names. One with the name of a type parameter of its class is that parameter, restricted ([6.7.7](#restricted-methods)); written without a constraint it is an error (`method 'm' restates 'T', a type parameter of its class, without a constraint: a method restates it only to add one`).
 - Its body is checked where it is written, with its type parameters abstract ([6.7.6](#template-body)); a constraint (`best<T : Comparable<T>>`) is checked at each call.
-- A class of a library ships the text of its generic methods in its `.fly.h`, and a program makes the instances it calls from it. A `private` method that text calls is declared in the header too, with a warning to the author (`private method 'bump' is declared in 'shelf.fly.h' because a generic method of its class calls it`).
+- A class of a library ships the text of its generic methods in its `.fly.h`, and a program makes the instances it calls from it. A `private` method that text calls is declared in the header too, with a warning to the author (`private method 'bump' is declared in 'shelf.fly.h': a generic method of its class calls it`).
 
 #### 6.7.5 Constraints {#generic-constraints}
 
@@ -3024,7 +3045,7 @@ Pen<Socket> p = null        // error: 'Socket' is not 'Animal' or a subclass of 
 - **A class** is satisfied by that class or a subclass.
 - In the body of a generic function or class, a method called on a value of type `T` is looked up in its constraint ([6.7.6](#template-body)): `a.compare(b)` above is `Comparable<T>`'s `compare`. Each instance still calls the real method of its type directly, never through the interface: there is no run-time cost.
 - The constraints travel in the text of a generic that a library ships in its `.fly.h`: a program instantiating it is checked against them.
-- A type parameter has **one** constraint: `T : A & B` is an error (`a type parameter has one constraint`).
+- A type parameter has **one** constraint: `T : A & B` is an error (`a type parameter has one constraint at most: write 'T : A', not 'T : A & B'`).
 
 **`Equatable`, `Comparable` and `Hashable`.** `fly.data` declares three interfaces the compiler knows:
 
@@ -3135,9 +3156,9 @@ Socket x = socks.max()                          // error: 'max' needs 'Socket' t
 - The `T` of `max` is not a new type: it is the class's `T`, restricted for this method. The method exists only for the instances that satisfy the constraint; calling it on another is an error at the call, and that instance has no code for it.
 - In its body `T` satisfies the class's constraint and the method's. Each place writes one constraint, so `Table<K : Hashable<K>, V>` with `List<K> sortedKeys<K : Comparable<K>>()` has a `K` that is `Hashable` and, in `sortedKeys`, `Comparable` too. If both constraints declare a method of the same name and parameters, calling it is ambiguous: `both constraints of the type parameter 'K' declare 'key': the call is ambiguous`.
 - A method that does not restrict `T` cannot call one that does: its body is checked with `T` as the class declares it ([6.7.6](#template-body)) — `'max' needs 'T' to implement 'Comparable<T>'`. One that restricts `T` the same way can.
-- Written without a constraint (`T get<T>()`) it restricts nothing: `'T' is a type parameter of its class: a method restates it only to add a constraint`.
+- Written without a constraint (`T get<T>()`) it restricts nothing: `method 'm' restates 'T', a type parameter of its class, without a constraint: a method restates it only to add one`.
 - It may declare type parameters of its own as well: `public U choose<T : Comparable<T>, U>(const U x, const U y)`. Its type arguments name only its own (`choose<string>(…)`): the restricted `T` is never written.
-- Like a generic method ([6.7.4](#generic-methods)) it is **not virtual**: an interface does not declare one, it is not `abstract`, it stands for no method of a base, and no method of a subclass stands for it (`it is a method of 'Box' that restricts its class's type parameter, and such a method is not overridden`).
+- Like a generic method ([6.7.4](#generic-methods)) it is **not virtual**: an interface does not declare one, it is not `abstract`, it stands for no method of a base, and no method of a subclass stands for it (`'m' overrides a method of 'Box' that restricts the type parameter of its class: such a method is not overridden`).
 - **A method without a slot of an instance is compiled only when it is called.** In an instance of a generic class (`List<int>`), a `private` method and one that restricts `T` get code only when some call reaches them (a `static` one is the generic class's own, above); the methods with a slot of the table of virtual methods are always compiled. This is the C++ rule for the members of a class template.
 
 #### 6.7.8 A List of Strings {#generics-list-of-strings}
@@ -3319,7 +3340,7 @@ void main() {
 
 Enumerations define a set of named constants. Enums **cannot extend** any other type.
 
-An enum has at least one constant (a variable of the enum starts at the first one), each constant is named once, and neither the enum nor a constant may be named by a reserved word ([2.1](#keywords)). Each is a compile error: `enum 'Mode' declares no constant: an enum has at least one`, `constant 'ON' is declared twice in enum 'Mode'`, `'while' is a reserved word and cannot be used as a name`.
+An enum has at least one constant (a variable of the enum starts at the first one), each constant is named once, and neither the enum nor a constant may be named by a reserved word ([2.1](#keywords)). Each is a compile error: `enum 'Mode' declares no constant: an enum has at least one`, `constant 'ON' is already declared in enum 'Mode'`, `'while' is a reserved word: it cannot be used as a name`.
 
 **Syntax:**
 ```
@@ -3954,11 +3975,11 @@ was written or generated, can overflow its stack:
   inside a block is a level deeper than the block, an expression a level deeper
   than its statement, and inside an expression each parenthesis, argument list,
   prefix operator (`!`, `-`, `++`, `--`), cast and assignment adds a level.
-  Past it: `nesting too deep (limit 256): blocks and expressions nest at most 256 levels`.
+  Past it: `nesting too deep: blocks and expressions nest at most 256 levels`.
 - **Expression length: at most 4096 operators** in one expression: binary
   operators, assignments, `? :`, `.` and `[ ]`, the sub-expressions included. A
   long chain (`x + x + x + …`) is a level of the tree for each operator, though it
-  is not nested. Past it: `expression too long (limit 4096 operators): split it with intermediate variables`.
+  is not nested. Past it: `expression too long: it has more than 4096 operators, split it with intermediate variables`.
 
 ```fly fragment
 int total = a1 + a2 + … + a5000     // 4999 operators: error
@@ -4276,9 +4297,9 @@ while it.hasNext() {
 }
 ```
 
-and the iterator is **deleted when the loop is left** — at its end, by a `break`, a `return`, or a failure from the body or from the iterator itself; a destructor of the iterator that fails is a failure of the loop (attached to the failure in flight when there is one). The item has the type `T` and is a copy of what `next()` gives, as a local initialized from it. Any other type is an error: `for-in requires an array or a class that implements 'Iterable<T>' (fly.data); type 'Box' does not`. A class of your own implements `Iterable<T>` to be walked (see [the API](@/docs/Fly-API-data.md#iterable)).
+and the iterator is **deleted when the loop is left** — at its end, by a `break`, a `return`, or a failure from the body or from the iterator itself; a destructor of the iterator that fails is a failure of the loop (attached to the failure in flight when there is one). The item has the type `T` and is a copy of what `next()` gives, as a local initialized from it. Any other type is an error: `'Box' cannot be iterated: 'for ... in' takes an array or a class that implements 'Iterable<T>' (fly.data)`. A class of your own implements `Iterable<T>` to be walked (see [the API](@/docs/Fly-API-data.md#iterable)).
 
-**The loop variable is read-only.** The variable of a `for … in` — over an array, an `Iterable<T>` or a range — is a copy of the element, or the counter's value: a new value in it would change neither the collection nor the count, so assigning it is a compile error, `cannot assign to 'x': it is the variable of a 'for … in'`. The same holds for `+=` and the other compound assignments, `++` and `--`, a receiver of a multi-assignment, and passing it to a parameter that is not `const`. What it refers to stays writable: a field (`c.count = 1`), an element (`row[0] = 9`), and `delete c` deletes the object it holds. To change the value, copy it into a variable of your own (`int n = i`).
+**The loop variable is read-only.** The variable of a `for … in` — over an array, an `Iterable<T>` or a range — is a copy of the element, or the counter's value: a new value in it would change neither the collection nor the count, so assigning it is a compile error, `cannot assign to 'x': it is the variable of a 'for ... in'`. The same holds for `+=` and the other compound assignments, `++` and `--`, a receiver of a multi-assignment, and passing it to a parameter that is not `const`. What it refers to stays writable: a field (`c.count = 1`), an element (`row[0] = 9`), and `delete c` deletes the object it holds. To change the value, copy it into a variable of your own (`int n = i`).
 
 ```fly compile_fail
 void main() {
@@ -4312,7 +4333,7 @@ void main() {
 ```
 
 - A range is written only after `for x in`: it is not a value, nothing is allocated, and the loop compiles to a counter. Anywhere else it is an error: `a range 'a..b' is written only after 'for x in': it is not a value`.
-- The bounds are integers, each evaluated once, before the loop. `i` has the wider of their two types, and each bound goes into it as an initializer would: an integer literal takes the other bound's type (`0..xs.size()` counts in `pointer`), a signed bound with an unsigned one is the usual error that asks for a cast, and a bound that is not an integer is `the bounds of a range 'a..b' are integers; here 'int' and 'double'`.
+- The bounds are integers, each evaluated once, before the loop. `i` has the wider of their two types, and each bound goes into it as an initializer would: an integer literal takes the other bound's type (`0..xs.size()` counts in `pointer`), a signed bound with an unsigned one is the usual error that asks for a cast, and a bound that is not an integer is `the bounds of a range 'a..b' are integers, here 'int' and 'double'`.
 - `a > b` runs nothing. The loop never steps past `b`, so `b` may be the largest value of its type (`0..255` over a `byte`) without an overflow.
 - `..` binds looser than arithmetic: `n - 1..n + 1` is `(n - 1)..(n + 1)`.
 - A number stops before `..`: `0..3` is `0`, `..`, `3`. A `double` may still end in a dot (`1.`), and `2.5.3` is still an invalid number.
@@ -4358,7 +4379,7 @@ BreakStmt ::= 'break'
 
 `break` leaves the innermost loop (`while`, `for`, for-in) or `switch` that holds it, and
 the program goes on after it: in nested loops only the inner one ends. Outside a loop
-and a `switch` it is an error, `'break' can only appear inside a loop or a switch`.
+and a `switch` it is an error, `'break' is written only inside a loop or a switch`.
 
 **Examples:**
 ```fly fragment
@@ -4535,12 +4556,12 @@ void main() {
   (`error AppError.NO_USER (2): no such user`). A program or a library keeps its
   codes in an enum with written values, and numbers them freely.
 - **`0` is not a code**: it means "no failure". A constant `0` is a compile
-  error (`the code of a fail cannot be 0, which means no failure ('0')`, the same
+  error (`the code of a 'fail' cannot be 0, which means no failure ('0')`, the same
   for an enum constant whose value is `0`), and a variable that holds `0` at run
   time fails with the code `1`.
 
 Any other operand is an error: a `float`, a `bool`, a struct, an array, two
-codes or two messages (`fail takes at most one string message`). **A failure
+codes or two messages (`'fail' takes one string message at most`). **A failure
 carries no object**: `fail new MyError()` and
 `fail 1, "oops", new Ctx()` are compile errors, `a fail carries no object
 ('Ctx'): it takes a code (an integer or an enum value) and a string message`.
@@ -4630,8 +4651,8 @@ error 134: a failure cannot leave the nofail function 'at'
 ```
 
 - A failure handled inside does not leave: a `nofail` function may call functions that fail, inside a `handle`.
-- A `fail` written in a `nofail` function outside every `handle` is a compile error, since it certainly leaves: `'fail' cannot leave the nofail function 'check': handle it inside, or drop 'nofail'`.
-- An override of a `nofail` method, and the method that stands for a `nofail` interface method — the class's own or one it inherits from a base class — repeat `nofail`: `'area' must be declared 'nofail': the method it overrides of 'Shape' is, and its callers do not check for a failure`. An override may add `nofail` to a method that can fail.
+- A `fail` written in a `nofail` function outside every `handle` is a compile error, since it certainly leaves: `'fail' cannot leave the nofail function 'check': handle the failure inside, or remove 'nofail'`.
+- An override of a `nofail` method, and the method that stands for a `nofail` interface method — the class's own or one it inherits from a base class — repeat `nofail`: `'area' must be declared 'nofail': the method it overrides in 'Shape' is, and its callers do not check for a failure`. An override may add `nofail` to a method that can fail.
 - A constructor can be `nofail` too: `public Box() nofail { }`.
 - `nofail` does not change how the function is called: it still receives the error pointer.
 
@@ -5119,7 +5140,7 @@ namespace company.project.module
 - **A source file is named after what it holds**: the last segment of its namespace, or a class, struct, interface, enum or suite it declares, or a function it declares, compared exactly. `json/parser.fly` in `namespace json.parser`, `Map.fly` declaring `class Map` and `parse.fly` declaring `parse()` are named after what they hold; `helpers.fly` in `namespace json` that declares `parse()` is not, and compiles with a warning ([CLI: Warnings](@/docs/Fly-CLI.md#warnings)):
 
   ```text
-  helpers.fly:1:1: warning: file name 'helpers' is not the namespace, a type or a function of this file [module-name]
+  helpers.fly:1:1: warning[module-name]: file name 'helpers' is not the namespace, a type or a function of this file
   ```
 
   A name is never an error. A header and a file with no namespace and no declaration are not checked.
@@ -5354,8 +5375,8 @@ with `fly.`:
 A call to either from any other module is an error:
 
 ```text
-main.fly:2:17: error: 'fly.runtime.proc_exit' can only be called from the standard library
-(namespace fly.*): use fly.mem or a std function
+main.fly:2:17: error[privileged-call]: 'fly.runtime.proc_exit' is called only from the standard library
+(namespace 'fly.*'): use 'fly.mem' or a function of the standard library
 ```
 
 User code reaches raw memory through **`fly.mem`**, and everything else through a std
@@ -5475,7 +5496,7 @@ the header as source, with the `header-private` warning, because the code that
 instantiates the generic must be able to call it:
 
 ```text
-util.fly:2:13: warning: private 'helper' is shipped as readable source in 'util.fly.h' because a generic template in this module uses it [header-private]
+util.fly:2:13: warning[header-private]: private 'helper' is shipped as readable source in 'util.fly.h': a generic template of this module uses it
 ```
 
 Its symbol carries the file name.
@@ -5900,7 +5921,7 @@ void main() {
 }
 ```
 
-The compiler holds them to that meaning: an `abstract` method has no body (`'area': an abstract method has no body`), a method without a body (abstract, with or without the word) is declared only in an abstract class or an interface, and a class is not both `final` and `abstract` (`'Shape': a class cannot be both 'final' and 'abstract'`). On a function declared outside a class, `final` is accepted and has no effect. `new` on an `abstract` class is an error, and a `final` class or method has no subclass or override ([6.8](#inheritance)):
+The compiler holds them to that meaning: an `abstract` method has no body (`abstract method 'area' has a body: an abstract method has none`), a method without a body (abstract, with or without the word) is declared only in an abstract class or an interface, and a class is not both `final` and `abstract` (`class 'Shape' cannot be both 'final' and 'abstract'`). On a function declared outside a class, `final` is accepted and has no effect. `new` on an `abstract` class is an error, and a `final` class or method has no subclass or override ([6.8](#inheritance)):
 
 ```fly compile_fail
 abstract class Shape {
@@ -6323,10 +6344,10 @@ void main() {
 
 A warning reports code that is valid but probably not what was meant. A warning never
 changes the meaning of a program: the program compiled is the same with or without it.
-Its message ends with its name in brackets:
+Its name is in brackets after the level, as for every diagnostic ([1.1](#diagnostics)):
 
 ```text
-main.fly:2:9: warning: unused variable 'count' [unused-variable]
+main.fly:2:9: warning[unused-variable]: unused variable 'count'
 ```
 
 `--no-warn=<name>` switches one warning off, and `--warnings-as-errors` makes every
@@ -6344,7 +6365,8 @@ warning that is reported an error that fails the build
 | `missing-const` | a parameter without `const` that the body never writes: an assignment, `++`/`--`, a receiver of a multi-assignment, an argument to a parameter that is not `const` and `delete` write it; a write to a field or an element through it does not. Not for a name that starts with `_`, a generic function or class, nor a method with a slot in the method table |
 | `free-not-destructor` | a class that declares a method `free()` without parameters and has no destructor in its hierarchy: `delete` does not call `free()` ([Destructors](#destructors)) |
 | `module-name` | a source file whose name is not the last segment of its namespace, nor a class, struct, interface, enum, suite or function it declares ([10.1](#namespace-declaration)). Not for a header, nor for a file with no namespace and no declaration |
-| `header-private` | building a library: a `private` function that a template calls, shipped as source in the header, or a `private` method that a generic method calls, declared in the header ([13.2](#library-headers)) |
+| `header-private` | building a library: a `private` function that a template calls, shipped as source in the header ([13.2](#library-headers)) |
+| `header-private-method` | building a library: a `private` method that a generic method calls, declared in the header ([13.2](#library-headers)) |
 | `lib-default-namespace` | building a library: a file with no `namespace` that declares something public, which the library does not export ([13.1](#library-exports)) |
 
 ### 14.2 Examples {#warning-examples}
@@ -6518,7 +6540,7 @@ void main() {
 }
 ```
 
-**Note:** Block comments can span multiple lines; they are never documentation ([12.4](#documentation-comments)). Block comments do not nest: the first `*/` ends the comment. A block comment ends only at a literal `*/`: since Fly has no line-splicing, a backslash-newline between `*` and `/` does not terminate the comment. A block comment, a string, a character or a raw string literal that the end of the file leaves open is a compile-time error, reported where it starts (`unterminated comment: the closing '*/' is missing`), after the last declaration too.
+**Note:** Block comments can span multiple lines; they are never documentation ([12.4](#documentation-comments)). Block comments do not nest: the first `*/` ends the comment. A block comment ends only at a literal `*/`: since Fly has no line-splicing, a backslash-newline between `*` and `/` does not terminate the comment. A block comment, a string, a character or a raw string literal that the end of the file leaves open is a compile-time error, reported where it starts (`unterminated comment: expected the closing '*/'`), after the last declaration too.
 
 ### 15.3 No Line Splicing {#no-line-splicing}
 
@@ -7078,7 +7100,7 @@ struct      suite       switch      test        true
 uint        ulong       ushort      void        while
 ```
 
-> `this` is **not** a reserved keyword (see [Section 2.1](#keywords)), and neither is `out`. `nofail`, `wipe` and `wait` are modifiers after a parameter list and names everywhere else. `unique`, `shared` and `weak` are ordinary names; `new unique C()`, `new shared C()` and `weak h` are errors that name the replacement (`'new unique' was removed from the language: create the object with 'new' and release it with an explicit 'delete'`; see [Releasing is written by the program](#explicit-release)).
+> `this` is **not** a reserved keyword (see [Section 2.1](#keywords)), and neither is `out`. `nofail`, `wipe` and `wait` are modifiers after a parameter list and names everywhere else. `unique`, `shared` and `weak` are ordinary names; `new unique C()`, `new shared C()` and `weak h` are errors that name the replacement (`'new unique' was removed from the language: create the object with 'new' and delete it with 'delete'`; see [Releasing is written by the program](#explicit-release)).
 
 ---
 
@@ -7104,7 +7126,7 @@ The binary operators of one level associate left to right.
 > - a **comparison as the operand of a bitwise or shift operator** — `flags & mask == 0`, `a == b & c` — is rejected: write `(flags & mask) == 0`. Comparisons joined by `&&` or `||` (`a == b && c < d`) mean the same in every language and stay legal.
 >
 > ```
-> main.fly:4:14: error: '&' binds looser than the comparison '==' in Fly ('a & b == c' means 'a & (b == c)'): add parentheses
+> main.fly:4:14: error[comparison-precedence]: '&' binds looser than the comparison '==' in Fly ('a & b == c' means 'a & (b == c)'): add parentheses
 > ```
 
 ---
@@ -7203,7 +7225,7 @@ A `fail` carries a code and, optionally, a message:
 - **string message**: `fail "Error message"`, `fail "Not found"` (code 1)
 - **code and message**: `fail 404, "Not found"`, `fail LoadError.NOT_FOUND, "no such file"`
 
-A `fail` carries no object: `fail e` with `e` an object is an error (`a fail carries no object ('E'): it takes a code (an integer or an enum value) and a string message`).
+A `fail` carries no object: `fail e` with `e` an object is an error (`'fail' carries no object ('E'): it takes a code (an integer or an enum value) and a string message`).
 
 ### Key Points {#errors-key-points}
 <!-- informative -->

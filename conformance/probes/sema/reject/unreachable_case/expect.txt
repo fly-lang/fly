@@ -1,1 +1,1 @@
-unreachable code
+main.fly:6:13: error[unreachable-code]

@@ -1,1 +1,2 @@
-cannot assign to 'A'
+main.fly:9:9: error[const-assign]
+'A'

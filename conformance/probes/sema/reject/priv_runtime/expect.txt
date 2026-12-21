@@ -1,1 +1,2 @@
-'fly.runtime.proc_exit' can only be called from the standard library
+main.fly:2:17: error[privileged-call]
+'fly.runtime.proc_exit'

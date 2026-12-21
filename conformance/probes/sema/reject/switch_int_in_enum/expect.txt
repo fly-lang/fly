@@ -1,1 +1,2 @@
-in a switch over 'Color'
+main.fly:10:14: error[case-type]
+'Color'

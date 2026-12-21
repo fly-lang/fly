@@ -1,1 +1,2 @@
-'h' must return a value on every path
+main.fly:6:1: error[missing-return]
+'h'

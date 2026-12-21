@@ -1,1 +1,3 @@
-'Sock' does not implement 'Hashable<Sock>'
+main.fly:11:9: error[constraint-not-implemented]
+'Sock'
+'Hashable<Sock>'

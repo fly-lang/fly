@@ -1,1 +1,2 @@
-'fail' cannot leave the nofail function 'go'
+main.fly:7:9: error[fail-in-nofail]
+'go'

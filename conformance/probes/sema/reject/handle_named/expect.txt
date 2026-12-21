@@ -1,2 +1,2 @@
-'error' is not a declarable type
+main.fly:8:5: error[error-type-declared]
 !unclosed block

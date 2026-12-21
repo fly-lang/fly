@@ -1,1 +1,2 @@
-'super' cannot be used inside a lambda
+main.fly:10:26: error[bad-capture]
+'super'

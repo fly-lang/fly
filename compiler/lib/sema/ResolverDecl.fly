@@ -27,7 +27,7 @@ public class ResolverDecl {
         // only a header declares a function without a body (Reference 5.1): in a
         // source, a call to it would have nothing to run
         if node.getBody() == null && r.isCurrentModuleHeader() == false {
-            r.diagStr(node.getNameLoc(), DiagID.err_sema_function_no_body, node.getName())
+            r.diagStr(node.getNameLoc(), DiagID.function_without_body, node.getName())
         }
 
         // Generic TEMPLATE: record its type params (declaration order — needed
@@ -166,30 +166,26 @@ public class ResolverDecl {
         // (fly-lang/fly#429); `nofail` on `main` would hide its exit code
         if node.isWipe() {
             if str.equals(node.getName(), "main") {
-                r.diagStr2(node.getNameLoc(), DiagID.err_sema_wipe_placement, "main",
-                    "the end of main already frees every object")
+                r.diag(node.getNameLoc(), DiagID.wipe_main)
             } elsif node.getBody() == null {
-                r.diagStr2(node.getNameLoc(), DiagID.err_sema_wipe_placement, node.getName(),
-                    "a function without a body has nothing to free")
+                r.diagStr(node.getNameLoc(), DiagID.wipe_without_body, node.getName())
             }
         }
         // `wait` waits for the threads a body started, and the end of `main`
         // waits for every thread already (fly-lang/fly#433)
         if node.isWait() {
             if str.equals(node.getName(), "main") {
-                r.diagStr2(node.getNameLoc(), DiagID.err_sema_wait_placement, "main",
-                    "the end of main already waits for every thread")
+                r.diag(node.getNameLoc(), DiagID.wait_main)
             } elsif node.getBody() == null {
-                r.diagStr2(node.getNameLoc(), DiagID.err_sema_wait_placement, node.getName(),
-                    "a function without a body starts no thread")
+                r.diagStr(node.getNameLoc(), DiagID.wait_without_body, node.getName())
             }
         }
         if node.isNofail() && str.equals(node.getName(), "main") {
-            r.diag(node.getNameLoc(), DiagID.err_sema_main_nofail)
+            r.diag(node.getNameLoc(), DiagID.main_nofail)
         }
         if str.equals(node.getName(), "main") && params.size() > 0 {
             ASTParam p0 = params.get(0)
-            r.diag(p0.getLoc(), DiagID.err_sema_main_params)
+            r.diag(p0.getLoc(), DiagID.main_parameters)
             i = (int)params.size()
         }
         while i < params.size() {
@@ -228,7 +224,7 @@ public class ResolverDecl {
                 }
             }
             if mainBadRet {
-                r.diag(node.getLoc(), DiagID.err_sema_main_with_return)
+                r.diag(node.getLoc(), DiagID.main_not_void)
                 // Degrade it to `void main()` for everything downstream. Emitting the
                 // diagnostic is not enough on its own: a caller that keeps going after
                 // an error (cgIR, which the test suites use to compile in-process) would
@@ -260,7 +256,7 @@ public class ResolverDecl {
                 }
             }
             if mainMulti {
-                r.diag(node.getLoc(), DiagID.err_sema_main_with_return)
+                r.diag(node.getLoc(), DiagID.main_not_void)
             } else {
                 int ri = 0
                 while ri < rts.size() {
@@ -441,7 +437,7 @@ public class ResolverDecl {
             if fb.getOutParamCount() > 0 {
                 if body.getContent().size() > 0 {
                     if r.getStmtExits() == false {
-                        r.diagStr(af.getLoc(), DiagID.err_sema_missing_return, af.getName())
+                        r.diagStr(af.getLoc(), DiagID.missing_return, af.getName())
                     }
                 }
             }
@@ -516,7 +512,7 @@ public class ResolverDecl {
                     }
                 }
                 if quiet == false {
-                    r.diagStr(s.getDeclLoc(), DiagID.warn_sema_param_missing_const, s.getName())
+                    r.diagStr(s.getDeclLoc(), DiagID.missing_const, s.getName())
                 }
             }
             i = i + 1

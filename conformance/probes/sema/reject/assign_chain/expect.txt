@@ -1,1 +1,2 @@
-cannot assign to a constant
+main.fly:3:12: error[not-assignable]
+a constant

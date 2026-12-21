@@ -1,1 +1,4 @@
-'pick' needs 'Sock' to implement 'Comparable<Sock>'
+main.fly:25:15: error[restricted-not-implemented]
+'pick'
+'Sock'
+'Comparable<Sock>'

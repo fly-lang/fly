@@ -1,30 +1,84 @@
-main.fly:21:24: error: cannot assign a value of type 'null' to a variable of type 'int'
-main.fly:29:28: error: cannot assign a value of type 'null' to a variable of type 'array'
-main.fly:29:51: error: cannot assign a value of type 'null' to a variable of type 'string'
-main.fly:14:16: error: cannot assign a value of type 'null' to a variable of type 'int'
-main.fly:18:5: error: cannot assign a value of type 'null' to a variable of type 'int'
-main.fly:26:5: error: cannot assign a value of type 'null' to a variable of type 'string'
-main.fly:34:11: error: cannot assign a value of type 'null' to a variable of type 'T'
-main.fly:39:13: error: cannot assign a value of type 'null' to a variable of type 'int'
-main.fly:40:14: error: cannot assign a value of type 'null' to a variable of type 'long'
-main.fly:41:16: error: cannot assign a value of type 'null' to a variable of type 'double'
-main.fly:42:14: error: cannot assign a value of type 'null' to a variable of type 'bool'
-main.fly:43:15: error: cannot assign a value of type 'null' to a variable of type 'Color'
-main.fly:44:11: error: cannot assign a value of type 'null' to a variable of type 'P'
-main.fly:45:16: error: cannot assign a value of type 'null' to a variable of type 'int'
-main.fly:46:20: error: cannot assign a value of type 'null' to a variable of type 'int'
-main.fly:47:11: error: cannot assign a value of type 'null' to a variable of type 'int'
-main.fly:48:7: error: cannot assign a value of type 'null' to a variable of type 'int'
-main.fly:49:10: error: invalid cast: 'null' cannot be converted to 'int'; these types are not compatible
-main.fly:50:9: error: the two branches of '?:' have no common type: 'int' and 'null'
-main.fly:51:11: error: the two branches of '?:' have no common type: 'null' and 'P'
-main.fly:52:16: error: cannot assign a value of type 'null' to a variable of type 'string'
-main.fly:53:7: error: cannot assign a value of type 'null' to a variable of type 'string'
-main.fly:54:9: error: the two branches of '?:' have no common type: 'string' and 'null'
-main.fly:55:10: error: invalid cast: 'null' cannot be converted to 'string'; these types are not compatible
-main.fly:56:25: error: cannot assign a value of type 'null' to a variable of type 'string'
-main.fly:57:11: error: cannot assign a value of type 'null' to a variable of type 'string'
-main.fly:58:16: error: cannot assign a value of type 'null' to a variable of type 'array'
-main.fly:59:8: error: cannot assign a value of type 'null' to a variable of type 'array'
-main.fly:60:16: error: the two branches of '?:' have no common type: 'null' and 'null'
+main.fly:21:24: error[type-mismatch]
+'null'
+'int'
+main.fly:29:28: error[type-mismatch]
+'null'
+'array'
+main.fly:29:51: error[type-mismatch]
+'null'
+'string'
+main.fly:14:16: error[type-mismatch]
+'null'
+'int'
+main.fly:18:5: error[type-mismatch]
+'null'
+'int'
+main.fly:26:5: error[type-mismatch]
+'null'
+'string'
+main.fly:34:11: error[type-mismatch]
+'null'
+'T'
+main.fly:39:13: error[type-mismatch]
+'null'
+'int'
+main.fly:40:14: error[type-mismatch]
+'null'
+'long'
+main.fly:41:16: error[type-mismatch]
+'null'
+'double'
+main.fly:42:14: error[type-mismatch]
+'null'
+'bool'
+main.fly:43:15: error[type-mismatch]
+'null'
+'Color'
+main.fly:44:11: error[type-mismatch]
+'null'
+'P'
+main.fly:45:16: error[type-mismatch]
+'null'
+'int'
+main.fly:46:20: error[type-mismatch]
+'null'
+'int'
+main.fly:47:11: error[type-mismatch]
+'null'
+'int'
+main.fly:48:7: error[type-mismatch]
+'null'
+'int'
+main.fly:49:10: error[invalid-cast]
+'null'
+'int'
+main.fly:50:9: error[ternary-types]
+'int' and 'null'
+main.fly:51:11: error[ternary-types]
+'null' and 'P'
+main.fly:52:16: error[type-mismatch]
+'null'
+'string'
+main.fly:53:7: error[type-mismatch]
+'null'
+'string'
+main.fly:54:9: error[ternary-types]
+'string' and 'null'
+main.fly:55:10: error[invalid-cast]
+'null'
+'string'
+main.fly:56:25: error[type-mismatch]
+'null'
+'string'
+main.fly:57:11: error[type-mismatch]
+'null'
+'string'
+main.fly:58:16: error[type-mismatch]
+'null'
+'array'
+main.fly:59:8: error[type-mismatch]
+'null'
+'array'
+main.fly:60:16: error[ternary-types]
+'null' and 'null'
 !backend

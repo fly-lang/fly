@@ -1,1 +1,1 @@
-array declaration must specify either a size
+main.fly:4:5: error[array-without-size]

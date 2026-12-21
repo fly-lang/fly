@@ -1,1 +1,2 @@
+main.fly:6:16: error[not-assignable]
 a handled failure

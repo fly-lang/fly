@@ -105,7 +105,7 @@ public class ResolverBound {
                 SemaType st = r.getCurrentType()
                 if st != null {
                     if ResolverBound.boundClass(st) == null {
-                        r.diagStr(bt.getLoc(), DiagID.err_sema_bound_not_type, ResolverBound.display(st))
+                        r.diagStr(bt.getLoc(), DiagID.bad_constraint, ResolverBound.display(st))
                     } else {
                         sp.setBound(st)
                     }
@@ -194,9 +194,9 @@ public class ResolverBound {
                     string key = "{bc.loc.getRawEncoding()}:{an}{bn}"
                     if r.firstBoundReport(key) {
                         if bcls.getClassKind() == SemaClassKind.INTERFACE {
-                            r.diagStr2(bc.loc, DiagID.err_sema_bound_unsatisfied, an, bn)
+                            r.diagStr2(bc.loc, DiagID.constraint_not_implemented, an, bn)
                         } else {
-                            r.diagStr2(bc.loc, DiagID.err_sema_bound_not_subclass, an, bn)
+                            r.diagStr2(bc.loc, DiagID.constraint_not_subclass, an, bn)
                         }
                     }
                 }
@@ -473,9 +473,9 @@ public class ResolverBound {
         SemaClassType bcls = ResolverBound.boundClass(b)
         string bn = ResolverBound.display(b)
         if bcls != null && bcls.getClassKind() == SemaClassKind.CLASS {
-            r.diagStr3(loc, DiagID.err_sema_restricted_not_subclass, name, typeName, bn)
+            r.diagStr3(loc, DiagID.restricted_not_subclass, name, typeName, bn)
         } else {
-            r.diagStr3(loc, DiagID.err_sema_restricted_unsatisfied, name, typeName, bn)
+            r.diagStr3(loc, DiagID.restricted_not_implemented, name, typeName, bn)
         }
     }
 

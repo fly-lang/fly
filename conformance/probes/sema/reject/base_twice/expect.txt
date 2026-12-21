@@ -1,1 +1,2 @@
-'Shape' is listed twice among the bases
+main.fly:6:23: error[base-twice]
+'Shape'

@@ -1,1 +1,1 @@
-'expect fail' takes the exit code the case must end with
+main.fly:9:23: error[case-expect-code]

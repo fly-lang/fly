@@ -1,2 +1,2 @@
-main.fly:6:16: error
-'super' names the base class: 'A' has no base class
+main.fly:6:16: error[super-without-base]
+'A'

@@ -1,1 +1,3 @@
-'Pt' is not public in namespace 'probe.shapes'
+error[not-public]
+'Pt'
+namespace 'probe.shapes'

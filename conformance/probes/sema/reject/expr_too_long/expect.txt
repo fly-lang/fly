@@ -1,1 +1,2 @@
-expression too long (limit 4096 operators)
+main.fly:4:16399: error[expression-too-long]
+4096

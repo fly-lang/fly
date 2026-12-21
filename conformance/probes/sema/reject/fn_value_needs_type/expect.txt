@@ -1,1 +1,2 @@
-'size' is overloaded or generic: as a value it needs a function type to choose one
+main.fly:11:9: error[function-value-ambiguous]
+'size'

@@ -4,7 +4,6 @@ import fly.compiler.basic.*
 import fly.compiler.ast.*
 import fly.compiler.parser.*
 import fly.data.*
-import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
 // ParserFunction — parameter and generic-type-parameter parsing, split out of
@@ -33,7 +32,7 @@ public class ParserFunction {
                 // one constraint per parameter: `T : A & B` is refused, then
                 // read on so the rest of the list parses
                 while p.curIsPunct("&") {
-                    p.noteDecl(p.curLoc(), "t", "a type parameter has one constraint")
+                    p.noteDecl(p.curLoc(), "b", "")
                     p.bump()
                     ASTType _extra = p.parseType()
                 }
@@ -72,13 +71,12 @@ public class ParserFunction {
                 p.checkDeclName()
                 nm = p.curText()
                 if p.hasName(seen, nm) {
-                    p.noteDecl(nloc, "t",
-                        str.concat(str.concat("parameter '", nm), "' is declared twice"))
+                    p.noteDecl(nloc, "p", nm)
                 }
                 seen.add(nm)
                 p.bump()
             } else {
-                p.reportErr(DiagID.err_parser_invalid_param)
+                p.reportErr(DiagID.expected_parameter)
             }
             ASTParam param = ASTBuilder.CreateParam(loc, ty, nm, pmods, null)
             param.setNameLoc(nloc)

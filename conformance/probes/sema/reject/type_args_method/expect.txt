@@ -1,1 +1,2 @@
-'m' takes no type arguments: it is not generic
+main.fly:13:15: error[not-generic]
+'m'

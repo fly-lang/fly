@@ -1,1 +1,3 @@
-'Mode' is not public in namespace 'lib.util'
+main.fly:9:17: error[not-public]
+'Mode'
+namespace 'lib.util'

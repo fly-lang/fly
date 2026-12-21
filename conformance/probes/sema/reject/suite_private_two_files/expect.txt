@@ -1,1 +1,3 @@
-'pick' is private to 'one.fly' and to 'two.fly'
+main.fly:9:21: error[private-ambiguous-file]
+'pick'
+'one.fly' and to 'two.fly'

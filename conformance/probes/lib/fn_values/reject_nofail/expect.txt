@@ -1,1 +1,2 @@
-'square' can fail: the parameter expects a nofail function
+error[function-argument-can-fail]
+'square'

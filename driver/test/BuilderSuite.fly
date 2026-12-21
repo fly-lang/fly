@@ -512,11 +512,11 @@ suite BuilderSuite {
             assert.assertFalse(b.insideProject("src/../../a.fly"), 528)
             assert.assertTrue(b.insideProject(path.join(path.absolute("."), "x.fly")), 529)
             Target empty = new Target("e", "e", "", "")
-            assert.assertStr(b.pathError(empty), "target 'e': no path (the source file to build)", 530)
+            assert.assertStr(b.pathError(empty), "error[target-without-path]: target 'e' has no path: the source file it builds", 530)
             Target above = new Target("u", "u", "../a.fly", "")
-            assert.assertStr(b.pathError(above), "target 'u': path '../a.fly' is outside the project", 534)
+            assert.assertStr(b.pathError(above), "error[target-outside]: target 'u': the path '../a.fly' is outside the project", 534)
             Target gone = new Target("g", "g", "no/such/file.fly", "")
-            assert.assertStr(b.pathError(gone), "target 'g': path 'no/such/file.fly' does not exist", 535)
+            assert.assertStr(b.pathError(gone), "error[target-path-missing]: target 'g': the path 'no/such/file.fly' does not exist", 535)
             delete gone
             delete above
             delete empty
@@ -778,10 +778,11 @@ suite BuilderSuite {
             assert.assertTrue(okRoot, 686)
             assert.assertEqI(rootClaimed, 2, 687)
             assert.assertFalse(okFly, 688)
-            string wantClash = "error: namespace 'util' is declared by package 'a' and by package 'b'"
-            string wantFly = "error: package 'b' declares namespace 'fly.str': 'fly.*' belongs to the Fly toolchain"
-            assert.assertStr(clash, wantClash, 689)
-            assert.assertStr(flyMsg, wantFly, 690)
+            string wantClash = "error[namespace-two-packages]: namespace 'util' is declared by package 'a' ('"
+            string wantFly = "error[reserved-namespace-dependency]: package 'b' declares the namespace 'fly.str' in '"
+            assert.assertTrue(str.startsWith(clash, wantClash) && str.contains(clash, "and by package 'b' ('"), 689)
+            assert.assertTrue(str.startsWith(flyMsg, wantFly) && str.endsWith(flyMsg, "': 'fly.*' belongs to the Fly toolchain"),
+                              690)
             delete files3
             delete owners3
             delete nss3

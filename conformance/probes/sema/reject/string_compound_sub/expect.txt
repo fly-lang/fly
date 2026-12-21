@@ -1,1 +1,2 @@
-this operator cannot be applied to operands of type 'string' and 'string'
+main.fly:5:7: error[binary-operand-types]
+'string' and 'string'

@@ -1,1 +1,3 @@
-'mid' is protected in 'Box'
+error[protected-access]
+'mid'
+'Box'

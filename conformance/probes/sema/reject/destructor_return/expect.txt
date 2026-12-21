@@ -1,1 +1,1 @@
-a destructor has no return type
+main.fly:7:10: error[destructor-return-type]

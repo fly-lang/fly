@@ -1,1 +1,3 @@
-'Rock' does not implement 'Comparable<Rock>'
+error[constraint-not-implemented]
+'Rock'
+'Comparable<Rock>'

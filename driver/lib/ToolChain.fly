@@ -11,7 +11,6 @@ import fly.data.List
 import fly.os.fs
 import fly.os.path
 import fly.os.env
-import fly.os.io
 import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -330,7 +329,7 @@ public class ToolChain {
             rc = quiet.exec(alt, h)
         }
         if notStarted(rc) {
-            io.printErrLn("error: linker not found: {prog} / {alt}")
+            diagReport(DiagID.linker_not_found, prog, alt)
         }
         return rc == 0
     }
@@ -375,9 +374,9 @@ public class ToolChain {
         int rc = quiet.exec(p, h)
         delete h
         if notStarted(rc) {
-            io.printErrLn("warning: dsymutil not found: the program has no debug information")
+            diagReport(DiagID.dsymutil_not_found)
         } elsif rc != 0 {
-            io.printErrLn("warning: dsymutil failed: the program has no debug information")
+            diagReport(DiagID.dsymutil_failed)
         }
     }
 
@@ -394,7 +393,7 @@ public class ToolChain {
         string objFiles = this.dropHeaders(inFilesSemi)
         if frontendOpts.getCreateLibrary() {
             // The ToolChain archives nothing: a --lib build is not linked (Driver.run).
-            io.printErrLn("error: library archiving (Archiver) not ported in the self-host")
+            diagReport(DiagID.archiving_not_ported)
             return false
         }
         if this.t.isOSDarwin() {
@@ -494,7 +493,7 @@ public class ToolChain {
             this.codeGenOpts.setShared(wasShared)
             this.codeGenOpts.setEnableTls(wasTls)
             if ok == false {
-                io.printErrLn("error: cannot link the shared runtime '{rt}'")
+                diagReport(DiagID.shared_runtime_not_linked, rt)
                 return false
             }
         }
@@ -707,7 +706,7 @@ public class ToolChain {
 
         string ldm = this.getLDMOption()
         if str.isEmpty(ldm) {
-            io.printErrLn(str.concat("error: unknown target triple: ", this.t.getTriple()))
+            diagReport(DiagID.unknown_target, this.t.getTriple())
             delete h
             return false
         }
@@ -845,7 +844,7 @@ public class ToolChain {
         // compiler-rt builtins
         string builtins = this.GetCompilerRTBuiltinsPath()
         if str.isEmpty(builtins) {
-            io.printErrLn(str.concat("error: compiler-rt builtins not found for ", this.t.getTriple()))
+            diagReport(DiagID.builtins_not_found, this.t.getTriple())
             delete h
             return false
         }
@@ -872,7 +871,7 @@ public class ToolChain {
         if this.t.isOSBinFormatELF() {
             ok = this.runLinker("ld.lld", "ld", h)
         } else {
-            io.printErrLn(str.concat("error: unsupported object format for target ", this.t.getTriple()))
+            diagReport(DiagID.unsupported_object_format, this.t.getTriple())
         }
         delete h
         return ok
@@ -899,7 +898,7 @@ public class ToolChain {
             h.add("-syslibroot")
             h.add(sdk)
         } else {
-            io.printErrLn("warning: no macOS SDK found (xcode-select --install); linking without -syslibroot")
+            diagReport(DiagID.no_macos_sdk)
         }
         // A dynamic library (--lib-dyn) has no entry point.
         if this.codeGenOpts.getShared() {
@@ -971,7 +970,7 @@ public class ToolChain {
                 this.runDsymutil(machOut)
             }
         } else {
-            io.printErrLn(str.concat("error: unsupported object format for target ", this.t.getTriple()))
+            diagReport(DiagID.unsupported_object_format, this.t.getTriple())
         }
         delete h
         return ok
@@ -1073,7 +1072,7 @@ public class ToolChain {
             ok = this.runLinker("lld-link", "link", h)
             this.dropResource(res)
         } else {
-            io.printErrLn(str.concat("error: unsupported object format for target ", this.t.getTriple()))
+            diagReport(DiagID.unsupported_object_format, this.t.getTriple())
         }
         delete h
         return ok
@@ -1096,7 +1095,7 @@ public class ToolChain {
     public bool LinkWindowsGNU(const string inFilesSemi, const string outFile) {
         string sysroot = this.getMingwSysrootDir()
         if str.isEmpty(sysroot) {
-            io.printErrLn("error: mingw/UCRT sysroot not found (expected <fly_dir>/mingw; pass --mingw-sysroot <dir>)")
+            diagReport(DiagID.no_mingw_sysroot)
             return false
         }
         string slib = path.join(sysroot, "lib")
@@ -1436,16 +1435,14 @@ public class ToolChain {
     bool addStartFile(List<string> h, const string name, const string pathList) {
         string file = this.GetFilePath(name, pathList)
         if str.isEmpty(file) {
-            string what = "error: cannot find '{name}', a start-up file of the C library for {this.t.getTriple()}"
             if this.crossLinux() {
                 string pkg = "libc6-dev-arm64-cross"
                 if this.t.getArch() == Arch.X86_64 {
                     pkg = "libc6-dev-amd64-cross"
                 }
-                string hint = ": install the target's C library (on Debian and Ubuntu: {pkg}) or name it with --sysroot"
-                io.printErrLn(str.concat(what, hint))
+                diagReport(DiagID.cross_libc_missing, name, this.t.getTriple(), pkg)
             } else {
-                io.printErrLn(str.concat(what, ": install its development files (libc6-dev, glibc-devel)"))
+                diagReport(DiagID.libc_dev_missing, name, this.t.getTriple())
             }
             return false
         }
@@ -1717,11 +1714,11 @@ public class ToolChain {
         bool ok = true
         string base = this.codeGenOpts.getRuntimeLibDir()
         if str.isEmpty(this.GetStdLibPath()) {
-            io.printErrLn("error: fly_std_lib archive not found under '{base}' (set --runtime-lib-dir)")
+            diagReport(DiagID.std_archive_not_found, base)
             ok = false
         }
         if str.isEmpty(this.GetRuntimeLibPath()) {
-            io.printErrLn("error: fly_runtime_lib archive not found under '{base}' (set --runtime-lib-dir)")
+            diagReport(DiagID.runtime_archive_not_found, base)
             ok = false
         }
         return ok

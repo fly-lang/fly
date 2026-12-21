@@ -1,1 +1,1 @@
-a class cannot be both 'final' and 'abstract'
+main.fly:2:22: error[final-abstract-class]

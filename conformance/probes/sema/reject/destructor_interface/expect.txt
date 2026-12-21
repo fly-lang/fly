@@ -1,1 +1,1 @@
-only a class has a destructor
+main.fly:3:5: error[destructor-outside-class]

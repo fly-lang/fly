@@ -1,1 +1,1 @@
-an abstract method has no body
+main.fly:7:18: error[abstract-method-body]

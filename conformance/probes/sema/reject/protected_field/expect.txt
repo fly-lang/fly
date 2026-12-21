@@ -1,1 +1,4 @@
-'v' is protected in 'Base'
+main.fly:19:15: error[protected-access]
+'v'
+'Base'
+'Base'

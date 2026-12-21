@@ -1,1 +1,2 @@
-enum 'Mode' declares no constant
+main.fly:2:6: error[empty-enum]
+'Mode'

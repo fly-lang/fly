@@ -1,1 +1,4 @@
-'max' needs 'T' to implement 'Comparable<T>'
+main.fly:17:21: error[restricted-not-implemented]
+'max'
+'T'
+'Comparable<T>'

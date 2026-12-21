@@ -1,1 +1,2 @@
-not 'string'
+main.fly:2:13: error[class-bad-base]
+'string'

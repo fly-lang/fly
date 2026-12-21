@@ -1,1 +1,3 @@
-method 'sides' with the same parameter types is already declared in 'Shape'
+main.fly:4:9: error[duplicate-method]
+'sides'
+'Shape'

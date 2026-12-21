@@ -1,2 +1,4 @@
-class 'A' inherits from itself: A -> B -> A
+main.fly:2:7: error[inheritance-cycle]
+class 'A'
+A -> B -> A
 !class 'B' inherits

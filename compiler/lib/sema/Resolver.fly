@@ -306,7 +306,7 @@ public class Resolver : ASTVisitor {
         pointer i = 0
         while i < this.thisValues.size() {
             ASTIdentifier id = this.thisValues.get(i)
-            this.diag(id.getLoc(), DiagID.err_sema_this_value_in_ctor)
+            this.diag(id.getLoc(), DiagID.incomplete_this)
             i = i + 1
         }
         this.thisValues.clear()
@@ -696,8 +696,8 @@ public class Resolver : ASTVisitor {
                 at = pa
                 pa = af
             }
-            this.diagStr2(at.getLoc(), DiagID.err_sema_duplicate_function, fb.getName(), where)
-            this.diagStr(pa.getLoc(), DiagID.note_sema_previous_definition, fb.getName())
+            this.diagStr2(at.getLoc(), DiagID.duplicate_overload, fb.getName(), where)
+            this.diagStr(pa.getLoc(), DiagID.previous_definition, fb.getName())
         }
     }
 
@@ -762,8 +762,8 @@ public class Resolver : ASTVisitor {
                 return
             }
         }
-        this.diagStr2(loc, DiagID.err_sema_duplicate_type, name, where)
-        this.diagStr(prev.getDeclLoc(), DiagID.note_sema_previous_definition, name)
+        this.diagStr2(loc, DiagID.duplicate_type, name, where)
+        this.diagStr(prev.getDeclLoc(), DiagID.previous_definition, name)
     }
 
     // typeNamed — the type symbol `name` defined in `table` by declareType, or null.
@@ -923,7 +923,7 @@ public class Resolver : ASTVisitor {
             SemaModule f1 = files.get(1)
             string both = "'{SemaBuilder.fileBaseName(f0.getName())}' and to '"
             both += "{SemaBuilder.fileBaseName(f1.getName())}'"
-            this.diagStr2(loc, DiagID.err_sema_private_several_files, name, both)
+            this.diagStr2(loc, DiagID.private_ambiguous_file, name, both)
             delete files
             return true
         }
@@ -932,7 +932,7 @@ public class Resolver : ASTVisitor {
             return false
         }
         SemaModule pm = p.getPrivateTo()
-        this.diagStr2(loc, DiagID.err_sema_private_other_file, name, SemaBuilder.sourceFileName(pm.getAST()))
+        this.diagStr2(loc, DiagID.private_other_file, name, SemaBuilder.sourceFileName(pm.getAST()))
         return true
     }
 
@@ -1094,7 +1094,7 @@ public class Resolver : ASTVisitor {
         if hns == this.moduleNameSpace(cur) {
             return
         }
-        this.diagStr2(loc, DiagID.err_sema_not_public_other_namespace, name, this.nsWhere(hns))
+        this.diagStr2(loc, DiagID.not_public, name, this.nsWhere(hns))
     }
 
     // checkTypeAccess — checkNsAccess for the class, struct, interface or enum
@@ -1451,7 +1451,7 @@ public class Resolver : ASTVisitor {
             target = target + nm.getName()
         }
         ASTImport ia = imp.getAST()
-        this.diagStr(ia.getLoc(), DiagID.err_sema_wildcard_not_namespace, target)
+        this.diagStr(ia.getLoc(), DiagID.wildcard_not_namespace, target)
     }
 
     // checkRemovedBridge — `import fly.bridge.*`, `import fly.bridge.CLang` and
@@ -1485,7 +1485,7 @@ public class Resolver : ASTVisitor {
             return
         }
         ASTImport ia = imp.getAST()
-        this.diagStr2(ia.getLoc(), DiagID.err_sema_bridge_removed, importDisplayName(imp), repl)
+        this.diagStr2(ia.getLoc(), DiagID.removed_bridge, importDisplayName(imp), repl)
     }
 
     // checkIndirectImport — a package imports the standard library and the
@@ -1528,7 +1528,7 @@ public class Resolver : ASTVisitor {
         }
         if str.isEmpty(owner) == false {
             ASTName first = names.get(0)
-            this.diagStr3(first.getLoc(), DiagID.err_sema_import_indirect, ns, owner, this.reg.getPackageName())
+            this.diagStr3(first.getLoc(), DiagID.indirect_import, ns, owner, this.reg.getPackageName())
         }
     }
 
@@ -1592,7 +1592,7 @@ public class Resolver : ASTVisitor {
             i = i + 1
         }
         if checked {
-            this.diagStr(loc, DiagID.warn_sema_module_name, base)
+            this.diagStr(loc, DiagID.module_name, base)
         }
     }
 
@@ -1659,7 +1659,7 @@ public class Resolver : ASTVisitor {
             }
             if used == false {
                 ASTImport ia = imp.getAST()
-                this.diagStr(ia.getLoc(), DiagID.warn_sema_unused_import, importDisplayName(imp))
+                this.diagStr(ia.getLoc(), DiagID.unused_import, importDisplayName(imp))
             }
             i = i + 1
         }

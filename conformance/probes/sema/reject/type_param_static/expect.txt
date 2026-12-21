@@ -1,1 +1,2 @@
-no static method is called through the type parameter 'T'
+main.fly:3:12: error[type-parameter-static]
+'T'

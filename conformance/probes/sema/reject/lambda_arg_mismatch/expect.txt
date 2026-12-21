@@ -1,1 +1,3 @@
-a lambda of type '(int)(const string)' does not fit the function type '(int)(const int)'
+main.fly:6:17: error[lambda-type-mismatch]
+'(int)(const string)'
+'(int)(const int)'

@@ -1,1 +1,3 @@
-'util' is a namespace and also the import of 'probe.util'
+main.fly:11:13: error[ambiguous-prefix]
+'util'
+'probe.util'

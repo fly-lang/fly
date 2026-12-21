@@ -1,1 +1,3 @@
-cannot assign a value of type 'Cat' to a variable of type 'Dog'
+main.fly:10:13: error[type-mismatch]
+'Cat'
+'Dog'

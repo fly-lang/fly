@@ -1,1 +1,3 @@
-'Sock' is not 'Animal' or a subclass of it
+main.fly:20:9: error[constraint-not-subclass]
+'Sock'
+'Animal'

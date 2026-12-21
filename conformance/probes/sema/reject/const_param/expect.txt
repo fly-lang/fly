@@ -1,1 +1,2 @@
-cannot assign to 'n'
+main.fly:2:7: error[const-assign]
+'n'

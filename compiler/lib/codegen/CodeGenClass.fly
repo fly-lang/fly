@@ -1,5 +1,6 @@
 namespace fly.compiler.codegen
 
+import fly.compiler.basic.*
 import fly.compiler.sema.*
 import fly.compiler.ast.*
 import fly.compiler.codegen.CodeGenOwn
@@ -19,7 +20,6 @@ import llvm.api.*
 import fly.data.List
 import fly.str
 import fly.math
-import fly.os.io
 
 // ─────────────────────────────────────────────────────────────────────────────
 // CodeGenClass — class lowering.
@@ -1461,7 +1461,7 @@ public class CodeGenClass {
     //
     // Returns 0 when the class cannot be instantiated — no materialized struct
     // type, or no no-argument constructor. Sema rejects those at the declaration
-    // (err_sema_array_class_no_default_ctor), so reaching here means the program
+    // (array_element_no_constructor), so reaching here means the program
     // was already diagnosed and the caller simply emits nothing.
     public static pointer emitDefaultInstance(const CodeGenExpr cge, const SemaClassType cls) {
         CodeGenModule cgm = cge.getCgm()
@@ -1578,7 +1578,7 @@ public class CodeGenClass {
         // LLVMBuildMalloc segfaults inside libLLVM. Sema rejects these upstream —
         // if one still slips through, report and yield a null pointer instead.
         if structTy == 0 {
-            io.printErrLn("error: cannot instantiate class '{cls.getName()}': no materialized LLVM struct type")
+            diagReport(DiagID.missing_struct_type, cls.getName())
             pointer nullObj
             llvm.constPointerNull(cge.ptrType(), nullObj)
             node.setLlvmValue(nullObj)

@@ -341,7 +341,7 @@ suite MVSResolverSuite {
             List<ResolvedPackage> res = r.resolve(root, f)
             assert.assertFalse(r.errorsEmpty(), 23)
             assert.assertEqL((long)res.size(), 0, 24)
-            string want = "no version of 'libA' satisfies every requirement:\n  app  requires tag v1.0.0"
+            string want = "error[no-version-satisfies]: no version of 'libA' satisfies every requirement:\n  app  requires tag v1.0.0"
             want = str.concat(want, "\n  libB requires tag v2.0.0  (libB 1.0.0)")
             assert.assertStr(r.errorAt(0).getMessage(), want, 25)
             delete res
@@ -486,7 +486,7 @@ suite MVSResolverSuite {
             List<ResolvedPackage> res = r.resolve(root, f)
             assert.assertFalse(r.errorsEmpty(), 95)
             assert.assertEqL((long)res.size(), 0, 96)
-            string want = "no version of 'libA' satisfies every requirement:\n  app  requires ^2.0"
+            string want = "error[no-version-satisfies]: no version of 'libA' satisfies every requirement:\n  app  requires ^2.0"
             want = str.concat(want, "\n  libB requires ^1.0  (libB 1.3.0)")
             assert.assertStr(r.errorAt(0).getMessage(), want, 97)
             delete res

@@ -1,1 +1,2 @@
-'serve' cannot be 'wait': a method without a body starts no thread
+main.fly:8:19: error[wait-without-body]
+'serve'

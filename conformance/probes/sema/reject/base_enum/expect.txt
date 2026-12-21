@@ -1,1 +1,2 @@
-not the enum 'Mode'
+main.fly:6:13: error[class-bad-base]
+the enum 'Mode'

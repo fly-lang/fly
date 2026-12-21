@@ -1,1 +1,3 @@
-'Helper' is not public in namespace 'probe.shapes'
+error[not-public]
+'Helper'
+namespace 'probe.shapes'

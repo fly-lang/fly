@@ -1,1 +1,2 @@
-'serve' cannot be 'wipe': a method without a body has nothing to free
+main.fly:8:19: error[wipe-without-body]
+'serve'

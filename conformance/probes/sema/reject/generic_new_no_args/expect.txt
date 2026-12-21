@@ -1,1 +1,1 @@
-is a generic class: give its type arguments
+main.fly:4:19: error[generic-new-without-arguments]

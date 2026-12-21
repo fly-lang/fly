@@ -28,7 +28,7 @@ public class TextDiagnosticPrinter : DiagnosticConsumer {
         string text = this.td.render(diag)
         io.printErrLn(text)
         DiagLevel level = diag.getLevel()
-        if level == DiagLevel.Error || level == DiagLevel.Fatal {
+        if level == DiagLevel.Error || level == DiagLevel.Internal {
             this.errors = this.errors + 1
         } elsif level == DiagLevel.Warning {
             this.warnings = this.warnings + 1

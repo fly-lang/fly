@@ -1,1 +1,2 @@
-cannot assign to 'this'
+main.fly:5:14: error[not-assignable]
+'this'

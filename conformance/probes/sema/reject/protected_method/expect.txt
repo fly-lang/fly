@@ -1,1 +1,4 @@
-'get' is protected in 'Base'
+main.fly:19:15: error[protected-access]
+'get'
+'Base'
+'Base'

@@ -1,1 +1,1 @@
-a destructor takes no modifier
+main.fly:7:12: error[destructor-modifier]

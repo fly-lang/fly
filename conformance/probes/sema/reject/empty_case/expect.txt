@@ -1,1 +1,1 @@
-a case with no statements: cases do not fall into the next one
+main.fly:7:9: error[empty-case]

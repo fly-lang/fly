@@ -1,13 +1,25 @@
-main.fly:18:17: error: this operator cannot be applied to operands of type 'Node' and 'long'
-main.fly:19:17: error: this operator cannot be applied to operands of type 'long' and 'Node'
-main.fly:20:17: error: this operator cannot be applied to operands of type 'Node' and 'pointer'
-main.fly:21:17: error: this operator cannot be applied to operands of type 'pointer' and 'Node'
-main.fly:22:17: error: this operator cannot be applied to operands of type 'Node' and 'double'
-main.fly:23:17: error: this operator cannot be applied to operands of type 'Node' and 'string'
-main.fly:24:17: error: this operator cannot be applied to operands of type 'string' and 'Node'
-main.fly:25:17: error: this operator cannot be applied to operands of type 'Node' and 'Color'
-main.fly:26:17: error: this operator cannot be applied to operands of type 'Node' and 'int'
-main.fly:27:17: error: this operator cannot be applied to operands of type 'string' and 'long'
-main.fly:28:18: error: this operator cannot be applied to operands of type 'long' and 'string'
-main.fly:29:18: error: this operator cannot be applied to operands of type 'string' and 'Color'
+main.fly:18:17: error[binary-operand-types]
+'Node' and 'long'
+main.fly:19:17: error[binary-operand-types]
+'long' and 'Node'
+main.fly:20:17: error[binary-operand-types]
+'Node' and 'pointer'
+main.fly:21:17: error[binary-operand-types]
+'pointer' and 'Node'
+main.fly:22:17: error[binary-operand-types]
+'Node' and 'double'
+main.fly:23:17: error[binary-operand-types]
+'Node' and 'string'
+main.fly:24:17: error[binary-operand-types]
+'string' and 'Node'
+main.fly:25:17: error[binary-operand-types]
+'Node' and 'Color'
+main.fly:26:17: error[binary-operand-types]
+'Node' and 'int'
+main.fly:27:17: error[binary-operand-types]
+'string' and 'long'
+main.fly:28:18: error[binary-operand-types]
+'long' and 'string'
+main.fly:29:18: error[binary-operand-types]
+'string' and 'Color'
 !backend

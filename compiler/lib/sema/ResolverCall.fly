@@ -41,7 +41,7 @@ public class ResolverCall {
         // `super` is not used in a lambda (fly-lang/fly#378): it would call the
         // base's method of an object the lambda reaches only through `this.`
         if (superCtor || superRecv) && ResolverLambda.currentLambda(r) != null {
-            r.diagStr(node.getLoc(), DiagID.err_sema_lambda_capture, "super")
+            r.diagStr(node.getLoc(), DiagID.bad_capture, "super")
             r.setCurrentExpr(null)
             return
         }
@@ -85,7 +85,7 @@ public class ResolverCall {
                     // STATIC method call `ClassName.m(args)`: the sole receiver
                     // segment names a class/type in scope. Resolved before the
                     // namespace/value paths (a class name is not a value; without
-                    // this branch it dies with err_sema_type_not_a_value).
+                    // this branch it dies with type_as_value).
                     // The class may be written with its namespace, in full or
                     // through an import: `probe.left.P.m()`, `left.P.m()`
                     // (fly-lang/fly#270).
@@ -113,7 +113,7 @@ public class ResolverCall {
                         // `T.create()`: a constraint is an interface, which
                         // declares no static method (fly-lang/fly#383)
                         if tt != null && tt.getKind() == SemaKind.TYPE_PARAM {
-                            r.diagStr(parent.getLoc(), DiagID.err_sema_type_param_static, tt.getName())
+                            r.diagStr(parent.getLoc(), DiagID.type_parameter_static, tt.getName())
                             r.setCurrentScope(savedScope)
                             r.setCurrentExpr(null)
                             return
@@ -294,7 +294,7 @@ public class ResolverCall {
 
         // a constructor or a `super` call takes no type arguments
         if ResolverCall.hasTypeArgs(node) && (superCtor || superRecv) {
-            r.diagStr(node.getLoc(), DiagID.err_sema_not_generic, node.getName())
+            r.diagStr(node.getLoc(), DiagID.not_generic, node.getName())
         }
         SemaCall sema = null
         bool valueCalled = false
@@ -344,7 +344,7 @@ public class ResolverCall {
             if vcal != null {
                 // a function value is one function, never a generic
                 if ResolverCall.hasTypeArgs(node) {
-                    r.diagStr(node.getLoc(), DiagID.err_sema_not_generic, node.getName())
+                    r.diagStr(node.getLoc(), DiagID.not_generic, node.getName())
                 }
                 sema = ResolverFunctionValue.valueCall(r, node, vcal, argTypes)
                 valueCalled = true
@@ -394,7 +394,7 @@ public class ResolverCall {
                 }
             }
             if parentFailed == false && alreadyDiagnosed == false {
-                r.diagStr(node.getLoc(), DiagID.err_sema_function_not_found, node.getName())
+                r.diagStr(node.getLoc(), DiagID.no_matching_function, node.getName())
             }
             r.setCurrentScope(savedScope)
             r.setCurrentExpr(null)
@@ -430,9 +430,9 @@ public class ResolverCall {
         if noReceiver || viaSuper {
             if ResolverLambda.capturesThis(r, sema, viaSuper) {
                 if viaSuper {
-                    r.diagStr(node.getLoc(), DiagID.err_sema_lambda_capture, "super")
+                    r.diagStr(node.getLoc(), DiagID.bad_capture, "super")
                 } else {
-                    r.diagStr(node.getLoc(), DiagID.err_sema_lambda_bare_method, node.getName())
+                    r.diagStr(node.getLoc(), DiagID.lambda_bare_method, node.getName())
                 }
             }
         }
@@ -465,7 +465,7 @@ public class ResolverCall {
                 mout = mfn.getOutParamCount()
             }
             if mout != mrc {
-                r.diagStr(node.getLoc(), DiagID.err_sema_multi_assign_arity, node.getName())
+                r.diagStr(node.getLoc(), DiagID.multi_assign_count, node.getName())
                 r.setCurrentScope(savedScope)
                 r.setCurrentExpr(null)
                 delete argLits
@@ -495,7 +495,7 @@ public class ResolverCall {
             SemaFunctionBase vfn = sema.getFunction()
             if vfn != null && vfn.getReturnType() == null && vfn.getOutParamCount() > 1 &&
                     r.getStmtCall() != node {
-                r.diagStr2(node.getLoc(), DiagID.err_sema_multi_value_call, node.getName(),
+                r.diagStr2(node.getLoc(), DiagID.multi_value_call, node.getName(),
                            "{vfn.getOutParamCount()}")
                 r.setCurrentScope(savedScope)
                 r.setCurrentExpr(null)
@@ -601,7 +601,7 @@ public class ResolverCall {
             // a function that is not generic, or a name that is no function
             // (`a < b > (c)` reads as type arguments of `a`)
             if etpl == null && (sym != null || reg.LookupName(node.getName(), r.getCurrentScope()) != null) {
-                r.diagStr(node.getLoc(), DiagID.err_sema_not_generic, node.getName())
+                r.diagStr(node.getLoc(), DiagID.not_generic, node.getName())
                 return null
             }
             return ResolverCall.resolveGenericCall(r, node, argTypes, etpl)
@@ -731,7 +731,7 @@ public class ResolverCall {
                 return ResolverCall.suitePrivateCall(r, node, argTypes, qns)
             }
             if etpl == null && sym != null {
-                r.diagStr(node.getLoc(), DiagID.err_sema_not_generic, node.getName())
+                r.diagStr(node.getLoc(), DiagID.not_generic, node.getName())
                 return null
             }
             return ResolverCall.resolveGenericCall(r, node, argTypes, etpl)
@@ -882,12 +882,12 @@ public class ResolverCall {
                         cname = cid.getName()
                     }
                     if ax.isCaptured() {
-                        r.diagStr(ae.getLoc(), DiagID.err_sema_capture_assign, cname)
+                        r.diagStr(ae.getLoc(), DiagID.capture_assign, cname)
                     } elsif oe != null && ResolverExpr.writesConst(r, oe, ax) {
-                        r.diagStr(ae.getLoc(), DiagID.err_sema_const_assign, cname)
+                        r.diagStr(ae.getLoc(), DiagID.const_assign, cname)
                         ASTVar pa = p.getAST()
                         if pa != null {
-                            r.diagStr3(pa.getNameLoc(), DiagID.note_sema_param_not_const, p.getName(), fn.getName(),
+                            r.diagStr3(pa.getNameLoc(), DiagID.parameter_not_const, p.getName(), fn.getName(),
                                 cname)
                         }
                     }
@@ -959,7 +959,7 @@ public class ResolverCall {
             loses = true
         }
         if loses {
-            r.diagStr2(loc, DiagID.err_sema_narrowing, pt.getName(), at.getName())
+            r.diagStr2(loc, DiagID.narrowing, pt.getName(), at.getName())
         }
     }
 
@@ -1026,7 +1026,7 @@ public class ResolverCall {
         ASTFunction tast = tpl.getAST()
         if tast != null && lowered == false {
             if tast.getBody() == null {
-                r.diagStr(tast.getNameLoc(), DiagID.err_sema_generic_template_no_body, tpl.getName())
+                r.diagStr(tast.getNameLoc(), DiagID.generic_without_body, tpl.getName())
                 delete inferred
                 return null
             }
@@ -1098,7 +1098,7 @@ public class ResolverCall {
                 aj = aj + 1
             }
             if bound == null {
-                r.diagStr(node.getLoc(), DiagID.err_sema_generic_not_instantiable, node.getName())
+                r.diagStr(node.getLoc(), DiagID.type_arguments_not_inferred, node.getName())
                 return false
             }
             out.add(bound)
@@ -1115,7 +1115,7 @@ public class ResolverCall {
             const List<SemaType> argTypes) {
         if ResolverClass.genericMethodNamed(cls, node.getName()) == null {
             if ResolverCall.hasTypeArgs(node) {
-                r.diagStr(node.getLoc(), DiagID.err_sema_not_generic, node.getName())
+                r.diagStr(node.getLoc(), DiagID.not_generic, node.getName())
             }
             return null
         }
@@ -1149,7 +1149,7 @@ public class ResolverCall {
                 ni = ni + 1
             }
             names = str.concat(names, ">")
-            r.diagStr2(loc, DiagID.err_sema_type_arg_count, name, names)
+            r.diagStr2(loc, DiagID.type_argument_count, name, names)
             return false
         }
         bool ok = true
@@ -1307,7 +1307,7 @@ public class ResolverCall {
         if str.equals(cur, "fly") || str.startsWith(cur, "fly.") {
             return
         }
-        r.diagStr(node.getLoc(), DiagID.err_sema_privileged_call, str.concat(target, fn.getName()))
+        r.diagStr(node.getLoc(), DiagID.privileged_call, str.concat(target, fn.getName()))
     }
 
     // checkBridge — `new CLang(lib)` and `c.call(sym, args[, out])` of fly.bridge.c
@@ -1335,11 +1335,11 @@ public class ResolverCall {
         List<ASTArg> astArgs = node.getArgs()
         SemaExpr first = argExprs.get(0)
         if first != null && first.getKind() != SemaKind.VALUE {
-            string what = "the name of the C function"
+            DiagID what = DiagID.bridge_function_literal
             if ctor {
-                what = "the library of a 'CLang'"
+                what = DiagID.bridge_library_literal
             }
-            r.diagStr(astArgs.get(0).getExpr().getLoc(), DiagID.err_sema_bridge_literal, what)
+            r.diag(astArgs.get(0).getExpr().getLoc(), what)
         }
         if ctor || argExprs.size() < 2 || argExprs.get(1) == null {
             return
@@ -1368,7 +1368,7 @@ public class ResolverCall {
                 SemaType ft = f.getType()
                 bool cval = ft == null || ft.isInteger() || ft.isBool() || ft.isFloat() || ft.isString()
                 if f.isStatic() == false && cval == false {
-                    r.diagStr2(aloc, DiagID.err_sema_bridge_field, f.getName(), ft.getName())
+                    r.diagStr2(aloc, DiagID.bridge_field_type, f.getName(), ft.getName())
                 }
             }
         }
@@ -1506,7 +1506,7 @@ public class ResolverCall {
                 return false
             }
         }
-        r.diagStr2(loc, DiagID.err_sema_ambiguous_prefix, ResolverCall.dotted(prefix), ResolverCall.dotted(full))
+        r.diagStr2(loc, DiagID.ambiguous_prefix, ResolverCall.dotted(prefix), ResolverCall.dotted(full))
         return true
     }
 
@@ -1582,7 +1582,7 @@ public class ResolverCall {
             if bsym == null {
                 bsym = rsym
             } elsif rsym != null && bsym.getRef() != rsym.getRef() {
-                r.diagStr2(node.getLoc(), DiagID.err_sema_restricted_ambiguous, node.getName(), ptp.getName())
+                r.diagStr2(node.getLoc(), DiagID.restricted_ambiguous, node.getName(), ptp.getName())
             }
             return ResolverCall.makeCall(node, bsym)
         }
@@ -1684,7 +1684,7 @@ public class ResolverCall {
             thisE = tsym.getExprRef()
         }
         if thisE == null {
-            r.diagStr(node.getLoc(), DiagID.err_sema_bare_method_static, node.getName())
+            r.diagStr(node.getLoc(), DiagID.method_without_this, node.getName())
             return
         }
         sc.setParent(thisE)
@@ -1805,7 +1805,7 @@ public class ResolverCall {
         // layout, and building one used to crash the compiler in codegen.
         List<ASTType> typeArgsAst = node.getTypeArgs()
         if typeArgsAst.size() == 0 && cls.isGeneric() {
-            r.diagStr(node.getLoc(), DiagID.err_sema_generic_new_no_args, node.getName())
+            r.diagStr(node.getLoc(), DiagID.generic_new_without_arguments, node.getName())
             return null
         }
         if typeArgsAst.size() > 0 {
@@ -1813,7 +1813,7 @@ public class ResolverCall {
             if spec == null {
                 // keeping the raw generic template used to reach genNew with a
                 // null LLVM struct type → crash inside libLLVM
-                r.diagStr(node.getLoc(), DiagID.err_sema_bad_type_args, node.getName())
+                r.diagStr(node.getLoc(), DiagID.bad_type_arguments, node.getName())
                 return null
             }
             cls = spec
@@ -1822,7 +1822,7 @@ public class ResolverCall {
         // carry vtable slots with no target. Only its concrete subclasses can be
         // built. (An interface never reaches here with a constructor to match.)
         if cls.isAbstract() {
-            r.diagStr(node.getLoc(), DiagID.err_sema_abstract_instantiation, cls.getName())
+            r.diagStr(node.getLoc(), DiagID.abstract_new, cls.getName())
             return null
         }
         // Header STRUCTS are plain stack objects (alloca + zero); header CLASSES

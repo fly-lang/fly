@@ -476,7 +476,7 @@ public class HeaderGen {
         while i < nodes.size() {
             ASTNode nd = nodes.get(i)
             if HeaderGen.isPublicDecl(nd) {
-                DiagnosticBuilder b = diags.report(m.getLoc(), DiagID.warn_header_lib_default_namespace)
+                DiagnosticBuilder b = diags.report(m.getLoc(), DiagID.lib_default_namespace)
                 b.addStr(HeaderGen.declName(nd))
                 b.emit()
                 delete b
@@ -1103,7 +1103,7 @@ public class HeaderGen {
                                         grew = true
                                         if diags != null {
                                             DiagnosticBuilder b = diags.report(nd.getNameLoc(),
-                                                    DiagID.warn_header_private_shipped)
+                                                    DiagID.header_private)
                                             b.addStr(nm)
                                             b.addStr(path.basename(outPath))
                                             b.emit()
@@ -2012,7 +2012,7 @@ public class HeaderGen {
                     h = str.concat(h, HeaderGen.nofailStr(f))
                     h = str.concat(h, lf)
                     if hs.diags != null {
-                        DiagnosticBuilder b = hs.diags.report(f.getNameLoc(), DiagID.warn_header_private_method)
+                        DiagnosticBuilder b = hs.diags.report(f.getNameLoc(), DiagID.header_private_method)
                         b.addStr(f.getName())
                         b.addStr(path.basename(hs.outPath))
                         b.emit()

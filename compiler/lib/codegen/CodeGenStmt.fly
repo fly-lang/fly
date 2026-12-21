@@ -1,5 +1,6 @@
 namespace fly.compiler.codegen
 
+import fly.compiler.basic.*
 import fly.compiler.sema.*
 import fly.compiler.codegen.CodeGenOwn
 import fly.compiler.codegen.CodeGenExpr
@@ -12,7 +13,6 @@ import fly.compiler.codegen.CodeGenError
 import fly.compiler.codegen.CodeGenEscape
 import fly.compiler.codegen.CodeGenHold
 import llvm.api.*
-import fly.os.io
 import fly.data.List
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -89,7 +89,7 @@ public class CodeGenStmt {
                 // Sema decided NRVO and dropped the assignment at `return name`,
                 // so a body emitted without its slot bound would hand back
                 // nothing. Say so instead of miscompiling in silence.
-                io.printErrLn("error: internal: return slot not bound for NRVO local '{v.getName()}'")
+                diagReport(DiagID.unbound_return_slot, v.getName())
             }
         }
         if useNrvo {

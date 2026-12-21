@@ -1,1 +1,4 @@
-private method 'run' cannot override 'run' of 'A'
+main.fly:11:13: error[private-override]
+'run'
+'run'
+'A'

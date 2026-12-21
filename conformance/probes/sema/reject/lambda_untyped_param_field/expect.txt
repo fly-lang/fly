@@ -1,2 +1,4 @@
-main.fly:2:44: error: the lambda parameter 's' has no type
+main.fly:2:44: error[lambda-parameter-type]
+'s'
+s
 !expected a type

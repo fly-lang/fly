@@ -24,12 +24,12 @@ suite DiagnosticRenderSuite {
             string src = "void main() \{ return zzz \}"
             SourceManager sm = new SourceManager("t.fly", src)
             SourceLocation loc = new SourceLocation(21)
-            Diagnostic diag = new Diagnostic(DiagLevel.Error, loc, 1, 22, "t.fly",
-                                 "use of undeclared 'zzz'", "1:22: error: use of undeclared 'zzz'", sm)
+            Diagnostic diag = new Diagnostic(DiagLevel.Error, "undeclared-name", loc, 1, 22, "t.fly",
+                                 "use of undeclared 'zzz'", "1:22: error[undeclared-name]: use of undeclared 'zzz'", sm)
             TextDiagnostic td = new TextDiagnostic()
-            assert.assertStr(td.header(diag), "t.fly:1:22: error: use of undeclared 'zzz'", 1)
+            assert.assertStr(td.header(diag), "t.fly:1:22: error[undeclared-name]: use of undeclared 'zzz'", 1)
             string full = td.render(diag)
-            assert.assertTrue(str.contains(full, "t.fly:1:22: error: use of undeclared 'zzz'"), 2)
+            assert.assertTrue(str.contains(full, "t.fly:1:22: error[undeclared-name]: use of undeclared 'zzz'"), 2)
             assert.assertTrue(str.contains(full, "void main() \{ return zzz \}"), 3)
             // caret + tilde underline: 21 spaces, then ^~~ across 'zzz'
             string expected = str.concat(str.repeat(" ", 21), "^~~")
@@ -44,11 +44,11 @@ suite DiagnosticRenderSuite {
         case "render falls back to the header when no SourceManager is attached": {
             Pool casePool = openPool()
             SourceLocation loc = new SourceLocation(0)
-            Diagnostic diag = new Diagnostic(DiagLevel.Warning, loc, 0, 0, "x.fly",
-                                             "deprecated", "0:0: warning: deprecated", null)
+            Diagnostic diag = new Diagnostic(DiagLevel.Warning, "shadow", loc, 0, 0, "x.fly",
+                                             "deprecated", "0:0: warning[shadow]: deprecated", null)
             TextDiagnostic td = new TextDiagnostic()
             string full = td.render(diag)
-            assert.assertStr(full, "x.fly:0:0: warning: deprecated", 10)
+            assert.assertStr(full, "x.fly:0:0: warning[shadow]: deprecated", 10)
             delete td
             delete diag
             delete casePool
@@ -61,8 +61,8 @@ suite DiagnosticRenderSuite {
             string src = "void main() \{ return zzz \}"
             SourceManager sm = new SourceManager("t.fly", src)
             SourceLocation loc = new SourceLocation(21)
-            Diagnostic diag = new Diagnostic(DiagLevel.Error, loc, 1, 22, "t.fly",
-                                 "use of undeclared 'zzz'", "1:22: error: use of undeclared 'zzz'", sm)
+            Diagnostic diag = new Diagnostic(DiagLevel.Error, "undeclared-name", loc, 1, 22, "t.fly",
+                                 "use of undeclared 'zzz'", "1:22: error[undeclared-name]: use of undeclared 'zzz'", sm)
             TextDiagnosticPrinter p = new TextDiagnosticPrinter()
             p.handleDiagnostic(diag)
             assert.assertEqI(p.errorCount(), 1, 20)
@@ -79,8 +79,8 @@ suite DiagnosticRenderSuite {
             string src = "void main() \{ return zzz \}"
             SourceManager sm = new SourceManager("t.fly", src)
             SourceLocation loc = new SourceLocation(21)
-            Diagnostic diag = new Diagnostic(DiagLevel.Error, loc, 1, 22, "t.fly",
-                                 "use of undeclared 'zzz'", "1:22: error: use of undeclared 'zzz'", sm)
+            Diagnostic diag = new Diagnostic(DiagLevel.Error, "undeclared-name", loc, 1, 22, "t.fly",
+                                 "use of undeclared 'zzz'", "1:22: error[undeclared-name]: use of undeclared 'zzz'", sm)
             StoringDiagnosticConsumer a = new StoringDiagnosticConsumer()
             TextDiagnosticBuffer b = new TextDiagnosticBuffer()
             ChainedDiagnosticConsumer chain = new ChainedDiagnosticConsumer(a, b)
@@ -102,8 +102,8 @@ suite DiagnosticRenderSuite {
             string src = "void main() \{ return zzz \}"
             SourceManager sm = new SourceManager("t.fly", src)
             SourceLocation loc = new SourceLocation(21)
-            Diagnostic diag = new Diagnostic(DiagLevel.Error, loc, 1, 22, "t.fly",
-                                 "use of undeclared 'zzz'", "1:22: error: use of undeclared 'zzz'", sm)
+            Diagnostic diag = new Diagnostic(DiagLevel.Error, "undeclared-name", loc, 1, 22, "t.fly",
+                                 "use of undeclared 'zzz'", "1:22: error[undeclared-name]: use of undeclared 'zzz'", sm)
             LogDiagnosticPrinter log = new LogDiagnosticPrinter()
             log.handleDiagnostic(diag)
             assert.assertEqI(log.count(), 1, 40)
@@ -118,8 +118,10 @@ suite DiagnosticRenderSuite {
             string linePair = str.concat(q, str.concat("line", str.concat(q, ":1")))
             assert.assertTrue(str.contains(json, linePair), 43)
             assert.assertTrue(str.contains(json, "use of undeclared 'zzz'"), 44)
+            string codePair = "{q}code{q}:{q}undeclared-name{q}"
+            assert.assertTrue(str.contains(json, codePair), 46)
             string txt = log.toText()
-            assert.assertTrue(str.contains(txt, "error: t.fly:1:22: use of undeclared 'zzz'"), 45)
+            assert.assertTrue(str.contains(txt, "error[undeclared-name]: t.fly:1:22: use of undeclared 'zzz'"), 45)
             delete log
             delete diag
             delete casePool
@@ -127,29 +129,29 @@ suite DiagnosticRenderSuite {
         case "add() records a pre-rendered entry (parser-error path)": {
             Pool casePool = openPool()
             LogDiagnosticPrinter log = new LogDiagnosticPrinter()
-            log.add("error", "p.fly", "3", "7", "unexpected token")
+            log.add("error", "unexpected-token", "p.fly", "3", "7", "unexpected token")
             assert.assertEqI(log.count(), 1, 50)
             string txt = log.toText()
-            assert.assertTrue(str.contains(txt, "error: p.fly:3:7: unexpected token"), 51)
+            assert.assertTrue(str.contains(txt, "error[unexpected-token]: p.fly:3:7: unexpected token"), 51)
             delete log
             delete casePool
         }
         case "toTextReport prepends inputs/output header and separator": {
             Pool casePool = openPool()
             LogDiagnosticPrinter log = new LogDiagnosticPrinter()
-            log.add("error", "a.fly", "1", "1", "boom")
+            log.add("error", "unexpected-token", "a.fly", "1", "1", "boom")
             string rep = log.toTextReport("a.fly b.fly", "out.o")
             assert.assertTrue(str.contains(rep, "inputs: a.fly b.fly"), 52)
             assert.assertTrue(str.contains(rep, "output: out.o"), 53)
             assert.assertTrue(str.contains(rep, "---"), 54)
-            assert.assertTrue(str.contains(rep, "error: a.fly:1:1: boom"), 55)
+            assert.assertTrue(str.contains(rep, "error[unexpected-token]: a.fly:1:1: boom"), 55)
             delete log
             delete casePool
         }
         case "toJsonReport wraps the diagnostics array with inputs/output": {
             Pool casePool = openPool()
             LogDiagnosticPrinter log = new LogDiagnosticPrinter()
-            log.add("error", "a.fly", "1", "1", "boom")
+            log.add("error", "unexpected-token", "a.fly", "1", "1", "boom")
             string rep = log.toJsonReport("a.fly", "out.o")
             string q = "\""
             assert.assertTrue(str.startsWith(rep, "\{"), 56)
@@ -169,7 +171,7 @@ suite DiagnosticRenderSuite {
             LogDiagnosticPrinter log = new LogDiagnosticPrinter()
             string bs = "\\"
             string p = str.concat("C:", str.concat(bs, "Users"))
-            log.add("error", p, "1", "1", "boom")
+            log.add("error", "unexpected-token", p, "1", "1", "boom")
             string json = log.toJson()
             string want = str.concat("C:", str.concat(bs, str.concat(bs, "Users")))
             assert.assertTrue(str.contains(json, want), 61)
@@ -194,7 +196,7 @@ suite DiagnosticRenderSuite {
             Pool casePool = openPool()
             LogDiagnosticPrinter log = new LogDiagnosticPrinter()
             string message = "one\ntwo\tthree\x01 \"q\""
-            log.add("error", "a.fly", "3", "4", message)
+            log.add("error", "unexpected-token", "a.fly", "3", "4", message)
             JsonValue root = json.parse(log.toJsonReport("a.fly", "out"))
             JsonValue entry = root.get("diagnostics").at(0)
             assert.assertStr(entry.get("message").asString(), message, 63)

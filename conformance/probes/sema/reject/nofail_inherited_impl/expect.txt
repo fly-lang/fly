@@ -1,1 +1,3 @@
-'count' must be declared 'nofail': the method it overrides of 'Counter' is
+main.fly:16:1: error[override-nofail]
+'count'
+'Counter'

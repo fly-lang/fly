@@ -15,9 +15,11 @@ import fly.data.List
 // has gone missing: a compiler that stops rejecting `int n = aLong` still passes
 // every one of them. Each probe is one rule in miniature:
 //   reject/<name>/main.fly    must NOT compile, and
-//   reject/<name>/expect.txt  holds, one per line, fragments of the diagnostics
-//                             it must get; a line starting with `!` must not
-//                             appear (an error that only follows from the first).
+//   reject/<name>/expect.txt  holds the diagnostics it must get: a line names one
+//                             (`main.fly:8:17: error[binary-operand-types]`), the
+//                             lines under it its values (`'bool' and 'int'`); a line
+//                             starting with `!` must not appear (an error that only
+//                             follows from the first). See expectMissing.
 //   accept/<name>/main.fly    must compile, link and exit 0 - the edge cases a
 //                             check must keep allowing. A probe with no main.fly
 //                             is a suite: built in test mode, its cases pass.
@@ -98,24 +100,16 @@ string rejectProbes() {
         delete args
         string text = str.concat(out, err)
         string expect = ""
-        string why = ""
         int k = 0
-        while k < want.size() {
-            string line = want.get(k)
-            if str.startsWith(line, "!") {
-                string absent = str.substring(line, 1, str.len(line))
-                if str.isEmpty(why) && str.contains(text, absent) {
-                    why = str.concat("UNEXPECTED: ", absent)
-                }
-            } elsif str.isEmpty(line) == false {
-                if str.isEmpty(expect) {
-                    expect = line
-                }
-                if str.isEmpty(why) && str.contains(text, line) == false {
-                    why = str.concat("WRONG MSG (expected: ", str.concat(line, ")"))
-                }
+        while k < want.size() && str.isEmpty(expect) {
+            if str.startsWith(want.get(k), "!") == false {
+                expect = want.get(k)
             }
             k = k + 1
+        }
+        string why = expectMissing(text, want)
+        if str.isEmpty(why) == false && str.startsWith(why, "UNEXPECTED") == false {
+            why = "WRONG MSG ({why})"
         }
         delete want
         string verdict = ""
@@ -297,19 +291,7 @@ string warnProbes() {
             why = "REJECTED (a warning must not stop the build)"
         } else {
             List<string> want = fileLines(path.join(src, "expect.txt"))
-            int k = 0
-            while k < want.size() && str.isEmpty(why) {
-                string line = want.get(k)
-                if str.startsWith(line, "!") {
-                    string absent = str.substring(line, 1, str.len(line))
-                    if str.contains(text, absent) {
-                        why = str.concat("unexpected: ", absent)
-                    }
-                } elsif str.isEmpty(line) == false && str.contains(text, line) == false {
-                    why = str.concat("missing: ", line)
-                }
-                k = k + 1
-            }
+            why = expectMissing(text, want)
             delete want
         }
         if judge(what, src, why) {

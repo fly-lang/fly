@@ -1,1 +1,2 @@
-'own' is a method of the object: here there is no 'this' to call it on
+main.fly:12:16: error[method-without-this]
+'own'

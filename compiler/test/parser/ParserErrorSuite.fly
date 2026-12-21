@@ -18,7 +18,7 @@ suite ParserErrorSuite {
             ASTModule mod = p.parseModule("t")
             assert.assertFalse(p.isSuccess(), 1)
             StoringDiagnosticConsumer sink = p.getSink()
-            assert.assertTrue(str.contains(sink.getMessage(0), "ternary"), 2)
+            assert.assertTrue(str.contains(sink.getMessage(0), "error[expected-ternary-colon]"), 2)
             delete p
         }
     }
@@ -62,7 +62,7 @@ suite ParserErrorSuite {
             ASTModule mod = p.parseModule("t")
             assert.assertFalse(p.isSuccess(), 50)
             StoringDiagnosticConsumer sink = p.getSink()
-            assert.assertTrue(str.contains(sink.getMessage(0), "paren-less"), 51)
+            assert.assertTrue(str.contains(sink.getMessage(0), "error[parenthesized-condition]"), 51)
             delete p
         }
         case "paren-less if condition is accepted": {
@@ -109,7 +109,7 @@ suite ParserErrorSuite {
             ASTModule mod = p.parseModule("t")
             assert.assertFalse(p.isSuccess(), 60)
             StoringDiagnosticConsumer sink = p.getSink()
-            assert.assertTrue(str.contains(sink.getMessage(0), "not a declarable type"), 61)
+            assert.assertTrue(str.contains(sink.getMessage(0), "error[error-type-declared]"), 61)
             delete p
         }
         case "a bare handle block is accepted": {

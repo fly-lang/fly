@@ -1,1 +1,1 @@
-'this' can only be a receiver
+main.fly:8:17: error[incomplete-this]

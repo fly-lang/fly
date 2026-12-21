@@ -1,2 +1,3 @@
-no operator applies to the type parameter 'T'
+main.fly:8:18: error[type-parameter-operator]
+'T'
 !cannot assign

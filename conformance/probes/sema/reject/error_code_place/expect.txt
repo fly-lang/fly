@@ -1,4 +1,8 @@
-main.fly:15:19: error: no handled failure to read here: 'error.code'
-main.fly:24:26: error: no handled failure to read here: 'error.message'
-main.fly:29:22: error: no handled failure to read here: 'error.trace'
-main.fly:39:29: error: no handled failure to read here: 'error.code'
+main.fly:15:19: error[no-handled-error]
+code
+main.fly:24:26: error[no-handled-error]
+message
+main.fly:29:22: error[no-handled-error]
+trace
+main.fly:39:29: error[no-handled-error]
+code

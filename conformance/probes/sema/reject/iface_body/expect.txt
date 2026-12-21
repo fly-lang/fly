@@ -1,1 +1,1 @@
-a method of an interface has no body
+main.fly:3:9: error[interface-method-body]

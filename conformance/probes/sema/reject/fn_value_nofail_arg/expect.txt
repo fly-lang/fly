@@ -1,1 +1,2 @@
-'inc' can fail: the parameter expects a nofail function
+main.fly:10:13: error[function-argument-can-fail]
+'inc'

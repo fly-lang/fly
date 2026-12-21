@@ -1,1 +1,1 @@
-a method that restricts its class's type parameter is not virtual: it cannot be abstract
+main.fly:6:16: error[restricted-method-abstract]

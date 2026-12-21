@@ -1,1 +1,1 @@
-a condition must be
+main.fly:3:8: error[condition-type]

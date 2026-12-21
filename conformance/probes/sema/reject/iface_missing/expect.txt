@@ -1,1 +1,2 @@
-must implement inherited abstract method 'm()'
+main.fly:2:1: error[abstract-not-implemented]
+'m()'

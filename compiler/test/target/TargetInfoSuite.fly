@@ -112,14 +112,14 @@ suite TargetInfoSuite {
         case "codeModelError: what each backend builds": {
             assert.assertStr(codeModelError("large", "x86_64-unknown-linux-gnu"), "", 52)
             assert.assertStr(codeModelError("kernel", "x86_64-w64-windows-gnu"), "", 53)
-            assert.assertTrue(str.startsWith(codeModelError("tiny", "x86_64-unknown-linux-gnu"), "--mcmodel tiny"), 54)
+            assert.assertTrue(str.startsWith(codeModelError("tiny", "x86_64-unknown-linux-gnu"), "error[code-model-unsupported]"), 54)
             assert.assertStr(codeModelError("tiny", "aarch64-unknown-linux-gnu"), "", 55)
             assert.assertTrue(str.isEmpty(codeModelError("tiny", "arm64-apple-macosx13.0.0")) == false, 56)
             assert.assertTrue(str.isEmpty(codeModelError("medium", "aarch64-unknown-linux-gnu")) == false, 57)
             assert.assertStr(codeModelError("small", "riscv64-unknown-linux-gnu"), "", 58)
             assert.assertTrue(str.isEmpty(codeModelError("large", "riscv64-unknown-linux-gnu")) == false, 59)
             string bad = codeModelError("banana", "x86_64-unknown-linux-gnu")
-            assert.assertTrue(str.startsWith(bad, "invalid --mcmodel"), 60)
+            assert.assertTrue(str.startsWith(bad, "error[bad-option-value]: invalid value 'banana' for '--mcmodel'"), 60)
         }
     }
 }

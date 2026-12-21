@@ -1,1 +1,2 @@
-no function or method named 'pick' matches this call
+main.fly:6:16: error[no-matching-function]
+'pick'

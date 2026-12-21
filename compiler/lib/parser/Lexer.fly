@@ -32,7 +32,7 @@ public class Lexer {
         this.len = str.len(src)
         this.sm = null
         this.openStart = -1
-        this.openId = DiagID.err_parser_string_not_terminated
+        this.openId = DiagID.unterminated_string
         // A UTF-8 byte order mark opening the file is not part of the source
         // (editors on Windows write one): skipped, as SourceManager starts line 1
         // after it, so the columns of line 1 do not count it.
@@ -132,7 +132,7 @@ public class Lexer {
                     bool inComment = true
                     while inComment {
                         if this.pos >= this.len {
-                            this.noteOpen(commentStart, DiagID.err_lex_unterminated_block_comment)
+                            this.noteOpen(commentStart, DiagID.unterminated_comment)
                             inComment = false
                         } elsif this.byteAt(this.pos) == 42 && this.byteAt(this.pos + 1) == 47 {
                             this.advance()
@@ -374,9 +374,9 @@ public class Lexer {
         if this.pos < this.len {
             this.advance()             // closing delimiter
         } elsif kind == TokenKind.CHAR {
-            this.noteOpen(open, DiagID.err_parser_char_not_terminated)
+            this.noteOpen(open, DiagID.unterminated_character)
         } else {
-            this.noteOpen(open, DiagID.err_parser_string_not_terminated)
+            this.noteOpen(open, DiagID.unterminated_string)
         }
         return new Token(kind, loc, contentStart, contentEnd)
     }
@@ -404,7 +404,7 @@ public class Lexer {
             this.advance()
             this.advance()
         } else {
-            this.noteOpen(open, DiagID.err_parser_raw_not_terminated)
+            this.noteOpen(open, DiagID.unterminated_raw_string)
         }
         Token t = new Token(TokenKind.STRING, loc, contentStart, contentEnd)
         t.setRaw(true)

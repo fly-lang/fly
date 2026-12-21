@@ -1,1 +1,2 @@
-is already defined in this file with the same parameter types
+main.fly:4:1: error[duplicate-overload]
+this file

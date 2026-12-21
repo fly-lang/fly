@@ -1,2 +1,1 @@
-was written by a newer Fly
-rebuild the library
+error[header-newer-abi]

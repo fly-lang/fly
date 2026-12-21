@@ -1,1 +1,2 @@
-cannot assign to the result of a call
+main.fly:6:9: error[not-assignable]
+the result of a call

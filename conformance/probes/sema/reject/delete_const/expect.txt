@@ -1,1 +1,1 @@
-the variable is declared 'const'
+main.fly:8:5: error[delete-const]

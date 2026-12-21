@@ -1,1 +1,2 @@
-no function or method named 'one' matches this call
+main.fly:9:12: error[no-matching-function]
+'one'

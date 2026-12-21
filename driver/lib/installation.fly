@@ -1,10 +1,10 @@
 namespace fly.driver.installation
 
+import fly.compiler.basic.*
 import fly.str
 import fly.data.List
 import fly.os.env
 import fly.os.fs
-import fly.os.io
 import fly.os.path
 import fly.driver.shell
 import fly.compiler.frontend
@@ -77,8 +77,7 @@ public int runScript(const List<string> args) {
     string dir = versionDir(exe, windows)
     string root = rootOf(dir)
     if str.isEmpty(root) {
-        io.printErrLn("error: the installer did not install this fly, so nothing was changed: {exe}")
-        io.printErrLn("to install Fly with it, see https://flylang.org/install")
+        diagReport(DiagID.not_installed, exe)
         return 1
     }
     string lib = path.join(dir, "lib")
@@ -100,7 +99,7 @@ public int runScript(const List<string> args) {
     int rc = shell.runArgs(prog, cmd)
     delete cmd
     if rc < 0 {
-        io.printErrLn("error: cannot run {prog}")
+        diagReport(DiagID.program_not_run, prog)
         return 1
     }
     return rc
@@ -122,7 +121,7 @@ public int fetchPlatform(const string name, const string version) {
     }
     string script = path.join(lib, scriptName)
     if str.isEmpty(lib) || fs.isFile(script) == false {
-        io.printErrLn("error: there is no {scriptName} next to this fly to download Fly {version} for {name}")
+        diagReport(DiagID.no_install_script, scriptName, version, name)
         return 1
     }
     List<string> cmd = new List<string>()
@@ -138,7 +137,7 @@ public int fetchPlatform(const string name, const string version) {
     int rc = shell.runArgs(prog, cmd)
     delete cmd
     if rc < 0 {
-        io.printErrLn("error: cannot run {prog}")
+        diagReport(DiagID.program_not_run, prog)
         return 1
     }
     return rc

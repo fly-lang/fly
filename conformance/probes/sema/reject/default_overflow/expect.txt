@@ -1,1 +1,2 @@
-integer overflow in '+'
+main.fly:1:32: error[constant-overflow]
+'+'

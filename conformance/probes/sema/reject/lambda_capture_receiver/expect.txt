@@ -1,1 +1,2 @@
-'a' is captured: it cannot be assigned
+main.fly:9:9: error[capture-assign]
+'a'

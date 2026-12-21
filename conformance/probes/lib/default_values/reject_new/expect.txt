@@ -1,1 +1,2 @@
-no function or method named 'Strict' matches this call
+error[no-matching-function]
+'Strict'

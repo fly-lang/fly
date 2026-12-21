@@ -1,2 +1,1 @@
-main.fly:2:1: error
-alias
+main.fly:2:1: error[alias-with-wildcard]

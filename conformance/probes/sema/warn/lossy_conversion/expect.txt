@@ -1,5 +1,11 @@
-main.fly:6:16: warning: 'long' to 'double' may round
-main.fly:8:15: warning: 'int' to 'float' may round
+main.fly:6:16: warning[lossy-conversion]
+'long' to 'double'
+'double'
+double
+main.fly:8:15: warning[lossy-conversion]
+'int' to 'float'
+'float'
+float
 !main.fly:9:
 !main.fly:11:
 !main.fly:12:

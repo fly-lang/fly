@@ -1,1 +1,3 @@
-'name' returns another type than the method it overrides in 'Named'
+main.fly:11:16: error[override-return]
+'name'
+'Named'

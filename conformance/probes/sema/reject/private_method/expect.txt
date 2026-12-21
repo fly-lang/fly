@@ -1,1 +1,3 @@
-'secret' is private to 'A'
+main.fly:10:12: error[private-access]
+'secret'
+'A'

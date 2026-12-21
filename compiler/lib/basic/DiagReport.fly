@@ -1,0 +1,110 @@
+namespace fly.compiler.basic
+import fly.compiler.basic.*
+import fly.data.List
+import fly.os.io
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// DiagReport — the diagnostics of `fly`, `fly-lsp` and `fly-registry` that do not go
+// through a DiagnosticsEngine: an option, a file that cannot be read, a package, the
+// manifest, the link. They come from the same catalogue (DiagID.fly) and are printed
+// in the same form as the compiler's (diagHead), on stderr:
+//   error[unknown-option]: unknown option '--foo'
+//   Manifest.fly:4:9: error[manifest-unknown-field]: unknown field 'srcDir' in a target
+// The warning options of the command (`-w`, `--no-warn=<name>`,
+// `--warnings-as-errors`) apply to them as to the compiler's: the driver sets them
+// with DiagReport.configure once it has read its options.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// The warning options for the diagnostics reported with diagReport, and how many errors
+// were reported.
+public class DiagReport {
+    static bool ignoreWarnings = false
+    static bool warningsAsErrors = false
+    static string disabled = ";"
+    static int errors = 0
+
+    // configure — `-w`, `--warnings-as-errors` and the `--no-warn=<name>` list, ";a;b;".
+    public static void configure(const bool ignore, const bool asErrors, const string disabledList) {
+        DiagReport.ignoreWarnings = ignore
+        DiagReport.warningsAsErrors = asErrors
+        DiagReport.disabled = disabledList
+    }
+
+    // levelOf — the level `id` is printed at with these options; `Note` stands for a
+    // warning that is not printed at all.
+    public static DiagLevel levelOf(const DiagID id) {
+        DiagLevel level = getDefaultLevel(id)
+        if level != DiagLevel.Warning {
+            return level
+        }
+        if DiagReport.ignoreWarnings || str.contains(DiagReport.disabled, ";{diagName(id)};") {
+            return DiagLevel.Note
+        }
+        if DiagReport.warningsAsErrors {
+            return DiagLevel.Error
+        }
+        return level
+    }
+
+    // errorCount — how many errors diagReport and diagReportAt printed.
+    public static int errorCount() {
+        return DiagReport.errors
+    }
+}
+
+// diagArgs — the five arguments of a diagnostic as formatMessage takes them; one a text
+// has no placeholder for is not read.
+List<string> diagArgs(const string a0, const string a1, const string a2, const string a3, const string a4) {
+    List<string> args = new List<string>()
+    args.add(a0)
+    args.add(a1)
+    args.add(a2)
+    args.add(a3)
+    args.add(a4)
+    return args
+}
+
+// diagText — the text of `id` with its placeholders `%0`...`%4` filled.
+public string diagText(const DiagID id, const string a0 = "", const string a1 = "", const string a2 = "",
+                       const string a3 = "", const string a4 = "") {
+    List<string> args = diagArgs(a0, a1, a2, a3, a4)
+    string text = formatMessage(getDescription(id), args)
+    delete args
+    return text
+}
+
+// diagMessage — `level[name]: text` of `id`, at its own level, as a tool prints it.
+public string diagMessage(const DiagID id, const string a0 = "", const string a1 = "", const string a2 = "",
+                          const string a3 = "", const string a4 = "") {
+    string text = diagText(id, a0, a1, a2, a3, a4)
+    return "{levelName(getDefaultLevel(id))}[{diagName(id)}]: {text}"
+}
+
+// diagReport — `id` printed on stderr as `level[name]: text`, unless it is a warning the
+// options switch off; with `--warnings-as-errors` a warning is printed as an error.
+public void diagReport(const DiagID id, const string a0 = "", const string a1 = "", const string a2 = "",
+                       const string a3 = "", const string a4 = "") {
+    diagReportAt("", 0, 0, id, a0, a1, a2, a3, a4)
+}
+
+// diagReportAt — diagReport with the place of the fault in front, `file:line:col: `
+// (`file: ` alone when `line` is 0, nothing when `file` is "").
+public void diagReportAt(const string file, const int line, const int col, const DiagID id, const string a0 = "",
+                         const string a1 = "", const string a2 = "", const string a3 = "", const string a4 = "") {
+    DiagLevel level = DiagReport.levelOf(id)
+    if getDefaultLevel(id) == DiagLevel.Warning && level == DiagLevel.Note {
+        return
+    }
+    string text = diagText(id, a0, a1, a2, a3, a4)
+    string head = "{levelName(level)}[{diagName(id)}]: {text}"
+    if str.isEmpty(file) == false && line > 0 {
+        head = diagHead(file, line, col, level, diagName(id), text)
+    } elsif str.isEmpty(file) == false {
+        head = "{file}: {head}"
+    }
+    io.printErrLn(head)
+    if level == DiagLevel.Error || level == DiagLevel.Internal {
+        DiagReport.errors = DiagReport.errors + 1
+    }
+}

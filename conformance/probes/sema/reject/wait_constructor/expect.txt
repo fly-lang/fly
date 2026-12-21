@@ -1,1 +1,2 @@
-'Doc' cannot be 'wait': a constructor builds an object, its threads outlive it
+main.fly:6:12: error[wait-constructor]
+'Doc'

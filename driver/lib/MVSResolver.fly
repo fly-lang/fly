@@ -1,6 +1,6 @@
 namespace fly.driver
 
-import fly.compiler.basic.Pooled
+import fly.compiler.basic.*
 import fly.compiler.manifest.*
 import fly.data.List
 import fly.str
@@ -449,7 +449,7 @@ public class MVSResolver {
         }
         if settled == false {
             ResolveError re = new ResolveError(true, this.rootName)
-            re.setMessage("the versions of the dependencies do not settle: each choice changes another")
+            re.setMessage(diagMessage(DiagID.versions_do_not_settle))
             this.errors.add(re)
             return resolved
         }
@@ -629,7 +629,7 @@ public class MVSResolver {
 
     // conflict — record that no version of the package of `g` satisfies every
     // requirement, each one on a line with who asks for it:
-    //   error: no version of 'json' satisfies every requirement:
+    //   error[no-version-satisfies]: no version of 'json' satisfies every requirement:
     //     app  requires ^2.0
     //     yaml requires ^1.0  (yaml 1.3.0)
     public void conflict(const ConstraintGroup g, const bool tags) {
@@ -643,7 +643,7 @@ public class MVSResolver {
             }
             i = i + 1
         }
-        string msg = "no version of '{g.getName()}' satisfies every requirement:"
+        string msg = ""
         i = 0
         while i < n {
             Constraint c = g.at(i)
@@ -663,7 +663,7 @@ public class MVSResolver {
             i = i + 1
         }
         ResolveError re = new ResolveError(true, g.getName())
-        re.setMessage(msg)
+        re.setMessage(diagMessage(DiagID.no_version_satisfies, g.getName(), msg))
         this.errors.add(re)
     }
 

@@ -1,3 +1,7 @@
-'last': a static field of a generic class is one for all its instances: its type cannot name 'T'
-'all': a static field of a generic class is one for all its instances: its type cannot name 'T'
+main.fly:5:14: error[generic-static-field]
+'last'
+'T'
+main.fly:6:16: error[generic-static-field]
+'all'
+'T'
 !'count'
