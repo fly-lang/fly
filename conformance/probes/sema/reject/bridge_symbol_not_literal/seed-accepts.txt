@@ -1,1 +1,0 @@
-The 0.23.0 seed reports a C function that is not a literal only while generating code, never with --no-output (fly-lang/fly#561).

@@ -1,1 +1,0 @@
-The 0.23.0 seed looks for a method with the name an interface asks for and does not compare the parameters (fly-lang/fly#527).

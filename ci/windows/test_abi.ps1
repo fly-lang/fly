@@ -39,8 +39,8 @@
 #   from 0.23, whose seed has the header ABI of the tree. On the 0.24 line the
 #   static fields of a library get their values before `main`, where a library of
 #   the 0.23.0 seed waits for the first use (fly-lang/fly#529): its header is
-#   REFUSED, and the probe checks that it is, until the seed is 0.24.0
-#   ($seedRefused).
+#   REFUSED, and the probe checked that it was ($seedRefused); back from 0.25,
+#   whose seed (0.24.0) has the header ABI of the tree.
 #
 # STAGE selects the self-host under test (default 2, the compiler that ships).
 # -----------------------------------------------------------------------------
@@ -77,8 +77,8 @@ if (-not (Test-Path $STDLIB)) { $STDLIB = Join-Path (Split-Path (Split-Path $FLY
 $OUT = '.fly/bootstrap/test/abi'
 New-Item -ItemType Directory -Force $OUT | Out-Null
 
-# a library of the seed sets its static fields later: see above
-$seedRefused = $true
+# true on a line whose seed lays a library out in another way than the tree: see above
+$seedRefused = $false
 $failed = 0
 $passed = 0
 $probes = @(Get-ChildItem 'ci/abi_probes' -Directory -ErrorAction SilentlyContinue | Sort-Object Name)
