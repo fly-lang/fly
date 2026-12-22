@@ -1,0 +1,2 @@
+main.fly:9:1: error[multiple-base-classes]
+'C'

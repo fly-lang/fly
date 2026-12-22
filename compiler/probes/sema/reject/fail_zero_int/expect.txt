@@ -1,1 +1,0 @@
-the code of a fail cannot be 0, which means no failure ('0')

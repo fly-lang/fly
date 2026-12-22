@@ -1,1 +1,0 @@
-'main' takes no parameters

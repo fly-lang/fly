@@ -14,6 +14,7 @@ import fly.data.List
 // one already stored under the name, or any other same-named symbol.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// One scope: a module's, a class's, a function's, a block's.
 public class SymbolTable : Pooled {
 
     Map<string, List<Symbol> > table
@@ -96,10 +97,12 @@ public class SymbolTable : Pooled {
         return this.allSyms
     }
 
+    // Only records the child, whose parent was given when it was built; `pushScope` does both.
     public void addChild(const SymbolTable child) {
         this.children.add(child)
     }
 
+    // The number of names: overloads of one name count once.
     public int size() {
         return (int)this.table.size()
     }

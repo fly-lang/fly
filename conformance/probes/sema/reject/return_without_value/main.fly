@@ -1,0 +1,9 @@
+// A function that returns a value needs one at each 'return'.
+
+int f() {
+    return
+}
+
+void main() {
+    int n = f()
+}

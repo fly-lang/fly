@@ -80,6 +80,9 @@ private void zoneOffset(const pointer cal, const pointer status, int out) {
     out = (zone + summer) / 1000
 }
 
+// The table of the zone `name`, a C string, as fly.os.time describes it: at most `cap` entries of
+// 12 bytes at `buf`. How many; 0 when there is no such zone or this Windows has no ICU library. It
+// is built by asking ICU for one change after the other, up to the year 2500.
 public void zone_table(const pointer name, const pointer buf, const int cap, int out) {
     out = 0
     int here = 0
@@ -149,6 +152,8 @@ public void zone_table(const pointer name, const pointer buf, const int cap, int
     fly.runtime.free(wide)
 }
 
+// The name of the zone this system is set to, at most `cap` bytes at `buf`. How many; 0 when it is
+// not known, or does not fit.
 public void zone_local(const pointer buf, const int cap, int out) {
     out = 0
     int here = 0

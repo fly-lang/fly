@@ -1,0 +1,107 @@
+name: Build
+
+# The one entry point of the builds of a release branch: each platform is a switch.
+# A push to release/* builds Linux x86_64 and Windows; "Run workflow" builds the
+# platforms ticked, and the cross builds between them. The version commit of a release
+# (ci/build_flavor.sh) builds the four platforms lean and runs the cross builds, whatever
+# the switches: release.yml publishes those very files (ci/find_release_build.sh).
+# ci/build_platforms.sh decides; each platform is the workflow build-<system>.yml, called
+# in this run, and cross.yml runs after them with their artifacts.
+#
+# The name of a run: a push keeps the title of its commit (an empty run-name is the
+# default one); a run by hand names the platforms it builds.
+
+run-name: >-
+  ${{ github.event_name == 'workflow_dispatch'
+      && format('Build {0}{1}{2}{3}{4}by hand',
+                inputs.linux-x86_64 && 'linux-x86_64 ' || '',
+                inputs.win-x64 && 'win-x64 ' || '',
+                inputs.macos-arm64 && 'macos-arm64 ' || '',
+                inputs.linux-aarch64 && 'linux-aarch64 ' || '',
+                inputs.cross && '+ cross ' || '')
+      || '' }}
+
+on:
+  push:
+    paths-ignore:
+      - '.github/workflows/**'
+    branches:
+      - release/*
+  workflow_dispatch:
+    inputs:
+      linux-x86_64:
+        description: 'Linux x86_64'
+        type: boolean
+        default: true
+      win-x64:
+        description: 'Windows x64'
+        type: boolean
+        default: true
+      macos-arm64:
+        description: 'macOS arm64'
+        type: boolean
+        default: false
+      linux-aarch64:
+        description: 'Linux aarch64'
+        type: boolean
+        default: false
+      cross:
+        description: 'Cross builds between the platforms built'
+        type: boolean
+        default: false
+
+jobs:
+
+  platforms:
+    runs-on: ubuntu-latest
+    outputs:
+      linux-x86_64: ${{ steps.plan.outputs.linux-x86_64 }}
+      win-x64: ${{ steps.plan.outputs.win-x64 }}
+      macos-arm64: ${{ steps.plan.outputs.macos-arm64 }}
+      linux-aarch64: ${{ steps.plan.outputs.linux-aarch64 }}
+      cross: ${{ steps.plan.outputs.cross }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Choose the platforms
+        id: plan
+        # bash -eo pipefail: a failed choice is not hidden by tee
+        shell: bash
+        run: >-
+          bash ./ci/build_platforms.sh "${{ github.event_name }}"
+          "${{ inputs.linux-x86_64 }}" "${{ inputs.win-x64 }}" "${{ inputs.macos-arm64 }}"
+          "${{ inputs.linux-aarch64 }}" "${{ inputs.cross }}"
+          | tee -a "$GITHUB_OUTPUT"
+
+  linux-x86_64:
+    needs: platforms
+    if: needs.platforms.outputs.linux-x86_64 == 'true'
+    uses: ./.github/workflows/build-linux.yml
+
+  win-x64:
+    needs: platforms
+    if: needs.platforms.outputs.win-x64 == 'true'
+    uses: ./.github/workflows/build-windows.yml
+
+  macos-arm64:
+    needs: platforms
+    if: needs.platforms.outputs.macos-arm64 == 'true'
+    uses: ./.github/workflows/build-macos.yml
+
+  linux-aarch64:
+    needs: platforms
+    if: needs.platforms.outputs.linux-aarch64 == 'true'
+    uses: ./.github/workflows/build-linux-aarch64.yml
+
+  # After every build that ran, and only when none failed: a platform not built is no
+  # host and no target. A failed build already makes the run red.
+  cross:
+    needs: [platforms, linux-x86_64, win-x64, macos-arm64, linux-aarch64]
+    if: >-
+      !cancelled() && needs.platforms.outputs.cross == 'true' &&
+      !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
+    uses: ./.github/workflows/cross.yml
+    with:
+      linux-x86_64: ${{ needs.linux-x86_64.outputs.artifact }}
+      linux-aarch64: ${{ needs.linux-aarch64.outputs.artifact }}
+      win-x64: ${{ needs.win-x64.outputs.artifact }}
+      macos-arm64: ${{ needs.macos-arm64.outputs.artifact }}

@@ -13,6 +13,7 @@ import fly.os.fs.FsError
 import fly.os.fs
 import fly.os.env
 import fly.str
+import fly.data.List
 import fly.mem
 import fly.assert
 import fly.llvm
@@ -444,6 +445,74 @@ suite OsIoSuite {
             delete br
             delete r
         }
+        // fly-lang/fly#562: the line is looked for in the buffer, whose end may fall anywhere
+        case "bufReadLine with the end of the buffer between CR and LF, and right after a line": {
+            // a 4-byte buffer over `abc\r|\nde\r|\n\nxy|z12\n|q`
+            string p = "fly_io_brl3.txt"
+            fs.writeBytes(p, "abc\r\nde\r\n\nxyz12\nq", 420)
+            File file = fs.open(p)
+            Reader r = io.fileReader(file)
+            BufReader br = io.readerNew(r, 4)
+            bool more = false
+            string line = ""
+            more, line = io.bufReadLine(br)
+            assert.assertTrue(more, 640)
+            assert.assertStr(line, "abc", 641)
+            more, line = io.bufReadLine(br)
+            assert.assertTrue(more, 642)
+            assert.assertStr(line, "de", 643)
+            more, line = io.bufReadLine(br)
+            assert.assertTrue(more, 644)
+            assert.assertEmpty(line, 645)
+            more, line = io.bufReadLine(br)
+            assert.assertTrue(more, 646)
+            assert.assertStr(line, "xyz12", 647)
+            more, line = io.bufReadLine(br)
+            assert.assertTrue(more, 648)                 // the last line has no line end
+            assert.assertStr(line, "q", 649)
+            more, line = io.bufReadLine(br)
+            assert.assertFalse(more, 650)
+            assert.assertEmpty(line, 651)
+            io.bufClose(br)
+            delete file
+            fs.del(p)
+            delete br
+            delete r
+        }
+        // fly-lang/fly#567: the end of a line is looked for several bytes at a time
+        case "bufReadLine finds a line end at every place, in a small buffer and in a large one": {
+            string p = "fly_io_brl4.txt"
+            string text = ""
+            for n in 0..40 {
+                text += str.repeat("x", n)
+                text += "\n"
+            }
+            fs.writeBytes(p, text, 420)
+            ulong[] sizes = {16, 4096}
+            for size in sizes {
+                File file = fs.open(p)
+                Reader r = io.fileReader(file)
+                BufReader br = io.readerNew(r, size)
+                bool more = false
+                string line = ""
+                int wrong = 0
+                for n in 0..40 {
+                    more, line = io.bufReadLine(br)
+                    if more == false || str.equals(line, str.repeat("x", n)) == false {
+                        wrong++
+                    }
+                }
+                assert.assertEqI(wrong, 0, 652)
+                more, line = io.bufReadLine(br)
+                assert.assertFalse(more, 653)
+                assert.assertEmpty(line, 654)
+                io.bufClose(br)
+                delete file
+                delete br
+                delete r
+            }
+            fs.del(p)
+        }
     }
 
     // ── copy / copyN between a Reader and a Writer ───────────────────────────
@@ -692,6 +761,40 @@ suite OsIoSuite {
             assert.assertTrue(error.code == FsError.OTHER, 911)
             delete sink
             delete fr
+        }
+        case "a BufReader deleted without close gives its buffer back (fly-lang/fly#518)": {
+            // A buffer that is never released keeps its address: 4096 of them are at
+            // 4096 places; a released one comes back soon. The reader inside is not closed, and reads on.
+            string p = "fly_io_bufdel.txt"
+            fs.writeBytes(p, "abc", 420)
+            File file = fs.open(p)
+            Reader r = io.fileReader(file)
+            List<pointer> seen = new List<pointer>()
+            bool again = false
+            for i in 1..4096 {
+                if again {
+                    break
+                }
+                BufReader br = io.readerNew(r, 65536)
+                pointer at = br.bufAt()
+                for old in seen {
+                    if old == at {
+                        again = true
+                    }
+                }
+                seen.add(at)
+                delete br
+            }
+            delete seen
+            string rest = ""
+            bool more = false
+            more, rest = io.readLine(r)
+            delete r
+            delete file
+            fs.del(p)
+            assert.assertTrue(again, 913)
+            assert.assertTrue(more, 914)
+            assert.assertStr(rest, "abc", 915)
         }
         case "a failing Reader fails bufReadLine": {
             FailReader fr = new FailReader()

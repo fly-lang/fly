@@ -1,0 +1,33 @@
+// fly-lang/fly#526: what an enum is compared with: its own enum, through `.value` a
+// number, and `error.code` with a constant of any enum.
+enum Color {
+    RED,
+    GREEN,
+    BLUE
+}
+
+enum Failure {
+    NO_USER = 7,
+    NO_PLACE
+}
+
+void find() {
+    fail Failure.NO_USER
+}
+
+void main() {
+    Color c = Color.GREEN
+    long n = 1
+    if c != Color.GREEN || c == Color.RED || Color.RED >= c || c > Color.BLUE {
+        fail 1, "its own enum"
+    }
+    if c.value != n || n + 1 == c.value {
+        fail 2, "its number"
+    }
+    handle {
+        find()
+    }
+    if error.code != Failure.NO_USER || Failure.NO_PLACE == error.code || error.code != 7 {
+        fail 3, "error.code"
+    }
+}

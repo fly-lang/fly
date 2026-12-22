@@ -20,6 +20,7 @@ import fly.compiler.ast.*
 // `fly build` writes the file: there is no command for it alone.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// One package of the lock.
 public class LockedPackage : Pooled {
     string name
     string version
@@ -67,6 +68,7 @@ public class LockedPackage : Pooled {
     }
 }
 
+// The lock in memory. A new one is empty and in the current format.
 public class Lockfile : Pooled {
     string format        // "2"; "" for a file an earlier release wrote
     string flyVersion
@@ -106,6 +108,7 @@ public class Lockfile : Pooled {
         return this.packages.get(i)
     }
 
+    // The package called `name`, null when the lock does not hold it.
     public LockedPackage find(const string name) {
         int i = 0
         while i < this.packages.size() {
@@ -220,6 +223,8 @@ public class FlyLockReader {
 
     public FlyLockReader() { }
 
+    // Reads `src`, the text of a Lock.fly. `errOut` is 0, 210 when it does not parse, 211 when it
+    // holds no class. Never null: with an error the lock is empty.
     public Lockfile read(const string src, int errOut) {
         Parser p = new Parser(src)
         ASTModule mod = p.parseModule("Lock")
@@ -245,6 +250,7 @@ public class FlyLockReader {
         return lf
     }
 
+    // The first class of the file, whatever it is called or extends; null when there is none.
     ASTClass findLockClass(const ASTModule mod) {
         List<ASTNode> nodes = mod.getNodes()
         int i = 0
@@ -258,6 +264,7 @@ public class FlyLockReader {
         return null
     }
 
+    // The fields of the class into `lf`; methods are ignored.
     void readLockClass(const ASTClass c, const Lockfile lf) {
         List<ASTNode> members = c.getNodes()
         int i = 0
@@ -270,6 +277,8 @@ public class FlyLockReader {
         }
     }
 
+    // One field into `lf`. A field this release does not know is ignored: the file can come from
+    // another one.
     void readField(const ASTVar v, const Lockfile lf) {
         string name = v.getName()
         ASTExpr init = v.getExpr()
@@ -324,6 +333,7 @@ public class FlyLockReader {
         }
     }
 
+    // The text of a string literal, "" for any other expression.
     string strOf(const ASTExpr e) {
         ASTStringValue sv = e.asStringValue()
         if sv != null {
@@ -332,6 +342,7 @@ public class FlyLockReader {
             return ""
         }
     }
+    // As `strOf`, for the argument `idx`, which must exist.
     string argStr(const List<ASTArg> args, const int idx) {
         ASTNode e = args.get(idx).getExpr()
         ASTStringValue sv = e.asStringValue()

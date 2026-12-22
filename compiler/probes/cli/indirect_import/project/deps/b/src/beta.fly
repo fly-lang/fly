@@ -1,0 +1,5 @@
+namespace beta
+
+public int two() {
+    return 2
+}

@@ -1,1 +1,0 @@
-a struct declares only fields, not a method

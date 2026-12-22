@@ -5,6 +5,7 @@ import fly.compiler.ast.ASTStmt
 import fly.compiler.ast.ASTStmtKind
 import fly.compiler.ast.ASTVisitor
 
+// `continue`, on to the next turn of the loop around it.
 public class ASTContinueStmt : ASTStmt {
 
     public ASTContinueStmt(const SourceLocation loc) {

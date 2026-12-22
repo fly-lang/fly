@@ -1,0 +1,2 @@
+error[manifest-not-valid]
+Workspace.fly

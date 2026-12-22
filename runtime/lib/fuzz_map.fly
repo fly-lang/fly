@@ -1,0 +1,120 @@
+namespace fly.runtime
+
+import fly.llvm
+
+// ─────────────────────────────────────────────────────────────────────────────
+// fuzz_map — what the code built with `--fuzz` writes as it runs
+// (fly-lang/fly#533), shared by the three runtimes. The fuzzer of `fly test --fuzz`
+// (std/lib/fuzzer.fly) reads it after each input, to keep the inputs that reach
+// code no input reached before and to take the values the code compares with.
+//
+// One block, allocated the first time a module asks for it (fuzz_map):
+//   0       65536 counters, one byte each: a block of code adds 1 to its own when
+//           it runs (the compiler gives each block a place; two blocks may share one)
+//   65536   the number of numbers compared since the fuzzer cleared it (an int),
+//           then 512 entries of 24 bytes: the two values (two longs) and their
+//           size in bytes (an int); the count goes on past 512, the entries go round
+//   77832   the number of texts compared (an int), then 64 entries of 128 bytes:
+//           for each of the two texts its length (an int, at most 60) and its bytes
+// Nothing here is atomic: a thread of the code under test may lose a count, which
+// costs the fuzzer nothing.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// The block, one for the program.
+class FuzzState {
+    static pointer base = 0
+    public FuzzState() { }
+}
+
+// fuzz_map — the address of the block, allocated and zeroed the first time.
+public void fuzz_map(pointer out) {
+    if FuzzState.base == 0 {
+        pointer b = 0
+        fly.runtime.malloc(86032, b)
+        if b == 0 {
+            fly.runtime.mem_oom()
+        }
+        fly.runtime.mem_wipe(b, 86032)
+        FuzzState.base = b
+    }
+    out = FuzzState.base
+}
+
+// fuzz_cmp — the code compares the numbers `a` and `b`, of `size` bytes. Two equal
+// values say nothing the fuzzer can use.
+public void fuzz_cmp(const long a, const long b, const int size) {
+    if a == b || FuzzState.base == 0 {
+        return
+    }
+    pointer t = FuzzState.base + 65536
+    int n = 0
+    llvm.ptrReadInt(t, 0, n)
+    pointer e = t + 8 + (long)(n & 511) * 24
+    llvm.ptrPokeLong(e, 0, a)
+    llvm.ptrPokeLong(e, 8, b)
+    llvm.ptrPokeInt(e, 16, size)
+    if n < 2147483647 {
+        llvm.ptrPokeInt(t, 0, n + 1)
+    }
+}
+
+// fuzzText — the first 60 bytes of the `n` at `p`, and their length, at `at`.
+private void fuzzText(const pointer at, const pointer p, const long n) {
+    int k = 60
+    if n < 60 {
+        llvm.longToInt(n, k)
+    }
+    if k < 0 || p == 0 {
+        k = 0
+    }
+    llvm.ptrPokeInt(at, 0, k)
+    int i = 0
+    while i < k {
+        byte c = 0
+        llvm.ptrByteAt(p, i, c)
+        llvm.ptrPokeByte(at, 4 + i, c)
+        i = i + 1
+    }
+}
+
+// fuzzTexts — the code compares the `n` bytes at `p` with the `m` at `q`.
+private void fuzzTexts(const pointer p, const long n, const pointer q, const long m) {
+    if FuzzState.base == 0 || (n <= 0 && m <= 0) {
+        return
+    }
+    pointer t = FuzzState.base + 77832
+    int k = 0
+    llvm.ptrReadInt(t, 0, k)
+    pointer e = t + 8 + (long)(k & 63) * 128
+    fuzzText(e, p, n)
+    fuzzText(e + 64, q, m)
+    if k < 2147483647 {
+        llvm.ptrPokeInt(t, 0, k + 1)
+    }
+}
+
+// fuzz_cmp_mem — the code compares `n` bytes at `p` with as many at `q` (memcmp).
+public void fuzz_cmp_mem(const pointer p, const pointer q, const long n) {
+    fuzzTexts(p, n, q, n)
+}
+
+// fuzz_cmp_str — the code hands the strings at `a` and `b` (each `{bytes, length}`)
+// to a function of fly.str that compares them or looks for one in the other.
+public void fuzz_cmp_str(const pointer a, const pointer b) {
+    if a == 0 || b == 0 {
+        return
+    }
+    long pa = 0
+    llvm.ptrReadLong(a, 0, pa)
+    int na = 0
+    llvm.ptrReadInt(a, 8, na)
+    long pb = 0
+    llvm.ptrReadLong(b, 0, pb)
+    int nb = 0
+    llvm.ptrReadInt(b, 8, nb)
+    pointer da = 0
+    da = pa
+    pointer db = 0
+    db = pb
+    fuzzTexts(da, (long)na, db, (long)nb)
+}

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ─────────────────────────────────────────────────────────────────────────────
-# test_compiler.sh — run every compiler/test/**/*Suite.fly and
-# driver/test/**/*Suite.fly against the compiler and driver sources, without a package manifest. Single-file build: each suite is the entry; source
+# test_compiler.sh — run every compiler/test/**/*Suite.fly,
+# conformance/suites/**/*Suite.fly and driver/test/**/*Suite.fly against the compiler and driver sources, without a package manifest. Single-file build: each suite is the entry; source
 # discovery is implicit (a fly project compiles from the CURRENT directory — the
 # repo root here), so the import graph pulls fly.compiler.*, fly.test.util, … into
 # one module while std namespaces stay archive-linked (the -L pass registers them
@@ -10,7 +10,8 @@
 # report lands in the captured log; `--out-dir` sends the executable and its
 # intermediate objects into $OUT.
 #
-# Scope: compiler/test and driver/test (the driver and the package manager, a
+# Scope: compiler/test, conformance/suites (the suites of the conformance suite,
+# fly-lang/fly#225; its probes run from compiler/test/probes) and driver/test (the driver and the package manager, a
 # package beside the compiler, fly-lang/fly#306), one build per tree. The std,
 # runtime and tool suites run in their own scripts — see the note at the bottom
 # of this file.
@@ -109,12 +110,12 @@ suite_sel_match() {                      # $1=file $2=basename → 0 when select
 }
 
 selected=""
-for suite in $(find compiler/test driver/test -name '*Suite.fly' | sort); do
+for suite in $(find compiler/test conformance/suites driver/test -name '*Suite.fly' | sort); do
     name=$(basename "$suite" .fly)
     if suite_sel_match "$suite" "$name"; then selected="$selected $suite"; fi
 done
 if [ -z "$(echo "$selected" | tr -d ' ')" ]; then
-    echo "error: no suite or namespace matches '$SEL' under compiler/test or driver/test" >&2
+    echo "error: no suite or namespace matches '$SEL' under compiler/test, conformance/suites or driver/test" >&2
     exit 1
 fi
 
@@ -129,17 +130,25 @@ fi
 # sources (fly-lang/fly#306). A root with no selected suite is skipped.
 src_args() {
     case "$1" in
-        driver) echo "--src-dir driver/test --src-dir driver/lib --src-dir compiler/lib" ;;
-        *)      echo "--src-dir compiler/test --src-dir compiler/lib" ;;
+        driver)      echo "--src-dir driver/test --src-dir driver/lib --src-dir compiler/lib" ;;
+        conformance) echo "--src-dir conformance/suites" ;;
+        *)           echo "--src-dir compiler/test --src-dir compiler/lib" ;;
+    esac
+}
+# The directory of each root's suites.
+root_tree() {
+    case "$1" in
+        conformance) echo "conformance/suites/" ;;
+        *)           echo "$1/test/" ;;
     esac
 }
 
 if [ "${FLY_TEST_PER_SUITE:-}" != "1" ]; then
     logs=""
     code=0
-    for root in compiler driver; do
+    for root in compiler conformance driver; do
         case " $selected " in
-            *" $root/test/"*) ;;
+            *" $(root_tree "$root")"*) ;;
             *) continue ;;
         esac
         log="$OUT/_oneshot_$root.log"
@@ -228,7 +237,10 @@ for suite in $selected; do
     # repeat across trees — ManifestSuite also exists in std/test); a driver
     # suite also reads the compiler's sources.
     root=compiler
-    case "$suite" in driver/test/*) root=driver ;; esac
+    case "$suite" in
+        driver/test/*) root=driver ;;
+        conformance/suites/*) root=conformance ;;
+    esac
     # shellcheck disable=SC2046
     if "$FLY" --suite="$name" $(src_args "$root") --src-dir "$PKG" -o "test_$name" --out-dir "$OUT" -L "$STD" >"$log" 2>&1; then
         echo "  PASS          $name"

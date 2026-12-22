@@ -1,24 +1,45 @@
+// Tables of text (CSV), read and written by the rules of RFC 4180.
+//
+// ```fly
+// import fly.csv
+// import fly.csv.CsvReader
+// import fly.data.List
+// import fly.os.io
+//
+// string text = "name,city\n\"Rossi, Ada\",Turin\n"
+// CsvReader r = new CsvReader(text, ",")
+// List<string> row = new List<string>()
+// while r.next(row) {
+//     io.printLn(row.get(0))              // name, then Rossi, Ada
+//     io.printLn(csv.line(row, ";"))      // the same row with another separator
+// }
+// delete row
+// delete r
+// ```
+//
+// - A field that holds the separator, a quote or a line break stands between quotes, and a quote
+//   inside it is doubled: `"Rossi, ""Ada"""`. Spaces belong to the field. A quote in a field that
+//   does not start with one is text: `5" disk`.
+// - A row ends with LF or CRLF; the last one may end with the text.
+// - **An empty line is a row of one empty field**, so no row is lost.
+// - The mark that some programs (Excel) write before UTF-8 text, the bytes `EF BB BF`, is
+//   skipped, at the start only.
+// - The separator is one character: `","`, `";"`, `"\t"`. It cannot be a quote or a line break,
+//   nor a byte that does not start a whole UTF-8 character.
+// - Every field is a string: names of columns and conversions are up to the program. The whole
+//   text is in memory.
+//
+// The module fails with the constants of `CsvError`.
 namespace fly.csv
 
 import fly.data.List
 import fly.llvm
 import fly.str
 
-// ─────────────────────────────────────────────────────────────────────────────
-// fly.csv — read and write tables of text, by the rules of RFC 4180
-// (fly-lang/fly#462).
-//
-// CsvReader gives a text one row at a time; line() writes a row. A field that
-// holds the separator, a quote or a line break stands between quotes, and a quote
-// in it is doubled: "Rossi, ""Ada""". Spaces belong to the field.
-//
-// Every field is a string: headers by name and conversions are the caller's. The
-// whole text is in memory.
-// ─────────────────────────────────────────────────────────────────────────────
-
-// CsvError — the failures of this module.
+// The failures of this module.
 public enum CsvError {
-    // a quote that is never closed, or text after a closing quote
+    // a quote that is never closed, or text after a closing quote; the message starts with the
+    // line, `line 2: the quote is never closed`
     BAD_QUOTE = 1,
     // a separator that is not one character, or is a quote or a line break
     BAD_SEPARATOR = 2
@@ -58,9 +79,7 @@ private void checkSeparator(const string sep) {
     }
 }
 
-// CsvReader — the rows of a text, in order. A row ends with LF or CRLF, the last
-// one also with the text. An empty line is a row of one empty field. The mark that
-// some programs write before UTF-8 text (the bytes EF BB BF) is skipped.
+// The rows of a text, in order.
 public class CsvReader {
     private string text
     private string sep
@@ -69,6 +88,7 @@ public class CsvReader {
     private int at
     private int line
 
+    // Read `text`, whose fields are separated by `sep`. Fails with `CsvError.BAD_SEPARATOR`.
     public CsvReader(const string text, const string sep) {
         checkSeparator(sep)
         this.text = text
@@ -81,9 +101,11 @@ public class CsvReader {
         }
     }
 
-    // next — the fields of the next row in `row`, which is emptied first; false
-    // when there are no more rows. Fails with BAD_QUOTE and the number of the line;
-    // `row` is then empty and the reader does not move: called again, it fails again.
+    // Empty `row` and fill it with the fields of the next row, so that no list is made for each
+    // one; `false`, with `row` empty, when there are no more rows.
+    //
+    // Fails with `CsvError.BAD_QUOTE` and the number of the line. `row` is then empty and the
+    // reader has not moved: called again, it fails again.
     public bool next(const List<string> row) {
         row.clear()
         int n = this.size
@@ -187,9 +209,22 @@ private bool needsQuotes(const string field, const string sep) {
     return isAt(field, n, 0, "\xEF\xBB\xBF")
 }
 
-// line — the text of a row, without the line break: the fields with `sep` between
-// them, and quotes where they are needed. Fails with BAD_SEPARATOR. CsvReader reads
-// back the same fields; a list with no fields gives the empty text, which is no row.
+// The text of a row, without the line break: the fields with `sep` between them, and quotes
+// only where they are needed. `CsvReader` with the same separator reads back the same fields.
+// A row of one empty field is written `""` between quotes; a list with no fields gives the
+// empty text, which is no row. Fails with `CsvError.BAD_SEPARATOR`.
+//
+// ```fly
+// import fly.csv
+// import fly.data.List
+// import fly.os.io
+//
+// List<string> row = new List<string>()
+// row.add("Rossi, Ada")
+// row.add("Turin")
+// io.printLn(csv.line(row, ","))          // "Rossi, Ada",Turin
+// delete row
+// ```
 public string line(const List<string> row, const string sep) {
     checkSeparator(sep)
     string out = ""

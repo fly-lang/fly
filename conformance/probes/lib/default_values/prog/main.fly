@@ -1,0 +1,61 @@
+import fly.str
+import lib.defaults
+import lib.defaults.Mode
+
+// Every call leaves default arguments out (fly-lang/fly#486).
+void main() {
+    if defaults.scale(4) != 40 || defaults.scale(4, 2) != 8 {
+        fail 1, "a number"
+    }
+    if defaults.retries() != 12 {
+        fail 2, "a constant that is not public"
+    }
+    if str.equals(defaults.mark(), "a\"b\\c\{d\}\n\t\x01é") == false {
+        fail 3, "a string with escapes"
+    }
+    if str.equals(defaults.plain(), "x y") == false {
+        fail 4, "a string"
+    }
+    if defaults.top() != 18446744073709551615 || defaults.lowest() != -9223372036854775808 {
+        fail 5, "the ends of the 64-bit types"
+    }
+    if defaults.half() != -0.5 {
+        fail 6, "a double"
+    }
+    if defaults.flags() != 216 || defaults.flags(false) != 0 {
+        fail 7, "a bool, a byte and a uint"
+    }
+    if defaults.mode() != Mode.SAFE || defaults.mode(Mode.FAST) != Mode.FAST {
+        fail 8, "an enum constant"
+    }
+    string[] two = {"a", "b"}
+    if defaults.length() != 1 || defaults.length(two) != 21 {
+        fail 9, "an empty array and null"
+    }
+    if defaults.count(3) != 1 || defaults.count("a", two) != 3 {
+        fail 15, "an empty array of a type parameter"
+    }
+    if defaults.pick(7) != 7 || str.equals(defaults.pick("g"), "g") == false {
+        fail 10, "a generic function"
+    }
+    defaults.Box b = new defaults.Box()
+    defaults.Box c = new defaults.Box(1)
+    if b.v != 17 || c.v != 13 {
+        fail 11, "a constructor"
+    }
+    if b.add() != 18 || defaults.Box.twice() != 42 || b.same("k") != "k" {
+        fail 12, "methods"
+    }
+    // the default value is the one of the type the call goes through
+    defaults.Shape s = b
+    if s.area() != 16 || b.area() != 81 {
+        fail 13, "a method of an interface"
+    }
+    defaults.Holder<string> h = new defaults.Holder<string>("i")
+    if h.n != 12 {
+        fail 14, "the constructor of a generic class"
+    }
+    delete h
+    delete c
+    delete b
+}

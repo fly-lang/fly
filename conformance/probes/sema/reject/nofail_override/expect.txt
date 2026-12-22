@@ -1,0 +1,6 @@
+main.fly:14:16: error[override-nofail]
+'area'
+'Shape'
+main.fly:26:19: error[override-nofail]
+'name'
+'Named'

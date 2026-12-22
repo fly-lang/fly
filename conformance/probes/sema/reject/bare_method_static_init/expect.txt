@@ -1,0 +1,2 @@
+main.fly:4:24: error[method-without-this]
+'start'

@@ -1,2 +1,0 @@
-invalid number literal '2.5.3'
-a range 'a..b' is written only after 'for x in'

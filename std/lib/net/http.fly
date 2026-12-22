@@ -1,3 +1,36 @@
+// An HTTP/1.1 client and server.
+//
+// ```fly
+// import fly.net.http
+// import fly.net.http.Response
+// import fly.os.io
+//
+// void main() {
+//     Response r = http.get("https://example.org/")
+//     io.printLn("{r.status}, {http.header(r, "Content-Type")}")
+//     io.printLn(r.body)
+// }
+// ```
+//
+// `Request` and `Response` are structs: only data, nothing to delete. `get`, `send` and
+// `download` make one request each; a `Client` makes several on connections it keeps open; a
+// `Server` answers.
+//
+// **A status is not a failure**: a 404 is a `Response` whose `status` is 404. A request fails
+// when it gets no valid response: with a `NetError` when the server cannot be reached or does
+// not answer in time, a `TlsError` when no session can be made, an `HttpError` for the rest.
+//
+// **`https`** goes through `fly.net.tls`, and needs a TLS backend: always there on Windows, in
+// a program built with `--tls` on Linux and macOS. Without one an `https` URL fails with
+// `TlsError.NOT_AVAILABLE`, and nothing is sent in the clear instead.
+//
+// **Redirects** are followed, at most `maxRedirects`; one more fails with
+// `HttpError.TOO_MANY_REDIRECTS`.
+//
+// - After 303, and after 301 and 302 of a `POST`, the next request is a `GET` with no body;
+//   307 and 308 repeat the request as it was.
+// - `Authorization`, `Cookie` and `Host` are not sent to another host, scheme or port.
+// - From `https` to `http` it fails with `HttpError.UNSAFE_REDIRECT`.
 namespace fly.net.http
 
 import fly.llvm
@@ -17,85 +50,80 @@ import fly.os.fs
 import fly.os.fs.File
 import fly.os.io.Buf
 
-// HttpError — the failures of HTTP (fly-lang/fly#451). A status such as 404 is a
-// response, not a failure. What goes wrong below HTTP fails with a NetError or a
-// TlsError.
+// The failures of HTTP. A status such as 404 is a response, not a failure. What goes wrong
+// below HTTP fails with a `NetError` or a `TlsError`.
 public enum HttpError {
-    // a URL without a host, or with a port that is not a number
+    // a URL that is not `http` or `https`, no host, a wrong port, a user, a space in it
     BAD_URL = 1,
     // no response, or one that is not HTTP: cut short, no status line
     BAD_RESPONSE = 2,
-    // more redirects than maxRedirects
+    // more redirects than `maxRedirects`
     TOO_MANY_REDIRECTS = 3,
-    // header() of a header the message does not have
+    // `header` of a header the message does not have
     NO_HEADER = 4,
-    // queryParam() of a parameter the request does not have
+    // `queryParam` of a parameter the request does not have
     NO_PARAMETER = 5,
     // more headers, or a longer body, than the limit
     TOO_LARGE = 6,
     // a method or a header that cannot be sent: a line break in it, no name
     BAD_HEADER = 7,
-    // a redirect from https to http, which would send the request in the clear
+    // a redirect from `https` to `http`, which would send the request in the clear
     UNSAFE_REDIRECT = 8
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// fly.net.http — an HTTP/1.1 client and server (fly-lang/fly#482, fly-lang/fly#483).
-//
-// Request and Response are structs: only data, nothing to delete. get(), send() and
-// download() make one request each; a Client makes several on connections it keeps
-// open; a Server (Server.fly) answers.
-//
-// TLS is chosen from the scheme of the URL, and is fly.net.tls on every system: on
-// Windows always there, on Linux and macOS in a program built with --tls. Without it
-// an https URL fails with TlsError.NOT_AVAILABLE: nothing is ever sent in the clear
-// instead.
-// ─────────────────────────────────────────────────────────────────────────────
+// TLS is chosen from the scheme of the URL. The server is in Server.fly.
 
 // ── Messages ─────────────────────────────────────────────────────────────────
 
-// Request — what is asked. A client fills the fields it needs; for a Server they are
-// those of the request that came.
+// What is asked. A client fills the fields it needs; for a `Server` they are those of the
+// request that came.
 public struct Request {
+    // the method, in upper case
     string method = "GET"
-    // the whole URL; for a Server what followed the method, "/pkg?x=1"
+    // the whole URL; for a `Server` what followed the method, `/pkg?x=1`
     string url
-    // the two parts of `url` around the '?', filled for a Server
+    // the part of `url` before the `?`, filled for a `Server`
     string path
+    // the part of `url` after the `?`, filled for a `Server`
     string query
-    // one "Name: value" a line: read with header(), changed with setHeader()
+    // one `Name: value` a line: read with `header`, changed with `setHeader`
     string headers
+    // the body, `""` for none
     string body
-    // the longest wait to connect, and then for each receive and each send
+    // the longest wait to connect, and then for each receive and each send; 0 sets no limit
     int timeoutMs = 30000
-    // the longest body of the response kept in memory; download() has no limit
+    // the longest body of the response kept in memory; what `download` writes has no limit
     int maxBody = 67108864
-    // redirects followed; 0 gives back the redirect itself
+    // how many redirects are followed; 0 gives back the redirect itself
     int maxRedirects = 10
 }
 
-// Response — what is answered.
+// What is answered.
 public struct Response {
+    // the status, 200 or 404
     int status = 200
-    // one "Name: value" a line: read with header(), changed with setHeader()
+    // one `Name: value` a line: read with `header`, changed with `setHeader`
     string headers
+    // the body, decoded when it came in chunks
     string body
     // the URL that answered, after the redirects
     string url
 }
 
-// header — the value of a header, whatever the case of its name; the first one when
-// there are several. One the message does not have fails with HttpError.NO_HEADER:
-// findHeader says whether it is there.
+// The value of a header, whatever the case of its name; the first one when there are several.
+// One the message does not have fails with `HttpError.NO_HEADER`: `findHeader` says whether it
+// is there.
 public string header(const Request q, const string name) {
     return headerOf(q.headers, name)
 }
 
+// The same of a response.
 public string header(const Response r, const string name) {
     return headerOf(r.headers, name)
 }
 
-// findHeader — does the message have a header, and its value.
+// Whether the message has a header, and its value: `false` and `""` when it is not there. The
+// case of the name does not matter.
 public bool, string findHeader(const Request q, const string name) {
     bool found = false
     string value = ""
@@ -103,6 +131,7 @@ public bool, string findHeader(const Request q, const string name) {
     return found, value
 }
 
+// The same of a response.
 public bool, string findHeader(const Response r, const string name) {
     bool found = false
     string value = ""
@@ -110,12 +139,16 @@ public bool, string findHeader(const Response r, const string name) {
     return found, value
 }
 
-// setHeader — give a header a value, in place of those it had. A line break in the
-// name or the value fails with HttpError.BAD_HEADER: it would add another header.
+// Gives a header a value, in place of those it had. No name, a `:` in the name or a line break
+// in the name or the value fails with `HttpError.BAD_HEADER`: it would add another header.
+//
+// `Content-Length`, `Connection` and `Transfer-Encoding` are written by the client and the
+// server, whatever the message says.
 public void setHeader(const Request q, const string name, const string value) {
     q.headers = withHeader(q.headers, name, value)
 }
 
+// The same of a response.
 public void setHeader(const Response r, const string name, const string value) {
     r.headers = withHeader(r.headers, name, value)
 }
@@ -220,9 +253,9 @@ int byteFrom(const string s, const int c, const int from, const int to) {
     return to
 }
 
-// queryParam — a parameter of the request's query, as it was sent: codec.percentDecode
-// decodes it. One that is not there fails with HttpError.NO_PARAMETER: findQueryParam
-// says whether it is.
+// A parameter of the request's query, as it was sent: `codec.percentDecode` decodes it. One
+// that is not there fails with `HttpError.NO_PARAMETER`: `findQueryParam` says whether it is.
+// It reads `query`, which a `Server` fills.
 public string queryParam(const Request q, const string key) {
     bool found = false
     string value = ""
@@ -233,7 +266,8 @@ public string queryParam(const Request q, const string key) {
     return value
 }
 
-// findQueryParam — does the request's query have a parameter, and its value.
+// Whether the request's query has a parameter, and its value as it was sent: `false` and `""`
+// when it is not there, `true` and `""` when it has no value.
 public bool, string findQueryParam(const Request q, const string key) {
     int n = str.len(q.query)
     int pos = 0
@@ -252,7 +286,9 @@ public bool, string findQueryParam(const Request q, const string key) {
     return false, ""
 }
 
-// reply — a response with a status, the type of its body and the body.
+// A response with a status, the type of its body and the body:
+// `http.reply(404, "text/plain", "not here")`. A line break in the type fails with
+// `HttpError.BAD_HEADER`.
 public Response reply(const int status, const string contentType, const string body) {
     Response r = new Response()
     r.status = status
@@ -261,7 +297,7 @@ public Response reply(const int status, const string contentType, const string b
     return r
 }
 
-// statusText — the words that go with a status; "Unknown" for one not listed.
+// The words that go with a status: `Not Found` for 404, `Unknown` for one it does not know.
 public string statusText(const int status) {
     switch status {
         case 200:
@@ -327,8 +363,8 @@ public string statusText(const int status) {
     }
 }
 
-// basicAuth — the value of an Authorization header for a user and a password (RFC
-// 7617). It hides nothing: use it over https only.
+// The value of an `Authorization` header for a user and a password (RFC 7617). It hides
+// nothing: use it over `https` only.
 public string basicAuth(const string user, const string password) {
     return "Basic {codec.base64Encode("{user}:{password}")}"
 }
@@ -367,7 +403,7 @@ private int portAt(const string authority) {
     return byteFrom(authority, 58, from, n)
 }
 
-// urlScheme — "http", "https"; "" when the URL has no scheme.
+// The scheme of a URL in lower case, `http` or `https`; `""` when it has none.
 public string urlScheme(const string url) {
     bool schemed = false
     int sep = 0
@@ -378,8 +414,8 @@ public string urlScheme(const string url) {
     return str.toLower(str.substring(url, 0, sep))
 }
 
-// urlHost — the host of a URL, without the port and without the brackets of an IPv6
-// address; "" when it has none.
+// The host of a URL, without the port and without the brackets of an IPv6 address; `""` when it
+// has none.
 public string urlHost(const string url) {
     int from = 0
     int to = 0
@@ -392,8 +428,8 @@ public string urlHost(const string url) {
     return a
 }
 
-// urlPort — the port of a URL: 443 for https and 80 for the rest when it names none.
-// One that is not a number up to 65535 fails with HttpError.BAD_URL.
+// The port of a URL: 443 for `https` and 80 for the rest when it names none. One that is not a
+// number up to 65535 fails with `HttpError.BAD_URL`.
 public int urlPort(const string url) {
     int from = 0
     int to = 0
@@ -413,8 +449,8 @@ public int urlPort(const string url) {
     return (int)port
 }
 
-// urlPath — the path and the query of a URL, what a request names; "/" when it has
-// none. The part after '#' is never sent.
+// The path and the query of a URL, what a request names; `/` when it has none. The part after
+// `#` is never sent.
 public string urlPath(const string url) {
     int from = 0
     int to = 0
@@ -427,9 +463,10 @@ public string urlPath(const string url) {
     return str.concat("/", rest)
 }
 
-// resolveUrl — the URL that `location`, as a redirect or a link of the page `base`
-// writes it, stands for: a whole URL, "//host/x", "/x", "?x=1", or "x" next to the
-// page, with "." and ".." taken away. "" when `location` is empty or `base` has no host.
+// The URL that `location`, as a redirect or a link of the page `base` writes it, stands for: a
+// whole URL, `//host/x`, `/x`, `?x=1`, or `x` next to the page, with `.` and `..` taken away.
+// `resolveUrl("http://a.b/dir/page", "../x")` is `http://a.b/x`. `""` when `location` is empty
+// or `base` has no host.
 public string resolveUrl(const string base, const string location) {
     if str.isEmpty(location) || str.isEmpty(urlHost(base)) {
         return ""
@@ -861,18 +898,36 @@ bool names(const string headers, const string name, const string word) {
 
 // ── The client ───────────────────────────────────────────────────────────────
 
-// get — the response to a GET of `url`: whatever its status, after up to 10
-// redirects. It fails when there is no valid response: with a NetError when the
-// server cannot be reached or does not answer in 30 seconds, a TlsError when no
-// session can be made, an HttpError for the rest.
+// The response to a `GET` of `url`, whatever its status: `send` of a request with only the URL,
+// so with 30 seconds for each wait, a body of 64 MiB at most and up to 10 redirects.
 public Response get(const string url) {
     Request q = new Request()
     q.url = url
     return send(q)
 }
 
-// send — the response to a request, on a connection of its own. For several to one
-// server a Client is quicker.
+// The response to a request, on a connection of its own. For several requests to one server a
+// `Client` is quicker.
+//
+// ```fly
+// import fly.net.http
+// import fly.net.http.Request
+// import fly.net.http.Response
+// import fly.os.io
+//
+// void main() {
+//     Request q = {method = "POST", url = "https://example.org/new", timeoutMs = 5000}
+//     q.body = "\{\"a\":1\}"
+//     http.setHeader(q, "Content-Type", "application/json")
+//     Response r = http.send(q)
+//     io.printLn("{r.status}")
+// }
+// ```
+//
+// It fails with `HttpError.BAD_URL` or `BAD_HEADER` for a request that cannot be sent,
+// `BAD_RESPONSE` when what comes back is not a whole response, `TOO_LARGE` for more than 64 KiB
+// of headers or a body longer than `maxBody`, and as the module says for the connection and the
+// redirects.
 public Response send(const Request q) {
     Response r = new Response()
     Client c = new Client()
@@ -886,15 +941,20 @@ public Response send(const Request q) {
     return r
 }
 
-// download — GET `url`, and write the body to `file` as it comes, however long it is.
-// Only a 2xx response is written: for any other the file is left alone, and the body
-// is in the response. A download that fails leaves what was there before.
+// Writes the body of a `GET` of `url` to `file` as it comes, however long it is. Only a 2xx
+// response is written, and its `body` is then `""`: for any other the file is left alone, and
+// the body is in the response.
+//
+// The bytes go to `<file>.part`, which takes the place of `file` when the whole body is there:
+// a download that fails leaves what was there before. It fails as `send` does, and with an
+// `FsError` when the file cannot be written.
 public Response download(const string url, const string file) {
     Request q = new Request()
     q.url = url
     return download(q, file)
 }
 
+// The same for a request with its own method, headers and limits.
 public Response download(const Request q, const string file) {
     Response r = new Response()
     Client c = new Client()
@@ -921,17 +981,23 @@ private class Kept {
     }
 }
 
-// Client — sends requests on connections it keeps open, one for each server. `delete`
-// closes them. One thread at a time uses a Client.
+// Sends requests on connections it keeps open, one for each server, and uses them again:
+// several requests to one server cost one connection, and one TLS session. `delete` closes
+// them. One thread at a time uses a `Client`.
+//
+// A server may close a connection that was kept just as a request goes out. A `GET`, `HEAD`,
+// `PUT`, `DELETE` or `OPTIONS` is then sent again on a new connection; any other method fails,
+// since the server may already have done what it asks.
 public class Client {
 
     List<Kept> idle
 
+    // A client with no connection: each is made by the first request that needs it.
     public Client() {
         this.idle = new List<Kept>()
     }
 
-    // send — as http.send.
+    // The response to a request, as `http.send`.
     public Response send(const Request q) {
         return this.run(q, "", true)
     }
@@ -1244,26 +1310,47 @@ private void dropFile(const string file) {
 
 // ── Multipart bodies ─────────────────────────────────────────────────────────
 
-// Multipart — the body of a form with files (multipart/form-data, RFC 7578): add the
-// parts, then send finish() with contentType() as its Content-Type.
+// The body of a form with files (`multipart/form-data`, RFC 7578): add the parts, then send
+// `finish()` with `contentType()` as its `Content-Type`.
+//
+// ```fly
+// import fly.net.http
+// import fly.net.http.Multipart
+// import fly.net.http.Request
+// import fly.net.http.Response
+// import fly.os.fs
+// import fly.os.io
+//
+// void main() {
+//     Multipart m = new Multipart()
+//     m.addField("name", "fly")
+//     m.addFile("pkg", "fly.tgz", "application/gzip", fs.readBytes("fly.tgz"))
+//     Request q = {method = "POST", url = "https://example.org/upload", body = m.finish()}
+//     http.setHeader(q, "Content-Type", m.contentType())
+//     delete m
+//     Response r = http.send(q)
+//     io.printLn("{r.status}")
+// }
+// ```
 public class Multipart {
 
     string boundary
     string text
 
-    // The boundary between the parts is made of random digits.
+    // A form with no parts. The boundary between them is random.
     public Multipart() {
         this.boundary = str.concat("fly-", codec.hexEncode(crypto.randomBytes(16)))
     }
 
-    // addField — a field with its value.
+    // Adds a field with its value.
     public void addField(const string name, const string value) {
         this.text += "--{this.boundary}\r\nContent-Disposition: form-data; name=\"{quoted(name)}\"\r\n\r\n"
         this.text += value
         this.text += "\r\n"
     }
 
-    // addFile — a file with its name, its type and its bytes.
+    // Adds a file: the name of its field, its own name, its type and its bytes. A line break in the
+    // type fails with `HttpError.BAD_HEADER`.
     public void addFile(const string name, const string filename, const string contentType, const string content) {
         if hasBreak(contentType) {
             fail HttpError.BAD_HEADER, "a line break in the type of a file"
@@ -1274,12 +1361,12 @@ public class Multipart {
         this.text += "\r\n"
     }
 
-    // contentType — the Content-Type of the request, which names the boundary.
+    // The `Content-Type` of the request, which names the boundary.
     public string contentType() {
         return "multipart/form-data; boundary={this.boundary}"
     }
 
-    // finish — the whole body.
+    // The whole body.
     public string finish() {
         return "{this.text}--{this.boundary}--\r\n"
     }

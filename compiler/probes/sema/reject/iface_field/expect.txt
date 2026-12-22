@@ -1,1 +1,0 @@
-an interface declares only methods, not fields

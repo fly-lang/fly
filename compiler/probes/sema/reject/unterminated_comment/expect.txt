@@ -1,3 +1,0 @@
-main.fly:3:5: error: unterminated comment: the closing '*/' is missing
-!unclosed block
-!expected a value

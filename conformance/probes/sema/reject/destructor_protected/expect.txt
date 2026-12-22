@@ -1,0 +1,1 @@
+main.fly:7:15: error[destructor-modifier]

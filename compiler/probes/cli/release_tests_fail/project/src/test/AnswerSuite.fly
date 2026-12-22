@@ -1,0 +1,11 @@
+import fly.assert
+import mylib
+
+suite AnswerSuite {
+
+    void answerTest() {
+        case "the answer is 6": {
+            assert.assertEqI(mylib.answer(), 6, 1)
+        }
+    }
+}

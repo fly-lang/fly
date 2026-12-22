@@ -1,0 +1,3 @@
+main.fly:2:11: error[inheritance-cycle]
+interface 'I'
+I -> J -> I

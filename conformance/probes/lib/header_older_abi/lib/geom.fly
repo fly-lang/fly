@@ -1,0 +1,6 @@
+namespace probe.geom
+
+// A library whose header the probe edits after it is written.
+public int area(const int w, const int h) {
+    return w * h
+}

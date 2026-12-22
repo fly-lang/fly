@@ -3,994 +3,1452 @@ import fly.compiler.basic.*
 import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
-// DiagID — diagnostic identifiers, their default class/level and message
-// text: the DiagLevel / DiagClass enums, the DiagID enum, an id→class mapping
-// (getDiagClass), an id→default-level mapping (getDefaultLevel), an id→description
-// table (getDescription) and the names warnings are switched off by (warningName).
-// The id set covers the parser diagnostics (err_parser_*), the lexer errors
-// (err_lex_*) and the semantic-analysis diagnostics.
+// DiagID — the catalogue of the diagnostics: the DiagID enum and one table,
+// DiagCatalogue.entries, with one row per diagnostic, at the position of its id: its
+// level, the area of Fly that reports it, its name and its text. The name is printed
+// in the head of the diagnostic (`error[undeclared-name]: …`); a warning is switched
+// off by it (`--no-warn=<name>`). The rules the names and the texts follow are in
+// spec/Fly-Language-Reference.md, section 1.1.
 // ─────────────────────────────────────────────────────────────────────────────
 
-// The level of a diagnostic after mapping.
+// The level of a diagnostic. `Internal` is a fault of the compiler itself, printed as
+// `internal error`: a program that gets one is not at fault, and the build fails.
 public enum DiagLevel {
-    Ignored,
     Note,
-    Remark,
     Warning,
     Error,
-    Fatal
+    Internal
 }
 
-// Diagnostic class: what kind of diagnostic an id is, before it is mapped to a level.
-public enum DiagClass {
-    CLASS_NOTE,
-    CLASS_REMARK,
-    CLASS_WARNING,
-    CLASS_EXTENSION,
-    CLASS_ERROR
-}
-
-// Diagnostic identifiers: parser and lexer diagnostics first, then semantic analysis.
+// Diagnostic identifiers: the name of the diagnostic, with '_' for '-'.
 public enum DiagID {
-    err_parser_syntax_error,
-    err_parser_identifier_expected,
-    err_parser_reserved_name,
-    err_parser_declared_twice,
-    err_parser_empty_type_params,
-    err_parser_empty_enum,
-    err_parser_ternary_expr,
-    err_parser_expr_close_paren,
-    err_parser_expr_expected_primary,
-    err_parser_invalid_id,
-    err_parser_invalid_type,
-    err_parser_invalid_param,
-    err_parser_invalid_value,
-    err_parser_expected_comma_or_rparen,
-    err_parser_expected_greater,
-    err_parser_expected_lbrace,
-    err_parser_unclosed_bracket,
-    err_parser_right_paren,
-    err_parser_syntax_default_error,
-    err_parser_class_block_unclosed,
-    err_parser_new_instance,
-    err_parser_removed_alloc,
-    err_parser_enum_destructor,
-    err_parser_fail_too_many_expr,
-    err_parser_multi_assign_call,
-    err_parser_namespace_not_first,
-    err_parser_multiple_namespace,
-    err_parser_unexpected_top_level_token,
-    err_parser_missing_return_type,
-    err_parser_string_not_terminated,
-    err_parser_import_wildcard_alias,
-    err_parser_unknown_token,
-    err_parser_paren_wrapped_cond,
-    err_parser_error_type_not_declarable,
-    err_lex_unterminated_block_comment,
-    // ── semantic-analysis (Resolver) diagnostics ──
-    err_sema_unresolved_identifier,
-    err_sema_unknown_type,
-    err_sema_function_not_found,
-    err_sema_unknown_member,
-    err_sema_new_not_class,
-    err_sema_abstract_not_implemented,
-    err_sema_bad_type_args,
-    err_sema_not_supported,
-    err_sema_error_var_read,
-    err_sema_not_a_value,
-    err_sema_type_not_a_value,
-    err_sema_function_not_a_value,
-    err_sema_multiple_inheritance,
-    err_sema_forin_not_iterable,
-    err_sema_array_element_mismatch,
-    err_sema_cannot_infer_array_type,
-    err_sema_type_mismatch,
-    err_sema_invalid_cast,
-    err_sema_multi_assign_arity,
-    err_sema_main_with_return,
-    err_sema_return_missing_value,
-    err_sema_return_value_in_void,
-    err_sema_return_arity,
-    err_sema_missing_return,
-    err_sema_array_no_size_or_init,
-    err_sema_subscript_not_array,
-    err_sema_subscript_index_not_int,
-    err_sema_array_class_no_default_ctor,
-    err_sema_generic_template_no_body,
-    err_sema_generic_not_instantiable,
-    err_sema_narrowing,
-    err_sema_symbol_not_accessible,
-    err_sema_abstract_instantiation,
-    err_sema_final_method_overridden,
-    err_sema_final_class_subclassed,
-    err_sema_private_override,
-    err_sema_override_const,
-    err_sema_override_nofail,
-    err_sema_fail_in_nofail,
-    note_sema_overridden_method,
-    err_sema_break_outside_loop,
-    err_sema_continue_outside_loop,
-    err_sema_var_redefinition,
-    err_sema_types_operation,
-    err_sema_const_assign,
-    err_sema_unreachable_code,
-    err_sema_condition_not_bool,
-    err_sema_duplicate_function,
-    err_sema_duplicate_type,
-    note_sema_previous_definition,
-    err_sema_delete_target,
-    err_sema_destructor,
-    err_sema_override_return,
-    err_sema_duplicate_member,
-    err_sema_declaration,
-    err_sema_privileged_call,
-    err_sema_ambiguous_prefix,
-    warn_header_private_shipped,
-    warn_sema_unused_variable,
-    warn_sema_shadow,
-    err_parser_mixed_operators,
-    err_parser_comparison_operand,
-    err_sema_empty_case,
-    err_sema_sign_compare,
-    err_sema_sign_mix,
-    err_sema_struct_compare,
-    err_sema_ternary_types,
-    err_sema_fail_operand,
-    err_sema_fail_object,
-    err_sema_fail_twice,
-    err_sema_fail_code_range,
-    err_sema_fail_zero,
-    err_sema_fail_error_place,
-    err_sema_fail_error_alone,
-    err_sema_no_handled_error,
-    err_sema_enum_value_constant,
-    err_sema_enum_value_range,
-    err_sema_enum_value_twice,
-    warn_sema_unused_import,
-    warn_sema_lossy_conversion,
-    err_sema_non_exhaustive_switch,
-    warn_sema_param_missing_const,
-    err_parser_bad_escape,
-    err_parser_bad_number,
-    err_parser_number_range,
-    err_sema_generic_new_no_args,
-    err_sema_symbol_protected,
-    err_sema_protected_placement,
-    err_sema_static_init_overflow,
-    err_sema_this_value_in_ctor,
-    err_sema_private_other_file,
-    err_sema_not_public_other_namespace,
-    err_sema_private_several_files,
-    err_sema_void_type,
-    err_sema_const_overflow,
-    err_sema_const_div_zero,
-    err_sema_const_shift,
-    err_parser_char_not_terminated,
-    err_parser_raw_not_terminated,
-    err_parser_top_level_variable,
-    err_sema_not_assignable,
-    err_sema_main_params,
-    err_sema_switch_type,
-    err_sema_case_type,
-    err_sema_case_not_constant,
-    err_sema_case_range,
-    err_sema_case_duplicate,
-    note_sema_previous_case,
-    err_parser_nesting_too_deep,
-    err_parser_expr_too_long,
-    err_sema_inheritance_cycle,
-    err_sema_struct_contains_itself,
-    warn_sema_free_not_destructor,
-    err_parser_case_expect,
-    err_parser_case_expect_code,
-    err_parser_case_expect_crash_message,
-    err_sema_bound_unsatisfied,
-    err_sema_bound_not_subclass,
-    err_sema_bound_not_type,
-    // fly-lang/fly#383: a template's body checked at the definition
-    err_sema_type_param_operator,
-    err_sema_type_param_cast,
-    err_sema_type_param_static,
-    // fly-lang/fly#384: explicit type arguments
-    err_sema_not_generic,
-    err_sema_type_arg_count,
-    // fly-lang/fly#385: generic methods
-    warn_header_private_method,
-    // fly-lang/fly#376: function values
-    err_sema_fn_value_can_fail,
-    err_sema_fn_arg_can_fail,
-    err_sema_function_value_needs_type,
-    err_sema_function_value_no_match,
-    err_sema_fn_value_call_args,
-    // fly-lang/fly#377: lambdas
-    err_sema_lambda_needs_type,
-    err_sema_lambda_mismatch,
-    err_sema_lambda_capture,
-    // fly-lang/fly#390: string interpolation
-    err_parser_interp_lone_brace,
-    err_parser_interp_unclosed,
-    err_parser_interp_empty,
-    err_parser_interp_trailing,
-    err_sema_interp_type,
-    // fly-lang/fly#454: the format of an interpolated value
-    err_parser_interp_format,
-    err_sema_interp_format,
-    // fly-lang/fly#391: `_` discards a return value, a call with several is no value
-    err_parser_discard_name,
-    err_sema_discard_read,
-    err_sema_multi_value_call,
-    // fly-lang/fly#378: closures
-    err_sema_capture_assign,
-    err_sema_lambda_bare_field,
-    err_sema_lambda_bare_method,
-    // fly-lang/fly#396: ranges
-    err_parser_range_outside_for,
-    err_sema_range_bounds,
-    // fly-lang/fly#397: the variable of a for-in is read-only
-    err_sema_forin_var_assign,
-    // fly-lang/fly#386: methods that restrict the class's type parameter
-    err_sema_restricted_unsatisfied,
-    err_sema_restricted_not_subclass,
-    err_sema_restricted_ambiguous,
-    // fly-lang/fly#401: a const passed to a non-const parameter
-    note_sema_param_not_const,
-    // fly-lang/fly#409: the old C bridge namespace fly.bridge is gone
-    err_sema_bridge_removed,
-    // fly-lang/fly#408: a file name that is not its namespace, a type or a function
-    warn_sema_module_name,
-    // fly-lang/fly#421: a library's file with no namespace is not in its headers
-    warn_header_lib_default_namespace,
-    // fly-lang/fly#416: a namespace of a package that is not a dependency
-    err_sema_import_indirect,
-    // fly-lang/fly#429: where `wipe` and `nofail` may be written
-    err_sema_wipe_placement,
-    err_sema_main_nofail,
-    // fly-lang/fly#433: where `wait` may be written
-    err_sema_wait_placement
+    unexpected_token,
+    expected_name,
+    reserved_word,
+    empty_type_parameters,
+    empty_enum,
+    expected_ternary_colon,
+    expected_expression,
+    expected_type,
+    expected_parameter,
+    expected_greater,
+    expected_left_brace,
+    unclosed_block,
+    unclosed_paren,
+    duplicate_default,
+    expected_class_after_new,
+    removed_allocation,
+    enum_destructor,
+    fail_too_many_values,
+    multi_assign_not_call,
+    namespace_not_first,
+    namespace_twice,
+    alias_with_wildcard,
+    unexpected_top_level,
+    missing_return_type,
+    unterminated_string,
+    parenthesized_condition,
+    error_type_declared,
+    unterminated_comment,
+    mixed_operators,
+    comparison_precedence,
+    bad_escape,
+    bad_number,
+    number_range,
+    unterminated_character,
+    unterminated_raw_string,
+    top_level_variable,
+    nesting_too_deep,
+    expression_too_long,
+    bad_case_expect,
+    case_expect_code,
+    case_expect_crash_message,
+    lone_closing_brace,
+    unclosed_interpolation,
+    empty_interpolation,
+    interpolation_trailing,
+    bad_format,
+    discard_declared,
+    range_outside_for,
+    lambda_parameter_type,
+    modifier_twice,
+    visibility_twice,
+    duplicate_enum_constant,
+    constraint_twice,
+    duplicate_parameter,
+    undeclared_name,
+    unknown_type,
+    no_matching_function,
+    unknown_member,
+    abstract_not_implemented,
+    bad_type_arguments,
+    error_variable_read,
+    namespace_as_value,
+    type_as_value,
+    method_as_value,
+    multiple_base_classes,
+    not_iterable,
+    empty_array_type,
+    type_mismatch,
+    invalid_cast,
+    multi_assign_count,
+    main_not_void,
+    return_without_value,
+    return_value_in_void,
+    return_count,
+    missing_return,
+    array_without_size,
+    subscript_not_array,
+    subscript_not_integer,
+    array_element_no_constructor,
+    generic_without_body,
+    type_arguments_not_inferred,
+    narrowing,
+    private_access,
+    abstract_new,
+    final_override,
+    final_extended,
+    private_override,
+    override_const,
+    override_nofail,
+    fail_in_nofail,
+    overridden_method,
+    break_outside_loop,
+    continue_outside_loop,
+    duplicate_name,
+    binary_operand_types,
+    const_assign,
+    unreachable_code,
+    condition_type,
+    duplicate_overload,
+    duplicate_type,
+    previous_definition,
+    override_return,
+    privileged_call,
+    ambiguous_prefix,
+    unused_variable,
+    shadow,
+    empty_case,
+    sign_compare,
+    sign_mix,
+    struct_compare,
+    ternary_types,
+    fail_operand,
+    fail_object,
+    fail_twice,
+    fail_code_type,
+    fail_zero,
+    fail_error_place,
+    fail_error_alone,
+    no_handled_error,
+    enum_value_not_constant,
+    enum_value_range,
+    enum_value_twice,
+    unused_import,
+    lossy_conversion,
+    non_exhaustive_switch,
+    missing_const,
+    generic_new_without_arguments,
+    protected_access,
+    protected_placement,
+    static_init_overflow,
+    incomplete_this,
+    private_other_file,
+    not_public,
+    private_ambiguous_file,
+    void_value,
+    constant_overflow,
+    constant_division_by_zero,
+    constant_shift_range,
+    not_assignable,
+    main_parameters,
+    switch_type,
+    case_type,
+    case_not_constant,
+    case_range,
+    duplicate_case,
+    previous_case,
+    inheritance_cycle,
+    recursive_struct,
+    free_not_destructor,
+    constraint_not_implemented,
+    constraint_not_subclass,
+    bad_constraint,
+    type_parameter_operator,
+    type_parameter_cast,
+    type_parameter_static,
+    not_generic,
+    type_argument_count,
+    function_value_can_fail,
+    function_argument_can_fail,
+    function_value_ambiguous,
+    function_value_no_match,
+    function_value_arguments,
+    lambda_without_type,
+    lambda_type_mismatch,
+    bad_capture,
+    interpolation_type,
+    format_base_type,
+    format_decimals_type,
+    format_zero_type,
+    discard_read,
+    multi_value_call,
+    capture_assign,
+    lambda_bare_field,
+    lambda_bare_method,
+    range_bounds,
+    loop_variable_assign,
+    restricted_not_implemented,
+    restricted_not_subclass,
+    restricted_ambiguous,
+    parameter_not_const,
+    removed_bridge,
+    wildcard_not_namespace,
+    function_without_body,
+    bridge_function_literal,
+    bridge_library_literal,
+    bridge_field_type,
+    module_name,
+    indirect_import,
+    main_nofail,
+    unary_operand_type,
+    method_without_this,
+    final_abstract_class,
+    extends_type_parameter,
+    class_bad_base,
+    struct_bad_base,
+    interface_bad_base,
+    base_twice,
+    fuzz_method_signature,
+    interface_field,
+    duplicate_field,
+    duplicate_method,
+    duplicate_constructor,
+    generic_static_field,
+    interface_method_body,
+    abstract_method_body,
+    missing_method_body,
+    struct_method,
+    struct_constructor,
+    suite_constructor,
+    generic_method_override,
+    restricted_method_override,
+    restricted_method_overridden,
+    restricted_method_in_interface,
+    restricted_method_abstract,
+    type_parameter_restated,
+    generic_method_in_interface,
+    generic_method_abstract,
+    default_value_missing,
+    default_value_not_constant,
+    destructor_outside_class,
+    destructor_parameters,
+    destructor_return_type,
+    destructor_modifier,
+    destructor_twice,
+    wipe_main,
+    wipe_without_body,
+    wipe_destructor,
+    wipe_constructor,
+    wait_main,
+    wait_without_body,
+    wait_destructor,
+    wait_constructor,
+    super_without_base,
+    super_outside_method,
+    struct_literal_without_type,
+    delete_this,
+    delete_not_variable,
+    delete_not_object,
+    delete_struct,
+    delete_captured,
+    delete_const,
+    header_private,
+    header_private_method,
+    lib_default_namespace,
+    conflicting_formats,
+    bad_option_value,
+    missing_option_value,
+    option_twice,
+    option_no_directory,
+    option_alone,
+    working_dir_ignored,
+    bad_prefix_map,
+    removed_static_option,
+    unknown_warning,
+    unknown_option,
+    unknown_command_option,
+    subcommand_not_first,
+    unexpected_argument,
+    unexpected_command_argument,
+    entry_not_found,
+    native_cpu_cross,
+    code_model_unsupported,
+    time_report_ignored,
+    thread_model_ignored,
+    bad_thread_model,
+    lib_and_lib_dyn,
+    lib_with_emit,
+    lib_without_link,
+    output_without_output,
+    entry_with_lib,
+    suite_not_run,
+    lto_without_optimization,
+    lto_without_link,
+    release_and_profile,
+    jobs_twice,
+    bad_jobs,
+    version_and_all,
+    version_needed,
+    registry_stop_argument,
+    registry_command_arguments,
+    registry_command_needed,
+    unknown_registry_command,
+    package_name_version,
+    platform_run,
+    bad_fuzz_time,
+    platform_options_alone,
+    unknown_platform,
+    macos_on_mac_only,
+    sysroot_not_linux,
+    home_not_set,
+    no_platform_release,
+    no_sysroot,
+    removed_lock_command,
+    removed_add_command,
+    removed_remove_command,
+    no_sources,
+    no_matching_suite,
+    several_mains,
+    no_main,
+    unreadable_file,
+    unreadable_directory,
+    suite_program_missing,
+    no_coverage_report,
+    file_exists,
+    coverage_not_cleared,
+    linker_not_found,
+    dsymutil_not_found,
+    dsymutil_failed,
+    lto_profile_unoptimized,
+    lto_on_unoptimized_profile,
+    lto_library_closed,
+    lto_library_newer,
+    shared_runtime_not_linked,
+    unknown_target,
+    builtins_not_found,
+    no_macos_sdk,
+    no_mingw_sysroot,
+    cross_libc_missing,
+    libc_dev_missing,
+    std_archive_not_found,
+    runtime_archive_not_found,
+    copy_not_found,
+    not_installed,
+    program_not_run,
+    no_install_script,
+    stats_file_unwritable,
+    no_matching_test,
+    coverage_not_written,
+    output_not_written,
+    log_file_unwritable,
+    header_without_abi,
+    header_newer_abi,
+    header_older_abi,
+    header_case_clash,
+    header_clash,
+    lowercase_manifest,
+    manifest_not_valid,
+    no_manifest,
+    no_project_created,
+    unknown_target_name,
+    target_without_path,
+    target_outside,
+    target_path_missing,
+    target_not_source,
+    no_workspace_class,
+    workspace_package_no_manifest,
+    manifest_field_twice,
+    manifest_unknown_field,
+    manifest_field_type,
+    workspace_package_empty,
+    workspace_package_backslash,
+    workspace_package_outside,
+    workspace_package_twice,
+    unknown_registry,
+    registries_not_list,
+    registry_shape,
+    registry_without_name,
+    registry_without_url,
+    registry_local_defined,
+    registry_twice,
+    bad_package_name,
+    bad_version,
+    dependencies_not_list,
+    dependency_shape,
+    dependency_without_name,
+    dependency_twice,
+    dependency_several_places,
+    git_dependency_without_tag,
+    git_version_not_tag,
+    bad_requirement,
+    targets_not_list,
+    target_shape,
+    bad_library_kind,
+    target_without_name,
+    target_twice,
+    bad_os,
+    bad_opt_level,
+    profiles_not_list,
+    profile_shape,
+    profile_without_name,
+    profile_twice,
+    operator_on_free_version,
+    old_lock,
+    version_conflict,
+    changed_package,
+    release_not_built,
+    release_tests_fail,
+    release_uncommitted,
+    release_replaced,
+    release_needs_name,
+    release_path_dependency,
+    release_outside,
+    release_missing,
+    release_no_src,
+    no_lock,
+    packages_changed,
+    registry_answer_unreadable,
+    package_not_found,
+    no_registry_home,
+    registry_not_started,
+    registry_start_timeout,
+    registry_runs_elsewhere,
+    registry_program_missing,
+    registry_cannot_start,
+    registry_not_stopped,
+    registry_no_answer,
+    registry_refused,
+    registry_status,
+    dependency_fetch_failed,
+    dependency_no_manifest,
+    unknown_dependency_registry,
+    no_satisfying_version,
+    fetched_manifest_not_valid,
+    fetched_no_manifest,
+    fetched_manifest_unreadable,
+    relative_git_url,
+    versions_do_not_settle,
+    no_version_satisfies,
+    dependency_manifest_unreadable,
+    reserved_namespace_dependency,
+    namespace_two_packages,
+    dependency_not_locked,
+    dependency_cycle,
+    dependency_not_built,
+    dependency_no_library,
+    no_such_path,
+    not_fly_source,
+    format_parse_failed,
+    doc_parse_failed,
+    undocumented_namespace,
+    undocumented,
+    tool_arguments,
+    request_failed,
+    cannot_listen,
+    registry_server_failed,
+    bad_idle,
+    bad_listen_address,
+    directory_not_made,
+    store_not_opened,
+    verification_failed,
+    optimization_failed,
+    missing_struct_type,
+    unbound_return_slot,
+    bridge_call_arguments,
+    bridge_call_args_type,
+    parse_failed,
+    unlowered_intrinsic
 }
 
-// getDiagClass — the class of a diagnostic id.
-public DiagClass getDiagClass(const DiagID id) {
-    if id == DiagID.err_lex_unterminated_block_comment {
-        return DiagClass.CLASS_ERROR
-    }
-    if id == DiagID.warn_header_private_shipped {
-        return DiagClass.CLASS_WARNING
-    }
-    if id == DiagID.warn_header_private_method {
-        return DiagClass.CLASS_WARNING
-    }
-    if id == DiagID.warn_sema_unused_variable {
-        return DiagClass.CLASS_WARNING
-    }
-    if id == DiagID.warn_sema_shadow {
-        return DiagClass.CLASS_WARNING
-    }
-    if id == DiagID.warn_sema_unused_import {
-        return DiagClass.CLASS_WARNING
-    }
-    if id == DiagID.warn_sema_lossy_conversion {
-        return DiagClass.CLASS_WARNING
-    }
-    if id == DiagID.warn_sema_param_missing_const {
-        return DiagClass.CLASS_WARNING
-    }
-    if id == DiagID.warn_sema_free_not_destructor {
-        return DiagClass.CLASS_WARNING
-    }
-    if id == DiagID.warn_sema_module_name {
-        return DiagClass.CLASS_WARNING
-    }
-    if id == DiagID.warn_header_lib_default_namespace {
-        return DiagClass.CLASS_WARNING
-    }
-    if id == DiagID.note_sema_previous_definition {
-        return DiagClass.CLASS_NOTE
-    }
-    if id == DiagID.note_sema_overridden_method {
-        return DiagClass.CLASS_NOTE
-    }
-    if id == DiagID.note_sema_previous_case {
-        return DiagClass.CLASS_NOTE
-    }
-    if id == DiagID.note_sema_param_not_const {
-        return DiagClass.CLASS_NOTE
-    }
-    // every other id is a hard error
-    return DiagClass.CLASS_ERROR
+// DiagEntry — one row of the catalogue.
+public struct DiagEntry {
+    DiagID id
+    DiagLevel level
+    string area
+    string name
+    string text
 }
 
-// getDefaultLevel — the default mapped level for a diagnostic id (extensions are
-// ignored by default; everything else maps straight from its class).
+// DiagCatalogue — every diagnostic, in the order of DiagID: the row of an id is at
+// `id.value` (DiagCatalogueSuite checks it).
+public class DiagCatalogue {
+    static DiagEntry[] entries = {
+        {id = DiagID.unexpected_token, level = DiagLevel.Error, area = "syntax", name = "unexpected-token",
+         text = "unexpected token: it does not begin a statement or a declaration"},
+        {id = DiagID.expected_name, level = DiagLevel.Error, area = "syntax", name = "expected-name",
+         text = "expected a name"},
+        {id = DiagID.reserved_word, level = DiagLevel.Error, area = "syntax", name = "reserved-word",
+         text = "'%0' is a reserved word: it cannot be used as a name"},
+        {id = DiagID.empty_type_parameters, level = DiagLevel.Error, area = "syntax", name = "empty-type-parameters",
+         text = "empty type parameter list: a generic type names at least one type parameter ('<T>'), and a type that is not generic has no '<>'"},
+        {id = DiagID.empty_enum, level = DiagLevel.Error, area = "syntax", name = "empty-enum",
+         text = "enum '%0' declares no constant: an enum has at least one"},
+        {id = DiagID.expected_ternary_colon, level = DiagLevel.Error, area = "syntax", name = "expected-ternary-colon",
+         text = "expected ':' in the conditional expression"},
+        {id = DiagID.expected_expression, level = DiagLevel.Error, area = "syntax", name = "expected-expression",
+         text = "expected an expression: a value, a variable or an expression in parentheses"},
+        {id = DiagID.expected_type, level = DiagLevel.Error, area = "syntax", name = "expected-type",
+         text = "expected a type"},
+        {id = DiagID.expected_parameter, level = DiagLevel.Error, area = "syntax", name = "expected-parameter",
+         text = "expected a parameter: a type followed by a name"},
+        {id = DiagID.expected_greater, level = DiagLevel.Error, area = "syntax", name = "expected-greater",
+         text = "expected '>' to close the type arguments"},
+        {id = DiagID.expected_left_brace, level = DiagLevel.Error, area = "syntax", name = "expected-left-brace",
+         text = "expected '\{' to open a block"},
+        {id = DiagID.unclosed_block, level = DiagLevel.Error, area = "syntax", name = "unclosed-block",
+         text = "unclosed block: expected '\}'"},
+        {id = DiagID.unclosed_paren, level = DiagLevel.Error, area = "syntax", name = "unclosed-paren",
+         text = "unclosed '(': expected ')'"},
+        {id = DiagID.duplicate_default, level = DiagLevel.Error, area = "syntax", name = "duplicate-default",
+         text = "the switch has two 'default' labels"},
+        {id = DiagID.expected_class_after_new, level = DiagLevel.Error, area = "syntax", name = "expected-class-after-new",
+         text = "expected a class name after 'new'"},
+        {id = DiagID.removed_allocation, level = DiagLevel.Error, area = "syntax", name = "removed-allocation",
+         text = "'%0' was removed from the language: create the object with 'new' and delete it with 'delete'"},
+        {id = DiagID.enum_destructor, level = DiagLevel.Error, area = "syntax", name = "enum-destructor",
+         text = "destructor '%0': only a class has a destructor, not an enum"},
+        {id = DiagID.fail_too_many_values, level = DiagLevel.Error, area = "syntax", name = "fail-too-many-values",
+         text = "'fail' takes at most 2 values: a code and a message"},
+        {id = DiagID.multi_assign_not_call, level = DiagLevel.Error, area = "syntax", name = "multi-assign-not-call",
+         text = "the right side of a multi-assignment must be a call of a function or a method"},
+        {id = DiagID.namespace_not_first, level = DiagLevel.Error, area = "syntax", name = "namespace-not-first",
+         text = "'namespace' must be the first declaration of a file, before every import"},
+        {id = DiagID.namespace_twice, level = DiagLevel.Error, area = "syntax", name = "namespace-twice",
+         text = "a file has one 'namespace' declaration at most"},
+        {id = DiagID.alias_with_wildcard, level = DiagLevel.Error, area = "syntax", name = "alias-with-wildcard",
+         text = "an alias names one namespace or symbol: it cannot be combined with a wildcard ('.*')"},
+        {id = DiagID.unexpected_top_level, level = DiagLevel.Error, area = "syntax", name = "unexpected-top-level",
+         text = "unexpected '%0' at top level: expected a function, a class, an enum, a struct or an import"},
+        {id = DiagID.missing_return_type, level = DiagLevel.Error, area = "syntax", name = "missing-return-type",
+         text = "function '%0' has no return type: write 'void' when it returns no value"},
+        {id = DiagID.unterminated_string, level = DiagLevel.Error, area = "syntax", name = "unterminated-string",
+         text = "unterminated string literal: expected the closing '\"'"},
+        {id = DiagID.parenthesized_condition, level = DiagLevel.Error, area = "syntax", name = "parenthesized-condition",
+         text = "a condition is written without parentheses: write 'if x > 0 \{', not 'if (x > 0) \{'"},
+        {id = DiagID.error_type_declared, level = DiagLevel.Error, area = "syntax", name = "error-type-declared",
+         text = "'error' is not a type to declare: a handle block binds the variable 'error' by itself, so write 'handle \{ \}' and then test 'if error'"},
+        {id = DiagID.unterminated_comment, level = DiagLevel.Error, area = "syntax", name = "unterminated-comment",
+         text = "unterminated comment: expected the closing '*/'"},
+        {id = DiagID.mixed_operators, level = DiagLevel.Error, area = "syntax", name = "mixed-operators",
+         text = "'%0' and '%1' have the same precedence in Fly and apply left to right: add parentheses to say which comes first"},
+        {id = DiagID.comparison_precedence, level = DiagLevel.Error, area = "syntax", name = "comparison-precedence",
+         text = "'%0' binds looser than the comparison '%1' in Fly ('a & b == c' means 'a & (b == c)'): add parentheses"},
+        {id = DiagID.bad_escape, level = DiagLevel.Error, area = "syntax", name = "bad-escape",
+         text = "invalid escape sequence '%0' in a string literal: a backslash takes n, t, r, 0, a backslash, a quote, an apostrophe, a brace, xHH (two hex digits) or u\{H\} (a code point up to 10FFFF), and a raw literal between three double quotes keeps backslashes as written"},
+        {id = DiagID.bad_number, level = DiagLevel.Error, area = "syntax", name = "bad-number",
+         text = "invalid number literal '%0': a number is decimal digits with an optional fraction and exponent ('42', '3.14', '1.5e-3'), and Fly has no hexadecimal, binary or suffixed literals"},
+        {id = DiagID.number_range, level = DiagLevel.Error, area = "syntax", name = "number-range",
+         text = "number literal '%0' does not fit '%1'"},
+        {id = DiagID.unterminated_character, level = DiagLevel.Error, area = "syntax", name = "unterminated-character",
+         text = "unterminated character literal: expected the closing apostrophe"},
+        {id = DiagID.unterminated_raw_string, level = DiagLevel.Error, area = "syntax", name = "unterminated-raw-string",
+         text = "unterminated raw string literal: expected the three closing double quotes"},
+        {id = DiagID.top_level_variable, level = DiagLevel.Error, area = "syntax", name = "top-level-variable",
+         text = "a variable cannot be declared at top level: declare it inside a function, or as a static field of a class"},
+        {id = DiagID.nesting_too_deep, level = DiagLevel.Error, area = "syntax", name = "nesting-too-deep",
+         text = "nesting too deep: blocks and expressions nest at most %0 levels"},
+        {id = DiagID.expression_too_long, level = DiagLevel.Error, area = "syntax", name = "expression-too-long",
+         text = "expression too long: it has more than %0 operators, split it with intermediate variables"},
+        {id = DiagID.bad_case_expect, level = DiagLevel.Error, area = "syntax", name = "bad-case-expect",
+         text = "'expect' after a case says how the case's process ends: 'expect fail <code>' or 'expect fail <code>, \"<message>\"' for a failure or a run-time error, 'expect crash' for a crash"},
+        {id = DiagID.case_expect_code, level = DiagLevel.Error, area = "syntax", name = "case-expect-code",
+         text = "'expect fail' takes the exit code the case ends with: a number from 1 up (a case that ends normally needs no 'expect')"},
+        {id = DiagID.case_expect_crash_message, level = DiagLevel.Error, area = "syntax", name = "case-expect-crash-message",
+         text = "'expect crash' takes no message: what a crash prints differs from one system to another"},
+        {id = DiagID.lone_closing_brace, level = DiagLevel.Error, area = "syntax", name = "lone-closing-brace",
+         text = "a '\}' in a string literal closes nothing: write '\\\}' for a brace"},
+        {id = DiagID.unclosed_interpolation, level = DiagLevel.Error, area = "syntax", name = "unclosed-interpolation",
+         text = "the '\{' of this interpolation is not closed on its line: close it with '\}', or write '\\\{' for a brace"},
+        {id = DiagID.empty_interpolation, level = DiagLevel.Error, area = "syntax", name = "empty-interpolation",
+         text = "an interpolation needs an expression between its braces: write '\\\{\\\}' for two braces"},
+        {id = DiagID.interpolation_trailing, level = DiagLevel.Error, area = "syntax", name = "interpolation-trailing",
+         text = "expected '\}' after the interpolated expression"},
+        {id = DiagID.bad_format, level = DiagLevel.Error, area = "syntax", name = "bad-format",
+         text = "':%0' is not a format: a format is a width, '.' and the decimals, then 'x', 'X' or 'b' for base 16 or 2, with '<', '>' or '0' before the width, for example '\{n:08\}', '\{d:.2\}', '\{n:04x\}', '\{s:>10\}'"},
+        {id = DiagID.discard_declared, level = DiagLevel.Error, area = "syntax", name = "discard-declared",
+         text = "'_' cannot be declared: it is not a name, it discards a value in a multi-assignment"},
+        {id = DiagID.range_outside_for, level = DiagLevel.Error, area = "syntax", name = "range-outside-for",
+         text = "a range 'a..b' is written only after 'for x in': it is not a value"},
+        {id = DiagID.lambda_parameter_type, level = DiagLevel.Error, area = "syntax", name = "lambda-parameter-type",
+         text = "the lambda parameter '%0' has no type: write it as the parameter of a function, '(const int %0) \{'"},
+        {id = DiagID.modifier_twice, level = DiagLevel.Error, area = "syntax", name = "modifier-twice",
+         text = "modifier '%0' is written twice"},
+        {id = DiagID.visibility_twice, level = DiagLevel.Error, area = "syntax", name = "visibility-twice",
+         text = "modifier '%0': a declaration has one of 'public', 'private' and 'protected' at most"},
+        {id = DiagID.duplicate_enum_constant, level = DiagLevel.Error, area = "syntax", name = "duplicate-enum-constant",
+         text = "constant '%0' is already declared in enum '%1'"},
+        {id = DiagID.constraint_twice, level = DiagLevel.Error, area = "syntax", name = "constraint-twice",
+         text = "a type parameter has one constraint at most: write 'T : A', not 'T : A & B'"},
+        {id = DiagID.duplicate_parameter, level = DiagLevel.Error, area = "syntax", name = "duplicate-parameter",
+         text = "parameter '%0' is already declared"},
+        {id = DiagID.undeclared_name, level = DiagLevel.Error, area = "semantics", name = "undeclared-name",
+         text = "cannot find '%0' in this scope"},
+        {id = DiagID.unknown_type, level = DiagLevel.Error, area = "semantics", name = "unknown-type",
+         text = "unknown type '%0'"},
+        {id = DiagID.no_matching_function, level = DiagLevel.Error, area = "semantics", name = "no-matching-function",
+         text = "no function or method named '%0' matches this call"},
+        {id = DiagID.unknown_member, level = DiagLevel.Error, area = "semantics", name = "unknown-member",
+         text = "'%0' is not a member of this type"},
+        {id = DiagID.abstract_not_implemented, level = DiagLevel.Error, area = "semantics", name = "abstract-not-implemented",
+         text = "class '%0' does not implement the inherited abstract method '%1'"},
+        {id = DiagID.bad_type_arguments, level = DiagLevel.Error, area = "semantics", name = "bad-type-arguments",
+         text = "invalid type arguments for '%0': the count is wrong, the type is not generic or an argument is unknown"},
+        {id = DiagID.error_variable_read, level = DiagLevel.Error, area = "semantics", name = "error-variable-read",
+         text = "'%0' has the type 'error' and cannot be read: test the variable 'error' after a handle block instead"},
+        {id = DiagID.namespace_as_value, level = DiagLevel.Error, area = "semantics", name = "namespace-as-value",
+         text = "'%0' is a namespace, not a value: use it as a qualifier, for example '%0.function(...)'"},
+        {id = DiagID.type_as_value, level = DiagLevel.Error, area = "semantics", name = "type-as-value",
+         text = "'%0' is a type, not a value: a type is written in a declaration, after 'new' or before a member"},
+        {id = DiagID.method_as_value, level = DiagLevel.Error, area = "semantics", name = "method-as-value",
+         text = "'%0' is a method, not a value: call it with '%0(...)'"},
+        {id = DiagID.multiple_base_classes, level = DiagLevel.Error, area = "semantics", name = "multiple-base-classes",
+         text = "class '%0' extends several classes: a class extends one class and any number of interfaces"},
+        {id = DiagID.not_iterable, level = DiagLevel.Error, area = "semantics", name = "not-iterable",
+         text = "'%0' cannot be iterated: 'for ... in' takes an array or a class that implements 'Iterable<T>' (fly.data)"},
+        {id = DiagID.empty_array_type, level = DiagLevel.Error, area = "semantics", name = "empty-array-type",
+         text = "cannot infer the element type of an empty array literal: write the type of the target, for example 'int[] a = \{\}'"},
+        {id = DiagID.type_mismatch, level = DiagLevel.Error, area = "semantics", name = "type-mismatch",
+         text = "cannot assign a value of type '%0' to a variable of type '%1'"},
+        {id = DiagID.invalid_cast, level = DiagLevel.Error, area = "semantics", name = "invalid-cast",
+         text = "invalid cast: '%0' cannot be converted to '%1'"},
+        {id = DiagID.multi_assign_count, level = DiagLevel.Error, area = "semantics", name = "multi-assign-count",
+         text = "the receivers of the multi-assignment do not match the values of '%0'"},
+        {id = DiagID.main_not_void, level = DiagLevel.Error, area = "semantics", name = "main-not-void",
+         text = "'main' must be declared 'void': the exit code comes from a 'fail' that is not handled, not from a returned value"},
+        {id = DiagID.return_without_value, level = DiagLevel.Error, area = "semantics", name = "return-without-value",
+         text = "'return' needs a value: this function declares %0 return values"},
+        {id = DiagID.return_value_in_void, level = DiagLevel.Error, area = "semantics", name = "return-value-in-void",
+         text = "'return' cannot carry a value in a function declared 'void': write 'return' alone to leave it early"},
+        {id = DiagID.return_count, level = DiagLevel.Error, area = "semantics", name = "return-count",
+         text = "'return' carries %0 values: this function declares %1"},
+        {id = DiagID.missing_return, level = DiagLevel.Error, area = "semantics", name = "missing-return",
+         text = "'%0' does not return a value on every path: the end of its body can be reached without a 'return'"},
+        {id = DiagID.array_without_size, level = DiagLevel.Error, area = "semantics", name = "array-without-size",
+         text = "an array declaration needs a size or an initializer: for example 'int[10] a' or 'int[] a = \{1, 2, 3\}'"},
+        {id = DiagID.subscript_not_array, level = DiagLevel.Error, area = "semantics", name = "subscript-not-array",
+         text = "'%0' is not an array: only an array is indexed with '[]'"},
+        {id = DiagID.subscript_not_integer, level = DiagLevel.Error, area = "semantics", name = "subscript-not-integer",
+         text = "the index of an array is an integer, not '%0'"},
+        {id = DiagID.array_element_no_constructor, level = DiagLevel.Error, area = "semantics", name = "array-element-no-constructor",
+         text = "cannot create a sized array of '%0': every element would be built with '%0()', and '%0' has no constructor taking no arguments; write an array literal with the elements instead"},
+        {id = DiagID.generic_without_body, level = DiagLevel.Error, area = "semantics", name = "generic-without-body",
+         text = "generic '%0' is declared without a body: its template must be shipped as source to be specialized"},
+        {id = DiagID.type_arguments_not_inferred, level = DiagLevel.Error, area = "semantics", name = "type-arguments-not-inferred",
+         text = "cannot infer the type arguments of '%0' from the arguments of the call: write them, for example '%0<int>(...)'"},
+        {id = DiagID.narrowing, level = DiagLevel.Error, area = "semantics", name = "narrowing",
+         text = "cannot assign a value of type '%0' to a variable of type '%1' without a cast: the value may not fit, write '(%1)expr' to narrow it"},
+        {id = DiagID.private_access, level = DiagLevel.Error, area = "semantics", name = "private-access",
+         text = "'%0' is private to '%1': it cannot be used from here"},
+        {id = DiagID.abstract_new, level = DiagLevel.Error, area = "semantics", name = "abstract-new",
+         text = "cannot create '%0' with 'new': it is declared 'abstract'"},
+        {id = DiagID.final_override, level = DiagLevel.Error, area = "semantics", name = "final-override",
+         text = "'%0' cannot be overridden: it is declared 'final' in '%1'"},
+        {id = DiagID.final_extended, level = DiagLevel.Error, area = "semantics", name = "final-extended",
+         text = "'%0' cannot extend '%1': '%1' is declared 'final'"},
+        {id = DiagID.private_override, level = DiagLevel.Error, area = "semantics", name = "private-override",
+         text = "private method '%0' cannot override '%0' of '%1'"},
+        {id = DiagID.override_const, level = DiagLevel.Error, area = "semantics", name = "override-const",
+         text = "parameter '%0' differs in 'const' from the method it overrides in '%1': 'const' decides how an argument is passed, so an override declares it as that method does"},
+        {id = DiagID.override_nofail, level = DiagLevel.Error, area = "semantics", name = "override-nofail",
+         text = "'%0' must be declared 'nofail': the method it overrides in '%1' is, and its callers do not check for a failure"},
+        {id = DiagID.fail_in_nofail, level = DiagLevel.Error, area = "semantics", name = "fail-in-nofail",
+         text = "'fail' cannot leave the nofail function '%0': handle the failure inside, or remove 'nofail'"},
+        {id = DiagID.overridden_method, level = DiagLevel.Note, area = "semantics", name = "overridden-method",
+         text = "the method '%0' it overrides is declared here"},
+        {id = DiagID.break_outside_loop, level = DiagLevel.Error, area = "semantics", name = "break-outside-loop",
+         text = "'break' is written only inside a loop or a switch"},
+        {id = DiagID.continue_outside_loop, level = DiagLevel.Error, area = "semantics", name = "continue-outside-loop",
+         text = "'continue' is written only inside a loop"},
+        {id = DiagID.duplicate_name, level = DiagLevel.Error, area = "semantics", name = "duplicate-name",
+         text = "'%0' is already declared in this scope"},
+        {id = DiagID.binary_operand_types, level = DiagLevel.Error, area = "semantics", name = "binary-operand-types",
+         text = "this operator cannot be applied to operands of type '%0' and '%1'"},
+        {id = DiagID.const_assign, level = DiagLevel.Error, area = "semantics", name = "const-assign",
+         text = "cannot assign to '%0': it is declared 'const'"},
+        {id = DiagID.unreachable_code, level = DiagLevel.Error, area = "semantics", name = "unreachable-code",
+         text = "unreachable code: the statement before it always leaves ('return', 'break' or 'continue')"},
+        {id = DiagID.condition_type, level = DiagLevel.Error, area = "semantics", name = "condition-type",
+         text = "a condition is a 'bool' or a number, not '%0'"},
+        {id = DiagID.duplicate_overload, level = DiagLevel.Error, area = "semantics", name = "duplicate-overload",
+         text = "'%0' is already declared in %1 with the same parameter types: overloads must differ in their parameters"},
+        {id = DiagID.duplicate_type, level = DiagLevel.Error, area = "semantics", name = "duplicate-type",
+         text = "a type named '%0' is already declared in %1: the classes, structs, interfaces and enums of one namespace need different names"},
+        {id = DiagID.previous_definition, level = DiagLevel.Note, area = "semantics", name = "previous-definition",
+         text = "the previous declaration of '%0' is here"},
+        {id = DiagID.override_return, level = DiagLevel.Error, area = "semantics", name = "override-return",
+         text = "'%0' returns another type than the method it overrides in '%1': an override has the same signature, return types included"},
+        {id = DiagID.privileged_call, level = DiagLevel.Error, area = "semantics", name = "privileged-call",
+         text = "'%0' is called only from the standard library (namespace 'fly.*'): use 'fly.mem' or a function of the standard library"},
+        {id = DiagID.ambiguous_prefix, level = DiagLevel.Error, area = "semantics", name = "ambiguous-prefix",
+         text = "'%0' is a namespace and also the import of '%1': write the full name of the one you mean"},
+        {id = DiagID.unused_variable, level = DiagLevel.Warning, area = "semantics", name = "unused-variable",
+         text = "unused variable '%0'"},
+        {id = DiagID.shadow, level = DiagLevel.Warning, area = "semantics", name = "shadow",
+         text = "'%0' shadows the %1 of the same name declared in an enclosing scope"},
+        {id = DiagID.empty_case, level = DiagLevel.Error, area = "semantics", name = "empty-case",
+         text = "a case has no statements: a case does not fall into the next one, so list the values together ('case 3, 4:'), or write 'break' for a case that does nothing"},
+        {id = DiagID.sign_compare, level = DiagLevel.Error, area = "semantics", name = "sign-compare",
+         text = "comparing a signed '%0' with an unsigned '%1' is done in '%1', where a negative value reads as a huge one: cast one side"},
+        {id = DiagID.sign_mix, level = DiagLevel.Error, area = "semantics", name = "sign-mix",
+         text = "a signed '%0' and an unsigned '%1' cannot be mixed in arithmetic: a negative value has no '%1' counterpart, so cast one side"},
+        {id = DiagID.struct_compare, level = DiagLevel.Error, area = "semantics", name = "struct-compare",
+         text = "two structs ('%0') cannot be compared with this operator: compare their fields"},
+        {id = DiagID.ternary_types, level = DiagLevel.Error, area = "semantics", name = "ternary-types",
+         text = "the two branches of '?:' have no common type: '%0' and '%1'"},
+        {id = DiagID.fail_operand, level = DiagLevel.Error, area = "semantics", name = "fail-operand",
+         text = "a '%0' cannot be a value of 'fail': 'fail' takes a code (an integer or an enum value) and a string message"},
+        {id = DiagID.fail_object, level = DiagLevel.Error, area = "semantics", name = "fail-object",
+         text = "'fail' carries no object ('%0'): it takes a code (an integer or an enum value) and a string message"},
+        {id = DiagID.fail_twice, level = DiagLevel.Error, area = "semantics", name = "fail-twice",
+         text = "'fail' takes one %0 at most"},
+        {id = DiagID.fail_code_type, level = DiagLevel.Error, area = "semantics", name = "fail-code-type",
+         text = "the code of a 'fail' is an 'int': a '%0' needs a cast"},
+        {id = DiagID.fail_zero, level = DiagLevel.Error, area = "semantics", name = "fail-zero",
+         text = "the code of a 'fail' cannot be 0, which means no failure ('%0')"},
+        {id = DiagID.fail_error_place, level = DiagLevel.Error, area = "semantics", name = "fail-error-place",
+         text = "'fail error' raises a handled failure again: it is written only inside 'if error', after the handle and in the block that holds it"},
+        {id = DiagID.fail_error_alone, level = DiagLevel.Error, area = "semantics", name = "fail-error-alone",
+         text = "'fail error' takes nothing else: the failure keeps its code and its message"},
+        {id = DiagID.no_handled_error, level = DiagLevel.Error, area = "semantics", name = "no-handled-error",
+         text = "no handled failure to read here: 'error.%0' is read after a handle, before the next one and in the block that holds it"},
+        {id = DiagID.enum_value_not_constant, level = DiagLevel.Error, area = "semantics", name = "enum-value-not-constant",
+         text = "the value of the enum constant '%0' is not a constant integer"},
+        {id = DiagID.enum_value_range, level = DiagLevel.Error, area = "semantics", name = "enum-value-range",
+         text = "the value of the enum constant '%0' does not fit an 'int'"},
+        {id = DiagID.enum_value_twice, level = DiagLevel.Error, area = "semantics", name = "enum-value-twice",
+         text = "the enum constants '%1' and '%0' have the same value, %2"},
+        {id = DiagID.unused_import, level = DiagLevel.Warning, area = "semantics", name = "unused-import",
+         text = "unused import '%0': no name of it is used in this file"},
+        {id = DiagID.lossy_conversion, level = DiagLevel.Warning, area = "semantics", name = "lossy-conversion",
+         text = "'%0' to '%1' may round: the value can have more digits than '%1' holds, write '(%1)expr' if that is intended"},
+        {id = DiagID.non_exhaustive_switch, level = DiagLevel.Error, area = "semantics", name = "non-exhaustive-switch",
+         text = "switch over '%0' has no default and does not handle: %1"},
+        {id = DiagID.missing_const, level = DiagLevel.Warning, area = "semantics", name = "missing-const",
+         text = "parameter '%0' is never modified: declare it 'const'"},
+        {id = DiagID.generic_new_without_arguments, level = DiagLevel.Error, area = "semantics", name = "generic-new-without-arguments",
+         text = "'%0' is a generic class: give its type arguments in the 'new' and in the declaration, for example 'List<int> l = new List<int>()'"},
+        {id = DiagID.protected_access, level = DiagLevel.Error, area = "semantics", name = "protected-access",
+         text = "'%0' is protected in '%1': it is used only from '%1' and the classes derived from it"},
+        {id = DiagID.protected_placement, level = DiagLevel.Error, area = "semantics", name = "protected-placement",
+         text = "'protected' cannot be written on %0: it applies only to the methods and fields of a class"},
+        {id = DiagID.static_init_overflow, level = DiagLevel.Error, area = "semantics", name = "static-init-overflow",
+         text = "the initializer of static field '%0' overflows its type, divides by zero or shifts too far"},
+        {id = DiagID.incomplete_this, level = DiagLevel.Error, area = "semantics", name = "incomplete-this",
+         text = "'this' is only a receiver ('this.x', 'this.m()') in a constructor or a field initializer: the object is not complete yet"},
+        {id = DiagID.private_other_file, level = DiagLevel.Error, area = "semantics", name = "private-other-file",
+         text = "'%0' is private to '%1': a private function or type is used only in the file that declares it"},
+        {id = DiagID.not_public, level = DiagLevel.Error, area = "semantics", name = "not-public",
+         text = "'%0' is not public in %1: a function or type without a modifier is used only in its namespace"},
+        {id = DiagID.private_ambiguous_file, level = DiagLevel.Error, area = "semantics", name = "private-ambiguous-file",
+         text = "'%0' is private to %1: inside a suite the name does not say which file is meant"},
+        {id = DiagID.void_value, level = DiagLevel.Error, area = "semantics", name = "void-value",
+         text = "'void' is not the type of a value: it is written only as the return type of a function or method"},
+        {id = DiagID.constant_overflow, level = DiagLevel.Error, area = "semantics", name = "constant-overflow",
+         text = "integer overflow in '%0': the result of these constants does not fit '%1', cast an operand to a wider type"},
+        {id = DiagID.constant_division_by_zero, level = DiagLevel.Error, area = "semantics", name = "constant-division-by-zero",
+         text = "division by zero in '%0': the divisor is the constant 0"},
+        {id = DiagID.constant_shift_range, level = DiagLevel.Error, area = "semantics", name = "constant-shift-range",
+         text = "shift count %0 out of range for '%1': it is at least 0 and less than the width of the type"},
+        {id = DiagID.not_assignable, level = DiagLevel.Error, area = "semantics", name = "not-assignable",
+         text = "cannot assign to %0: only a variable, a field or an array element is assigned"},
+        {id = DiagID.main_parameters, level = DiagLevel.Error, area = "semantics", name = "main-parameters",
+         text = "'main' takes no parameters: the command line is read with 'fly.os.env'"},
+        {id = DiagID.switch_type, level = DiagLevel.Error, area = "semantics", name = "switch-type",
+         text = "a switch selects on an integer, a 'bool' or an enum value, not on a '%0'"},
+        {id = DiagID.case_type, level = DiagLevel.Error, area = "semantics", name = "case-type",
+         text = "a case label of type '%0' in a switch over '%1': a label has the type of the switch value"},
+        {id = DiagID.case_not_constant, level = DiagLevel.Error, area = "semantics", name = "case-not-constant",
+         text = "a case label is a constant: a literal, an enum value, a 'static const' or an expression over them"},
+        {id = DiagID.case_range, level = DiagLevel.Error, area = "semantics", name = "case-range",
+         text = "the case label %0 does not fit '%1', the type of the switch value"},
+        {id = DiagID.duplicate_case, level = DiagLevel.Error, area = "semantics", name = "duplicate-case",
+         text = "the case label %0 appears twice in this switch"},
+        {id = DiagID.previous_case, level = DiagLevel.Note, area = "semantics", name = "previous-case",
+         text = "the first label with that value is here"},
+        {id = DiagID.inheritance_cycle, level = DiagLevel.Error, area = "semantics", name = "inheritance-cycle",
+         text = "%0 inherits from itself: %1"},
+        {id = DiagID.recursive_struct, level = DiagLevel.Error, area = "semantics", name = "recursive-struct",
+         text = "struct '%0' contains itself by value: %1"},
+        {id = DiagID.free_not_destructor, level = DiagLevel.Warning, area = "semantics", name = "free-not-destructor",
+         text = "'delete' does not call 'free()': '%0' has no destructor, write 'delete() \{ ... \}' to release what it owns"},
+        {id = DiagID.constraint_not_implemented, level = DiagLevel.Error, area = "semantics", name = "constraint-not-implemented",
+         text = "'%0' does not implement '%1'"},
+        {id = DiagID.constraint_not_subclass, level = DiagLevel.Error, area = "semantics", name = "constraint-not-subclass",
+         text = "'%0' is not '%1' or a subclass of it"},
+        {id = DiagID.bad_constraint, level = DiagLevel.Error, area = "semantics", name = "bad-constraint",
+         text = "a constraint is an interface or a class, not '%0'"},
+        {id = DiagID.type_parameter_operator, level = DiagLevel.Error, area = "semantics", name = "type-parameter-operator",
+         text = "no operator applies to the type parameter '%0': call a method its constraint declares"},
+        {id = DiagID.type_parameter_cast, level = DiagLevel.Error, area = "semantics", name = "type-parameter-cast",
+         text = "cannot convert '%0' to '%1': a type parameter converts to nothing but itself"},
+        {id = DiagID.type_parameter_static, level = DiagLevel.Error, area = "semantics", name = "type-parameter-static",
+         text = "no static method is called through the type parameter '%0'"},
+        {id = DiagID.not_generic, level = DiagLevel.Error, area = "semantics", name = "not-generic",
+         text = "'%0' takes no type arguments: it is not generic"},
+        {id = DiagID.type_argument_count, level = DiagLevel.Error, area = "semantics", name = "type-argument-count",
+         text = "'%0' has the type parameters %1: write a type argument for each, or none"},
+        {id = DiagID.function_value_can_fail, level = DiagLevel.Error, area = "semantics", name = "function-value-can-fail",
+         text = "a function of type '%0' can fail: the type '%1' expects a nofail function"},
+        {id = DiagID.function_argument_can_fail, level = DiagLevel.Error, area = "semantics", name = "function-argument-can-fail",
+         text = "'%0' can fail: the parameter expects a nofail function"},
+        {id = DiagID.function_value_ambiguous, level = DiagLevel.Error, area = "semantics", name = "function-value-ambiguous",
+         text = "'%0' is overloaded or generic: as a value it needs a function type to choose one"},
+        {id = DiagID.function_value_no_match, level = DiagLevel.Error, area = "semantics", name = "function-value-no-match",
+         text = "no function '%0' fits the type '%1'"},
+        {id = DiagID.function_value_arguments, level = DiagLevel.Error, area = "semantics", name = "function-value-arguments",
+         text = "the arguments do not fit the function value '%0' of type '%1'"},
+        {id = DiagID.lambda_without_type, level = DiagLevel.Error, area = "semantics", name = "lambda-without-type",
+         text = "a lambda needs a function type to go to: a variable, a parameter, a field or a return value of a function type"},
+        {id = DiagID.lambda_type_mismatch, level = DiagLevel.Error, area = "semantics", name = "lambda-type-mismatch",
+         text = "a lambda of type '%0' does not fit the function type '%1'"},
+        {id = DiagID.bad_capture, level = DiagLevel.Error, area = "semantics", name = "bad-capture",
+         text = "'%0' cannot be used inside a lambda"},
+        {id = DiagID.interpolation_type, level = DiagLevel.Error, area = "semantics", name = "interpolation-type",
+         text = "a value of type '%0' cannot be interpolated: only a string, an integer, a float or double, a bool or an enum value can, so write a call that returns a string, for example '\{p.describe()\}'"},
+        {id = DiagID.format_base_type, level = DiagLevel.Error, area = "semantics", name = "format-base-type",
+         text = "the format ':%0' does not fit a value of type '%1': only an integer is written in base 16 or 2"},
+        {id = DiagID.format_decimals_type, level = DiagLevel.Error, area = "semantics", name = "format-decimals-type",
+         text = "the format ':%0' does not fit a value of type '%1': only a float or a double has decimals"},
+        {id = DiagID.format_zero_type, level = DiagLevel.Error, area = "semantics", name = "format-zero-type",
+         text = "the format ':%0' does not fit a value of type '%1': only a number is filled with zeros"},
+        {id = DiagID.discard_read, level = DiagLevel.Error, area = "semantics", name = "discard-read",
+         text = "'_' is not a variable: it only discards a value in a multi-assignment, for example 'a, _ = f()'"},
+        {id = DiagID.multi_value_call, level = DiagLevel.Error, area = "semantics", name = "multi-value-call",
+         text = "'%0' returns %1 values: receive them with a multi-assignment, and discard with '_' the ones not wanted, for example 'a, _ = %0(...)'"},
+        {id = DiagID.capture_assign, level = DiagLevel.Error, area = "semantics", name = "capture-assign",
+         text = "'%0' is captured: it cannot be assigned"},
+        {id = DiagID.lambda_bare_field, level = DiagLevel.Error, area = "semantics", name = "lambda-bare-field",
+         text = "'%0' is a field of the object: inside a lambda write 'this.%0'"},
+        {id = DiagID.lambda_bare_method, level = DiagLevel.Error, area = "semantics", name = "lambda-bare-method",
+         text = "'%0' is a method of the object: inside a lambda write 'this.%0(...)'"},
+        {id = DiagID.range_bounds, level = DiagLevel.Error, area = "semantics", name = "range-bounds",
+         text = "the bounds of a range 'a..b' are integers, here '%0' and '%1'"},
+        {id = DiagID.loop_variable_assign, level = DiagLevel.Error, area = "semantics", name = "loop-variable-assign",
+         text = "cannot assign to '%0': it is the variable of a 'for ... in'"},
+        {id = DiagID.restricted_not_implemented, level = DiagLevel.Error, area = "semantics", name = "restricted-not-implemented",
+         text = "'%0' needs '%1' to implement '%2'"},
+        {id = DiagID.restricted_not_subclass, level = DiagLevel.Error, area = "semantics", name = "restricted-not-subclass",
+         text = "'%0' needs '%1' to be '%2' or a subclass of it"},
+        {id = DiagID.restricted_ambiguous, level = DiagLevel.Error, area = "semantics", name = "restricted-ambiguous",
+         text = "both constraints of the type parameter '%1' declare '%0': the call is ambiguous"},
+        {id = DiagID.parameter_not_const, level = DiagLevel.Note, area = "semantics", name = "parameter-not-const",
+         text = "parameter '%0' of '%1' is not 'const': the call may write '%2', so declare it 'const' or pass a copy"},
+        {id = DiagID.removed_bridge, level = DiagLevel.Error, area = "semantics", name = "removed-bridge",
+         text = "'%0' was removed: the C bridge is the namespace 'fly.bridge.c', write 'import %1'"},
+        {id = DiagID.wildcard_not_namespace, level = DiagLevel.Error, area = "semantics", name = "wildcard-not-namespace",
+         text = "a wildcard import ('.*') names a namespace, and '%0' is not one"},
+        {id = DiagID.function_without_body, level = DiagLevel.Error, area = "semantics", name = "function-without-body",
+         text = "function '%0' has no body: only a library header declares a function without one"},
+        {id = DiagID.bridge_function_literal, level = DiagLevel.Error, area = "semantics", name = "bridge-function-literal",
+         text = "the name of the C function is a string literal: it is read when the program is built"},
+        {id = DiagID.bridge_library_literal, level = DiagLevel.Error, area = "semantics", name = "bridge-library-literal",
+         text = "the library of a 'CLang' is a string literal: it is read when the program is built"},
+        {id = DiagID.bridge_field_type, level = DiagLevel.Error, area = "semantics", name = "bridge-field-type",
+         text = "a C function takes numbers, bools, pointers and strings: the field '%0' of its arguments is a '%1'"},
+        {id = DiagID.module_name, level = DiagLevel.Warning, area = "semantics", name = "module-name",
+         text = "file name '%0' is not the namespace, a type or a function of this file"},
+        {id = DiagID.indirect_import, level = DiagLevel.Error, area = "semantics", name = "indirect-import",
+         text = "namespace '%0' belongs to package '%1', which is not a dependency of '%2': add it to the dependencies in Manifest.fly"},
+        {id = DiagID.main_nofail, level = DiagLevel.Error, area = "semantics", name = "main-nofail",
+         text = "'main' cannot be 'nofail': a failure that reaches 'main' ends the program with its code"},
+        {id = DiagID.unary_operand_type, level = DiagLevel.Error, area = "semantics", name = "unary-operand-type",
+         text = "this operator cannot be applied to an operand of type '%0'"},
+        {id = DiagID.method_without_this, level = DiagLevel.Error, area = "semantics", name = "method-without-this",
+         text = "'%0' is a method of the object: here there is no 'this' to call it on"},
+        {id = DiagID.final_abstract_class, level = DiagLevel.Error, area = "semantics", name = "final-abstract-class",
+         text = "class '%0' cannot be both 'final' and 'abstract'"},
+        {id = DiagID.extends_type_parameter, level = DiagLevel.Error, area = "semantics", name = "extends-type-parameter",
+         text = "'%0' cannot extend its type parameter '%1'"},
+        {id = DiagID.class_bad_base, level = DiagLevel.Error, area = "semantics", name = "class-bad-base",
+         text = "'%0' cannot extend %1: a class extends a class or a struct and implements interfaces"},
+        {id = DiagID.struct_bad_base, level = DiagLevel.Error, area = "semantics", name = "struct-bad-base",
+         text = "'%0' cannot extend %1: a struct extends only a struct"},
+        {id = DiagID.interface_bad_base, level = DiagLevel.Error, area = "semantics", name = "interface-bad-base",
+         text = "'%0' cannot extend %1: an interface extends only interfaces"},
+        {id = DiagID.base_twice, level = DiagLevel.Error, area = "semantics", name = "base-twice",
+         text = "'%0' lists '%1' twice among its bases"},
+        {id = DiagID.fuzz_method_signature, level = DiagLevel.Error, area = "semantics", name = "fuzz-method-signature",
+         text = "fuzz method '%0' has the wrong signature: a method whose name ends in 'Fuzz' takes one 'const string', the input, and returns nothing"},
+        {id = DiagID.interface_field, level = DiagLevel.Error, area = "semantics", name = "interface-field",
+         text = "'%0' is a field: an interface declares only methods"},
+        {id = DiagID.duplicate_field, level = DiagLevel.Error, area = "semantics", name = "duplicate-field",
+         text = "field '%0' is already declared in '%1'"},
+        {id = DiagID.duplicate_method, level = DiagLevel.Error, area = "semantics", name = "duplicate-method",
+         text = "method '%0' with the same parameter types is already declared in '%1'"},
+        {id = DiagID.duplicate_constructor, level = DiagLevel.Error, area = "semantics", name = "duplicate-constructor",
+         text = "constructor '%0' with the same parameter types is already declared in '%1'"},
+        {id = DiagID.generic_static_field, level = DiagLevel.Error, area = "semantics", name = "generic-static-field",
+         text = "static field '%0' cannot have a type that names '%1': a static field of a generic class is one for all its instances"},
+        {id = DiagID.interface_method_body, level = DiagLevel.Error, area = "semantics", name = "interface-method-body",
+         text = "method '%0' has a body: a method of an interface declares only its signature"},
+        {id = DiagID.abstract_method_body, level = DiagLevel.Error, area = "semantics", name = "abstract-method-body",
+         text = "abstract method '%0' has a body: an abstract method has none"},
+        {id = DiagID.missing_method_body, level = DiagLevel.Error, area = "semantics", name = "missing-method-body",
+         text = "method '%0' has no body: only an abstract class declares a method without one, so declare '%1' 'abstract' or give the method a body"},
+        {id = DiagID.struct_method, level = DiagLevel.Error, area = "semantics", name = "struct-method",
+         text = "'%0' is a method: a struct declares only fields"},
+        {id = DiagID.struct_constructor, level = DiagLevel.Error, area = "semantics", name = "struct-constructor",
+         text = "'%0' is a constructor: a struct declares only fields"},
+        {id = DiagID.suite_constructor, level = DiagLevel.Error, area = "semantics", name = "suite-constructor",
+         text = "'%0' is a constructor: a suite has none, its fields start at their initializers"},
+        {id = DiagID.generic_method_override, level = DiagLevel.Error, area = "semantics", name = "generic-method-override",
+         text = "'%0' overrides a generic method of '%1': a generic method is not overridden"},
+        {id = DiagID.restricted_method_override, level = DiagLevel.Error, area = "semantics", name = "restricted-method-override",
+         text = "'%0' restricts the type parameter of its class: such a method overrides nothing"},
+        {id = DiagID.restricted_method_overridden, level = DiagLevel.Error, area = "semantics", name = "restricted-method-overridden",
+         text = "'%0' overrides a method of '%1' that restricts the type parameter of its class: such a method is not overridden"},
+        {id = DiagID.restricted_method_in_interface, level = DiagLevel.Error, area = "semantics", name = "restricted-method-in-interface",
+         text = "method '%0' restricts the type parameter of its class: such a method is not virtual, and an interface declares only virtual methods"},
+        {id = DiagID.restricted_method_abstract, level = DiagLevel.Error, area = "semantics", name = "restricted-method-abstract",
+         text = "method '%0' restricts the type parameter of its class: such a method is not virtual, so it cannot be abstract"},
+        {id = DiagID.type_parameter_restated, level = DiagLevel.Error, area = "semantics", name = "type-parameter-restated",
+         text = "method '%0' restates '%1', a type parameter of its class, without a constraint: a method restates it only to add one"},
+        {id = DiagID.generic_method_in_interface, level = DiagLevel.Error, area = "semantics", name = "generic-method-in-interface",
+         text = "generic method '%0' in an interface: a generic method is not virtual, and an interface declares only virtual methods, so give the interface the type parameter"},
+        {id = DiagID.generic_method_abstract, level = DiagLevel.Error, area = "semantics", name = "generic-method-abstract",
+         text = "generic method '%0' cannot be abstract: a generic method is not virtual"},
+        {id = DiagID.default_value_missing, level = DiagLevel.Error, area = "semantics", name = "default-value-missing",
+         text = "parameter '%0' needs a default value: it follows '%1', which has one"},
+        {id = DiagID.default_value_not_constant, level = DiagLevel.Error, area = "semantics", name = "default-value-not-constant",
+         text = "the default value of '%0' is not a constant: it is a literal, 'null', '\{\}', an enum constant, a 'static const' field or an operation on them"},
+        {id = DiagID.destructor_outside_class, level = DiagLevel.Error, area = "semantics", name = "destructor-outside-class",
+         text = "destructor 'delete()': only a class has a destructor, not a struct or an interface"},
+        {id = DiagID.destructor_parameters, level = DiagLevel.Error, area = "semantics", name = "destructor-parameters",
+         text = "destructor 'delete()' takes no parameters"},
+        {id = DiagID.destructor_return_type, level = DiagLevel.Error, area = "semantics", name = "destructor-return-type",
+         text = "destructor 'delete()' has no return type"},
+        {id = DiagID.destructor_modifier, level = DiagLevel.Error, area = "semantics", name = "destructor-modifier",
+         text = "destructor 'delete()' takes no modifier: every 'delete' runs it"},
+        {id = DiagID.destructor_twice, level = DiagLevel.Error, area = "semantics", name = "destructor-twice",
+         text = "destructor 'delete()' is declared twice: a class has one destructor at most"},
+        {id = DiagID.wipe_main, level = DiagLevel.Error, area = "semantics", name = "wipe-main",
+         text = "'main' cannot be 'wipe': the end of 'main' already frees every object"},
+        {id = DiagID.wipe_without_body, level = DiagLevel.Error, area = "semantics", name = "wipe-without-body",
+         text = "'%0' cannot be 'wipe': without a body it has nothing to free"},
+        {id = DiagID.wipe_destructor, level = DiagLevel.Error, area = "semantics", name = "wipe-destructor",
+         text = "the destructor cannot be 'wipe': it already releases what its object owns"},
+        {id = DiagID.wipe_constructor, level = DiagLevel.Error, area = "semantics", name = "wipe-constructor",
+         text = "constructor '%0' cannot be 'wipe': it builds an object that outlives it"},
+        {id = DiagID.wait_main, level = DiagLevel.Error, area = "semantics", name = "wait-main",
+         text = "'main' cannot be 'wait': the end of 'main' already waits for every thread"},
+        {id = DiagID.wait_without_body, level = DiagLevel.Error, area = "semantics", name = "wait-without-body",
+         text = "'%0' cannot be 'wait': without a body it starts no thread"},
+        {id = DiagID.wait_destructor, level = DiagLevel.Error, area = "semantics", name = "wait-destructor",
+         text = "the destructor cannot be 'wait': it starts no thread to wait for"},
+        {id = DiagID.wait_constructor, level = DiagLevel.Error, area = "semantics", name = "wait-constructor",
+         text = "constructor '%0' cannot be 'wait': it builds an object, and its threads outlive it"},
+        {id = DiagID.super_without_base, level = DiagLevel.Error, area = "semantics", name = "super-without-base",
+         text = "'super' names the base class: '%0' has no base class"},
+        {id = DiagID.super_outside_method, level = DiagLevel.Error, area = "semantics", name = "super-outside-method",
+         text = "'super' names the base class: it is written only in a method of a class that has one"},
+        {id = DiagID.struct_literal_without_type, level = DiagLevel.Error, area = "semantics", name = "struct-literal-without-type",
+         text = "a struct literal needs a struct type to go to: declare it as 'T v = \{...\}'"},
+        {id = DiagID.delete_this, level = DiagLevel.Error, area = "semantics", name = "delete-this",
+         text = "'this' cannot be deleted"},
+        {id = DiagID.delete_not_variable, level = DiagLevel.Error, area = "semantics", name = "delete-not-variable",
+         text = "'delete' takes a variable or a field, which it sets to null"},
+        {id = DiagID.delete_not_object, level = DiagLevel.Error, area = "semantics", name = "delete-not-object",
+         text = "'delete' takes a reference to an object of a class or an interface"},
+        {id = DiagID.delete_struct, level = DiagLevel.Error, area = "semantics", name = "delete-struct",
+         text = "'%0' is a struct: it is released at the end of its scope, not with 'delete'"},
+        {id = DiagID.delete_captured, level = DiagLevel.Error, area = "semantics", name = "delete-captured",
+         text = "cannot delete a captured variable: the lambda cannot set it to null"},
+        {id = DiagID.delete_const, level = DiagLevel.Error, area = "semantics", name = "delete-const",
+         text = "cannot delete a variable declared 'const'"},
+        {id = DiagID.header_private, level = DiagLevel.Warning, area = "header", name = "header-private",
+         text = "private '%0' is shipped as readable source in '%1': a generic template of this module uses it"},
+        {id = DiagID.header_private_method, level = DiagLevel.Warning, area = "header", name = "header-private-method",
+         text = "private method '%0' is declared in '%1': a generic method of its class calls it"},
+        {id = DiagID.lib_default_namespace, level = DiagLevel.Warning, area = "header", name = "lib-default-namespace",
+         text = "a library does not export the default namespace: '%0' is not visible to programs, so declare a namespace"},
+        {id = DiagID.conflicting_formats, level = DiagLevel.Error, area = "options", name = "conflicting-formats",
+         text = "cannot use both '%0' and '%1': give one output format"},
+        {id = DiagID.bad_option_value, level = DiagLevel.Error, area = "options", name = "bad-option-value",
+         text = "invalid value '%0' for '%1': expected %2"},
+        {id = DiagID.missing_option_value, level = DiagLevel.Error, area = "options", name = "missing-option-value",
+         text = "option '%0' needs a value"},
+        {id = DiagID.option_twice, level = DiagLevel.Error, area = "options", name = "option-twice",
+         text = "option '%0' is given twice"},
+        {id = DiagID.option_no_directory, level = DiagLevel.Error, area = "options", name = "option-no-directory",
+         text = "'%0' names no directory: '%1'"},
+        {id = DiagID.option_alone, level = DiagLevel.Error, area = "options", name = "option-alone",
+         text = "'%0' takes no other argument"},
+        {id = DiagID.working_dir_ignored, level = DiagLevel.Warning, area = "options", name = "working-dir-ignored",
+         text = "'--working-dir' is not implemented: paths resolve against the current directory"},
+        {id = DiagID.bad_prefix_map, level = DiagLevel.Error, area = "options", name = "bad-prefix-map",
+         text = "'--debug-prefix-map' takes 'OLD=NEW', not '%0'"},
+        {id = DiagID.removed_static_option, level = DiagLevel.Error, area = "options", name = "removed-static-option",
+         text = "'%0' was removed: a static program with glibc still needs the libraries of the system, and static programs will come with musl"},
+        {id = DiagID.unknown_warning, level = DiagLevel.Error, area = "options", name = "unknown-warning",
+         text = "unknown warning '%0' in '--no-warn': 'fly --help' lists the warnings"},
+        {id = DiagID.unknown_option, level = DiagLevel.Error, area = "options", name = "unknown-option",
+         text = "unknown option '%0': 'fly --help' lists the options"},
+        {id = DiagID.unknown_command_option, level = DiagLevel.Error, area = "options", name = "unknown-command-option",
+         text = "unknown option '%0' for 'fly %1'"},
+        {id = DiagID.subcommand_not_first, level = DiagLevel.Error, area = "options", name = "subcommand-not-first",
+         text = "'%0' is a subcommand: it comes first, 'fly %0 [options]'"},
+        {id = DiagID.unexpected_argument, level = DiagLevel.Error, area = "options", name = "unexpected-argument",
+         text = "unexpected argument '%0': fly compiles a source directory, give it with '--src-dir <dir>' (the current directory by default)"},
+        {id = DiagID.unexpected_command_argument, level = DiagLevel.Error, area = "options", name = "unexpected-command-argument",
+         text = "unexpected argument '%0' for 'fly %1'"},
+        {id = DiagID.entry_not_found, level = DiagLevel.Error, area = "options", name = "entry-not-found",
+         text = "the file '%0' of '--entry' does not exist"},
+        {id = DiagID.native_cpu_cross, level = DiagLevel.Error, area = "options", name = "native-cpu-cross",
+         text = "'--target-cpu native' is the processor of this machine: it cannot be used with '--target %0'"},
+        {id = DiagID.code_model_unsupported, level = DiagLevel.Error, area = "options", name = "code-model-unsupported",
+         text = "'--mcmodel %0' is not supported for the target '%1'"},
+        {id = DiagID.time_report_ignored, level = DiagLevel.Warning, area = "options", name = "time-report-ignored",
+         text = "'--ftime-report' has no effect yet: the phases are not timed, use '--print-stats'"},
+        {id = DiagID.thread_model_ignored, level = DiagLevel.Warning, area = "options", name = "thread-model-ignored",
+         text = "'--mthread-model' has no effect yet: the back end does not apply it"},
+        {id = DiagID.bad_thread_model, level = DiagLevel.Warning, area = "options", name = "bad-thread-model",
+         text = "invalid thread model '%0': 'posix' is used"},
+        {id = DiagID.lib_and_lib_dyn, level = DiagLevel.Error, area = "options", name = "lib-and-lib-dyn",
+         text = "cannot use both '--lib' and '--lib-dyn'"},
+        {id = DiagID.lib_with_emit, level = DiagLevel.Error, area = "options", name = "lib-with-emit",
+         text = "cannot use '--lib' or '--lib-dyn' with '--emit-ll', '--emit-bc' or '--emit-as'"},
+        {id = DiagID.lib_without_link, level = DiagLevel.Error, area = "options", name = "lib-without-link",
+         text = "cannot use '--lib' or '--lib-dyn' with '-c' or '--no-output'"},
+        {id = DiagID.output_without_output, level = DiagLevel.Error, area = "options", name = "output-without-output",
+         text = "cannot use '-o' with '--no-output'"},
+        {id = DiagID.entry_with_lib, level = DiagLevel.Error, area = "options", name = "entry-with-lib",
+         text = "cannot use '--entry' with '--lib' or '--lib-dyn'"},
+        {id = DiagID.suite_not_run, level = DiagLevel.Error, area = "options", name = "suite-not-run",
+         text = "cannot use '--suite' with '--no-output', '-c', '--emit-ll', '--emit-bc', '--emit-as', '--lib' or '--lib-dyn': the suite would not run"},
+        {id = DiagID.lto_without_optimization, level = DiagLevel.Error, area = "options", name = "lto-without-optimization",
+         text = "cannot use '--lto' without optimization: add '-O1' or higher"},
+        {id = DiagID.lto_without_link, level = DiagLevel.Error, area = "options", name = "lto-without-link",
+         text = "cannot use '--lto' with '-c', '--no-output', '--emit-ll', '--emit-bc' or '--emit-as'"},
+        {id = DiagID.release_and_profile, level = DiagLevel.Error, area = "options", name = "release-and-profile",
+         text = "cannot use both '--release' and '--profile'"},
+        {id = DiagID.jobs_twice, level = DiagLevel.Error, area = "options", name = "jobs-twice",
+         text = "cannot use both '-j' and '--jobs'"},
+        {id = DiagID.bad_jobs, level = DiagLevel.Error, area = "options", name = "bad-jobs",
+         text = "option '%0' takes a number of 1 or more, not '%1'"},
+        {id = DiagID.version_and_all, level = DiagLevel.Error, area = "options", name = "version-and-all",
+         text = "cannot use both a version and '--all'"},
+        {id = DiagID.version_needed, level = DiagLevel.Error, area = "options", name = "version-needed",
+         text = "a version is needed, for example '%0'"},
+        {id = DiagID.registry_stop_argument, level = DiagLevel.Error, area = "options", name = "registry-stop-argument",
+         text = "'fly registry stop' takes no argument"},
+        {id = DiagID.registry_command_arguments, level = DiagLevel.Error, area = "options", name = "registry-command-arguments",
+         text = "'fly registry %0' takes one argument at most"},
+        {id = DiagID.registry_command_needed, level = DiagLevel.Error, area = "options", name = "registry-command-needed",
+         text = "'fly registry' needs a command: 'start', 'stop', 'list' or 'clean'"},
+        {id = DiagID.unknown_registry_command, level = DiagLevel.Error, area = "options", name = "unknown-registry-command",
+         text = "'%0' is not a command of 'fly registry'"},
+        {id = DiagID.package_name_version, level = DiagLevel.Error, area = "options", name = "package-name-version",
+         text = "a package is named by its name and its version"},
+        {id = DiagID.platform_run, level = DiagLevel.Error, area = "options", name = "platform-run",
+         text = "'fly %0' runs programs on the platform fly runs on: a program for another platform is built with 'fly build --platform <platform>' and runs there"},
+        {id = DiagID.bad_fuzz_time, level = DiagLevel.Error, area = "options", name = "bad-fuzz-time",
+         text = "'--fuzz-time' takes a number of seconds above 0, with '--fuzz': not '%0'"},
+        {id = DiagID.platform_options_alone, level = DiagLevel.Error, area = "options", name = "platform-options-alone",
+         text = "'--platform-dir' and '--sysroot' go with '--platform <platform>'"},
+        {id = DiagID.unknown_platform, level = DiagLevel.Error, area = "options", name = "unknown-platform",
+         text = "unknown platform '%0': fly builds for %1"},
+        {id = DiagID.macos_on_mac_only, level = DiagLevel.Error, area = "options", name = "macos-on-mac-only",
+         text = "a program for '%0' is built on a Mac: the SDK of macOS is used on a Mac only"},
+        {id = DiagID.sysroot_not_linux, level = DiagLevel.Error, area = "options", name = "sysroot-not-linux",
+         text = "'--sysroot' names the C library of a Linux platform, not of '%0'"},
+        {id = DiagID.home_not_set, level = DiagLevel.Error, area = "options", name = "home-not-set",
+         text = "HOME is not set: name the release of '%0' with '--platform-dir <dir>'"},
+        {id = DiagID.no_platform_release, level = DiagLevel.Error, area = "options", name = "no-platform-release",
+         text = "no release of Fly %0 for '%1': name one with '--platform-dir <dir>'"},
+        {id = DiagID.no_sysroot, level = DiagLevel.Error, area = "options", name = "no-sysroot",
+         text = "'%0' has no 'sysroot/' with the C library of '%1': name one with '--sysroot <dir>'"},
+        {id = DiagID.removed_lock_command, level = DiagLevel.Error, area = "options", name = "removed-lock-command",
+         text = "'fly lock' was removed: 'fly build' writes Lock.fly, and 'fly build --update' takes the new versions"},
+        {id = DiagID.removed_add_command, level = DiagLevel.Error, area = "options", name = "removed-add-command",
+         text = "'fly add' was removed: write the dependency in Manifest.fly, then run 'fly build'"},
+        {id = DiagID.removed_remove_command, level = DiagLevel.Error, area = "options", name = "removed-remove-command",
+         text = "'fly remove' was removed: delete the dependency from Manifest.fly, then run 'fly build'"},
+        {id = DiagID.no_sources, level = DiagLevel.Error, area = "build", name = "no-sources",
+         text = "no Fly source file in the source directory '%0'"},
+        {id = DiagID.no_matching_suite, level = DiagLevel.Error, area = "build", name = "no-matching-suite",
+         text = "no suite or namespace matches '%0' in the source directory '%1'"},
+        {id = DiagID.several_mains, level = DiagLevel.Error, area = "build", name = "several-mains",
+         text = "several 'main' functions in the source directory '%0': %1"},
+        {id = DiagID.no_main, level = DiagLevel.Error, area = "build", name = "no-main",
+         text = "no 'main' function in the source directory '%0'"},
+        {id = DiagID.unreadable_file, level = DiagLevel.Error, area = "build", name = "unreadable-file",
+         text = "cannot read the file '%0'"},
+        {id = DiagID.unreadable_directory, level = DiagLevel.Error, area = "build", name = "unreadable-directory",
+         text = "cannot read the directory '%0'"},
+        {id = DiagID.suite_program_missing, level = DiagLevel.Error, area = "build", name = "suite-program-missing",
+         text = "cannot run the suite program '%0': it does not exist"},
+        {id = DiagID.no_coverage_report, level = DiagLevel.Error, area = "build", name = "no-coverage-report",
+         text = "no coverage report: %0"},
+        {id = DiagID.file_exists, level = DiagLevel.Error, area = "build", name = "file-exists",
+         text = "'%0' already exists"},
+        {id = DiagID.coverage_not_cleared, level = DiagLevel.Error, area = "build", name = "coverage-not-cleared",
+         text = "cannot clear the coverage data: %0"},
+        {id = DiagID.linker_not_found, level = DiagLevel.Error, area = "build", name = "linker-not-found",
+         text = "linker not found: '%0' or '%1'"},
+        {id = DiagID.dsymutil_not_found, level = DiagLevel.Warning, area = "build", name = "dsymutil-not-found",
+         text = "dsymutil not found: the program has no debug information"},
+        {id = DiagID.dsymutil_failed, level = DiagLevel.Warning, area = "build", name = "dsymutil-failed",
+         text = "dsymutil failed: the program has no debug information"},
+        {id = DiagID.lto_profile_unoptimized, level = DiagLevel.Error, area = "build", name = "lto-profile-unoptimized",
+         text = "profile '%0' has 'lto' and 'optLevel' 0: 'lto' needs 'optLevel' 1 or higher"},
+        {id = DiagID.lto_on_unoptimized_profile, level = DiagLevel.Error, area = "build",
+         name = "lto-on-unoptimized-profile",
+         text = "cannot use '--lto' with profile '%0', which has 'optLevel' 0: '--lto' needs 'optLevel' 1 or higher"},
+        {id = DiagID.lto_library_closed, level = DiagLevel.Warning, area = "build", name = "lto-library-closed",
+         text = "'%0' was built without '--lto': %1 is linked as machine code"},
+        {id = DiagID.lto_library_newer, level = DiagLevel.Warning, area = "build", name = "lto-library-newer",
+         text = "'%0' was built with '--lto' by a newer Fly (LLVM %1, this one has LLVM %2): it is linked as machine code"},
+        {id = DiagID.shared_runtime_not_linked, level = DiagLevel.Error, area = "build", name = "shared-runtime-not-linked",
+         text = "cannot link the shared runtime '%0'"},
+        {id = DiagID.unknown_target, level = DiagLevel.Error, area = "build", name = "unknown-target",
+         text = "unknown target triple '%0'"},
+        {id = DiagID.builtins_not_found, level = DiagLevel.Error, area = "build", name = "builtins-not-found",
+         text = "compiler-rt builtins not found for '%0'"},
+        {id = DiagID.no_macos_sdk, level = DiagLevel.Warning, area = "build", name = "no-macos-sdk",
+         text = "no macOS SDK found: linking without '-syslibroot', 'xcode-select --install' installs it"},
+        {id = DiagID.no_mingw_sysroot, level = DiagLevel.Error, area = "build", name = "no-mingw-sysroot",
+         text = "mingw sysroot not found: it is '<fly_dir>/mingw', or name it with '--mingw-sysroot <dir>'"},
+        {id = DiagID.cross_libc_missing, level = DiagLevel.Error, area = "build", name = "cross-libc-missing",
+         text = "cannot find '%0', a start-up file of the C library for '%1': install the C library of the target (on Debian and Ubuntu: '%2') or name it with '--sysroot'"},
+        {id = DiagID.libc_dev_missing, level = DiagLevel.Error, area = "build", name = "libc-dev-missing",
+         text = "cannot find '%0', a start-up file of the C library for '%1': install its development files ('libc6-dev', 'glibc-devel')"},
+        {id = DiagID.std_archive_not_found, level = DiagLevel.Error, area = "build", name = "std-archive-not-found",
+         text = "the archive 'fly_std_lib' is not under '%0': name its directory with '--runtime-lib-dir'"},
+        {id = DiagID.runtime_archive_not_found, level = DiagLevel.Error, area = "build", name = "runtime-archive-not-found",
+         text = "the archive 'fly_runtime_lib' is not under '%0': name its directory with '--runtime-lib-dir'"},
+        {id = DiagID.copy_not_found, level = DiagLevel.Error, area = "build", name = "copy-not-found",
+         text = "'copy' names '%0', which does not exist"},
+        {id = DiagID.not_installed, level = DiagLevel.Error, area = "build", name = "not-installed",
+         text = "the installer did not install this fly, so nothing was changed: '%0', and 'https://flylang.org/install' tells how to install Fly with it"},
+        {id = DiagID.program_not_run, level = DiagLevel.Error, area = "build", name = "program-not-run",
+         text = "cannot run '%0'"},
+        {id = DiagID.no_install_script, level = DiagLevel.Error, area = "build", name = "no-install-script",
+         text = "there is no '%0' next to this fly to download Fly %1 for '%2'"},
+        {id = DiagID.stats_file_unwritable, level = DiagLevel.Warning, area = "build", name = "stats-file-unwritable",
+         text = "the statistics file was not written: %0"},
+        {id = DiagID.no_matching_test, level = DiagLevel.Error, area = "build", name = "no-matching-test",
+         text = "the test filter '%0' matches no test method in the selected suites"},
+        {id = DiagID.coverage_not_written, level = DiagLevel.Error, area = "build", name = "coverage-not-written",
+         text = "cannot write the coverage data: %0"},
+        {id = DiagID.output_not_written, level = DiagLevel.Error, area = "build", name = "output-not-written",
+         text = "cannot write the output file '%0'"},
+        {id = DiagID.log_file_unwritable, level = DiagLevel.Warning, area = "build", name = "log-file-unwritable",
+         text = "the log file was not written: %0"},
+        {id = DiagID.header_without_abi, level = DiagLevel.Error, area = "build", name = "header-without-abi",
+         text = "the header '%0' has no '// fly-abi' line, so it was not written by 'fly --lib' or was cut: rebuild the library with this Fly"},
+        {id = DiagID.header_newer_abi, level = DiagLevel.Error, area = "build", name = "header-newer-abi",
+         text = "the header '%0' was written by a newer Fly (headers of version %1, this Fly reads version %2): rebuild the library with this Fly"},
+        {id = DiagID.header_older_abi, level = DiagLevel.Error, area = "build", name = "header-older-abi",
+         text = "the header '%0' was written by an older Fly, which lays out or passes values in another way: rebuild the library"},
+        {id = DiagID.header_case_clash, level = DiagLevel.Error, area = "build", name = "header-case-clash",
+         text = "'%0' and '%1' would both write '%2': their namespaces differ only in case"},
+        {id = DiagID.header_clash, level = DiagLevel.Error, area = "build", name = "header-clash",
+         text = "'%0' and '%1' would both write '%2': give them different namespaces or file names"},
+        {id = DiagID.lowercase_manifest, level = DiagLevel.Error, area = "manifest", name = "lowercase-manifest",
+         text = "'%0' is not a project manifest: a manifest is named 'Manifest.fly', rename it"},
+        {id = DiagID.manifest_not_valid, level = DiagLevel.Error, area = "manifest", name = "manifest-not-valid",
+         text = "the manifest '%0' is not valid"},
+        {id = DiagID.no_manifest, level = DiagLevel.Error, area = "manifest", name = "no-manifest",
+         text = "no valid Manifest.fly in the current directory: a project has one, with a class that extends 'fly.meta.Manifest'"},
+        {id = DiagID.no_project_created, level = DiagLevel.Error, area = "manifest", name = "no-project-created",
+         text = "no project created for '--name %0 --version %1'"},
+        {id = DiagID.unknown_target_name, level = DiagLevel.Error, area = "manifest", name = "unknown-target-name",
+         text = "no target '%0' in Manifest.fly"},
+        {id = DiagID.target_without_path, level = DiagLevel.Error, area = "manifest", name = "target-without-path",
+         text = "target '%0' has no path: the source file it builds"},
+        {id = DiagID.target_outside, level = DiagLevel.Error, area = "manifest", name = "target-outside",
+         text = "target '%0': the path '%1' is outside the project"},
+        {id = DiagID.target_path_missing, level = DiagLevel.Error, area = "manifest", name = "target-path-missing",
+         text = "target '%0': the path '%1' does not exist"},
+        {id = DiagID.target_not_source, level = DiagLevel.Error, area = "manifest", name = "target-not-source",
+         text = "target '%0': the path '%1' is not a .fly source file"},
+        {id = DiagID.no_workspace_class, level = DiagLevel.Error, area = "manifest", name = "no-workspace-class",
+         text = "'%0' declares no class that extends 'fly.meta.Workspace'"},
+        {id = DiagID.workspace_package_no_manifest, level = DiagLevel.Error, area = "manifest", name = "workspace-package-no-manifest",
+         text = "package '%0' of Workspace.fly has no Manifest.fly"},
+        {id = DiagID.manifest_field_twice, level = DiagLevel.Error, area = "manifest", name = "manifest-field-twice",
+         text = "field '%0' is written twice"},
+        {id = DiagID.manifest_unknown_field, level = DiagLevel.Error, area = "manifest", name = "manifest-unknown-field",
+         text = "unknown field '%0' in %1"},
+        {id = DiagID.manifest_field_type, level = DiagLevel.Error, area = "manifest", name = "manifest-field-type",
+         text = "field '%0' of %1 takes %2"},
+        {id = DiagID.workspace_package_empty, level = DiagLevel.Error, area = "manifest", name = "workspace-package-empty",
+         text = "a package is a directory, not ''"},
+        {id = DiagID.workspace_package_backslash, level = DiagLevel.Error, area = "manifest", name = "workspace-package-backslash",
+         text = "package '%0': write the directory with '/'"},
+        {id = DiagID.workspace_package_outside, level = DiagLevel.Error, area = "manifest", name = "workspace-package-outside",
+         text = "package '%0' is not a directory below the workspace"},
+        {id = DiagID.workspace_package_twice, level = DiagLevel.Error, area = "manifest", name = "workspace-package-twice",
+         text = "package '%0' is written twice"},
+        {id = DiagID.unknown_registry, level = DiagLevel.Error, area = "manifest", name = "unknown-registry",
+         text = "registry '%0' is not one of 'registries'"},
+        {id = DiagID.registries_not_list, level = DiagLevel.Error, area = "manifest", name = "registries-not-list",
+         text = "'registries' is a list: '\{ \{ name = ..., url = ... \}, ... \}'"},
+        {id = DiagID.registry_shape, level = DiagLevel.Error, area = "manifest", name = "registry-shape",
+         text = "a registry is written '\{ name = ..., url = ... \}'"},
+        {id = DiagID.registry_without_name, level = DiagLevel.Error, area = "manifest", name = "registry-without-name",
+         text = "a registry needs a name"},
+        {id = DiagID.registry_without_url, level = DiagLevel.Error, area = "manifest", name = "registry-without-url",
+         text = "registry '%0' needs a url"},
+        {id = DiagID.registry_local_defined, level = DiagLevel.Error, area = "manifest", name = "registry-local-defined",
+         text = "registry 'local' is the local registry of the machine: a manifest cannot define it"},
+        {id = DiagID.registry_twice, level = DiagLevel.Error, area = "manifest", name = "registry-twice",
+         text = "registry '%0' is declared twice"},
+        {id = DiagID.bad_package_name, level = DiagLevel.Error, area = "manifest", name = "bad-package-name",
+         text = "'%0' is not a package name: a name has lower-case letters, digits, '-' and '_'"},
+        {id = DiagID.bad_version, level = DiagLevel.Error, area = "manifest", name = "bad-version",
+         text = "'%0' is not a version: a version has letters, digits, '.', '-' and '_'"},
+        {id = DiagID.dependencies_not_list, level = DiagLevel.Error, area = "manifest", name = "dependencies-not-list",
+         text = "'dependencies' is a list: '\{ new Dependency(name, version), ... \}'"},
+        {id = DiagID.dependency_shape, level = DiagLevel.Error, area = "manifest", name = "dependency-shape",
+         text = "a dependency is written 'new Dependency(name, version, ...)', with 1 to 5 strings"},
+        {id = DiagID.dependency_without_name, level = DiagLevel.Error, area = "manifest", name = "dependency-without-name",
+         text = "a dependency needs a name"},
+        {id = DiagID.dependency_twice, level = DiagLevel.Error, area = "manifest", name = "dependency-twice",
+         text = "dependency '%0' is declared twice"},
+        {id = DiagID.dependency_several_places, level = DiagLevel.Error, area = "manifest", name = "dependency-several-places",
+         text = "dependency '%0' names more than one of a registry, a git repository and a path"},
+        {id = DiagID.git_dependency_without_tag, level = DiagLevel.Error, area = "manifest", name = "git-dependency-without-tag",
+         text = "dependency '%0' comes from a git repository: its version is the tag to take, for example '\"v1.2.0\"'"},
+        {id = DiagID.git_version_not_tag, level = DiagLevel.Error, area = "manifest", name = "git-version-not-tag",
+         text = "the version '%0' of dependency '%1' is not a tag: a git dependency names one tag, with no operator"},
+        {id = DiagID.bad_requirement, level = DiagLevel.Error, area = "manifest", name = "bad-requirement",
+         text = "the version '%0' of dependency '%1' is not a version (letters, digits, '.', '-' and '_') nor a requirement on one"},
+        {id = DiagID.targets_not_list, level = DiagLevel.Error, area = "manifest", name = "targets-not-list",
+         text = "'targets' is a list: '\{ \{ name = ..., ... \}, ... \}'"},
+        {id = DiagID.target_shape, level = DiagLevel.Error, area = "manifest", name = "target-shape",
+         text = "a target is written '\{ name = ..., ... \}' or 'new Target(name, path, lib)'"},
+        {id = DiagID.bad_library_kind, level = DiagLevel.Error, area = "manifest", name = "bad-library-kind",
+         text = "'%0' is not a kind of library: 'static', 'dynamic' or 'both'"},
+        {id = DiagID.target_without_name, level = DiagLevel.Error, area = "manifest", name = "target-without-name",
+         text = "a target needs a name"},
+        {id = DiagID.target_twice, level = DiagLevel.Error, area = "manifest", name = "target-twice",
+         text = "target '%0' is declared twice"},
+        {id = DiagID.bad_os, level = DiagLevel.Error, area = "manifest", name = "bad-os",
+         text = "'%0' is not an operating system: 'linux', 'windows' or 'macos'"},
+        {id = DiagID.bad_opt_level, level = DiagLevel.Error, area = "manifest", name = "bad-opt-level",
+         text = "field 'optLevel' of a profile takes 0, 1, 2 or 3"},
+        {id = DiagID.profiles_not_list, level = DiagLevel.Error, area = "manifest", name = "profiles-not-list",
+         text = "'profiles' is a list: '\{ \{ name = ..., ... \}, ... \}'"},
+        {id = DiagID.profile_shape, level = DiagLevel.Error, area = "manifest", name = "profile-shape",
+         text = "a profile is written '\{ name = ..., ... \}'"},
+        {id = DiagID.profile_without_name, level = DiagLevel.Error, area = "manifest", name = "profile-without-name",
+         text = "a profile needs a name"},
+        {id = DiagID.profile_twice, level = DiagLevel.Error, area = "manifest", name = "profile-twice",
+         text = "profile '%0' is declared twice"},
+        {id = DiagID.operator_on_free_version, level = DiagLevel.Error, area = "manifest", name = "operator-on-free-version",
+         text = "the version '%0' of dependency '%1' applies an operator to a version that is not numbers and dots"},
+        {id = DiagID.old_lock, level = DiagLevel.Error, area = "package", name = "old-lock",
+         text = "Lock.fly was written by an earlier release of Fly: 'fly build --update' writes it again, with the versions it chooses now"},
+        {id = DiagID.version_conflict, level = DiagLevel.Error, area = "package", name = "version-conflict",
+         text = "version conflict for '%0'"},
+        {id = DiagID.changed_package, level = DiagLevel.Error, area = "package", name = "changed-package",
+         text = "'%0' %1 is not the package Lock.fly holds: Lock.fly has %2, the registry %3, and 'fly build --refresh' downloads it again and takes it as it is now"},
+        {id = DiagID.release_not_built, level = DiagLevel.Error, area = "package", name = "release-not-built",
+         text = "the project does not build: no release was made"},
+        {id = DiagID.release_tests_fail, level = DiagLevel.Error, area = "package", name = "release-tests-fail",
+         text = "the tests of the project do not pass: no release was made"},
+        {id = DiagID.release_uncommitted, level = DiagLevel.Warning, area = "package", name = "release-uncommitted",
+         text = "the project has changes that are not committed in git"},
+        {id = DiagID.release_replaced, level = DiagLevel.Warning, area = "package", name = "release-replaced",
+         text = "%0 was in the local registry: this release replaced it"},
+        {id = DiagID.release_needs_name, level = DiagLevel.Error, area = "package", name = "release-needs-name",
+         text = "a release needs the 'name' and the 'version' of the project in Manifest.fly"},
+        {id = DiagID.release_path_dependency, level = DiagLevel.Error, area = "package", name = "release-path-dependency",
+         text = "dependency '%0' is a directory of this machine ('%1'): a release cannot depend on it"},
+        {id = DiagID.release_outside, level = DiagLevel.Error, area = "package", name = "release-outside",
+         text = "'release' of Manifest.fly names '%0', which is not inside the project"},
+        {id = DiagID.release_missing, level = DiagLevel.Error, area = "package", name = "release-missing",
+         text = "'release' of Manifest.fly names '%0', which the project does not have"},
+        {id = DiagID.release_no_src, level = DiagLevel.Error, area = "package", name = "release-no-src",
+         text = "the project has no 'src', which is what a release holds: write in Manifest.fly what it holds instead, for example 'string[] release = \{ \"lib\" \}'"},
+        {id = DiagID.no_lock, level = DiagLevel.Error, area = "package", name = "no-lock",
+         text = "the project has no Lock.fly: 'fly build' writes it"},
+        {id = DiagID.packages_changed, level = DiagLevel.Error, area = "package", name = "packages-changed",
+         text = "%0 not what Lock.fly holds: 'fly build --refresh' downloads them again"},
+        {id = DiagID.registry_answer_unreadable, level = DiagLevel.Error, area = "package", name = "registry-answer-unreadable",
+         text = "the local registry gave an answer that cannot be read"},
+        {id = DiagID.package_not_found, level = DiagLevel.Error, area = "package", name = "package-not-found",
+         text = "no package '%0' in the local registry"},
+        {id = DiagID.no_registry_home, level = DiagLevel.Error, area = "package", name = "no-registry-home",
+         text = "no directory for the local registry: set FLYLANG_HOME"},
+        {id = DiagID.registry_not_started, level = DiagLevel.Error, area = "package", name = "registry-not-started",
+         text = "the local registry did not start: %0"},
+        {id = DiagID.registry_start_timeout, level = DiagLevel.Error, area = "package", name = "registry-start-timeout",
+         text = "the local registry did not start: see '%0'"},
+        {id = DiagID.registry_runs_elsewhere, level = DiagLevel.Error, area = "package", name = "registry-runs-elsewhere",
+         text = "the local registry already runs on '%0': 'fly registry stop' stops it"},
+        {id = DiagID.registry_program_missing, level = DiagLevel.Error, area = "package", name = "registry-program-missing",
+         text = "the local registry cannot start: there is no '%0'"},
+        {id = DiagID.registry_cannot_start, level = DiagLevel.Error, area = "package", name = "registry-cannot-start",
+         text = "the local registry cannot start: %0"},
+        {id = DiagID.registry_not_stopped, level = DiagLevel.Error, area = "package", name = "registry-not-stopped",
+         text = "the local registry did not stop"},
+        {id = DiagID.registry_no_answer, level = DiagLevel.Error, area = "package", name = "registry-no-answer",
+         text = "the local registry does not answer: %0"},
+        {id = DiagID.registry_refused, level = DiagLevel.Error, area = "package", name = "registry-refused",
+         text = "the local registry refused the request: %0"},
+        {id = DiagID.registry_status, level = DiagLevel.Error, area = "package", name = "registry-status",
+         text = "the local registry answered with the status %0"},
+        {id = DiagID.dependency_fetch_failed, level = DiagLevel.Error, area = "package", name = "dependency-fetch-failed",
+         text = "cannot fetch dependency '%0': %1"},
+        {id = DiagID.dependency_no_manifest, level = DiagLevel.Error, area = "package", name = "dependency-no-manifest",
+         text = "dependency '%0' has no Manifest.fly in '%1'"},
+        {id = DiagID.unknown_dependency_registry, level = DiagLevel.Error, area = "package", name = "unknown-dependency-registry",
+         text = "dependency '%0' names the registry '%1', which is not one of the 'registries' of the project"},
+        {id = DiagID.no_satisfying_version, level = DiagLevel.Error, area = "package", name = "no-satisfying-version",
+         text = "%0 has no version of '%1' that satisfies '%2'"},
+        {id = DiagID.fetched_manifest_not_valid, level = DiagLevel.Error, area = "package", name = "fetched-manifest-not-valid",
+         text = "the Manifest.fly of the fetched package '%0' is not valid: %1"},
+        {id = DiagID.fetched_no_manifest, level = DiagLevel.Error, area = "package", name = "fetched-no-manifest",
+         text = "no Manifest.fly in the fetched package '%0'"},
+        {id = DiagID.fetched_manifest_unreadable, level = DiagLevel.Error, area = "package", name = "fetched-manifest-unreadable",
+         text = "the Manifest.fly of the fetched package '%0' does not parse, or holds no class that extends 'fly.meta.Manifest'"},
+        {id = DiagID.relative_git_url, level = DiagLevel.Error, area = "package", name = "relative-git-url",
+         text = "dependency '%0' of '%1': the git address '%2' is a relative path in a fetched package"},
+        {id = DiagID.versions_do_not_settle, level = DiagLevel.Error, area = "package", name = "versions-do-not-settle",
+         text = "the versions of the dependencies do not settle: each choice changes another"},
+        {id = DiagID.no_version_satisfies, level = DiagLevel.Error, area = "package", name = "no-version-satisfies",
+         text = "no version of '%0' satisfies every requirement:%1"},
+        {id = DiagID.dependency_manifest_unreadable, level = DiagLevel.Error, area = "package", name = "dependency-manifest-unreadable",
+         text = "the Manifest.fly of dependency '%0' cannot be read"},
+        {id = DiagID.reserved_namespace_dependency, level = DiagLevel.Error, area = "package", name = "reserved-namespace-dependency",
+         text = "package '%0' declares the namespace '%1' in '%2': 'fly.*' belongs to the Fly toolchain"},
+        {id = DiagID.namespace_two_packages, level = DiagLevel.Error, area = "package", name = "namespace-two-packages",
+         text = "namespace '%0' is declared by package '%1' ('%2') and by package '%3' ('%4')"},
+        {id = DiagID.dependency_not_locked, level = DiagLevel.Error, area = "package", name = "dependency-not-locked",
+         text = "dependency '%0' of %1 was not resolved: a Manifest.fly changed during the build"},
+        {id = DiagID.dependency_cycle, level = DiagLevel.Error, area = "package", name = "dependency-cycle",
+         text = "dependency '%0' depends on itself"},
+        {id = DiagID.dependency_not_built, level = DiagLevel.Error, area = "package", name = "dependency-not-built",
+         text = "dependency '%0' does not build"},
+        {id = DiagID.dependency_no_library, level = DiagLevel.Error, area = "package", name = "dependency-no-library",
+         text = "dependency '%0' has no library target: a target with 'lib = \"static\"', '\"dynamic\"' or '\"both\"'"},
+        {id = DiagID.no_such_path, level = DiagLevel.Error, area = "tools", name = "no-such-path",
+         text = "no such file or directory: '%0'"},
+        {id = DiagID.not_fly_source, level = DiagLevel.Error, area = "tools", name = "not-fly-source",
+         text = "'%0' is not a Fly source file"},
+        {id = DiagID.format_parse_failed, level = DiagLevel.Error, area = "tools", name = "format-parse-failed",
+         text = "'%0' does not parse: it is left as it is"},
+        {id = DiagID.doc_parse_failed, level = DiagLevel.Error, area = "tools", name = "doc-parse-failed",
+         text = "'%0' does not parse: it is left out"},
+        {id = DiagID.undocumented_namespace, level = DiagLevel.Warning, area = "tools", name = "undocumented-namespace",
+         text = "the namespace '%0' has no comment"},
+        {id = DiagID.undocumented, level = DiagLevel.Warning, area = "tools", name = "undocumented",
+         text = "'%0' is public and has no comment"},
+        {id = DiagID.tool_arguments, level = DiagLevel.Error, area = "tools", name = "tool-arguments",
+         text = "invalid arguments for '%0': %1, and '%0 --help' lists the options"},
+        {id = DiagID.request_failed, level = DiagLevel.Error, area = "tools", name = "request-failed",
+         text = "the request '%0' failed"},
+        {id = DiagID.cannot_listen, level = DiagLevel.Error, area = "tools", name = "cannot-listen",
+         text = "cannot listen on '%0:%1': %2"},
+        {id = DiagID.registry_server_failed, level = DiagLevel.Error, area = "tools", name = "registry-server-failed",
+         text = "the registry stopped: %0"},
+        {id = DiagID.bad_idle, level = DiagLevel.Error, area = "tools", name = "bad-idle",
+         text = "option '--idle' takes a number of seconds from 0 to 86400"},
+        {id = DiagID.bad_listen_address, level = DiagLevel.Error, area = "tools", name = "bad-listen-address",
+         text = "'%0' is not an address: write '<address>:<port>', for example '127.0.0.1:4567'"},
+        {id = DiagID.directory_not_made, level = DiagLevel.Error, area = "tools", name = "directory-not-made",
+         text = "cannot make the directory '%0': %1"},
+        {id = DiagID.store_not_opened, level = DiagLevel.Error, area = "tools", name = "store-not-opened",
+         text = "cannot open the registry store: %0"},
+        {id = DiagID.verification_failed, level = DiagLevel.Internal, area = "internal", name = "verification-failed",
+         text = "the generated code does not verify: %0"},
+        {id = DiagID.optimization_failed, level = DiagLevel.Internal, area = "internal", name = "optimization-failed",
+         text = "the optimization failed: %0"},
+        {id = DiagID.missing_struct_type, level = DiagLevel.Internal, area = "internal", name = "missing-struct-type",
+         text = "cannot create an object of '%0': the class has no LLVM struct type"},
+        {id = DiagID.unbound_return_slot, level = DiagLevel.Internal, area = "internal", name = "unbound-return-slot",
+         text = "the return slot of the local '%0' is not bound"},
+        {id = DiagID.bridge_call_arguments, level = DiagLevel.Internal, area = "internal", name = "bridge-call-arguments",
+         text = "'CLang.call' takes the symbol, the arguments and an optional result"},
+        {id = DiagID.bridge_call_args_type, level = DiagLevel.Internal, area = "internal", name = "bridge-call-args-type",
+         text = "the arguments of 'CLang.call' are not an 'Args' struct"},
+        {id = DiagID.parse_failed, level = DiagLevel.Internal, area = "internal", name = "parse-failed",
+         text = "the file does not parse, and the parser reported nothing"},
+        {id = DiagID.unlowered_intrinsic, level = DiagLevel.Internal, area = "internal", name = "unlowered-intrinsic",
+         text = "'fly.llvm.%0' is declared and the code generator has no lowering for it"}
+    }
+}
+
+// diagEntry — the row of `id` in the catalogue.
+public DiagEntry diagEntry(const DiagID id) {
+    return DiagCatalogue.entries[id.value]
+}
+
+// diagCount — how many diagnostics the catalogue holds.
+public int diagCount() {
+    int n = 0
+    for e in DiagCatalogue.entries {
+        n = n + 1
+    }
+    return n
+}
+
+// getDefaultLevel — the level of `id` before the options (`-w`, `--no-warn`,
+// `--warnings-as-errors`) apply.
 public DiagLevel getDefaultLevel(const DiagID id) {
-    DiagClass c = getDiagClass(id)
-    if c == DiagClass.CLASS_ERROR {
-        return DiagLevel.Error
-    }
-    if c == DiagClass.CLASS_WARNING {
-        return DiagLevel.Warning
-    }
-    if c == DiagClass.CLASS_NOTE {
-        return DiagLevel.Note
-    }
-    if c == DiagClass.CLASS_REMARK {
-        return DiagLevel.Remark
-    }
-    return DiagLevel.Ignored
+    DiagEntry e = diagEntry(id)
+    return e.level
 }
 
-// levelName — the text label used in rendered diagnostics ("error", "warning", …).
+// getDescription — the text of `id`, with its placeholders `%0`…`%9`.
+public string getDescription(const DiagID id) {
+    DiagEntry e = diagEntry(id)
+    return e.text
+}
+
+// diagName — the name of `id`, as it is printed in the head of the diagnostic.
+public string diagName(const DiagID id) {
+    DiagEntry e = diagEntry(id)
+    return e.name
+}
+
+// levelName — the word of a level in the head of a diagnostic.
 public string levelName(const DiagLevel l) {
-    if l == DiagLevel.Note {
-        return "note"
+    if l == DiagLevel.Error {
+        return "error"
     }
-    if l == DiagLevel.Remark {
-        return "remark"
+    if l == DiagLevel.Internal {
+        return "internal error"
     }
     if l == DiagLevel.Warning {
         return "warning"
     }
-    if l == DiagLevel.Error {
-        return "error"
-    }
-    if l == DiagLevel.Fatal {
-        return "fatal error"
-    }
-    return "ignored"
+    return "note"
 }
 
-// getDescription — the format string for a diagnostic id ('%0' placeholders are
-// substituted by DiagnosticBuilder from the supplied arguments).
-public string getDescription(const DiagID id) {
-    if id == DiagID.err_parser_syntax_error {
-        return "unexpected token; cannot determine what statement or declaration this begins"
-    }
-    if id == DiagID.err_parser_reserved_name {
-        return "'%0' is a reserved word and cannot be used as a name"
-    }
-    if id == DiagID.err_parser_declared_twice {
-        return "%0"
-    }
-    if id == DiagID.err_parser_empty_enum {
-        return "enum '%0' declares no constant: an enum has at least one"
-    }
-    if id == DiagID.err_parser_empty_type_params {
-        return "a type parameter list names at least one type parameter ('<T>'); a class that is not generic has no '<>'"
-    }
-    if id == DiagID.err_parser_identifier_expected {
-        return "expected an identifier here"
-    }
-    if id == DiagID.err_parser_bad_number {
-        return "invalid number literal '%0': a number is decimal digits with an optional fraction and exponent ('42', '3.14', '1.5e-3'); Fly has no hexadecimal, binary or suffixed literals"
-    }
-    if id == DiagID.err_parser_number_range {
-        return "number literal '%0' does not fit '%1'"
-    }
-    if id == DiagID.err_parser_bad_escape {
-        return "invalid escape sequence '%0' in a string literal: a backslash takes n, t, r, 0, a backslash, a quote, an apostrophe, a brace, xHH (two hex digits) or u\{H\} (a code point up to 10FFFF); a raw literal between three double quotes keeps backslashes as written"
-    }
-    if id == DiagID.err_sema_generic_new_no_args {
-        return "'%0' is a generic class: give its type arguments, in the 'new' and in the declaration (for example 'List<int> l = new List<int>()')"
-    }
-    if id == DiagID.err_parser_ternary_expr {
-        return "expected ':' in ternary expression"
-    }
-    if id == DiagID.err_parser_nesting_too_deep {
-        return "nesting too deep (limit %0): blocks and expressions nest at most %0 levels"
-    }
-    if id == DiagID.err_parser_expr_too_long {
-        return "expression too long (limit %0 operators): split it with intermediate variables"
-    }
-    if id == DiagID.err_sema_inheritance_cycle {
-        return "%0 inherits from itself: %1"
-    }
-    if id == DiagID.err_sema_struct_contains_itself {
-        return "struct '%0' contains itself by value: %1"
-    }
-    if id == DiagID.err_sema_sign_compare {
-        return "comparing a signed '%0' with an unsigned '%1' is done in '%1', where a negative value reads as a huge one: cast one side"
-    }
-    if id == DiagID.err_sema_sign_mix {
-        return "a signed '%0' and an unsigned '%1' cannot be mixed in arithmetic: a negative value has no '%1' counterpart; cast one side"
-    }
-    if id == DiagID.err_sema_struct_compare {
-        return "two structs ('%0') cannot be compared with this operator: compare their fields"
-    }
-    if id == DiagID.err_sema_ternary_types {
-        return "the two branches of '?:' have no common type: '%0' and '%1'"
-    }
-    if id == DiagID.err_sema_fail_operand {
-        return "a '%0' cannot be an operand of fail: it takes a code (an integer or an enum value) and a string message"
-    }
-    if id == DiagID.err_sema_fail_object {
-        return "a fail carries no object ('%0'): it takes a code (an integer or an enum value) and a string message"
-    }
-    if id == DiagID.err_sema_fail_twice {
-        return "fail takes at most one %0"
-    }
-    if id == DiagID.err_sema_fail_code_range {
-        return "the code of a fail is an 'int': a '%0' needs a cast"
-    }
-    if id == DiagID.err_sema_fail_zero {
-        return "the code of a fail cannot be 0, which means no failure ('%0')"
-    }
-    if id == DiagID.err_sema_fail_error_place {
-        return "'fail error' raises a handled failure again: it is allowed only inside 'if error', after the handle and in the block that holds it"
-    }
-    if id == DiagID.err_sema_fail_error_alone {
-        return "'fail error' takes nothing else: the failure keeps its code and its message"
-    }
-    if id == DiagID.err_sema_no_handled_error {
-        return "no handled failure to read here: 'error.%0' is read after a handle, before the next one and in the block that holds it"
-    }
-    if id == DiagID.err_sema_enum_value_constant {
-        return "the value of the enum constant '%0' must be a constant integer"
-    }
-    if id == DiagID.err_sema_enum_value_range {
-        return "the value of the enum constant '%0' does not fit an 'int'"
-    }
-    if id == DiagID.err_sema_enum_value_twice {
-        return "the enum constants '%1' and '%0' have the same value, %2"
-    }
-    if id == DiagID.err_sema_empty_case {
-        return "a case with no statements: cases do not fall into the next one; list the values together (case 3, 4:), or write break for a case that does nothing"
-    }
-    if id == DiagID.err_parser_mixed_operators {
-        return "'%0' and '%1' share one precedence level in Fly and apply left to right: add parentheses to say which comes first"
-    }
-    if id == DiagID.err_parser_comparison_operand {
-        return "'%0' binds looser than the comparison '%1' in Fly ('a & b == c' means 'a & (b == c)'): add parentheses"
-    }
-    if id == DiagID.err_parser_expr_close_paren {
-        return "missing ')' to close the sub-expression"
-    }
-    if id == DiagID.err_parser_expr_expected_primary {
-        return "expected a value, variable, or sub-expression; found an unexpected token"
-    }
-    if id == DiagID.err_parser_invalid_id {
-        return "'%0' is a reserved keyword and cannot be used as an identifier"
-    }
-    if id == DiagID.err_parser_invalid_type {
-        return "expected a type or a named type; found an unexpected token"
-    }
-    if id == DiagID.err_parser_invalid_param {
-        return "invalid parameter declaration; expected a type followed by a name"
-    }
-    if id == DiagID.err_parser_invalid_value {
-        return "unexpected token '%0'; expected a literal value or an identifier"
-    }
-    if id == DiagID.err_parser_expected_comma_or_rparen {
-        return "expected ',' to continue the list or ')' to close it"
-    }
-    if id == DiagID.err_parser_expected_greater {
-        return "unclosed type argument list: expected '>' to close the generic type arguments"
-    }
-    if id == DiagID.err_parser_expected_lbrace {
-        return "expected '\{' to open a block"
-    }
-    if id == DiagID.err_parser_unclosed_bracket {
-        return "unclosed block: missing '\}'"
-    }
-    if id == DiagID.err_parser_right_paren {
-        return "unclosed '(': missing ')' to match the opening parenthesis"
-    }
-    if id == DiagID.err_parser_syntax_default_error {
-        return "duplicate 'default' label in switch"
-    }
-    if id == DiagID.err_parser_class_block_unclosed {
-        return "unclosed class or struct body: missing '\}'"
-    }
-    if id == DiagID.err_parser_new_instance {
-        return "expected a class name after 'new'"
-    }
-    if id == DiagID.err_parser_enum_destructor {
-        return "destructor '%0': only a class has a destructor, not an enum"
-    }
-    if id == DiagID.err_parser_removed_alloc {
-        return "'%0' was removed from the language: create the object with 'new' and release it with an explicit 'delete'"
-    }
-    if id == DiagID.err_parser_fail_too_many_expr {
-        return "'fail' accepts at most 3 expressions: (code, message, cause)"
-    }
-    if id == DiagID.err_parser_multi_assign_call {
-        return "the right side of a multi-assignment must be a function or method call"
-    }
-    if id == DiagID.err_parser_namespace_not_first {
-        return "'namespace' must be the first declaration in a file"
-    }
-    if id == DiagID.err_parser_multiple_namespace {
-        return "a file can contain only one 'namespace' declaration"
-    }
-    if id == DiagID.err_parser_unexpected_top_level_token {
-        return "unexpected '%0' at top level; expected a function, class, enum, struct, or import declaration"
-    }
-    if id == DiagID.err_parser_missing_return_type {
-        return "function or method declaration is missing a type; use 'void' for no value"
-    }
-    if id == DiagID.err_parser_string_not_terminated {
-        return "unterminated string literal: the closing '\"' is missing"
-    }
-    if id == DiagID.err_parser_char_not_terminated {
-        return "unterminated character literal: the closing apostrophe is missing"
-    }
-    if id == DiagID.err_parser_raw_not_terminated {
-        return "unterminated raw string literal: the closing three double quotes are missing"
-    }
-    if id == DiagID.err_parser_top_level_variable {
-        return "a variable cannot be declared at top level: declare it inside a function, or as a static field of a class"
-    }
-    if id == DiagID.err_parser_import_wildcard_alias {
-        return "wildcard import ('.*') cannot be combined with 'as' alias"
-    }
-    if id == DiagID.err_parser_paren_wrapped_cond {
-        return "conditions are paren-less in Fly: drop the parentheses wrapping the whole condition (write 'if x > 0 \{', not 'if (x > 0) \{')"
-    }
-    if id == DiagID.err_parser_error_type_not_declarable {
-        return "'error' is not a declarable type: a handle block always binds the implicit 'error' variable — write a bare 'handle \{ \}' (it cannot be tied to a named variable), then test 'if error'"
-    }
-    if id == DiagID.err_parser_unknown_token {
-        return "unknown character '%0'; this character is not part of Fly's syntax"
-    }
-    if id == DiagID.err_lex_unterminated_block_comment {
-        return "unterminated comment: the closing '*/' is missing"
-    }
-    if id == DiagID.err_sema_unresolved_identifier {
-        return "cannot find '%0' in this scope"
-    }
-    if id == DiagID.err_sema_unknown_type {
-        return "unknown type '%0'"
-    }
-    if id == DiagID.err_sema_function_not_found {
-        return "no function or method named '%0' matches this call"
-    }
-    if id == DiagID.err_sema_unknown_member {
-        return "'%0' is not a member of this type"
-    }
-    if id == DiagID.err_sema_new_not_class {
-        return "'%0' is not a class; only classes can be instantiated with 'new'"
-    }
-    if id == DiagID.err_sema_abstract_not_implemented {
-        return "class '%0' must implement inherited abstract method '%1'"
-    }
-    if id == DiagID.err_sema_generic_template_no_body {
-        return "generic '%0' is declared without a body and cannot be specialized; its template must be shipped as source"
-    }
-    if id == DiagID.err_sema_generic_not_instantiable {
-        return "cannot infer the type arguments of '%0' from the call's arguments: write them ('%0<int>(…)')"
-    }
-    if id == DiagID.warn_header_private_shipped {
-        return "private '%0' is shipped as readable source in '%1' because a generic template in this module uses it"
-    }
-    if id == DiagID.warn_header_private_method {
-        return "private method '%0' is declared in '%1' because a generic method of its class calls it"
-    }
-    if id == DiagID.warn_sema_unused_variable {
-        return "unused variable '%0'"
-    }
-    if id == DiagID.warn_sema_shadow {
-        return "'%0' shadows the %1 of the same name declared in an enclosing scope"
-    }
-    if id == DiagID.warn_sema_unused_import {
-        return "unused import '%0': no name of it is used in this file"
-    }
-    if id == DiagID.warn_sema_lossy_conversion {
-        return "'%0' to '%1' may round: the value can have more digits than '%1' holds (write '(%1)expr' if that is intended)"
-    }
-    if id == DiagID.err_sema_non_exhaustive_switch {
-        return "switch over '%0' has no default and does not handle: %1"
-    }
-    if id == DiagID.warn_sema_param_missing_const {
-        return "parameter '%0' is never modified; consider declaring it 'const'"
-    }
-    if id == DiagID.warn_sema_free_not_destructor {
-        return "'delete' does not call 'free()': '%0' has no destructor, write 'delete() \{ ... \}' to release what it owns"
-    }
-    if id == DiagID.warn_sema_module_name {
-        return "file name '%0' is not the namespace, a type or a function of this file"
-    }
-    if id == DiagID.err_sema_import_indirect {
-        return "namespace '%0' belongs to package '%1', which is not a dependency of '%2': add it to the dependencies in Manifest.fly"
-    }
-    if id == DiagID.warn_header_lib_default_namespace {
-        return "a library does not export the default namespace: '%0' is not visible to programs; declare a namespace"
-    }
-    if id == DiagID.err_sema_bad_type_args {
-        return "invalid type arguments for '%0': wrong argument count, not a generic type, or unresolved argument"
-    }
-    if id == DiagID.err_sema_not_supported {
-        return "%0 are not yet supported by the self-host compiler"
-    }
-    if id == DiagID.err_sema_error_var_read {
-        return "'%0' has type 'error' and cannot be read; test the implicit 'error' variable after a handle block instead"
-    }
-    if id == DiagID.err_sema_not_a_value {
-        return "'%0' is a namespace, not a value; it can only be used as a qualifier (e.g. '%0.function(...)')"
-    }
-    if id == DiagID.err_sema_type_not_a_value {
-        return "'%0' is a type name, not a value; a type can only appear in a declaration (or after 'new'/before a member), not as a value"
-    }
-    if id == DiagID.err_sema_function_not_a_value {
-        return "'%0' is a method, not a value; call it with '%0(...)'"
-    }
-    if id == DiagID.err_sema_multiple_inheritance {
-        return "class '%0' extends multiple classes; only one base class (plus interfaces) is allowed"
-    }
-    if id == DiagID.err_sema_forin_not_iterable {
-        return "for-in requires an array or a class that implements 'Iterable<T>' (fly.data); type '%0' does not"
-    }
-    if id == DiagID.err_sema_array_element_mismatch {
-        return "array element of type '%0' does not match the array's element type"
-    }
-    if id == DiagID.err_sema_cannot_infer_array_type {
-        return "cannot infer the element type of an empty array literal; annotate the target (e.g. 'int[] a = \{\}')"
-    }
-    if id == DiagID.err_sema_type_mismatch {
-        return "cannot assign a value of type '%0' to a variable of type '%1'"
-    }
-    if id == DiagID.err_sema_invalid_cast {
-        return "invalid cast: '%0' cannot be converted to '%1'; these types are not compatible"
-    }
-    if id == DiagID.err_sema_multi_assign_arity {
-        return "the receivers of the multi-assignment do not match the values of '%0'"
-    }
-    if id == DiagID.err_sema_main_with_return {
-        return "'main()' must be declared 'void': the exit code comes from an unhandled 'fail', not from a returned value"
-    }
-    if id == DiagID.err_sema_return_missing_value {
-        return "'return' needs a value here: this function declares %0 return value(s)"
-    }
-    if id == DiagID.err_sema_return_value_in_void {
-        return "'return' cannot carry a value in a function declared 'void'; use a bare 'return' to exit early"
-    }
-    if id == DiagID.err_sema_return_arity {
-        return "'return' carries %0 value(s) but this function declares %1 return type(s)"
-    }
-    if id == DiagID.err_sema_missing_return {
-        return "'%0' must return a value on every path: this one can reach the end of the body without a 'return'"
-    }
-    if id == DiagID.err_sema_array_no_size_or_init {
-        return "array declaration must specify either a size (e.g. 'int[10]') or an initializer (e.g. 'int[] = \{1,2,3\}')"
-    }
-    if id == DiagID.err_sema_subscript_not_array {
-        return "'%0' is not an array; only arrays can be indexed with '[]'"
-    }
-    if id == DiagID.err_sema_subscript_index_not_int {
-        return "the array subscript index must be an integer, not '%0'"
-    }
-    if id == DiagID.err_sema_array_class_no_default_ctor {
-        return "a sized array of '%0' cannot be created: every index would be built with '%0()', and '%0' has no constructor taking no arguments; use an array literal to supply the elements instead"
-    }
-    if id == DiagID.err_sema_narrowing {
-        return "cannot assign a value of type '%0' to a variable of type '%1' without a cast: the value may not fit (write '(%1)expr' to narrow explicitly)"
-    }
-    if id == DiagID.err_sema_symbol_not_accessible {
-        return "'%0' is private to '%1' and cannot be accessed from here"
-    }
-    if id == DiagID.err_sema_symbol_protected {
-        return "'%0' is protected in '%1': it can be accessed only from '%1' and the classes derived from it"
-    }
-    if id == DiagID.err_sema_protected_placement {
-        return "'protected' cannot be written on %0: it applies only to the methods and attributes of a class"
-    }
-    if id == DiagID.err_sema_this_value_in_ctor {
-        return "'this' can only be a receiver (this.x, this.m()) in a constructor or a field initializer: the object is not complete yet"
-    }
-    if id == DiagID.err_sema_static_init_overflow {
-        return "the initializer of static field '%0' overflows its type, divides by zero or shifts too far"
-    }
-    if id == DiagID.err_sema_abstract_instantiation {
-        return "cannot instantiate '%0': it is declared 'abstract'"
-    }
-    if id == DiagID.err_sema_final_method_overridden {
-        return "'%0' cannot be overridden: it is declared 'final' in '%1'"
-    }
-    if id == DiagID.err_sema_final_class_subclassed {
-        return "'%0' cannot extend '%1': '%1' is declared 'final'"
-    }
-    if id == DiagID.err_sema_private_override {
-        return "private method '%0' cannot override '%0' of '%1'"
-    }
-    if id == DiagID.err_sema_override_const {
-        return "parameter '%0' differs in 'const' from the method it overrides of '%1': 'const' decides how an argument is passed, so an override declares it as that method does"
-    }
-    if id == DiagID.err_sema_override_nofail {
-        return "'%0' must be declared 'nofail': the method it overrides of '%1' is, and its callers do not check for a failure"
-    }
-    if id == DiagID.err_sema_fail_in_nofail {
-        return "'fail' cannot leave the nofail function '%0': handle it inside, or drop 'nofail'"
-    }
-    if id == DiagID.note_sema_overridden_method {
-        return "the method '%0' it overrides is declared here"
-    }
-    if id == DiagID.err_sema_break_outside_loop {
-        return "'break' can only appear inside a loop or a switch"
-    }
-    if id == DiagID.err_sema_continue_outside_loop {
-        return "'continue' can only appear inside a loop"
-    }
-    if id == DiagID.err_sema_var_redefinition {
-        return "'%0' is already declared in this scope"
-    }
-    if id == DiagID.err_sema_types_operation {
-        return "this operator cannot be applied to operands of type '%0' and '%1'"
-    }
-    if id == DiagID.err_sema_const_assign {
-        return "cannot assign to '%0': it is declared 'const'"
-    }
-    if id == DiagID.err_sema_unreachable_code {
-        return "unreachable code: the statement before it always jumps away (return, break or continue)"
-    }
-    if id == DiagID.err_sema_condition_not_bool {
-        return "a condition must be a 'bool' or a number, not '%0'"
-    }
-    if id == DiagID.err_sema_privileged_call {
-        return "'%0' can only be called from the standard library (namespace fly.*): use fly.mem or a std function"
-    }
-    if id == DiagID.err_sema_ambiguous_prefix {
-        return "'%0' is a namespace and also the import of '%1': write the full name of the one you mean"
-    }
-    if id == DiagID.err_sema_destructor {
-        return "destructor '%0': %1"
-    }
-    if id == DiagID.err_sema_override_return {
-        return "'%0' returns another type than the method it overrides in '%1': an override has the same signature, return types included"
-    }
-    if id == DiagID.err_sema_duplicate_member {
-        return "%0 is already declared in '%1'"
-    }
-    if id == DiagID.err_sema_declaration {
-        return "'%0': %1"
-    }
-    if id == DiagID.err_sema_delete_target {
-        return "'delete' frees an object: %0"
-    }
-    if id == DiagID.err_sema_duplicate_function {
-        return "'%0' is already defined in %1 with the same parameter types; overloads must differ in their parameters"
-    }
-    if id == DiagID.err_sema_duplicate_type {
-        return "a type named '%0' is already defined in %1: classes, structs, interfaces and enums of one namespace need distinct names"
-    }
-    if id == DiagID.note_sema_previous_definition {
-        return "the previous definition of '%0' is here"
-    }
-    if id == DiagID.err_sema_private_other_file {
-        return "'%0' is private to '%1': a private function or type can be used only in the file that declares it"
-    }
-    if id == DiagID.err_sema_not_public_other_namespace {
-        return "'%0' is not public in %1: a function or type without a modifier can be used only in its namespace"
-    }
-    if id == DiagID.err_sema_private_several_files {
-        return "'%0' is private to %1: inside a suite the name does not say which file is meant"
-    }
-    if id == DiagID.err_sema_void_type {
-        return "'void' is not the type of a value: it is written only as the return type of a function or method"
-    }
-    if id == DiagID.err_sema_const_overflow {
-        return "integer overflow in '%0': the result of these constants does not fit '%1' (cast an operand to a wider type)"
-    }
-    if id == DiagID.err_sema_const_div_zero {
-        return "division by zero in '%0': the divisor is the constant 0"
-    }
-    if id == DiagID.err_parser_case_expect {
-        return "'expect' after a case names how the case's process must end: 'expect fail <code>' or 'expect fail <code>, \"<message>\"' for a failure or a run-time error, 'expect crash' for a crash"
-    }
-    if id == DiagID.err_parser_case_expect_code {
-        return "'expect fail' takes the exit code the case must end with: a number from 1 up (a case that ends normally needs no 'expect')"
-    }
-    if id == DiagID.err_parser_case_expect_crash_message {
-        return "'expect crash' takes no message: what a crash prints differs from one system to another"
-    }
-    if id == DiagID.err_sema_bound_unsatisfied {
-        return "'%0' does not implement '%1'"
-    }
-    if id == DiagID.err_sema_bound_not_subclass {
-        return "'%0' is not '%1' or a subclass of it"
-    }
-    if id == DiagID.err_sema_bound_not_type {
-        return "a constraint is an interface or a class, not '%0'"
-    }
-    if id == DiagID.err_sema_type_param_operator {
-        return "no operator applies to the type parameter '%0': call a method its constraint declares"
-    }
-    if id == DiagID.err_sema_type_param_cast {
-        return "cannot convert '%0' to '%1': a type parameter converts to nothing but itself"
-    }
-    if id == DiagID.err_sema_type_param_static {
-        return "no static method is called through the type parameter '%0'"
-    }
-    if id == DiagID.err_sema_not_generic {
-        return "'%0' takes no type arguments: it is not generic"
-    }
-    if id == DiagID.err_sema_restricted_unsatisfied {
-        return "'%0' needs '%1' to implement '%2'"
-    }
-    if id == DiagID.err_sema_restricted_not_subclass {
-        return "'%0' needs '%1' to be '%2' or a subclass of it"
-    }
-    if id == DiagID.err_sema_restricted_ambiguous {
-        return "both constraints of the type parameter '%1' declare '%0': the call is ambiguous"
-    }
-    if id == DiagID.err_sema_type_arg_count {
-        return "'%0' has the type parameters %1: write a type argument for each, or none"
-    }
-    if id == DiagID.err_sema_fn_value_can_fail {
-        return "a function of type '%0' can fail: the type '%1' expects a nofail function"
-    }
-    if id == DiagID.err_sema_fn_arg_can_fail {
-        return "'%0' can fail: the parameter expects a nofail function"
-    }
-    if id == DiagID.err_sema_function_value_needs_type {
-        return "'%0' is overloaded or generic: as a value it needs a function type to choose one"
-    }
-    if id == DiagID.err_sema_function_value_no_match {
-        return "no function '%0' fits the type '%1'"
-    }
-    if id == DiagID.err_sema_fn_value_call_args {
-        return "the arguments do not fit the function value '%0' of type '%1'"
-    }
-    if id == DiagID.err_sema_lambda_needs_type {
-        return "a lambda needs a function type to go to: a variable, a parameter, a field or a return value of a function type"
-    }
-    if id == DiagID.err_sema_forin_var_assign {
-        return "cannot assign to '%0': it is the variable of a 'for … in'"
-    }
-    if id == DiagID.err_parser_range_outside_for {
-        return "a range 'a..b' is written only after 'for x in': it is not a value"
-    }
-    if id == DiagID.err_sema_range_bounds {
-        return "the bounds of a range 'a..b' are integers; here '%0' and '%1'"
-    }
-    if id == DiagID.err_sema_lambda_mismatch {
-        return "a lambda of type '%0' does not fit the function type '%1'"
-    }
-    if id == DiagID.err_parser_interp_lone_brace {
-        return "a '\}' in a string literal closes nothing: write '\\\}' for a brace"
-    }
-    if id == DiagID.err_parser_interp_unclosed {
-        return "the '\{' of this interpolation is not closed on its line: close it with '\}', or write '\\\{' for a brace"
-    }
-    if id == DiagID.err_parser_interp_empty {
-        return "an interpolation needs an expression between its braces: write '\\\{\\\}' for two braces"
-    }
-    if id == DiagID.err_parser_interp_trailing {
-        return "expected '\}' after the interpolated expression"
-    }
-    if id == DiagID.err_sema_interp_type {
-        return "a value of type '%0' cannot be interpolated: only a string, an integer, a float or double, a bool or an enum value can; write a call that returns a string, as '\{p.describe()\}'"
-    }
-    if id == DiagID.err_parser_interp_format {
-        return "':%0' is not a format: it is a width, '.' and the decimals, then 'x', 'X' or 'b' for base 16 or 2, with '<', '>' or '0' before the width, as in '\{n:08\}', '\{d:.2\}', '\{n:04x\}', '\{s:>10\}'"
-    }
-    if id == DiagID.err_sema_interp_format {
-        return "the format ':%0' does not fit a value of type '%1': %2"
-    }
-    if id == DiagID.err_sema_capture_assign {
-        return "'%0' is captured: it cannot be assigned"
-    }
-    if id == DiagID.err_sema_bridge_removed {
-        return "'%0' was removed: the C bridge is the namespace 'fly.bridge.c' (write 'import %1')"
-    }
-    if id == DiagID.note_sema_param_not_const {
-        return "parameter '%0' of '%1' is not 'const': the call may write '%2'; declare it 'const' or pass a copy"
-    }
-    if id == DiagID.err_sema_lambda_capture {
-        return "'%0' cannot be used inside a lambda"
-    }
-    if id == DiagID.err_sema_lambda_bare_field {
-        return "'%0' is a field of the object: inside a lambda write 'this.%0'"
-    }
-    if id == DiagID.err_sema_lambda_bare_method {
-        return "'%0' is a method of the object: inside a lambda write 'this.%0(…)'"
-    }
-    if id == DiagID.err_parser_discard_name {
-        return "'_' cannot be declared: it is not a name, it discards a value in a multi-assignment"
-    }
-    if id == DiagID.err_sema_discard_read {
-        return "'_' is not a variable: it only discards a value in a multi-assignment (a, _ = f())"
-    }
-    if id == DiagID.err_sema_multi_value_call {
-        return "'%0' returns %1 values: receive them with a multi-assignment, and discard with '_' the ones not wanted (a, _ = %0(…))"
-    }
-    if id == DiagID.err_sema_const_shift {
-        return "shift count %0 out of range for '%1': it must be at least 0 and less than the width of the type"
-    }
-    if id == DiagID.err_sema_not_assignable {
-        return "cannot assign to %0: only a variable, a field or an array element can be assigned"
-    }
-    if id == DiagID.err_sema_main_params {
-        return "'main' takes no parameters: the command line is read with fly.os.env"
-    }
-    if id == DiagID.err_sema_switch_type {
-        return "a switch selects on an integer, 'bool' or enum value, not on a '%0'"
-    }
-    if id == DiagID.err_sema_case_type {
-        return "a case label of type '%0' in a switch over '%1': a label has the type of the switch value"
-    }
-    if id == DiagID.err_sema_case_not_constant {
-        return "a case label must be a constant: a literal, an enum value, a 'static const' or an expression over them"
-    }
-    if id == DiagID.err_sema_case_range {
-        return "the case label %0 does not fit '%1', the type of the switch value"
-    }
-    if id == DiagID.err_sema_case_duplicate {
-        return "the case label %0 appears twice in this switch"
-    }
-    if id == DiagID.note_sema_previous_case {
-        return "the first label with that value is here"
-    }
-    if id == DiagID.err_sema_wipe_placement {
-        return "'%0' cannot be 'wipe': %1"
-    }
-    if id == DiagID.err_sema_wait_placement {
-        return "'%0' cannot be 'wait': %1"
-    }
-    if id == DiagID.err_sema_main_nofail {
-        return "'main' cannot be 'nofail': a failure that reaches main ends the program with its code"
-    }
-    return "unknown diagnostic"
-}
-
-// warningName — the name a warning is switched off by (`--no-warn=<name>`), shown
-// after its message as "[<name>]"; "" for an id that is not a warning.
-public string warningName(const DiagID id) {
-    if id == DiagID.warn_sema_unused_variable {
-        return "unused-variable"
-    }
-    if id == DiagID.warn_sema_shadow {
-        return "shadow"
-    }
-    if id == DiagID.warn_sema_unused_import {
-        return "unused-import"
-    }
-    if id == DiagID.warn_sema_lossy_conversion {
-        return "lossy-conversion"
-    }
-    if id == DiagID.warn_sema_param_missing_const {
-        return "missing-const"
-    }
-    if id == DiagID.warn_sema_free_not_destructor {
-        return "free-not-destructor"
-    }
-    if id == DiagID.warn_sema_module_name {
-        return "module-name"
-    }
-    if id == DiagID.warn_header_lib_default_namespace {
-        return "lib-default-namespace"
-    }
-    if id == DiagID.warn_header_private_shipped {
-        return "header-private"
-    }
-    if id == DiagID.warn_header_private_method {
-        return "header-private"
-    }
-    return ""
-}
-
-// isWarningName — is `name` one of the warnings `--no-warn=` accepts?
+// isWarningName — is `name` the name of a warning, one `--no-warn=` accepts?
 public bool isWarningName(const string name) {
-    if str.equals(name, "unused-variable") {
-        return true
+    for e in DiagCatalogue.entries {
+        if e.level == DiagLevel.Warning && str.equals(e.name, name) {
+            return true
+        }
     }
-    if str.equals(name, "shadow") {
-        return true
+    return false
+}
+
+// warningNames — the names of every warning, in the order of the catalogue, joined by ", ".
+public string warningNames() {
+    string res = ""
+    for e in DiagCatalogue.entries {
+        if e.level == DiagLevel.Warning {
+            if str.isEmpty(res) == false {
+                res += ", "
+            }
+            res += e.name
+        }
     }
-    if str.equals(name, "unused-import") {
-        return true
-    }
-    if str.equals(name, "lossy-conversion") {
-        return true
-    }
-    if str.equals(name, "missing-const") {
-        return true
-    }
-    if str.equals(name, "free-not-destructor") {
-        return true
-    }
-    if str.equals(name, "module-name") {
-        return true
-    }
-    if str.equals(name, "lib-default-namespace") {
-        return true
-    }
-    return str.equals(name, "header-private")
+    return res
 }

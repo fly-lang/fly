@@ -6,11 +6,11 @@ import fly.compiler.ast.ASTStmt
 import fly.compiler.ast.ASTStmtKind
 import fly.compiler.ast.ASTVisitor
 
+// `fail`, `fail code` or `fail code, message`. The operands not written are null.
 public class ASTFailStmt : ASTStmt {
 
     ASTExpr firstExpr
     ASTExpr secondExpr
-    ASTExpr thirdExpr
 
     public ASTFailStmt(const SourceLocation loc) {
         super(loc, ASTStmtKind.STMT_FAIL)
@@ -27,12 +27,6 @@ public class ASTFailStmt : ASTStmt {
     }
     public void setSecondExpr(const ASTExpr expr) {
         this.secondExpr = expr
-    }
-    public ASTExpr getThirdExpr() {
-        return this.thirdExpr
-    }
-    public void setThirdExpr(const ASTExpr expr) {
-        this.thirdExpr = expr
     }
 
     public void accept(const ASTVisitor v) {

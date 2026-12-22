@@ -1,0 +1,2 @@
+wipe-functions
+function-declaration

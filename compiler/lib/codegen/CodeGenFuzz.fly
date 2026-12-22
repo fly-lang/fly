@@ -1,0 +1,581 @@
+namespace fly.compiler.codegen
+
+import fly.compiler.sema.*
+import fly.compiler.codegen.CodeGenModule
+import llvm.api.*
+import fly.data.List
+import fly.math
+import fly.os.path
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// CodeGenFuzz — what `--fuzz` adds to the code (fly-lang/fly#533), for the fuzzer
+// of `fly test --fuzz` (std/lib/fuzzer.fly), once the module is generated and
+// before it is optimized:
+//   - every block of code adds 1 to a counter of its own, in the 65536 the
+//     runtime keeps (fuzz_map.fly): an input that makes a counter go from 0, or
+//     to another power of two, reached something new;
+//   - before a comparison of two numbers, the values go to fuzz_cmp; before a
+//     memcmp (how `==` compares two strings), the bytes go to fuzz_cmp_mem; before
+//     a call to a function of fly.str taking two strings first (equals,
+//     startsWith, indexOf…), the strings go to fuzz_cmp_str. The fuzzer then
+//     tries those values in the input: `if str.startsWith(data, "FLY1")` gives
+//     it "FLY1", which it could not find by changing bytes at random.
+//
+// The counters are found through `fly.fuzz.base`, a variable every module built
+// with --fuzz defines in a group of its own (one is kept in a program): it
+// starts on `fly.fuzz.lost`, a table of its own, and the test runner points it at
+// the runtime's (emitTestMain). The LLVM pass that does this (SanitizerCoverage)
+// is not used: it registers its counters from a constructor of the module and
+// sections of the linker, which a Fly program has neither of.
+//
+// Left out: `main`, and the fuzzer itself (namespace fly.fuzzer), which runs
+// between the inputs. A build without --fuzz has none of this.
+// ─────────────────────────────────────────────────────────────────────────────
+
+public class CodeGenFuzz {
+
+    CodeGenModule cgm
+    LLVM llvm
+    pointer builder     // a builder of its own: no debug location of the code around
+    pointer i8t
+    pointer i32t
+    pointer i64t
+    pointer ptrTy
+    pointer voidTy
+    pointer base        // `fly.fuzz.base`
+    pointer cmpFn       // fuzz_cmp(i64, i64, i32)
+    pointer cmpTy
+    pointer memFn       // fuzz_cmp_mem(ptr, ptr, i64)
+    pointer memTy
+    pointer strFn       // fuzz_cmp_str(ptr, ptr)
+    pointer strTy
+    string module       // what makes the places of this module's blocks its own
+
+    public CodeGenFuzz(const CodeGenModule cgm, const string module) {
+        this.cgm = cgm
+        this.llvm = cgm.getCg().getLLVM()
+        this.builder = 0
+        this.module = module
+        pointer ctx = cgm.getCtx()
+        pointer t = 0
+        this.llvm.int8TypeInContext(ctx, t)
+        this.i8t = t
+        this.llvm.int32TypeInContext(ctx, t)
+        this.i32t = t
+        this.llvm.int64TypeInContext(ctx, t)
+        this.i64t = t
+        this.llvm.voidTypeInContext(ctx, t)
+        this.voidTy = t
+        this.ptrTy = cgm.getTypes().ptrType()
+        this.base = 0
+        this.cmpFn = 0
+        this.cmpTy = 0
+        this.memFn = 0
+        this.memTy = 0
+        this.strFn = 0
+        this.strTy = 0
+    }
+
+    // baseOf — `fly.fuzz.base` of the module of `cgm`, defined the first time.
+    public static pointer baseOf(const CodeGenModule cgm) {
+        LLVM llvm = cgm.getCg().getLLVM()
+        pointer mod = cgm.getModule()
+        pointer g = 0
+        llvm.getNamedGlobal(mod, "fly.fuzz.base", g)
+        if g != 0 {
+            return g
+        }
+        pointer i8t = 0
+        llvm.int8TypeInContext(cgm.getCtx(), i8t)
+        pointer tableTy = 0
+        llvm.arrayType(i8t, 65536, tableTy)
+        pointer lost = 0
+        llvm.addGlobal(mod, tableTy, "fly.fuzz.lost", lost)
+        pointer zero = 0
+        llvm.constNull(tableTy, zero)
+        llvm.setInitializer(lost, zero)
+        CodeGenFuzz.shared(cgm, lost, "fly.fuzz.lost")
+        llvm.addGlobal(mod, cgm.getTypes().ptrType(), "fly.fuzz.base", g)
+        llvm.setInitializer(g, lost)
+        CodeGenFuzz.shared(cgm, g, "fly.fuzz.base")
+        return g
+    }
+
+    // shared — one copy of the global `g`, named `name`, in a program, whichever modules
+    // define it: linkonce_odr, in a comdat of its name where the format has comdats.
+    static void shared(const CodeGenModule cgm, const pointer g, const string name) {
+        cgm.getCg().getLLVM().setLinkage(g, 3)
+        cgm.setWeakComdat(g, name)
+    }
+
+    // instrument — the counters and the calls, in every function of the module that
+    // has a body.
+    public void instrument() {
+        this.base = CodeGenFuzz.baseOf(this.cgm)
+        pointer b = 0
+        this.llvm.createBuilderInContext(this.cgm.getCtx(), b)
+        this.builder = b
+        pointer fn = 0
+        this.llvm.getFirstFunction(this.cgm.getModule(), fn)
+        while fn != 0 {
+            pointer next = 0
+            this.llvm.getNextFunction(fn, next)
+            bool decl = false
+            this.llvm.isDeclaration(fn, decl)
+            if decl == false {
+                string name = this.llvm.valueName(fn)
+                if CodeGenFuzz.leftOut(name) == false {
+                    this.function(fn, name)
+                }
+            }
+            fn = next
+        }
+        this.llvm.disposeBuilder(this.builder)
+        this.builder = 0
+    }
+
+    // leftOut — a function that gets nothing: `main`, the fuzzer.
+    public static bool leftOut(const string name) {
+        return str.equals(name, "main") || str.startsWith(name, "_F10fly.fuzzer")
+    }
+
+    // function — the blocks of `fn`, numbered in order.
+    void function(const pointer fn, const string name) {
+        pointer bb = 0
+        this.llvm.getFirstBasicBlock(fn, bb)
+        int index = 0
+        while bb != 0 {
+            this.block(bb, CodeGenFuzz.place("{this.module}:{name}:{index}"))
+            pointer nb = 0
+            this.llvm.getNextBasicBlock(bb, nb)
+            bb = nb
+            index = index + 1
+        }
+    }
+
+    // place — the counter of a block: a hash (FNV-1a, 64 bits from a 32-bit start) of what
+    // names it, in 0..65535.
+    public static int place(const string what) {
+        ulong h = 2166136261
+        int n = str.len(what)
+        int i = 0
+        while i < n {
+            ulong c = (ulong)((int)str.byteAt(what, i) & 255)
+            h = math.wrapMulUL(h ^ c, 1099511628211)
+            i = i + 1
+        }
+        return (int)(h & 65535)
+    }
+
+    // block — the counter of `bb` at its start (after its phis, and in the first block after
+    // the allocas), then the calls before its comparisons.
+    void block(const pointer bb, const int at) {
+        pointer ins = 0
+        this.llvm.getFirstInstruction(bb, ins)
+        while ins != 0 && (this.llvm.instructionOpcode(ins) == 44 || this.llvm.instructionOpcode(ins) == 26) {
+            pointer nx = 0
+            this.llvm.getNextInstruction(ins, nx)
+            ins = nx
+        }
+        if ins == 0 {
+            return
+        }
+        this.llvm.positionBuilderBefore(this.builder, ins)
+        this.count(at)
+        while ins != 0 {
+            pointer nx = 0
+            this.llvm.getNextInstruction(ins, nx)
+            int op = this.llvm.instructionOpcode(ins)
+            if op == 42 {
+                this.compare(ins)
+            } elsif op == 45 {
+                this.call(ins)
+            }
+            ins = nx
+        }
+    }
+
+    // count — `fly.fuzz.base[at] += 1` where the builder stands.
+    void count(const int at) {
+        pointer b = this.builder
+        pointer table = 0
+        this.llvm.buildLoad2(b, this.ptrTy, this.base, "fz.base", table)
+        pointer idx = 0
+        this.llvm.constInt(this.i64t, (long)at, false, idx)
+        List<pointer> idxs = new List<pointer>()
+        idxs.add(idx)
+        pointer slot = 0
+        this.cgm.getCg().buildGEP2N(b, this.i8t, table, idxs, "fz.slot", slot)
+        delete idxs
+        pointer v = 0
+        this.llvm.buildLoad2(b, this.i8t, slot, "fz.n", v)
+        pointer one = 0
+        this.llvm.constInt(this.i8t, 1, false, one)
+        pointer v1 = 0
+        this.llvm.buildAdd(b, v, one, "fz.n1", v1)
+        this.llvm.buildStore(b, v1, slot)
+    }
+
+    // compare — before the `icmp` `ins` of two integers of 8 to 64 bits, their values to
+    // fuzz_cmp. Not when both are constants, nor against 0 or 1: those are the checks of
+    // the code itself (a failure, a flag), and the fuzzer finds such values alone.
+    void compare(const pointer ins) {
+        pointer a = 0
+        this.llvm.getOperand(ins, 0, a)
+        pointer c = 0
+        this.llvm.getOperand(ins, 1, c)
+        pointer ty = 0
+        this.llvm.typeOf(a, ty)
+        if this.llvm.typeKind(ty) != 8 {
+            return
+        }
+        int width = this.llvm.intTypeWidth(ty)
+        if width < 8 || width > 64 {
+            return
+        }
+        if this.small(a) || this.small(c) {
+            return
+        }
+        if this.llvm.isConstantValue(a) && this.llvm.isConstantValue(c) {
+            return
+        }
+        this.llvm.positionBuilderBefore(this.builder, ins)
+        pointer a64 = this.wide(a, width)
+        pointer c64 = this.wide(c, width)
+        pointer size = 0
+        this.llvm.constInt(this.i32t, (long)(width / 8), false, size)
+        if this.cmpFn == 0 {
+            List<pointer> tys = new List<pointer>()
+            tys.add(this.i64t)
+            tys.add(this.i64t)
+            tys.add(this.i32t)
+            this.cmpTy = this.hookType(tys)
+            this.cmpFn = this.hook("fuzz_cmp", this.cmpTy)
+            delete tys
+        }
+        List<pointer> args = new List<pointer>()
+        args.add(a64)
+        args.add(c64)
+        args.add(size)
+        pointer cv = 0
+        this.cgm.getCg().buildCallN(this.builder, this.cmpTy, this.cmpFn, args, "", cv)
+        delete args
+    }
+
+    // small — is `v` the constant 0 or 1?
+    bool small(const pointer v) {
+        if this.llvm.isConstInt(v) == false {
+            return false
+        }
+        long k = this.llvm.constIntValue(v)
+        return k == 0 || k == 1
+    }
+
+    // wide — `v`, an integer of `width` bits, as an i64 (zero-extended).
+    pointer wide(const pointer v, const int width) {
+        if width == 64 {
+            return v
+        }
+        pointer w = 0
+        this.llvm.buildZExt(this.builder, v, this.i64t, "fz.w", w)
+        return w
+    }
+
+    // call — before the call `ins` to memcmp or bcmp, its bytes to fuzz_cmp_mem; before a
+    // call to a function of fly.str whose first two parameters are strings, the
+    // strings to fuzz_cmp_str.
+    void call(const pointer ins) {
+        pointer callee = 0
+        this.llvm.getCalledValue(ins, callee)
+        if callee == 0 {
+            return
+        }
+        string name = this.llvm.valueName(callee)
+        int n = this.llvm.numArgOperands(ins)
+        if (str.equals(name, "memcmp") || str.equals(name, "bcmp")) && n == 3 {
+            List<pointer> args = this.arguments(ins, 0, 3)
+            if this.memFn == 0 {
+                List<pointer> tys = new List<pointer>()
+                tys.add(this.ptrTy)
+                tys.add(this.ptrTy)
+                tys.add(this.i64t)
+                this.memTy = this.hookType(tys)
+                this.memFn = this.hook("fuzz_cmp_mem", this.memTy)
+                delete tys
+            }
+            this.llvm.positionBuilderBefore(this.builder, ins)
+            pointer cv = 0
+            this.cgm.getCg().buildCallN(this.builder, this.memTy, this.memFn, args, "", cv)
+            delete args
+        } elsif n >= 3 && CodeGenFuzz.comparesStrings(name) {
+            // (error slot, first string, second string, …): the strings are addresses of
+            // their slots
+            List<pointer> args = this.arguments(ins, 1, 2)
+            if this.strFn == 0 {
+                List<pointer> tys = new List<pointer>()
+                tys.add(this.ptrTy)
+                tys.add(this.ptrTy)
+                this.strTy = this.hookType(tys)
+                this.strFn = this.hook("fuzz_cmp_str", this.strTy)
+                delete tys
+            }
+            this.llvm.positionBuilderBefore(this.builder, ins)
+            pointer cv = 0
+            this.cgm.getCg().buildCallN(this.builder, this.strTy, this.strFn, args, "", cv)
+            delete args
+        }
+    }
+
+    // comparesStrings — is `name` the symbol of a function of fly.str whose first two
+    // parameters are strings (`_F7fly.str<n><name>_Ss_Ss…`)?
+    public static bool comparesStrings(const string name) {
+        if str.startsWith(name, "_F7fly.str") == false {
+            return false
+        }
+        int n = str.len(name)
+        int i = 10
+        int len = 0
+        while i < n && len < 1000 {
+            int c = (int)str.byteAt(name, i) & 255
+            if c < 48 || c > 57 {
+                break
+            }
+            len = len * 10 + c - 48
+            i = i + 1
+        }
+        if len == 0 || i + len >= n {
+            return false
+        }
+        return str.startsWith(str.substring(name, i + len, n), "_Ss_Ss")
+    }
+
+    // arguments — `count` arguments of the call `ins`, from the one at `from`.
+    List<pointer> arguments(const pointer ins, const int from, const int count) {
+        List<pointer> args = new List<pointer>()
+        int i = from
+        while i < from + count {
+            pointer v = 0
+            this.llvm.getOperand(ins, i, v)
+            args.add(v)
+            i = i + 1
+        }
+        return args
+    }
+
+    // hookType — `void (tys…)`.
+    pointer hookType(const List<pointer> tys) {
+        pointer t = 0
+        this.cgm.getCg().functionTypeN(this.voidTy, tys, false, t)
+        return t
+    }
+
+    // hook — the runtime function `name` of type `ty`, declared once.
+    pointer hook(const string name, const pointer ty) {
+        pointer fn = 0
+        this.llvm.getNamedFunction(this.cgm.getModule(), name, fn)
+        if fn == 0 {
+            this.llvm.addFunction(this.cgm.getModule(), name, ty, fn)
+        }
+        return fn
+    }
+
+    // ── The test runner (CodeGenModule.emitTestMain) ─────────────────────────
+
+    // isTarget — is the method `name` of a suite fuzzed (its name ends in `Fuzz`)? The
+    // resolver checked its shape (ResolverClass.checkFuzzMethod).
+    public static bool isTarget(const string name) {
+        return str.endsWith(name, "Fuzz")
+    }
+
+    // emitStart — in a build with --fuzz, the start of `main`: `fly.fuzz.base` points at the
+    // runtime's counters.
+    public static void emitStart(const CodeGenModule cgm) {
+        LLVM llvm = cgm.getCg().getLLVM()
+        List<pointer> none = new List<pointer>()
+        pointer at = cgm.callRt("fuzz_map", cgm.getTypes().ptrType(), none, none)
+        llvm.buildStore(cgm.getBuilder(), at, CodeGenFuzz.baseOf(cgm))
+        delete none
+    }
+
+    // suiteDir — the directory of the file of the suite `sut`, made absolute: the saved
+    // inputs are below it.
+    public static string suiteDir(const SemaClassType sut) {
+        string file = sut.getAST().getNameLoc().getSourceManager().getFilename()
+        return path.dirname(path.absolute(file))
+    }
+
+    // emitTarget — in the runner `main`, the fuzz method `m` of the suite `suiteName`, on the
+    // suite instance `thisPtr`: the fuzzer of the std (std/lib/fuzzer.fly) says whether this
+    // process runs inputs through it, then gives them one by one, and hears how each ended
+    // (the failure in `errSlot`, consumed after it). Then the inputs and the failures count as
+    // the cases of the suite (`totalG`, `failedG`). A build with --fuzz fuzzes it, any other
+    // runs its saved inputs.
+    public static void emitTarget(const CodeGenModule cgm, const pointer w, const pointer errSlot,
+            const pointer thisPtr, const SemaClassMethod m, const string suiteName, const string dir,
+            const pointer failedG, const pointer totalG) {
+        LLVM llvm = cgm.getCg().getLLVM()
+        pointer b = cgm.getBuilder()
+        pointer ctx = cgm.getCtx()
+        pointer i1 = 0
+        llvm.int1TypeInContext(ctx, i1)
+        pointer i32 = 0
+        llvm.int32TypeInContext(ctx, i32)
+        pointer ptrTy = cgm.getTypes().ptrType()
+        pointer strTy = cgm.getStringTy()
+        bool fuzzing = cgm.getCodeGenOpts() != null && cgm.getCodeGenOpts().getFuzz()
+        pointer engErr = cgm.freshErrSlot("fuzz.err")
+
+        pointer suiteArg = CodeGenFuzz.slot(cgm, strTy, cgm.constStr(suiteName), "fuzz.suite")
+        pointer methodArg = CodeGenFuzz.slot(cgm, strTy, cgm.constStr(m.getName()), "fuzz.method")
+        pointer dirArg = CodeGenFuzz.slot(cgm, strTy, cgm.constStr(dir), "fuzz.dir")
+        pointer fv = 0
+        long fl = 0
+        if fuzzing {
+            fl = 1
+        }
+        llvm.constInt(i1, fl, false, fv)
+        pointer fuzzArg = CodeGenFuzz.slot(cgm, i1, fv, "fuzz.on")
+        pointer f0 = 0
+        llvm.constInt(i1, 0, false, f0)
+        pointer yes = CodeGenFuzz.slot(cgm, i1, f0, "fuzz.run")
+        pointer moreOut = CodeGenFuzz.slot(cgm, i1, f0, "fuzz.more")
+        pointer z32 = 0
+        llvm.constInt(i32, 0, true, z32)
+        pointer codeArg = CodeGenFuzz.slot(cgm, i32, z32, "fuzz.code")
+        pointer nullP = 0
+        llvm.constPointerNull(ptrTy, nullP)
+        pointer msgArg = CodeGenFuzz.slot(cgm, ptrTy, nullP, "fuzz.msg")
+        pointer failedOut = CodeGenFuzz.slot(cgm, i32, z32, "fuzz.failed")
+        pointer ranOut = CodeGenFuzz.slot(cgm, i32, z32, "fuzz.ran")
+        pointer emptyStr = 0
+        llvm.constNull(strTy, emptyStr)
+        pointer inputSlot = CodeGenFuzz.slot(cgm, strTy, emptyStr, "fuzz.input")
+
+        List<pointer> args = new List<pointer>()
+        args.add(engErr)
+        args.add(suiteArg)
+        args.add(methodArg)
+        args.add(dirArg)
+        args.add(fuzzArg)
+        args.add(yes)
+        CodeGenFuzz.callStd(cgm, "_F10fly.fuzzer5begin_Ss_Ss_Ss_b_b", args)
+        pointer run = 0
+        llvm.buildLoad2(b, i1, yes, "fuzz.runv", run)
+        pointer loopBB = 0
+        llvm.appendBasicBlockInContext(ctx, w, "fuzz.loop", loopBB)
+        pointer bodyBB = 0
+        llvm.appendBasicBlockInContext(ctx, w, "fuzz.body", bodyBB)
+        pointer endBB = 0
+        llvm.appendBasicBlockInContext(ctx, w, "fuzz.end", endBB)
+        pointer br0 = 0
+        llvm.buildCondBr(b, run, loopBB, endBB, br0)
+
+        llvm.positionBuilderAtEnd(b, loopBB)
+        args.clear()
+        args.add(engErr)
+        args.add(moreOut)
+        CodeGenFuzz.callStd(cgm, "_F10fly.fuzzer4more_b", args)
+        pointer more = 0
+        llvm.buildLoad2(b, i1, moreOut, "fuzz.morev", more)
+        pointer br1 = 0
+        llvm.buildCondBr(b, more, bodyBB, endBB, br1)
+
+        llvm.positionBuilderAtEnd(b, bodyBB)
+        llvm.buildStore(b, emptyStr, inputSlot)
+        args.clear()
+        args.add(engErr)
+        args.add(inputSlot)
+        CodeGenFuzz.callStd(cgm, "_F10fly.fuzzer5input_Ss", args)
+        // the method: (error, the suite, the input)
+        args.clear()
+        args.add(errSlot)
+        args.add(thisPtr)
+        args.add(inputSlot)
+        pointer cv = 0
+        cgm.getCg().buildCallN(b, m.getLlvmFnType(), m.getLlvmFn(), args, "", cv)
+        pointer code = 0
+        llvm.buildLoad2(b, i32, cgm.errField(errSlot, 0, "fuzz.ec"), "fuzz.code", code)
+        llvm.buildStore(b, code, codeArg)
+        pointer msg = 0
+        llvm.buildLoad2(b, ptrTy, cgm.errField(errSlot, 1, "fuzz.em"), "fuzz.msg", msg)
+        llvm.buildStore(b, msg, msgArg)
+        args.clear()
+        args.add(engErr)
+        args.add(codeArg)
+        args.add(msgArg)
+        CodeGenFuzz.callStd(cgm, "_F10fly.fuzzer4done_i_pz", args)
+        cgm.consumeErr(errSlot, 0)
+        pointer sv = 0
+        llvm.buildLoad2(b, strTy, inputSlot, "fuzz.in", sv)
+        pointer data = 0
+        llvm.buildExtractValue(b, sv, 0, "fuzz.data", data)
+        cgm.emitStrRelease(data)
+        pointer br2 = 0
+        llvm.buildBr(b, loopBB, br2)
+
+        llvm.positionBuilderAtEnd(b, endBB)
+        args.clear()
+        args.add(engErr)
+        args.add(failedOut)
+        CodeGenFuzz.callStd(cgm, "_F10fly.fuzzer3end_i", args)
+        args.clear()
+        args.add(engErr)
+        args.add(ranOut)
+        CodeGenFuzz.callStd(cgm, "_F10fly.fuzzer6inputs_i", args)
+        CodeGenFuzz.addTo(cgm, failedG, failedOut)
+        CodeGenFuzz.addTo(cgm, totalG, ranOut)
+        // a failure of the fuzzer itself is shown, never kept
+        cgm.consumeErr(engErr, 1)
+        delete args
+    }
+
+    // slot — a new slot of type `ty` holding `v`.
+    static pointer slot(const CodeGenModule cgm, const pointer ty, const pointer v, const string name) {
+        LLVM llvm = cgm.getCg().getLLVM()
+        pointer s = 0
+        llvm.buildAlloca(cgm.getBuilder(), ty, name, s)
+        llvm.buildStore(cgm.getBuilder(), v, s)
+        return s
+    }
+
+    // addTo — the i32 counter `g` += the i32 in `slot`.
+    static void addTo(const CodeGenModule cgm, const pointer g, const pointer slot) {
+        LLVM llvm = cgm.getCg().getLLVM()
+        pointer b = cgm.getBuilder()
+        pointer i32 = 0
+        llvm.int32TypeInContext(cgm.getCtx(), i32)
+        pointer cur = 0
+        llvm.buildLoad2(b, i32, g, "fuzz.cnt", cur)
+        pointer add = 0
+        llvm.buildLoad2(b, i32, slot, "fuzz.add", add)
+        pointer sum = 0
+        llvm.buildAdd(b, cur, add, "fuzz.sum", sum)
+        llvm.buildStore(b, sum, g)
+    }
+
+    // callStd — the function `symbol` of fly.fuzzer, declared once: every argument is the
+    // address of a slot (the error slot first, the result last).
+    static void callStd(const CodeGenModule cgm, const string symbol, const List<pointer> args) {
+        LLVM llvm = cgm.getCg().getLLVM()
+        pointer ptrTy = cgm.getTypes().ptrType()
+        List<pointer> tys = new List<pointer>()
+        int i = 0
+        while i < args.size() {
+            tys.add(ptrTy)
+            i = i + 1
+        }
+        pointer voidTy = 0
+        llvm.voidTypeInContext(cgm.getCtx(), voidTy)
+        pointer fnTy = 0
+        cgm.getCg().functionTypeN(voidTy, tys, false, fnTy)
+        pointer fn = 0
+        llvm.getNamedFunction(cgm.getModule(), symbol, fn)
+        if fn == 0 {
+            llvm.addFunction(cgm.getModule(), symbol, fnTy, fn)
+        }
+        pointer cv = 0
+        cgm.getCg().buildCallN(cgm.getBuilder(), fnTy, fn, args, "", cv)
+        delete tys
+    }
+}

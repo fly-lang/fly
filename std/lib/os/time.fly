@@ -1,12 +1,70 @@
+// The clock of the system, the clock for measures, lengths of time, time zones, and times as
+// text.
+//
+// ```fly
+// import fly.os.io
+// import fly.os.time
+// import fly.os.time.Duration
+// import fly.os.time.Time
+//
+// void main() {
+//     Time start = time.monotonic()
+//     Duration pause = {nsec = 100000000}
+//     time.sleep(pause)
+//     Duration took = time.diff(start, time.monotonic())
+//     io.printLn(time.durationFormat(took))                           // about 100ms
+//     io.printLn(time.format(time.now(), "2006-01-02 15:04:05"))      // in UTC
+// }
+// ```
+//
+// **Patterns.** `format` and `parse` take a pattern: the reference time, Mon Jan 2 2006
+// 15:04:05 -07:00, written as the text should be.
+//
+// | Token | Meaning |
+// |---|---|
+// | `2006` | the year, in 4 digits |
+// | `01` | the month, 01 to 12 |
+// | `02` | the day, 01 to 31 |
+// | `15` | the hour, 00 to 23 |
+// | `04` | the minute |
+// | `05` | the second |
+// | `-07:00` | the offset from UTC, `+02:00` (from 0.21.0) |
+//
+// Everything else stands for itself. Names of months and days, and parts of a second, have no
+// token.
+//
+// **Time zones** (from 0.21.0). The rules are those of the system, which keeps them up to
+// date: `/usr/share/zoneinfo` on Linux and macOS, `icu.dll` on Windows 10 version 1903 and
+// later. Two systems with a different version of the database can differ on the years to
+// come.
+//
+// ```fly
+// import fly.os.io
+// import fly.os.time
+// import fly.os.time.Time
+// import fly.os.time.Zone
+//
+// void main() {
+//     Zone rome = time.zone("Europe/Rome")
+//     Time t = time.parse("2026-07-01 09:00", "2006-01-02 15:04", rome)
+//     io.printLn(time.format(t, "2006-01-02 15:04 -07:00"))           // 2026-07-01 07:00 +00:00
+//     io.printLn(time.format(t, "15:04", time.zone("Asia/Tokyo")))    // 16:00
+//     io.printLn(time.format(time.now(), "15:04", time.localZone()))
+// }
+// ```
+//
+// A time zone has two special hours a year. One the clocks show twice, when they go back, is
+// read as the first of the two; one they skip, when they go forward, moves forward as they
+// do: in Rome 02:30 of 29 March 2026 is 03:30.
 namespace fly.os.time
 
 import fly.llvm
 import fly.runtime
 import fly.str
 
-// TimeError — the failures of fly.os.time (fly-lang/fly#452).
+// The failures of `fly.os.time`.
 public enum TimeError {
-    // parse of a text that does not match its pattern
+    // a text that does not match its pattern, or a date that does not exist
     BAD_FORMAT = 1,
     // a time zone that does not exist, or a system without the data of the zones
     NO_ZONE = 2
@@ -14,20 +72,18 @@ public enum TimeError {
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
-// Time represents an absolute point in time as seconds + nanoseconds since the
-// Unix epoch (1970-01-01 00:00:00 UTC).  Both fields are signed so times before
-// the epoch can be represented.
+// A point in time: the seconds and nanoseconds since the Unix epoch, 1970-01-01 00:00:00 UTC.
+// It has no time zone.
 public struct Time {
-    // Seconds component of the timestamp (Unix epoch).
+    // whole seconds since the epoch; negative before 1970
     long sec
-    // Sub-second nanoseconds component (0 ≤ nsec < 1_000_000_000).
+    // the nanoseconds after `sec`, from 0 to 999999999, also before 1970
     long nsec
 }
 
-// Duration represents an elapsed time interval stored as a nanosecond count.
-// Positive values are future-pointing; negative values are past-pointing.
+// A length of time in nanoseconds; it can be negative.
 public struct Duration {
-    // Elapsed nanoseconds.  Use durationSecs/Millis/Micros to convert.
+    // the nanoseconds
     long nsec
 }
 
@@ -279,7 +335,7 @@ int yearOf(const long sec) {
 
 // ── Functions ─────────────────────────────────────────────────────────────────
 
-// now returns the current wall-clock time as a Time value (UTC, Unix epoch).
+// The time of the system's clock.
 public Time now() {
     Time res = new Time()
     long total_ns = 0
@@ -292,8 +348,8 @@ public Time now() {
     return res
 }
 
-// monotonic returns the current value of the monotonic clock as a Time.
-// Suitable for measuring elapsed time; not tied to wall-clock calendar.
+// The time of a clock that only goes forward, for measuring how long something takes: `diff`
+// of two of them. It does not count from 1970, so it is no date.
 public Time monotonic() {
     Time res = new Time()
     long total_ns = 0
@@ -306,21 +362,33 @@ public Time monotonic() {
     return res
 }
 
-// sleep suspends execution for at least the duration d.
-// Negative or zero durations return immediately.
+// Stop this thread for the duration `d`; one of 0 or less returns at once. On Windows the
+// duration is cut to whole milliseconds.
 public void sleep(const Duration d) {
-    long ns = d.nsec
-    if ns <= 0 {
-        return
-    }
+    long left = d.nsec
     long ns_per_sec = 1000000000
-    long sec = ns / ns_per_sec
-    long rem = ns - sec * ns_per_sec
-    runtime.time_sleep(sec, rem)
+    while left > 0 {
+        long ns = sleepPart(left)
+        long sec = ns / ns_per_sec
+        long rem = ns - sec * ns_per_sec
+        runtime.time_sleep(sec, rem)
+        left = left - ns
+    }
 }
 
-// since returns the Duration elapsed since t (i.e., now − t).
-// Uses the wall clock; may not be monotonic.
+// sleepPart — how much of `left` nanoseconds one call of the system waits: at most
+// 2^31 - 1 milliseconds. Windows takes 32 bits of them, and waited the lower half
+// of a longer time: 2^32 ms were no wait at all (fly-lang/fly#517).
+private long sleepPart(const long left) {
+    long most = 2147483647000000
+    if left > most {
+        return most
+    }
+    return left
+}
+
+// The time passed from `t`, given by `now`, to now. It uses the system's clock, which can be
+// moved meanwhile: to measure, use `diff` of two `monotonic` times.
 public Duration since(const Time t) {
     Duration res = new Duration()
     long total_ns = 0
@@ -334,8 +402,7 @@ public Duration since(const Time t) {
     return res
 }
 
-// diff returns the Duration from time a to time b (i.e., b − a).
-// Negative if b is before a.
+// The time from `a` to `b`, which is `b - a`: negative when `b` is before `a`.
 public Duration diff(const Time a, const Time b) {
     Duration res = new Duration()
     long ns_per_sec = 1000000000
@@ -345,7 +412,7 @@ public Duration diff(const Time a, const Time b) {
     return res
 }
 
-// add returns t advanced by duration d.
+// The time `d` after `t`, or before it when `d` is negative.
 public Time add(const Time t, const Duration d) {
     Time res = new Time()
     long ns_per_sec = 1000000000
@@ -361,7 +428,8 @@ public Time add(const Time t, const Duration d) {
     return res
 }
 
-// compare returns -1 if a < b, 0 if a == b, and 1 if a > b.
+// Compare two times: -1 when `a` is before `b`, 0 when they are the same, 1 when `a` is after
+// `b`.
 public int compare(const Time a, const Time b) {
     if a.sec < b.sec {
         return 0 - 1
@@ -378,18 +446,19 @@ public int compare(const Time a, const Time b) {
     return 0
 }
 
-// unix extracts the Unix timestamp (seconds since 1970-01-01 00:00:00 UTC) from t.
+// The seconds of `t` since 1970-01-01 00:00:00 UTC, without the nanoseconds.
 public long unix(const Time t) {
     return t.sec
 }
 
-// unixNano extracts the Unix timestamp as total nanoseconds since the Unix epoch.
+// The nanoseconds of `t` since 1970-01-01 00:00:00 UTC. They fit in a `long` for the years
+// from 1678 to 2261.
 public long unixNano(const Time t) {
     long ns_per_sec = 1000000000
     return t.sec * ns_per_sec + t.nsec
 }
 
-// fromUnix constructs a Time from a Unix timestamp in seconds.
+// The time of a number of seconds since 1970-01-01 00:00:00 UTC.
 public Time fromUnix(const long sec) {
     Time res = new Time()
     res.sec = sec
@@ -397,8 +466,7 @@ public Time fromUnix(const long sec) {
     return res
 }
 
-// fromUnixNano constructs a Time from a total nanosecond Unix timestamp.
-// Handles negative values by adjusting sec/nsec to keep nsec in [0, 1e9).
+// The time of a number of nanoseconds since 1970-01-01 00:00:00 UTC, which may be negative.
 public Time fromUnixNano(const long nsec) {
     Time res = new Time()
     long ns_per_sec = 1000000000
@@ -413,13 +481,9 @@ public Time fromUnixNano(const long nsec) {
     return res
 }
 
-// format — the time `t` as the pattern writes the reference time, Mon Jan 2 2006
-// 15:04:05 -07:00, in UTC:
-//   "2006" the year, in 4 digits     "15" the hour, 00 to 23
-//   "01"   the month                 "04" the minute
-//   "02"   the day                   "05" the second
-//   "-07:00" the offset from UTC
-// Everything else stands for itself.
+// Write a time in UTC as the pattern says (the tokens are at the top of this page). A year
+// past 9999 takes more than 4 digits, and one before the year 0 has a minus sign. Times
+// before 1970 are right from 0.21.0.
 public string format(const Time t, const string pattern) {
     return written(t.sec, 0, pattern)
 }
@@ -429,7 +493,7 @@ public string format(const Time t, const string pattern, const Zone zone) {
     return written(t.sec, offset(zone, t), pattern)
 }
 
-// formatSec — format of an instant given in seconds since 1970.
+// `format` in UTC of an instant given in seconds since 1970.
 public string formatSec(const long sec, const string pattern) {
     return written(sec, 0, pattern)
 }
@@ -496,25 +560,36 @@ private string written(const long sec, const int off, const string pattern) {
     return res
 }
 
-// parse — the time that `s` writes as the pattern says (format has the fields), in UTC.
-// A text that does not match the pattern fails with TimeError.BAD_FORMAT, and so does a
-// date that does not exist: month 13, 30 February, hour 24, minute or second 60, an
-// offset past 23:59. A field the pattern does not have is that of 1970-01-01 00:00:00.
-// A pattern with "-07:00" takes the offset from the text.
+// Read a time that `s` writes as the pattern says, in UTC. A field the pattern does not have
+// is that of 1970-01-01 00:00:00. With `-07:00` in the pattern the offset is the one in the
+// text.
+//
+// It fails with `TimeError.BAD_FORMAT` unless `s` is what `pattern` describes: digits where
+// the pattern has a token, the pattern's own character everywhere else, and nothing after it.
+// From 0.23.0 the date must also exist: a month from 1 to 12, a day of that month, an hour up
+// to 23, minutes and seconds up to 59, an offset up to 23:59.
+//
+// ```fly
+// import fly.os.time
+// import fly.os.time.Time
+//
+// Time t = time.parse("2026-03-09 14:05:00", "2006-01-02 15:04:05")
+// t = time.parse("09/03/2026", "2006-01-02")   // fails with TimeError.BAD_FORMAT
+// ```
 public Time parse(const string s, const string pattern) {
     Time res = {sec = readTime(s, pattern, "")}
     return res
 }
 
-// The same on the clocks of a time zone. A time they show twice, when they go back, is
-// the first of the two; one they skip, when they go forward, moves forward as they do:
-// 02:30 is 03:30.
+// The same on the clocks of a time zone. An offset in the text comes before the one of the
+// zone. A time the clocks show twice is the first of the two; one they skip moves forward as
+// they do.
 public Time parse(const string s, const string pattern, const Zone zone) {
     Time res = {sec = readTime(s, pattern, zone.table)}
     return res
 }
 
-// parseToSec — parse, the instant being given in seconds since 1970.
+// `parse` in UTC, with the instant given in seconds since 1970.
 public long parseToSec(const string s, const string pattern) {
     return readTime(s, pattern, "")
 }
@@ -586,26 +661,28 @@ private long readTime(const string s, const string pattern, const string table) 
     return instantFrom(table, local)
 }
 
-// durationSecs returns the whole-second count of duration d.
+// The whole seconds of a duration; the rest is cut.
 public long durationSecs(const Duration d) {
     long ns_per_sec = 1000000000
     return d.nsec / ns_per_sec
 }
 
-// durationMillis returns the duration d expressed in whole milliseconds.
+// The whole milliseconds of a duration; the rest is cut.
 public long durationMillis(const Duration d) {
     long ns_per_ms = 1000000
     return d.nsec / ns_per_ms
 }
 
-// durationMicros returns the duration d expressed in whole microseconds.
+// The whole microseconds of a duration; the rest is cut.
 public long durationMicros(const Duration d) {
     long ns_per_us = 1000
     return d.nsec / ns_per_us
 }
 
-// durationFormat formats a Duration as a human-readable string.
-// Examples: "1h30m05s", "500ms", "200us", "5ns", "0s".
+// A duration as a short text. From one second on it has the hours, the minutes and the
+// seconds, without the parts of a second: `1h30m05s`, `2m07s`, `5s`. A shorter one has a
+// single unit, cut to a whole number: `500ms`, `200us`, `5ns`. No time at all is `0s`. The
+// sign of a negative duration is not written.
 public string durationFormat(const Duration d) {
     string res = ""
     long ns = d.nsec
@@ -717,18 +794,16 @@ public string durationFormat(const Duration d) {
     return res
 }
 
-// nowSec returns the current Unix timestamp as whole seconds.
-// Avoids the local-struct limitation in external callers.
+// The time of the system's clock, in whole seconds since 1970.
 public long nowSec() {
+    // Avoids the local-struct limitation in external callers.
     long total_ns = 0
     runtime.time_now_ns(total_ns)
     long ns_per_sec = 1000000000
     return total_ns / ns_per_sec
 }
 
-// durationFormatNsec formats a raw nanosecond count as a human-readable string.
-// Identical to durationFormat but accepts a raw long rather than a Duration.
-// Examples: "1h30m05s", "500ms", "200us", "5ns", "0s".
+// `durationFormat` of a number of nanoseconds.
 public string durationFormatNsec(const long nsec) {
     string res = ""
     long ns = nsec

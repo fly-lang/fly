@@ -1,0 +1,2 @@
+main.fly:9:12: error[multi-assign-count]
+'pair'

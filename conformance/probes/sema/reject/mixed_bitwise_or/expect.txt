@@ -1,0 +1,6 @@
+main.fly:4:18: error[mixed-operators]
+'|' and '&'
+main.fly:8:18: error[mixed-operators]
+'|' and '>>'
+main.fly:12:18: error[mixed-operators]
+'|' and '^'

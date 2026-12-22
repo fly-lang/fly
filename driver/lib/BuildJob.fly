@@ -12,6 +12,7 @@ import fly.data.List
 // the queue prints it in the manifest's order.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// One entry of the queue. Its fields are the queue's to read and change.
 public class BuildJob {
     Builder builder         // null for a line of its own
     Target target
@@ -29,6 +30,8 @@ public class BuildJob {
     string base             // the fingerprint finishTarget records
     string fpFile
 
+    // With no builder and no target it is a line to print. The builder and the target stay the
+    // caller's.
     public BuildJob(const Builder b, const Target t, const string dir) {
         this.builder = b
         this.target = t
@@ -49,6 +52,7 @@ public class BuildJob {
         this.fpFile = ""
     }
 
+    // The argument lists of the runs never started go with it, not the builder or the target.
     delete() {
         this.dropRuns()
         delete this.reads

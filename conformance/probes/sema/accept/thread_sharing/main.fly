@@ -1,0 +1,16 @@
+import fly.sync
+import fly.sync.Thread
+
+// A string is shared by reference between threads: each holds it as long as it
+// needs, and the last one frees it.
+void main() {
+    string s = "shared between two threads"
+    Thread t = sync.spawn(() {
+        string mine = s
+        if mine != s {
+            fail 1, "the thread saw another string"
+        }
+    })
+    t.join()
+    delete t
+}

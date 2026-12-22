@@ -22,7 +22,7 @@
 #      source directory that cannot be read stops the build with its path;
 #   6. the command line is strict: unknown options, missing or invalid values and
 #      extra arguments are errors, and --target-cpu / --mcmodel reach LLVM.
-#   7. fly init, the target paths of fly build, --entry, fly test and fly fmt
+#   7. fly init, the target paths of fly build, --entry, fly test, fly fmt and fly doc
 #      do what they say (fly-lang/fly#347), and a workspace (Workspace.fly)
 #      builds, tests and cleans its packages with its own (fly-lang/fly#297).
 #   8. fly build runs independent targets at the same time, -j 1 one by one;
@@ -62,7 +62,7 @@ if is_macos; then
     WANT="$WANT bin/ld64.lld lib/libLLVM.dylib lib/fly_compiler.dylib lib/libfly_runtime.dylib"
     WANT="$WANT lib/fly_tls_lib.sign.a lib/fly_tls_lib.keys.a lib/fly_tls_lib.cryptokit.a"
 else
-    WANT="$WANT bin/ld.lld lib/libLLVM.so.22.1 lib/clang/22/lib/x86_64-unknown-linux-gnu/libclang_rt.builtins.a"
+    WANT="$WANT bin/ld.lld lib/libLLVM.so.22.1 lib/clang/22/lib/$(llvm_triple "$HOST_PLATFORM")/libclang_rt.builtins.a"
     WANT="$WANT lib/fly_compiler.so lib/libfly_runtime.so"
 fi
 for a in $WANT; do
@@ -258,7 +258,7 @@ EOF
 brc=0
 bl="$(cd "$B" && "$FLY" build 2>&1)" || brc=$?
 case "$bl" in
-    *"Manifest.fly:7:28: error: unknown field 'srcDir' in a target"*) ;;
+    *"Manifest.fly:7:28: error[manifest-unknown-field]: unknown field 'srcDir'"*) ;;
     *) brc=0 ;;
 esac
 [ "$brc" != 0 ] || { echo "  FAIL  a manifest with a field the schema does not have:"; echo "$bl"; exit 1; }
@@ -332,7 +332,7 @@ echo "  ok    with nothing changed, everything is up to date"
 sed -i.bak 's/lib = "static", //' "$P/greet/Manifest.fly"; rm -f "$P/greet/Manifest.fly.bak"
 nl="$(cd "$P/app" && FLYLANG_HOME="$P/home" "$FLY" build 2>&1)" && nrc=0 || nrc=$?
 case "$nl" in
-    *"error: dependency 'greet' has no library target"*) ;;
+    *"error[dependency-no-library]: dependency 'greet'"*) ;;
     *) nrc=0 ;;
 esac
 [ "$nrc" != 0 ] || { echo "  FAIL  a dependency with no library target:"; echo "$nl"; exit 1; }
@@ -356,7 +356,7 @@ rm -f "$P/app/Manifest.fly.bak"
 nl="$(cd "$P/app" && FLYLANG_HOME="$P/home" "$FLY" build 2>&1)" && nrc=0 || nrc=$?
 case "$nl" in
     *"  fly greet"*) nrc=0 ;;
-    *"error: namespace 'greet' is declared by package 'greet' and by package 'hello'"*) ;;
+    *"error[namespace-two-packages]: namespace 'greet'"*) ;;
     *) nrc=0 ;;
 esac
 [ "$nrc" != 0 ] || { echo "  FAIL  two packages declaring one namespace:"; echo "$nl"; exit 1; }
@@ -364,7 +364,7 @@ echo "  ok    two packages declaring one namespace stop the build before it comp
 sed -i.bak 's/^namespace greet$/namespace fly.str/' "$P/hello/src/hello.fly"; rm -f "$P/hello/src/hello.fly.bak"
 nl="$(cd "$P/app" && FLYLANG_HOME="$P/home" "$FLY" build 2>&1)" && nrc=0 || nrc=$?
 case "$nl" in
-    *"error: package 'hello' declares namespace 'fly.str': 'fly.*' belongs to the Fly toolchain"*) ;;
+    *"error[reserved-namespace-dependency]: package 'hello'"*) ;;
     *) nrc=0 ;;
 esac
 [ "$nrc" != 0 ] || { echo "  FAIL  a dependency declaring fly.str:"; echo "$nl"; exit 1; }
@@ -522,7 +522,7 @@ echo "  ok    a program whose main() is in a subdirectory is named by the file's
 # an output that cannot be written is named in the error
 el="$(cd "$S" && "$FLY" --src-dir . -o missing/dir/app --out-dir prog 2>&1 || true)"
 case "$el" in
-    *"object emission failed: cannot write 'prog/missing/dir/app.o'"*) ;;
+    *"error[output-not-written]: cannot write the output file 'prog/missing/dir/app.o'"*) ;;
     *) echo "  FAIL  an unwritable object is not named: $el"; exit 1 ;;
 esac
 echo "  ok    a failed emission names the path it could not write"
@@ -579,7 +579,7 @@ if [ "$(id -u)" != 0 ]; then
     drc=0
     dl="$("$FLY" --src-dir "$L/deny/src" -o deny --out-dir "$L/deny/out" 2>&1)" || drc=$?
     case "$dl" in
-        *"error: cannot read directory '"*"locked'"*) ;;
+        *"error[unreadable-directory]: cannot read the directory '"*"locked'"*) ;;
         *) drc=0 ;;
     esac
     [ "$drc" != 0 ] || { echo "  FAIL  a source directory that cannot be read:"; echo "$dl"; exit 1; }
@@ -629,42 +629,43 @@ cli_error() {
     fi
     cli_errors=$((cli_errors + 1))
 }
-cli_error "invalid value '4' for -O (expected 0, 1, 2 or 3)" -O4 --no-output
-cli_error "invalid value 'x' for -O" -Ox --no-output
-cli_error "invalid value '--emit-ll' for -O" -O --emit-ll -o x.ll
-cli_error "invalid value '99999999999' for -O" -O99999999999 --no-output
-cli_error "invalid value 'abc' for -j (expected a number)" -j abc --no-output
-cli_error "invalid value '99999999999' for -j" -j 99999999999 --no-output
-cli_error "cannot specify both --emit-ll and --emit-bc" --emit-ll --emit-bc
-cli_error "cannot specify both --emit-as and --emit-ll" -S --emit-ll
-cli_error "cannot specify --suite with --no-output" --suite --no-output
-cli_error "cannot specify --suite with" --suite -c
-cli_error "cannot specify --suite with" --suite --emit-ll
-cli_error "cannot specify --suite with" --suite --lib-dyn
-cli_error "option '--suite=' requires a value" --suite=
-cli_error "option '--test=' requires a value" --test=
-cli_error "option '--target' requires a value" --target=
-cli_error "'--version' takes no other argument" --version extra
-cli_error "'version' takes no other argument" version extra
-cli_error "-L: no directory 'nothere'" -L nothere --no-output
-cli_error "--src-dir: no directory 'nothere'" --src-dir nothere --no-output
-cli_error "'build' is a subcommand: it comes first" -v build
-cli_error "invalid --mcmodel 'banana'" --mcmodel banana -c
-cli_error "unknown option '--relase' for fly build" build --relase
-cli_error "option '--profile' requires a value" build --profile
-cli_error "option '--target' requires a value" build --target
-cli_error "cannot specify both --release and --profile" build --release --profile debug
-cli_error "option '--profile' given twice" build --profile a --profile b
-cli_error "no target named 'nope' in the manifest" build --target nope
-cli_error "unexpected argument 'extra'" build extra
-cli_error "option '-j' needs a number of 1 or more, not '0'" build -j 0
-cli_error "option '--jobs' needs a number of 1 or more, not 'x'" build --jobs x
-cli_error "cannot specify both -j and --jobs" build -j 2 --jobs 2
-cli_error "unknown option '--bogus' for fly test" test --bogus
-cli_error "unknown option '--bogus' for fly clean" clean --bogus
-cli_error "unexpected argument 'a'" run a b
-cli_error "unknown option '--bogus' for fly fmt" fmt --bogus main.fly
-cli_error "option '--name' requires a value" init --name
+cli_error "error[bad-option-value]: invalid value '4' for '-O'" -O4 --no-output
+cli_error "error[bad-option-value]: invalid value 'x' for '-O'" -Ox --no-output
+cli_error "error[bad-option-value]: invalid value '--emit-ll' for '-O'" -O --emit-ll -o x.ll
+cli_error "error[bad-option-value]: invalid value '99999999999' for '-O'" -O99999999999 --no-output
+cli_error "error[bad-option-value]: invalid value 'abc' for '-j'" -j abc --no-output
+cli_error "error[bad-option-value]: invalid value '99999999999' for '-j'" -j 99999999999 --no-output
+cli_error "error[conflicting-formats]: cannot use both '--emit-ll' and '--emit-bc'" --emit-ll --emit-bc
+cli_error "error[conflicting-formats]: cannot use both '--emit-as' and '--emit-ll'" -S --emit-ll
+cli_error "error[suite-not-run]" --suite --no-output
+cli_error "error[suite-not-run]" --suite -c
+cli_error "error[suite-not-run]" --suite --emit-ll
+cli_error "error[suite-not-run]" --suite --lib-dyn
+cli_error "error[missing-option-value]: option '--suite='" --suite=
+cli_error "error[missing-option-value]: option '--test='" --test=
+cli_error "error[missing-option-value]: option '--target'" --target=
+cli_error "error[option-alone]: '--version'" --version extra
+cli_error "error[option-alone]: 'version'" version extra
+cli_error "error[option-no-directory]: '-L' names no directory: 'nothere'" -L nothere --no-output
+cli_error "error[option-no-directory]: '--src-dir' names no directory: 'nothere'" --src-dir nothere --no-output
+cli_error "error[subcommand-not-first]: 'build'" -v build
+cli_error "error[bad-option-value]: invalid value 'banana' for '--mcmodel'" --mcmodel banana -c
+cli_error "error[unknown-command-option]: unknown option '--relase' for 'fly build'" build --relase
+cli_error "error[missing-option-value]: option '--profile'" build --profile
+cli_error "error[missing-option-value]: option '--target'" build --target
+cli_error "error[release-and-profile]" build --release --profile debug
+cli_error "error[option-twice]: option '--profile'" build --profile a --profile b
+cli_error "error[unknown-target-name]: no target 'nope'" build --target nope
+cli_error "error[unexpected-command-argument]: unexpected argument 'extra'" build extra
+cli_error "error[bad-jobs]: option '-j' takes a number of 1 or more, not '0'" build -j 0
+cli_error "error[bad-jobs]: option '--jobs' takes a number of 1 or more, not 'x'" build --jobs x
+cli_error "error[jobs-twice]" build -j 2 --jobs 2
+cli_error "error[unknown-command-option]: unknown option '--bogus' for 'fly test'" test --bogus
+cli_error "error[unknown-command-option]: unknown option '--bogus' for 'fly clean'" clean --bogus
+cli_error "error[unexpected-command-argument]: unexpected argument 'a'" run a b
+cli_error "error[unknown-command-option]: unknown option '--bogus' for 'fly fmt'" fmt --bogus main.fly
+cli_error "error[unknown-command-option]: unknown option '--bogus' for 'fly doc'" doc --bogus main.fly
+cli_error "error[missing-option-value]: option '--name'" init --name
 echo "  ok    $cli_errors unknown options, invalid values and extra arguments are errors (exit 1)"
 hrc=0
 h="$(cd "$C" && "$FLY" build --help 2>&1)" || hrc=$?
@@ -688,6 +689,20 @@ cg="$(cd "$C" && "$FLY" --target-cpu generic -S -o generic.s 2>&1)" \
 case "$cg" in
     *"not a recognized processor"*) echo "  FAIL  --target-cpu generic:"; echo "$cg"; exit 1 ;;
 esac
+# native is this machine's processor (fly-lang/fly#548): LLVM knows its name, and it is
+# refused for code built for another machine.
+cn="$(cd "$C" && "$FLY" --target-cpu native -S -o native.s 2>&1)" \
+    || { echo "  FAIL  --target-cpu native:"; echo "$cn"; exit 1; }
+case "$cn" in
+    *"not a recognized processor"*) echo "  FAIL  --target-cpu native:"; echo "$cn"; exit 1 ;;
+esac
+other=aarch64-unknown-linux-gnu
+[ "$(uname -m)" = x86_64 ] || other=x86_64-unknown-linux-gnu
+cx="$(cd "$C" && "$FLY" --target-cpu native --target "$other" -S -o cross.s 2>&1 && echo built || true)"
+case "$cx" in
+    *"error[native-cpu-cross]"*) ;;
+    *) echo "  FAIL  --target-cpu native --target $other is not refused:"; echo "$cx"; exit 1 ;;
+esac
 if [ "$(uname -m)" = x86_64 ]; then
     (cd "$C" && "$FLY" -S -o small.s > /dev/null 2>&1 && "$FLY" --mcmodel large -S -o large.s > /dev/null 2>&1) \
         || { echo "  FAIL  --mcmodel large -S"; exit 1; }
@@ -698,7 +713,7 @@ if [ "$(uname -m)" = x86_64 ]; then
         exit 1
     fi
 fi
-echo "  ok    --target-cpu and --mcmodel reach the target machine"
+echo "  ok    --target-cpu (native included) and --mcmodel reach the target machine"
 
 # -- 7. the project commands keep their word (fly-lang/fly#347) ----------------------
 # Run in .fly/bootstrap/test, each project a directory of its own.
@@ -730,7 +745,7 @@ I="$C/init"
 mkdir -p "$I/src"
 echo '// my own program' > "$I/src/main.fly"
 io="$(run_in "$I" init --name mine)"
-if ! has "$io" 'rc=3' || ! has "$io" 'error: src/main.fly already exists' \
+if ! has "$io" 'rc=3' || ! has "$io" "error[file-exists]: 'src/main.fly'" \
         || ! grep -q 'my own program' "$I/src/main.fly" || [ -e "$I/Manifest.fly" ]; then
     echo '  FAIL  fly init over an existing src/main.fly:'; echo "$io"; exit 1
 fi
@@ -741,7 +756,7 @@ for bad in name version; do
     else
         io="$(run_in "$I" init --version '1 0')"
     fi
-    if ! has "$io" 'rc=3' || ! has "$io" 'error: no project created' || [ -e "$I/Manifest.fly" ] || [ -e "$I/src" ]; then
+    if ! has "$io" 'rc=3' || ! has "$io" 'error[no-project-created]' || [ -e "$I/Manifest.fly" ] || [ -e "$I/src" ]; then
         echo "  FAIL  fly init with a bad $bad wrote a project no command can read:"; echo "$io"; exit 1
     fi
 done
@@ -772,15 +787,15 @@ check_target() {
         echo "  FAIL  $1:"; echo "$to"; exit 1
     fi
 }
-check_target 'new Target("x", "src/nothere.fly", "")' "error: target 'x': path 'src/nothere.fly' does not exist"
-check_target 'new Target("x", "", "")' "error: target 'x': no path (the source file to build)"
-check_target 'new Target("x", "../a.fly", "")' "error: target 'x': path '../a.fly' is outside the project"
+check_target 'new Target("x", "src/nothere.fly", "")' "error[target-path-missing]: target 'x'"
+check_target 'new Target("x", "", "")' "error[target-without-path]: target 'x'"
+check_target 'new Target("x", "../a.fly", "")' "error[target-outside]: target 'x'"
 echo '  ok    a positional target builds the file its path names; a path missing, empty or above the project is an error'
 
 # a manifest that does not parse says where
 set_targets 'new Target("a", "src/a.fly" "")'
 to="$(run_in "$T" build)"
-if ! has "$to" 'rc=210' || ! printf '%s\n' "$to" | grep -q '^Manifest.fly:4:[0-9]*: error: '; then
+if ! has "$to" 'rc=210' || ! printf '%s\n' "$to" | grep -q '^Manifest.fly:4:[0-9]*: error\['; then
     echo '  FAIL  a manifest syntax error without its place:'; echo "$to"; exit 1
 fi
 echo '  ok    a manifest syntax error names its line and column'
@@ -839,12 +854,12 @@ mkdir -p "$F/.fly/gen"
 echo x > "$F/notes.txt"
 printf 'void g() { return }\n' > "$F/.fly/gen/g.fly"
 fo="$(run_in "$F" fmt nothere)"
-has "$fo" 'rc=2' && has "$fo" "fmt: no such file or directory: 'nothere'" || { echo '  FAIL  fly fmt nothere:'; echo "$fo"; exit 1; }
+has "$fo" 'rc=2' && has "$fo" "error[no-such-path]: no such file or directory: 'nothere'" || { echo '  FAIL  fly fmt nothere:'; echo "$fo"; exit 1; }
 fo="$(run_in "$F" fmt notes.txt)"
-has "$fo" 'rc=2' && has "$fo" "fmt: not a Fly source file: 'notes.txt'" || { echo '  FAIL  fly fmt notes.txt:'; echo "$fo"; exit 1; }
+has "$fo" 'rc=2' && has "$fo" "error[not-fly-source]: 'notes.txt'" || { echo '  FAIL  fly fmt notes.txt:'; echo "$fo"; exit 1; }
 printf 'void main( {\n}\n' > "$F/bad.fly"
 fo="$(run_in "$F" fmt bad.fly)"
-if ! has "$fo" 'rc=2' || ! printf '%s\n' "$fo" | grep -q '^bad\.fly:1:[0-9]*: error: '; then
+if ! has "$fo" 'rc=2' || ! printf '%s\n' "$fo" | grep -q '^bad\.fly:1:[0-9]*: error\[[a-z0-9-]*\]: '; then
     echo '  FAIL  a parse error of fly fmt:'; echo "$fo"; exit 1
 fi
 rm -f "$F/bad.fly"
@@ -898,6 +913,54 @@ fi
 fo="$(run_in "$F" fmt --check .)"
 has "$fo" 'rc=0' || { echo '  FAIL  fly fmt is not stable on its own output:'; echo "$fo"; exit 1; }
 echo '  ok    fly fmt: errors for what it cannot format, no dot-directories, switch layout, comments in place, stable'
+
+# fly doc (fly-lang/fly#222): the pages of a project and of the paths named, a
+# missing comment is a warning and no error, what cannot be read is one (exit 2)
+D="$C/doc"
+mkdir -p "$D/src"
+cat > "$D/Manifest.fly" <<'EOF'
+import fly.meta.*
+
+class Manifest : fly.meta.Manifest {
+    string name = "shop"
+    string version = "0.1.0"
+    Target[] targets = { { name = "shop", srcDirs = { "src" }, lib = "static" } }
+}
+EOF
+printf '// Sells things.\nnamespace shop\n\n// The price.\npublic int price() {\n    return 1\n}\n\npublic void bare() { }\n' > "$D/src/shop.fly"
+echo x > "$D/notes.txt"
+printf 'namespace bad\n\npublic void f( {\n' > "$D/bad.fly"
+cat > "$D/want.md" <<'EOF'
+## shop
+
+Sells things.
+
+### `price`
+
+```fly
+public int price()
+```
+
+The price.
+
+### `bare`
+
+```fly
+public void bare()
+```
+EOF
+do="$(run_in "$D" doc)"
+has "$do" 'rc=0' && has "$do" "shop.fly:9:13: warning[undocumented]: 'bare'" &&
+    cmp -s "$D/want.md" "$D/.fly/doc/shop.md" || { echo '  FAIL  fly doc:'; echo "$do"; exit 1; }
+do="$(run_in "$D" doc --out-dir pages src)"
+has "$do" 'rc=0' && cmp -s "$D/want.md" "$D/pages/shop.md" || { echo '  FAIL  fly doc --out-dir pages src:'; echo "$do"; exit 1; }
+do="$(run_in "$D" doc nothere)"
+has "$do" 'rc=2' && has "$do" "error[no-such-path]: no such file or directory: 'nothere'" || { echo '  FAIL  fly doc nothere:'; echo "$do"; exit 1; }
+do="$(run_in "$D" doc notes.txt)"
+has "$do" 'rc=2' && has "$do" "error[not-fly-source]: 'notes.txt'" || { echo '  FAIL  fly doc notes.txt:'; echo "$do"; exit 1; }
+do="$(run_in "$D" doc bad.fly)"
+has "$do" 'rc=2' && has "$do" "error[doc-parse-failed]: 'bad.fly'" || { echo '  FAIL  fly doc bad.fly:'; echo "$do"; exit 1; }
+echo '  ok    fly doc: the pages of a project and of a path, a warning for a missing comment, errors for what it cannot read'
 
 # A workspace (fly-lang/fly#297): Workspace.fly lists the packages built with
 # the root's. One `fly build` at the root builds the root's library, then the
@@ -1002,12 +1065,12 @@ fi
 echo "  ok    a package of a workspace builds into the workspace's output alone; fly test and fly clean go through it"
 printf 'class Workspace : fly.meta.Workspace {\n    string[] packages = { "../out" }\n}\n' > "$W/Workspace.fly"
 wo="$(run_in "$W" build)"
-if has "$wo" 'rc=0' || ! has "$wo" "Workspace.fly:2:27: error: package '../out' is not a directory below the workspace"; then
+if has "$wo" 'rc=0' || ! has "$wo" "Workspace.fly:2:27: error[workspace-package-outside]: package '../out'"; then
     echo "  FAIL  a package above the workspace:"; echo "$wo"; exit 1
 fi
 printf 'class Workspace : fly.meta.Workspace {\n    string[] packages = { "none" }\n}\n' > "$W/Workspace.fly"
 wo="$(run_in "$W" build)"
-if has "$wo" 'rc=0' || ! has "$wo" "error: package 'none' of Workspace.fly has no Manifest.fly"; then
+if has "$wo" 'rc=0' || ! has "$wo" "error[workspace-package-no-manifest]: package 'none'"; then
     echo "  FAIL  a package with no manifest:"; echo "$wo"; exit 1
 fi
 echo "  ok    a workspace names directories below it, each with its Manifest.fly"
@@ -1100,7 +1163,7 @@ printf 'namespace pa\n\npublic int one() {\n    retrn 1\n}\n' > "$P/proj/a/pa.fl
 po="$(run_in "$P/proj" build)"
 before_b="${po%%  fly b*}"
 if ! has "$po" 'rc=1' || [ "$(steps "$po")" != '  fly a|  fly b|  skipped app (needs a)|' ] \
-        || ! has "$before_b" "pa.fly:4:5: error: " || [ ! -f "$P/proj/.fly/debug/lib/b.a" ] \
+        || ! has "$before_b" "pa.fly:4:5: error[" || [ ! -f "$P/proj/.fly/debug/lib/b.a" ] \
         || [ -e "$P/proj/.fly/debug/bin/app" ]; then
     echo "  FAIL  a failed target, the one beside it and the one reading its output:"; echo "$po"; exit 1
 fi
@@ -1111,5 +1174,30 @@ if ! has "$po" 'rc=0' || [ "$(steps "$po")" != '  fly a|  up-to-date b|  fly app
     echo "  FAIL  the build after the fix:"; echo "$po"; exit 1
 fi
 echo "  ok    a failed target skips the one that reads its output, builds the one beside it; lines in the manifest order"
+
+# A fly whose installation is not whole (fly-lang/fly#564): the program and the
+# libraries it loads, and nothing else - no linker, no fly-registry, no installer
+# script in its lib/. Each missing piece is named when a command needs it.
+S="$(cd ".fly/bootstrap/stage$STAGE" && pwd)"
+X="$(cd "$OUT" && pwd)/partial"
+rm -rf "$X"
+mkdir -p "$X/fly/bin" "$X/p" "$X/home"
+ln "$S/bin/fly" "$X/fly/bin/fly"
+cp -al "$S/lib" "$X/fly/lib" 2> /dev/null || cp -R "$S/lib" "$X/fly/lib"
+rm -f "$X/fly/lib/install.sh" "$X/fly/lib/install.ps1"
+printf 'void main() {\n}\n' > "$X/p/main.fly"
+po="$(env -u LD_LIBRARY_PATH -u DYLD_LIBRARY_PATH -u LIBRARY_PATH PATH=/nonexistent "$X/fly/bin/fly" --src-dir "$X/p" -o "$X/p/a" 2>&1)" || true
+if ! grep -qF 'error[linker-not-found]' <<< "$po"; then
+    echo "  FAIL  a fly with no linker next to it and none on PATH:"; echo "$po"; exit 1
+fi
+po="$(FLYLANG_HOME="$X/home" "$X/fly/bin/fly" registry list 2>&1)" || true
+if ! grep -qF 'error[registry-program-missing]' <<< "$po"; then
+    echo "  FAIL  a fly with no fly-registry next to it:"; echo "$po"; exit 1
+fi
+po="$(cd "$X/p" && FLYLANG_HOME="$X/home" "$X/fly/bin/fly" build --platform win-x64 2>&1)" || true
+if ! grep -qF 'error[no-install-script]' <<< "$po"; then
+    echo "  FAIL  a fly with no installer script in its lib/:"; echo "$po"; exit 1
+fi
+echo "  ok    a fly with no linker, no fly-registry or no installer script names the piece that is missing"
 
 echo "test_fly_build: all checks passed"

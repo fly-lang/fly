@@ -39,7 +39,7 @@ public class ResolverStmt {
             // first dead statement. A `fail` is not a jump here: it is routinely
             // followed by the `return` that satisfies the every-path rule.
             if afterJump {
-                r.diag(s.getLoc(), DiagID.err_sema_unreachable_code)
+                r.diag(s.getLoc(), DiagID.unreachable_code)
                 afterJump = false
             }
             ASTStmtKind sk = s.getStmtKind()
@@ -97,7 +97,7 @@ public class ResolverStmt {
                     if later {
                         r.unusedLater(s)
                     } else {
-                        r.diagStr(s.getDeclLoc(), DiagID.warn_sema_unused_variable, s.getName())
+                        r.diagStr(s.getDeclLoc(), DiagID.unused_variable, s.getName())
                     }
                 }
             }
@@ -149,7 +149,7 @@ public class ResolverStmt {
         while i < syms.size() {
             Symbol s = syms.get(i)
             if s.isUsed() == false {
-                r.diagStr(s.getDeclLoc(), DiagID.warn_sema_unused_variable, s.getName())
+                r.diagStr(s.getDeclLoc(), DiagID.unused_variable, s.getName())
             }
             i = i + 1
         }
@@ -175,16 +175,16 @@ public class ResolverStmt {
         if outer != null && r.getCurrentScope().lookup(lv.getName()) == null {
             Symbol os = outer.get(0)
             if os.getKind() == SymbolKind.LOCAL_VAR {
-                r.diagStr2(lv.getNameLoc(), DiagID.warn_sema_shadow, lv.getName(), "local variable")
+                r.diagStr2(lv.getNameLoc(), DiagID.shadow, lv.getName(), "local variable")
             } elsif os.getKind() == SymbolKind.PARAM {
-                r.diagStr2(lv.getNameLoc(), DiagID.warn_sema_shadow, lv.getName(), "parameter")
+                r.diagStr2(lv.getNameLoc(), DiagID.shadow, lv.getName(), "parameter")
             }
         }
         // An explicit declaration may shadow an OUTER scope, never redeclare a
         // name of its own scope: the second `int a` used to be dropped silently
         // and every later use kept reading the first variable.
         if r.declareLocal(sym) == false {
-            r.diagStr(node.getLoc(), DiagID.err_sema_var_redefinition, lv.getName())
+            r.diagStr(node.getLoc(), DiagID.duplicate_name, lv.getName())
         }
         SemaExpr init = null
         ASTExpr ie = node.getExpr()
@@ -196,6 +196,7 @@ public class ResolverStmt {
             // the initializer must be assignable to the declared type: its
             // kind (checkAssignTypes) and its numeric range (checkNarrowing)
             if init != null {
+                checkNullValue(r, ie.getLoc(), slv.getType(), init)
                 checkAssignTypes(r, ie.getLoc(), slv.getType(), init.getType())
                 checkNarrowing(r, ie.getLoc(), slv.getType(), init)
                 ResolverStmt.foldConstLocal(slv, init)
@@ -216,7 +217,7 @@ public class ResolverStmt {
                 if dat != null {
                     if dat.getSizeExpr() == null {
                         if ldt != null && ldt.asArrayType() != null {
-                            r.diag(node.getLoc(), DiagID.err_sema_array_no_size_or_init)
+                            r.diag(node.getLoc(), DiagID.array_without_size)
                         }
                     } else {
                         checkBornFull(r, node.getLoc(), dt)
@@ -275,6 +276,8 @@ public class ResolverStmt {
         }
     }
 
+    // An expression as a statement. When it is a call, the call is noted: one that returns
+    // several values is allowed here, where nobody takes them.
     public static void expr(const Resolver r, const ASTExprStmt node) {
         SemaExpr se = null
         ASTExpr e = node.getExpr()
@@ -303,12 +306,12 @@ public class ResolverStmt {
         if values.size() == 0 {
             // A bare `return` is an early exit, valid only where no value is due.
             if retParams.size() > 0 {
-                r.diagStr(node.getLoc(), DiagID.err_sema_return_missing_value, "{(int)retParams.size()}")
+                r.diagStr(node.getLoc(), DiagID.return_without_value, "{(int)retParams.size()}")
             }
         } elsif retParams.size() == 0 {
-            r.diag(node.getLoc(), DiagID.err_sema_return_value_in_void)
+            r.diag(node.getLoc(), DiagID.return_value_in_void)
         } elsif values.size() != retParams.size() {
-            r.diagStr2(node.getLoc(), DiagID.err_sema_return_arity,
+            r.diagStr2(node.getLoc(), DiagID.return_count,
                        "{(int)values.size()}", "{(int)retParams.size()}")
         } else {
             int i = 0
@@ -324,9 +327,10 @@ public class ResolverStmt {
                     ASTExpr lhs = ASTBuilder.CreateIdentifier(node.getLoc(), slot.getName(), null)
                     ASTExpr assign = ASTBuilder.CreateBinary(node.getLoc(), ASTBinaryKind.OP_BINARY_ASSIGN, lhs, value)
                     assign.accept(r)
-                    // one value: nothing runs between this store and the
-                    // return, so a local may move into the slot (fly-lang/fly#369)
-                    if values.size() == 1 {
+                    // the last value: nothing runs between this store and the
+                    // return, so a local may move into the slot (fly-lang/fly#369;
+                    // of several values too, fly-lang/fly#567)
+                    if i == values.size() - 1 {
                         SemaBinary ab = r.getCurrentExpr().asBinary()
                         if ab != null {
                             ab.setReturnMove(true)
@@ -514,7 +518,7 @@ public class ResolverStmt {
             if c.isShared() {
                 ssw.addCase(cExpr, null)
             } elsif cc.size() == 0 {
-                r.diag(c.getLoc(), DiagID.err_sema_empty_case)
+                r.diag(c.getLoc(), DiagID.empty_case)
                 ssw.addCase(cExpr, null)
             } else {
                 SemaBlockStmt cBlk = ResolverStmt.resolveBlock(r, cs)
@@ -582,7 +586,7 @@ public class ResolverStmt {
         if st.isInteger() && str.equals(st.getName(), "pointer") == false {
             return true
         }
-        r.diagStr(se.getLoc(), DiagID.err_sema_switch_type, st.getName())
+        r.diagStr(se.getLoc(), DiagID.switch_type, st.getName())
         return false
     }
 
@@ -602,6 +606,9 @@ public class ResolverStmt {
         }
         SemaType ct = cExpr.getType()
         if ct == null {
+            if cExpr.isNullLiteral() {
+                r.diagStr2(ce.getLoc(), DiagID.case_type, "null", st.getName())
+            }
             return
         }
         if ct.isError() {
@@ -619,14 +626,14 @@ public class ResolverStmt {
             }
         }
         if typeOk == false {
-            r.diagStr2(ce.getLoc(), DiagID.err_sema_case_type, ct.getName(), st.getName())
+            r.diagStr2(ce.getLoc(), DiagID.case_type, ct.getName(), st.getName())
             return
         }
         SemaConstValue v = fold.fold(cExpr)
         if v == null {
             // an overflow among constants was reported where it happens
             if fold.isOverflowed() == false {
-                r.diag(ce.getLoc(), DiagID.err_sema_case_not_constant)
+                r.diag(ce.getLoc(), DiagID.case_not_constant)
             }
             return
         }
@@ -635,7 +642,7 @@ public class ResolverStmt {
             return
         }
         if isBool == false && st.isInteger() && ResolverStmt.caseFits(fold, ce, v, st) == false {
-            r.diagStr2(ce.getLoc(), DiagID.err_sema_case_range, ResolverStmt.caseText(v, st), st.getName())
+            r.diagStr2(ce.getLoc(), DiagID.case_range, ResolverStmt.caseText(v, st), st.getName())
             return
         }
         int i = 0
@@ -651,9 +658,9 @@ public class ResolverStmt {
                 }
             }
             if same {
-                r.diagStr(ce.getLoc(), DiagID.err_sema_case_duplicate, ResolverStmt.caseText(v, ct))
+                r.diagStr(ce.getLoc(), DiagID.duplicate_case, ResolverStmt.caseText(v, ct))
                 ASTExpr first = seenAt.get(i)
-                r.diag(first.getLoc(), DiagID.note_sema_previous_case)
+                r.diag(first.getLoc(), DiagID.previous_case)
                 return
             }
             i = i + 1
@@ -738,7 +745,7 @@ public class ResolverStmt {
             missing += " and {count - 4} more"
         }
         if count > 0 {
-            r.diagStr2(node.getLoc(), DiagID.err_sema_non_exhaustive_switch, et.getName(), missing)
+            r.diagStr2(node.getLoc(), DiagID.non_exhaustive_switch, et.getName(), missing)
             return false
         }
         return true
@@ -755,7 +762,9 @@ public class ResolverStmt {
             i = i + 1
         }
         return false
-    }    // loop — init / condition / body / post, all sharing one loop scope.
+    }
+
+    // loop — init / condition / body / post, all sharing one loop scope.
     public static void loopStmt(const Resolver r, const ASTLoopStmt node) {
         SemaLoopStmt slp = SemaBuilder.CreateLoopStmt(node, false)
         r.enterLoop()
@@ -863,7 +872,7 @@ public class ResolverStmt {
             if lt != null {
                 tn = lt.getName()
             }
-            r.diagStr(loc, DiagID.err_sema_forin_not_iterable, tn)
+            r.diagStr(loc, DiagID.not_iterable, tn)
             return
         }
         SemaClassType iterable = ResolverStmt.iterableOf(cls)
@@ -877,13 +886,13 @@ public class ResolverStmt {
             }
         }
         if elemT == null {
-            r.diagStr(loc, DiagID.err_sema_forin_not_iterable, cls.getName())
+            r.diagStr(loc, DiagID.not_iterable, cls.getName())
             return
         }
 
         ASTIdentifier itemId = node.getItem().asIdentifier()
         if itemId == null {
-            r.diagStr(loc, DiagID.err_sema_forin_not_iterable, cls.getName())
+            r.diagStr(loc, DiagID.not_iterable, cls.getName())
             return
         }
         string itemName = itemId.getName()
@@ -1017,7 +1026,7 @@ public class ResolverStmt {
             return
         }
         if tl.isInteger() == false || th.isInteger() == false {
-            r.diagStr2(loc, DiagID.err_sema_range_bounds, tl.getName(), th.getName())
+            r.diagStr2(loc, DiagID.range_bounds, tl.getName(), th.getName())
             return
         }
         SemaType t = tl
@@ -1108,7 +1117,7 @@ public class ResolverStmt {
         ASTExprStmt stepStmt = new ASTExprStmt(loc)
         stepStmt.setExpr(ASTBuilder.CreateBinary(loc, ASTBinaryKind.OP_BINARY_ASSIGN,
                 ASTBuilder.CreateIdentifier(loc, cName, null),
-                ASTBuilder.CreateTernary(ASTBuilder.CreateIdentifier(loc, mName, null), loc, next, loc,
+                ASTBuilder.CreateTernary(ASTBuilder.CreateIdentifier(loc, mName, null), next,
                         ASTBuilder.CreateIdentifier(loc, cName, null))))
         List<ASTStmt> postList = new List<ASTStmt>()
         postList.add(moreStmt)
@@ -1196,7 +1205,7 @@ public class ResolverStmt {
         SourceLocation loc = node.getLoc()
         ASTIdentifier itemId = node.getItem().asIdentifier()
         if itemId == null {
-            r.diagStr(loc, DiagID.err_sema_forin_not_iterable, "array")
+            r.diagStr(loc, DiagID.not_iterable, "array")
             return
         }
         string itemName = itemId.getName()
@@ -1229,18 +1238,17 @@ public class ResolverStmt {
         }
     }
 
-    // fail — sets the enclosing function fallible when not inside a handle block.
+    // fail — refused in a `nofail` function when no handle catches it.
     public static void failStmt(const Resolver r, const ASTFailStmt node) {
         SemaFunctionBase fn = r.getCurrentFunction()
         if fn == null {
             return
         }
         if r.getHandleDepth() == 0 {
-            fn.setFallible(true)
             // a `fail` no handle catches leaves the function for sure: in a
             // `nofail` one it is a contradiction written down (fly-lang/fly#317)
             if fn.isNofail() {
-                r.diagStr(node.getLoc(), DiagID.err_sema_fail_in_nofail, fn.getName())
+                r.diagStr(node.getLoc(), DiagID.fail_in_nofail, fn.getName())
             }
         }
         SemaFailStmt sf = SemaBuilder.CreateFailStmt(node)
@@ -1259,13 +1267,7 @@ public class ResolverStmt {
             second.accept(r)
             sf.setSecond(r.getCurrentExpr())
         }
-        ASTExpr third = node.getThirdExpr()
-        SemaExpr thirdE = null
-        if third != null {
-            third.accept(r)
-            thirdE = r.getCurrentExpr()
-        }
-        ResolverStmt.checkFailOperands(r, node, sf, thirdE)
+        ResolverStmt.checkFailOperands(r, node, sf)
         SemaBlockStmt blk = r.getCurrentSemaBlock()
         if blk != null {
             blk.addContent(sf)
@@ -1282,11 +1284,11 @@ public class ResolverStmt {
         r.setStmtExits(true)
         SemaHandleStmt h = e.getHandle()
         if h == null || h != r.getFailedHandle() {
-            r.diag(node.getLoc(), DiagID.err_sema_fail_error_place)
+            r.diag(node.getLoc(), DiagID.fail_error_place)
             return
         }
         if node.getSecondExpr() != null {
-            r.diag(node.getSecondExpr().getLoc(), DiagID.err_sema_fail_error_alone)
+            r.diag(node.getSecondExpr().getLoc(), DiagID.fail_error_alone)
             return
         }
         h.keep()
@@ -1304,20 +1306,17 @@ public class ResolverStmt {
     // `int` implicitly needs a cast (`fail 3000000000` wrapped to a negative
     // code, and the process exited 0). A float, a bool, a struct and an
     // array are not operands; neither are two codes or messages, of which only
-    // the last was kept. `thirdE` is the third operand, always one too many.
-    public static void checkFailOperands(const Resolver r, const ASTFailStmt node, const SemaFailStmt sf,
-            const SemaExpr thirdE) {
+    // the last was kept. A third operand is the parser's error.
+    public static void checkFailOperands(const Resolver r, const ASTFailStmt node, const SemaFailStmt sf) {
         List<ASTExpr> asts = new List<ASTExpr>()
         List<SemaExpr> ops = new List<SemaExpr>()
         asts.add(node.getFirstExpr())
         ops.add(sf.getFirst())
         asts.add(node.getSecondExpr())
         ops.add(sf.getSecond())
-        asts.add(node.getThirdExpr())
-        ops.add(thirdE)
         bool code = false
         bool msg = false
-        for i in 0..2 {
+        for i in 0..1 {
             ASTExpr a = asts.get(i)
             SemaExpr e = ops.get(i)
             SemaType t = null
@@ -1329,28 +1328,28 @@ public class ResolverStmt {
                 SemaClassType c = t.asClass()
                 if t.isInteger() {
                     if code {
-                        r.diagStr(loc, DiagID.err_sema_fail_twice, "code")
+                        r.diagStr(loc, DiagID.fail_twice, "code")
                     }
                     code = true
                     ResolverStmt.checkFailCode(r, loc, e, t)
                     ResolverStmt.checkFailZero(r, loc, e)
                 } elsif t.isEnum() {
                     if code {
-                        r.diagStr(loc, DiagID.err_sema_fail_twice, "code")
+                        r.diagStr(loc, DiagID.fail_twice, "code")
                     }
                     code = true
                     ResolverStmt.checkFailZero(r, loc, e)
                 } elsif t.isString() {
                     if msg {
-                        r.diagStr(loc, DiagID.err_sema_fail_twice, "string message")
+                        r.diagStr(loc, DiagID.fail_twice, "string message")
                     }
                     msg = true
                 } elsif c != null && c.getClassKind() != SemaClassKind.STRUCT {
-                    r.diagStr(loc, DiagID.err_sema_fail_object, t.getName())
+                    r.diagStr(loc, DiagID.fail_object, t.getName())
                     // reported here: not again as a `this` used as a value
                     r.takeThisReceiver(a)
                 } else {
-                    r.diagStr(loc, DiagID.err_sema_fail_operand, t.getName())
+                    r.diagStr(loc, DiagID.fail_operand, t.getName())
                 }
             }
         }
@@ -1375,7 +1374,7 @@ public class ResolverStmt {
             fits = intLiteralFits(r.getLitRaw(), r.isLitNeg(), it.getRank())
         }
         if fits == false {
-            r.diagStr(loc, DiagID.err_sema_fail_code_range, t.getName())
+            r.diagStr(loc, DiagID.fail_code_type, t.getName())
         }
     }
 
@@ -1402,16 +1401,13 @@ public class ResolverStmt {
                 what = "{et.getName()}.{z.getName()}"
             }
         }
-        r.diagStr(loc, DiagID.err_sema_fail_zero, what)
+        r.diagStr(loc, DiagID.fail_zero, what)
     }
 
     // handle — guards a captured body region with a fresh error handler.
     public static void handleStmt(const Resolver r, const ASTHandleStmt node) {
         r.enterHandle()
-        SemaError eh = SemaBuilder.CreateErrorHandler()
-        r.setCurrentErrorHandler(eh)
         SemaHandleStmt sh = SemaBuilder.CreateHandleStmt(node)
-        sh.setErrorHandler(eh)
         ASTBlockStmt hb = node.getHandle()
         SemaBlockStmt hblk = ResolverStmt.resolveBlock(r, hb)
         sh.setHandle(hblk)
@@ -1465,7 +1461,7 @@ public class ResolverStmt {
             }
         }
         if inSuiteTest == false {
-            r.diag(node.getLoc(), DiagID.err_parser_syntax_error)
+            r.diag(node.getLoc(), DiagID.unexpected_token)
             return
         }
 
@@ -1496,14 +1492,18 @@ public class ResolverStmt {
         }
         // `delete x` of a for-in variable deletes the object it holds: allowed
         ResolverExpr.noteWrite(r, e, false)
-        string why = deleteTargetProblem(re)
+        bool bad = false
+        DiagID why = DiagID.delete_this
+        string what = ""
+        bad, why, what = deleteTargetProblem(re)
         // a const field named bare (`delete f` in a method) carries no flag of its
         // own: writesConst judges it like the assignment does
-        if str.isEmpty(why) && ResolverExpr.writesConst(r, e, re) {
-            why = "the variable is declared 'const'"
+        if bad == false && ResolverExpr.writesConst(r, e, re) {
+            bad = true
+            why = DiagID.delete_const
         }
-        if str.isEmpty(why) == false {
-            r.diagStr(node.getLoc(), DiagID.err_sema_delete_target, why)
+        if bad {
+            r.diagStr(node.getLoc(), why, what)
             return
         }
         SemaBlockStmt blk = r.getCurrentSemaBlock()
@@ -1515,18 +1515,19 @@ public class ResolverStmt {
         }
     }
 
-    // deleteTargetProblem — why `re` cannot be deleted, or "" when it can.
-    public static string deleteTargetProblem(const SemaExpr re) {
+    // deleteTargetProblem — can `re` not be deleted, the diagnostic that says why, and its
+    // argument (the name of a struct type); false when it can.
+    public static bool, DiagID, string deleteTargetProblem(const SemaExpr re) {
         SemaKind k = re.getKind()
         if k == SemaKind.INSTANCE_VAR {
-            return "'this' cannot be deleted"
+            return true, DiagID.delete_this, ""
         }
         bool settable = k == SemaKind.LOCAL_VAR || k == SemaKind.PARAM_VAR
         if k == SemaKind.ATTRIBUTE || k == SemaKind.MEMBER {
             settable = true
         }
         if settable == false {
-            return "the target must be a variable or a field, so that it can be set to null"
+            return true, DiagID.delete_not_variable, ""
         }
         SemaType t = re.getType()
         SemaClassType cls = null
@@ -1534,26 +1535,28 @@ public class ResolverStmt {
             cls = t.asClass()
         }
         if cls == null {
-            return "the target is not a class or interface reference"
+            return true, DiagID.delete_not_object, ""
         }
         if cls.getClassKind() == SemaClassKind.STRUCT {
-            return "'{cls.getName()}' is a struct, released at the end of its scope"
+            return true, DiagID.delete_struct, cls.getName()
         }
         if re.isCaptured() {
-            return "the variable is captured by the lambda, which cannot set it to null"
+            return true, DiagID.delete_captured, ""
         }
         if re.isConstVar() {
-            return "the variable is declared 'const'"
+            return true, DiagID.delete_const, ""
         }
-        return ""
+        return false, DiagID.delete_this, ""
     }
 
+    // Refused outside a loop and a switch. It also tells an endless loop around it that it can
+    // be left.
     public static void breakStmt(const Resolver r, const ASTBreakStmt node) {
         // `break` leaves the innermost loop or switch; with neither around it has
         // nowhere to go, and codegen would branch to a block that does not exist.
         if r.getLoopDepth() == 0 {
             if r.getSwitchDepth() == 0 {
-                r.diag(node.getLoc(), DiagID.err_sema_break_outside_loop)
+                r.diag(node.getLoc(), DiagID.break_outside_loop)
             }
         }
         r.setSawBreak(true)
@@ -1564,9 +1567,10 @@ public class ResolverStmt {
         }
     }
 
+    // Refused outside a loop: unlike `break`, a switch is not enough.
     public static void continueStmt(const Resolver r, const ASTContinueStmt node) {
         if r.getLoopDepth() == 0 {
-            r.diag(node.getLoc(), DiagID.err_sema_continue_outside_loop)
+            r.diag(node.getLoc(), DiagID.continue_outside_loop)
         }
         SemaBlockStmt blk = r.getCurrentSemaBlock()
         if blk != null {
@@ -1615,6 +1619,6 @@ public void checkBornFull(const Resolver r, const SourceLocation loc, const Sema
         return
     }
     if ec.getClassKind() != SemaClassKind.STRUCT && ec.getDefaultConstructor() == null {
-        r.diagStr(loc, DiagID.err_sema_array_class_no_default_ctor, ec.getName())
+        r.diagStr(loc, DiagID.array_element_no_constructor, ec.getName())
     }
 }

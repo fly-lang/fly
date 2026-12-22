@@ -1,0 +1,2 @@
+main.fly:15:14: error[generic-method-override]
+'A'

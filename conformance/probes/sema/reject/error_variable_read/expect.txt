@@ -1,0 +1,2 @@
+main.fly:4:14: error[error-variable-read]
+'e'

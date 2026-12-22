@@ -1,0 +1,2 @@
+main.fly:2:9: error[reserved-word]
+'delete'

@@ -1,2 +1,0 @@
-'area' must be declared 'nofail': the method it overrides of 'Shape' is
-'name' must be declared 'nofail': the method it overrides of 'Named' is

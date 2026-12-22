@@ -316,6 +316,51 @@ suite OptimizedTrapSuite {
                 fail 1, "a deleted SlotBox's slot was given to an Account"
             }
         }
+        // the optimized `delete` looks at the object's slot itself, where a build
+        // without the optimizer asks the runtime (fly-lang/fly#539): the checks are
+        // the same ones
+        case "an object deleted twice": {
+            CallBox a = new CallBox()
+            CallBox b = a
+            delete a
+            delete b
+        } expect fail 134, "double delete of a 'CallBox' at compiler/test/traps/OptimizedTrapSuite.fly:326:13"
+        case "a destructor deleting its own object": {
+            Link a = new Link()
+            a.next = a
+            delete a
+        } expect fail 134, "double delete of a 'Link' at compiler/test/traps/OptimizedTrapSuite.fly:550:9"
+        // slots and small arrays given back are taken again, and none twice: every
+        // object still holds what was written in it
+        case "objects and arrays made and deleted in turns": {
+            Link[1000] links
+            long sum = 0
+            for round in 1..50 {
+                for i in 0..999 {
+                    if (i + round) % 3 != 0 {
+                        Link old = links[i]
+                        delete old
+                        Link made = new Link()
+                        made.room(i % 10 + 1)
+                        made.marks[0] = i * round
+                        links[i] = made
+                    }
+                }
+                for i in 0..999 {
+                    if (i + round) % 3 != 0 {
+                        Link at = links[i]
+                        sum = sum + at.marks[0] - i * round
+                    }
+                }
+            }
+            for i in 0..999 {
+                Link old = links[i]
+                delete old
+            }
+            if sum != 0 {
+                fail 2, "an object or an array was handed out twice"
+            }
+        }
     }
 
     // fly-lang/fly#331: the values of conversions and comparisons hold after the
@@ -360,6 +405,56 @@ suite OptimizedTrapSuite {
         }
     }
 
+    // fly-lang/fly#544: the optimizer is told which reads and writes cannot overlap. The
+    // ones that do must still see each other: a field through two classes, an array
+    // replaced while it is read, an element written through another name.
+    void overlapTest() {
+        case "a field written through the base class is read through the derived one": {
+            Wide w = new Wide()
+            Narrow n = w
+            int sum = 0
+            for i in 1..1000 {
+                n.count = i
+                sum = sum + w.count
+                w.extra = i
+                sum = sum - n.count
+            }
+            delete w
+            if sum != 0 {
+                fail 3, "a field kept an old value"
+            }
+        }
+        case "an array replaced in a loop is read with its new length": {
+            Wide w = new Wide()
+            int[4] small
+            w.items = small
+            long total = 0
+            for i in 1..200 {
+                int[i + 4] grown
+                grown[i + 3] = i
+                w.items = grown
+                total = total + w.items[i + 3]
+            }
+            delete w
+            if total != 20100 {
+                fail 4, "an array was read by its old length"
+            }
+        }
+        case "an element written through another name of the array": {
+            long[8] a
+            long[] b = a
+            long total = 0
+            for i in 0..7 {
+                a[i] = i
+                b[i] = b[i] + 10
+                total = total + a[i]
+            }
+            if total != 108 {
+                fail 5, "an element kept an old value"
+            }
+        }
+    }
+
     // fly-lang/fly#371: a read guarded by an `if` in a loop stays under its guard
     // after the optimizer: a key with no data at all, and a one-byte key
     void guardedReadTest() {
@@ -377,6 +472,25 @@ suite OptimizedTrapSuite {
                 fail 9, "the pad of a one-byte key is wrong"
             }
         }
+    }
+
+    // fly-lang/fly#541: a helper of the suite called without `this.` gets `this`
+    void bareCallTest() {
+        case "a helper called without this": {
+            if bareOuter() != 42 {
+                fail 10, "a helper called without this did not read its field"
+            }
+        }
+    }
+
+    int bareSeed = 41
+
+    int bareInner() {
+        return this.bareSeed
+    }
+
+    int bareOuter() {
+        return bareInner() + 1
     }
 }
 
@@ -419,4 +533,32 @@ private int trapPadSum(const string key, const int bits) {
     }
     mem.free(ip, block)
     return sum
+}
+
+// a node that deletes what it refers to, and holds a small array
+public class Link {
+
+    public Link next
+    public int[] marks
+
+    public void room(const int n) {
+        int[n] marks
+        this.marks = marks
+    }
+
+    delete() {
+        delete this.next
+    }
+}
+
+// A class and one that extends it: the fields of the first keep their place in the second.
+public class Narrow {
+
+    public int count
+    public int[] items
+}
+
+public class Wide : Narrow {
+
+    public int extra
 }

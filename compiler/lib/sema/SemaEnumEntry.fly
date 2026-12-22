@@ -4,15 +4,13 @@ import fly.compiler.sema.SemaVisitor
 import fly.compiler.sema.SemaKind
 import fly.compiler.sema.SemaExpr
 import fly.compiler.sema.SemaType
-import fly.compiler.sema.SemaComment
 import fly.compiler.ast.ASTEnumEntry
 
-// SemaEnumEntry — a resolved enum value: its AST entry, its value and its comment.
+// SemaEnumEntry — a resolved enum value: its AST entry and its value.
 public class SemaEnumEntry : SemaExpr {
 
     ASTEnumEntry entryAst
     long value
-    SemaComment comment
 
     public SemaEnumEntry(const ASTEnumEntry entryAst, const SemaType type) {
         super(SemaKind.ENUM_ENTRY, type)
@@ -38,12 +36,6 @@ public class SemaEnumEntry : SemaExpr {
     }
     public void setValue(const long value) {
         this.value = value
-    }
-    public SemaComment getComment() {
-        return this.comment
-    }
-    public void setComment(const SemaComment comment) {
-        this.comment = comment
     }
     public void accept(const SemaVisitor v) {
         v.visit(this)

@@ -1,0 +1,2 @@
+main.fly:11:9: error[function-value-ambiguous]
+'size'

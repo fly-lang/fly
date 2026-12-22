@@ -1,0 +1,6 @@
+main.fly:4:16: error[number-range]
+'1e400'
+'double'
+main.fly:5:16: error[number-range]
+'2.5E+999'
+'double'

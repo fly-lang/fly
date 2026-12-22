@@ -1,0 +1,3 @@
+class-members
+class-declaration
+interface-declaration

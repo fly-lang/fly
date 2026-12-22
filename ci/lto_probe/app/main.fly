@@ -1,0 +1,21 @@
+import fly.data.List
+import fly.os.io
+import fly.str
+import probe.ltosum
+
+// A program that calls a library of its own, the standard library and the
+// runtime: with --lto it prints what it prints without (ci/*/test_lto,
+// fly-lang/fly#547).
+void main() {
+    List<int> xs = new List<int>()
+    for i in 0..999 {
+        xs.add(ltosum.ltoAdd(i, 1))
+    }
+    long total = 0
+    for v in xs {
+        total = total + v
+    }
+    string word = str.toUpper("fused")
+    io.printLn("lto total={total} {word} {str.len(word)}")
+    delete xs
+}

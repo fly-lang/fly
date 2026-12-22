@@ -1,0 +1,46 @@
+main.fly:11:5: error[type-mismatch]
+'long'
+'Node'
+main.fly:16:18: error[type-mismatch]
+'byte'
+'Node'
+main.fly:18:19: error[type-mismatch]
+'short'
+'Node'
+main.fly:20:20: error[type-mismatch]
+'ushort'
+'Node'
+main.fly:22:17: error[type-mismatch]
+'int'
+'Node'
+main.fly:24:18: error[type-mismatch]
+'uint'
+'Node'
+main.fly:26:18: error[type-mismatch]
+'long'
+'Node'
+main.fly:28:19: error[type-mismatch]
+'ulong'
+'Node'
+main.fly:30:21: error[type-mismatch]
+'pointer'
+'Node'
+main.fly:32:19: error[type-mismatch]
+'float'
+'Node'
+main.fly:34:20: error[type-mismatch]
+'double'
+'Node'
+main.fly:35:17: error[type-mismatch]
+'int'
+'Node'
+main.fly:37:7: error[type-mismatch]
+'long'
+'Node'
+main.fly:39:9: error[type-mismatch]
+'long'
+'Node'
+main.fly:40:18: error[type-mismatch]
+'long'
+'Node'
+!backend

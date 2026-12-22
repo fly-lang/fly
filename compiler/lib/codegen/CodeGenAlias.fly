@@ -1,0 +1,245 @@
+namespace fly.compiler.codegen
+
+import fly.compiler.codegen.CodeGenModule
+import llvm.api.*
+import fly.data.List
+
+// ─────────────────────────────────────────────────────────────────────────────
+// CodeGenAlias — what Fly's types say about which reads and writes cannot touch
+// the same memory, told to LLVM (fly-lang/fly#544). Without it the optimizer
+// must take every store for a store that may change anything: after
+// `flags[k] = false` it read the array's address and length again, at every
+// turn of a loop.
+//
+// It runs over a finished module, before the optimizer, and gives a `!tbaa` tag
+// to the loads and stores of a number or an address that it can place:
+//
+//   field N        through `getelementptr %Class, p, 0, N`: field N of an object
+//                  or of a struct, of any class
+//   array data     through `getelementptr %array, p, 0, 0`
+//   array length   through `getelementptr %array, p, 0, 1`
+//   element <T>    through `getelementptr T, data, i`, T a bool, a number of 16
+//                  bits or more or an address: an element of an array of T
+//
+// Two accesses with different tags never overlap:
+//   - an object is { table, fields… }, the fields of its base classes first: a
+//     field keeps its number in every class that inherits it, so two different
+//     numbers are two different places of an object, and two objects share none;
+//   - an array's address and length are never a field read as a number, and an
+//     array's elements live in a buffer of their own, never in an object;
+//   - the buffer of an `int[]` is never the buffer of a `long[]`.
+// Everything else has no tag, and LLVM goes on assuming it may touch anything:
+// what the std and the runtime read through a `pointer` (bytes at an offset), the
+// elements of a `byte[]` or a `bool[]`, a string, the failure slot, a whole
+// struct copied at once.
+// ─────────────────────────────────────────────────────────────────────────────
+public class CodeGenAlias {
+
+    // what an instruction is (LLVMOpcode)
+    static const int LOAD = 27
+    static const int STORE = 28
+
+    // what a type is (LLVMTypeKind)
+    static const int FLOAT = 2
+    static const int DOUBLE = 3
+    static const int INTEGER = 8
+    static const int STRUCT = 10
+    static const int POINTER = 12
+
+    // the tags after the ones of the fields
+    static const int FIELDS = 64
+    static const int DATA = 64
+    static const int LENGTH = 65
+    static const int ELEMENTS = 66
+
+    CodeGenModule cgm
+    LLVM llvm
+    pointer ctx
+    pointer root
+    pointer zero
+    int kind
+    List<pointer> tags
+
+    public CodeGenAlias(const CodeGenModule cgm) {
+        this.cgm = cgm
+        this.llvm = cgm.getCg().getLLVM()
+        this.ctx = cgm.getCtx()
+        this.kind = this.llvm.mdKind(this.ctx, "tbaa")
+        List<pointer> one = new List<pointer>()
+        one.add(this.llvm.mdString(this.ctx, "fly"))
+        this.root = this.node(one)
+        delete one
+        pointer i64t
+        this.llvm.int64TypeInContext(this.ctx, i64t)
+        pointer z
+        this.llvm.constInt(i64t, 0, false, z)
+        pointer zm
+        this.llvm.valueAsMetadata(z, zm)
+        this.zero = zm
+        this.tags = new List<pointer>()
+        for i in 0..79 {
+            this.tags.add(0)
+        }
+    }
+
+    delete() {
+        delete this.tags
+    }
+
+    // The metadata node of `parts`.
+    pointer node(const List<pointer> parts) {
+        pointer buf = this.cgm.getCg().packAddrs(parts)
+        pointer made = this.llvm.mdNode(this.ctx, buf, (int)parts.size())
+        this.cgm.getCg().freeBuf(buf, (int)parts.size())
+        return made
+    }
+
+    // tag — the tag number `n`, named `name`, as an instruction takes it: made once.
+    pointer tag(const int n, const string name) {
+        pointer known = this.tags.get(n)
+        if known != 0 {
+            return known
+        }
+        // the type: { name, the root, 0 }; the tag: { the type, the type, 0 }
+        List<pointer> parts = new List<pointer>()
+        parts.add(this.llvm.mdString(this.ctx, name))
+        parts.add(this.root)
+        parts.add(this.zero)
+        pointer type = this.node(parts)
+        parts.clear()
+        parts.add(type)
+        parts.add(type)
+        parts.add(this.zero)
+        pointer made = this.llvm.mdValue(this.ctx, this.node(parts))
+        delete parts
+        this.tags.set(n, made)
+        return made
+    }
+
+    // elementTag — the tag of an element of an array of `ty`, 0 when it gets none.
+    pointer elementTag(const pointer ty) {
+        int k = this.llvm.typeKindOf(ty)
+        if k == CodeGenAlias.POINTER {
+            return this.tag(CodeGenAlias.ELEMENTS, "element address")
+        }
+        if k == CodeGenAlias.FLOAT {
+            return this.tag(CodeGenAlias.ELEMENTS + 1, "element float")
+        }
+        if k == CodeGenAlias.DOUBLE {
+            return this.tag(CodeGenAlias.ELEMENTS + 2, "element double")
+        }
+        if k == CodeGenAlias.INTEGER {
+            int w = this.llvm.intWidthOf(ty)
+            // 1 bit is a `bool[]`; 8 bits are also the bytes the std reads at an
+            // offset from a `pointer`, which may be anything: no tag
+            if w == 1 {
+                return this.tag(CodeGenAlias.ELEMENTS + 6, "element bool")
+            }
+            if w == 16 {
+                return this.tag(CodeGenAlias.ELEMENTS + 3, "element 16")
+            }
+            if w == 32 {
+                return this.tag(CodeGenAlias.ELEMENTS + 4, "element 32")
+            }
+            if w == 64 {
+                return this.tag(CodeGenAlias.ELEMENTS + 5, "element 64")
+            }
+        }
+        return 0
+    }
+
+    // scalar — is `ty` a number or an address: what a tag is given to.
+    bool scalar(const pointer ty) {
+        int k = this.llvm.typeKindOf(ty)
+        return k == CodeGenAlias.POINTER || k == CodeGenAlias.INTEGER || k == CodeGenAlias.FLOAT ||
+                k == CodeGenAlias.DOUBLE
+    }
+
+    // tagOf — the tag of an access of a `ty` at `at`, 0 when `at` is not one of
+    // the places above.
+    pointer tagOf(const pointer at, const pointer ty) {
+        pointer gep = this.llvm.asGEP(at)
+        if gep == 0 {
+            return 0
+        }
+        pointer through = this.llvm.gepSourceType(gep)
+        int n = this.llvm.numOperands(gep)
+        if n == 2 {
+            // an element: the step is the type read
+            if through != ty {
+                return 0
+            }
+            return this.elementTag(ty)
+        }
+        if n != 3 || this.llvm.typeKindOf(through) != CodeGenAlias.STRUCT {
+            return 0
+        }
+        if this.llvm.literalStruct(through) || through == this.cgm.getErrorTy() ||
+                through == this.cgm.getStringTy() || through == this.cgm.getFnValTy() {
+            return 0
+        }
+        pointer first
+        this.llvm.getOperand(gep, 1, first)
+        pointer second
+        this.llvm.getOperand(gep, 2, second)
+        pointer c1 = this.llvm.asConstInt(first)
+        pointer c2 = this.llvm.asConstInt(second)
+        if c1 == 0 || c2 == 0 || this.llvm.constIntOf(c1) != 0 {
+            return 0
+        }
+        int field = this.llvm.constIntOf(c2)
+        if through == this.cgm.getArrayTy() {
+            if field == 0 {
+                return this.tag(CodeGenAlias.DATA, "array data")
+            }
+            return this.tag(CodeGenAlias.LENGTH, "array length")
+        }
+        if field < 0 || field >= CodeGenAlias.FIELDS {
+            return 0
+        }
+        return this.tag(field, "field {field}")
+    }
+
+    // run — every load and store of the module that can be placed gets its tag.
+    public void run() {
+        pointer f
+        this.llvm.getFirstFunction(this.cgm.getModule(), f)
+        while f != 0 {
+            pointer bb
+            this.llvm.getFirstBasicBlock(f, bb)
+            while bb != 0 {
+                pointer inst
+                this.llvm.getFirstInstruction(bb, inst)
+                while inst != 0 {
+                    int op = this.llvm.opcodeOf(inst)
+                    pointer at = 0
+                    pointer ty = 0
+                    if op == CodeGenAlias.LOAD {
+                        this.llvm.getOperand(inst, 0, at)
+                        this.llvm.typeOf(inst, ty)
+                    } elsif op == CodeGenAlias.STORE {
+                        pointer value
+                        this.llvm.getOperand(inst, 0, value)
+                        this.llvm.typeOf(value, ty)
+                        this.llvm.getOperand(inst, 1, at)
+                    }
+                    if at != 0 && this.scalar(ty) {
+                        pointer tag = this.tagOf(at, ty)
+                        if tag != 0 {
+                            this.llvm.setMetadata(inst, this.kind, tag)
+                        }
+                    }
+                    pointer next
+                    this.llvm.getNextInstruction(inst, next)
+                    inst = next
+                }
+                pointer nextBB
+                this.llvm.getNextBasicBlock(bb, nextBB)
+                bb = nextBB
+            }
+            pointer nextF
+            this.llvm.getNextFunction(f, nextF)
+            f = nextF
+        }
+    }
+}

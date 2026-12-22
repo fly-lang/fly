@@ -8,6 +8,7 @@ import fly.str
 // are inlined literals.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// One record: the constructor opens it, the `attr` methods fill it, `end` gives its text.
 public class Logger {
     string buf
     bool isEmpty
@@ -29,6 +30,7 @@ public class Logger {
         this.isEmpty = false
     }
 
+    // An entry written `key=true` or `key=false`.
     public void attrBool(const string key, const bool val) {
         string v = "false"
         if val {

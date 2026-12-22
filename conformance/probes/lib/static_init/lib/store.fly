@@ -1,0 +1,84 @@
+namespace probe.sinit.store
+
+import fly.str
+
+// The archive side of the probe (fly-lang/fly#529, see compiler/test/probes/LibProbeSuite.fly):
+// a class whose static initializers are not constants. They run in this
+// library, once, when the program starts it before its own `main`; the header names
+// the routine (`// fly-start`), and the real initializers do not appear.
+public class Store {
+
+    public static int opened = 0
+    public static string name = Store.open("store")
+    public static int stock = Store.count()
+    public static const int LIMIT = 50
+    private static int hidden = stock + 1
+
+    public static string open(const string what) {
+        opened = opened + 1
+        return str.concat("the ", what)
+    }
+
+    public static int count() {
+        return 40
+    }
+
+    public static int secret() {
+        return hidden
+    }
+}
+
+// Shape, Shapes — static fields of a struct type (fly-lang/fly#503): with a value,
+// without one, without one when the members have their own, and of a generic class.
+public struct Side {
+    int from
+    int to
+}
+
+public struct Shape {
+    int id
+    string name
+    string[] tags
+    Side side
+}
+
+public struct Preset {
+    int size = 7
+    string unit = "mm"
+}
+
+public class Shapes {
+
+    public static Shape first = {id = 1, name = "one", tags = {"a", "b"}, side = {from = 2, to = 3}}
+    public static Shape empty
+    public static Preset preset
+    public static int[3] slots
+
+    public static int slot(const int i) {
+        return slots[i]
+    }
+
+    public static string label() {
+        return "{first.id} {first.name} {first.tags[0]} {first.side.to}"
+    }
+
+    public static int size() {
+        return preset.size
+    }
+}
+
+public class Pile<T> {
+
+    public static Side top = {from = 5, to = 6}
+    public static Preset preset
+
+    T item
+
+    public Pile(const T v) {
+        this.item = v
+    }
+
+    public int topTo() {
+        return top.to
+    }
+}

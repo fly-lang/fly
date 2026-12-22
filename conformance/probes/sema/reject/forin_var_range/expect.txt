@@ -1,0 +1,2 @@
+main.fly:5:13: error[loop-variable-assign]
+'i'

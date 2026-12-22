@@ -5,6 +5,7 @@ import fly.os.time.Zone
 import fly.os.time.Time
 import fly.os.time.Duration
 import fly.str
+import fly.sync
 import fly.assert
 import fly.os.time.TimeError
 
@@ -97,6 +98,21 @@ suite OsTimeSuite {
             time.sleep(z)
             assert.assertEqL(z.nsec, 0, 110)
         }
+        case "a sleep past 2^32 milliseconds does not end at once (fly-lang/fly#517)": {
+            // Windows waited the time modulo 2^32 ms: not at all. A thread stops the
+            // program while it sleeps; a sleep that ends gets there first
+            sync.Thread t = sync.spawn(() {
+                Duration pause = new Duration()
+                pause.nsec = 300000000
+                time.sleep(pause)
+                fail 111, "still asleep"
+            })
+            delete t
+            Duration long49 = new Duration()
+            long49.nsec = 4294967296000000                     // 49.7 days
+            time.sleep(long49)
+            fail 112, "the sleep ended"
+        } expect fail 111, "still asleep"
     }
 
     // ── unix / unixNano / fromUnix / fromUnixNano ────────────────────────────

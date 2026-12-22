@@ -26,7 +26,7 @@
 # directory is built with --test against them and its cases must pass.
 #
 # The probes whose two sides are built by the compiler under test
-# (compiler/probes/lib) are cases of compiler/test/probes/LibProbeSuite.fly
+# (conformance/probes/lib) are cases of compiler/test/probes/LibProbeSuite.fly
 # (fly-lang/fly#305), run with the compiler's suites. What stays here is the side
 # only a script can build: a library compiled by the seed.
 #
@@ -36,7 +36,11 @@
 #   fly-lang/fly#288); back from 0.17, whose seed spells them as the tree does
 #   (fly-lang/fly#308). Suspended again on the 0.22 line, whose seed (0.21.0)
 #   lent the values of the parameters that are not `const` (fly-lang/fly#502); back
-#   from 0.23, whose seed has the header ABI of the tree.
+#   from 0.23, whose seed has the header ABI of the tree. On the 0.24 line the
+#   static fields of a library get their values before `main`, where a library of
+#   the 0.23.0 seed waits for the first use (fly-lang/fly#529): its header is
+#   REFUSED, and the probe checks that it is, until the seed is 0.24.0
+#   ($seedRefused).
 #
 # STAGE selects the self-host under test (default 2, the compiler that ships).
 # -----------------------------------------------------------------------------
@@ -73,6 +77,8 @@ if (-not (Test-Path $STDLIB)) { $STDLIB = Join-Path (Split-Path (Split-Path $FLY
 $OUT = '.fly/bootstrap/test/abi'
 New-Item -ItemType Directory -Force $OUT | Out-Null
 
+# a library of the seed sets its static fields later: see above
+$seedRefused = $true
 $failed = 0
 $passed = 0
 $probes = @(Get-ChildItem 'ci/abi_probes' -Directory -ErrorAction SilentlyContinue | Sort-Object Name)
@@ -144,6 +150,16 @@ foreach ($probe in $probes) {
     $exe = Join-Path $dir "$stem.exe"
     & $FLY @FLY_TARGET_ARGS --src-dir (Join-Path $probe.FullName 'prog') `
            -o "$stem.exe" --out-dir $dir @libArgs -L $STDLIB *> "$dir/compile.log"
+    if ($seedSide -and $seedRefused) {
+        if ($LASTEXITCODE -ne 0 -and (Select-String -Path "$dir/compile.log" -SimpleMatch 'was written by an older Fly' -Quiet)) {
+            Write-Host "  ok    $name (refused: a library of the seed starts in another way)"
+            $passed++
+        } else {
+            Write-Host "  FAIL  $name - a library built by the seed was not refused"
+            $failed++
+        }
+        continue
+    }
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path $exe)) {
         Write-Host "  FAIL  $name (program, exit $LASTEXITCODE)"
         Get-Content $dir/compile.log | Select-Object -Last 8 | ForEach-Object { "        $_" }

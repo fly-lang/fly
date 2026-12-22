@@ -1,0 +1,1 @@
+main.fly:12:9: error[delete-const]

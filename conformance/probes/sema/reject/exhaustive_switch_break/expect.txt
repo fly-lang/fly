@@ -1,0 +1,3 @@
+main.fly:7:1: error[missing-return]
+'pick'
+!does not handle

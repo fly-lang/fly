@@ -68,7 +68,15 @@ sums() {
 mkdir -p "$T/rel-$V"
 # the stage, without what a release leaves out; at the lowest compression
 tar -cf - -C "$R" --exclude lib/compiler bin lib | gzip -1 > "$T/rel-$V/fly-$V-$P.tar.gz"
+# a stand-in for the system files of this platform, for --platform (fly-lang/fly#537),
+# and for the release of Windows (a zip): what is checked is there
+mkdir -p "$T/tree-sysroot/licenses" "$T/tree-win/lib"
+echo stand-in > "$T/tree-sysroot/licenses/README"
+tar -czf "$T/rel-$V/fly-$V-sysroot-$P.tar.gz" -C "$T/tree-sysroot" licenses
+echo stand-in > "$T/tree-win/lib/fly_runtime_lib.lib"
+(cd "$T/tree-win" && python3 -I -m zipfile -c "$T/rel-$V/fly-$V-win-x64.zip" lib)
 sums "$T/rel-$V"
+printf '%s  %s\n' "$(sha256_of "$T/rel-$V/fly-$V-win-x64.zip")" "fly-$V-win-x64.zip" >> "$T/rel-$V/SHA256SUMS"
 # stand_in VERSION [SAYS] - another version: a fly that only says its version
 stand_in() {
     mkdir -p "$T/tree-$1/bin" "$T/rel-$1"
@@ -329,6 +337,33 @@ MANIFEST
     wants "$(script --from "$T/rel-$NEW")" "a good attestation" "Checked the SHA-256 and the attestation" rc=0
     EXTRA=(X=)
     ok "the attestation: checked when gh is signed in, a failed one stops the install"
+
+    # the release of another platform, which `fly build --platform` links
+    # (fly-lang/fly#227): this machine's archive stands in for it
+    if ! is_macos; then
+        wants "$(script --platform "$P" --from "$T/rel-$V")" "--platform without a version" "--platform needs --version" rc=1
+        wants "$(script --platform beos --version "$V" --from "$T/rel-$V")" "--platform beos" "Fly builds for" rc=1
+        wants "$(script --platform macos-arm64 --version "$V" --from "$T/rel-$V")" "--platform macos-arm64" \
+            "is built on a Mac" rc=1
+        wants "$(script --platform "$P" --version "$NEW" --from "$T/rel-$NEW")" "--platform of an archive with no runtime" \
+            "has no lib/fly_runtime_lib" rc=1
+        [ ! -e "$F/platforms/$NEW" ] || fail "a refused --platform left platforms/$NEW"
+        before="$(now)"
+        wants "$(script --platform "$P" --version "$V" --from "$T/rel-$V")" "--platform" "for $P is in" rc=0
+        [ -f "$F/platforms/$V/$P/lib/fly_runtime_lib.a" ] || fail "--platform left no platforms/$V/$P/lib/fly_runtime_lib.a"
+        [ "$(now)" = "$before" ] || fail "--platform changed the current version"
+        [ -f "$F/platforms/$V/$P/sysroot/licenses/README" ] || fail "--platform left no sysroot/licenses/README"
+        wants "$(script --platform "$P" --version "$V" --from "$T/rel-$V")" "--platform again" "already in" rc=0
+        rm -rf "$F/platforms/$V/$P/sysroot"
+        wants "$(script --platform "$P" --version "$V" --from "$T/rel-$V")" "--platform without its system files" \
+            "for $P is in" rc=0
+        [ -f "$F/platforms/$V/$P/sysroot/licenses/README" ] || fail "--platform did not bring the system files back"
+        wants "$(script --platform win-x64 --version "$V" --from "$T/rel-$V")" "--platform win-x64" "for win-x64 is in" rc=0
+        [ -f "$F/platforms/$V/win-x64/lib/fly_runtime_lib.lib" ] || fail "--platform win-x64 left no lib/fly_runtime_lib.lib"
+        [ ! -e "$F/platforms/$V/win-x64/sysroot" ] || fail "--platform win-x64 made a sysroot/"
+        no_leftover "--platform"
+        ok "--platform: another platform's release and its system files into platforms/, checked like an install"
+    fi
 
     wants "$(script --from "$T/rel-$OLD")" "a version before the commands" "Fly $OLD is installed" "Fly $OLD has no \`fly upgrade\`" rc=0
     wants "$(script --from "$T/rel-$V")" "the way back from it" "Fly $V was already installed" rc=0

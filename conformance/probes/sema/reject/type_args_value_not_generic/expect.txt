@@ -1,0 +1,2 @@
+main.fly:7:14: error[not-generic]
+'a'

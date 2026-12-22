@@ -1,0 +1,8 @@
+float add(const float f0, const double d) {
+    float f = f0
+    f += d
+    return f
+}
+
+void main() {
+}

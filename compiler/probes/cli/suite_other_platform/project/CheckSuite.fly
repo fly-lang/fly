@@ -1,0 +1,7 @@
+suite CheckSuite {
+
+    void aTest() {
+        case "a": {
+        }
+    }
+}

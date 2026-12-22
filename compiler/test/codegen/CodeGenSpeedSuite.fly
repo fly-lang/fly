@@ -1,0 +1,307 @@
+namespace fly.compiler.codegen.test.speed
+
+import fly.assert
+import fly.compiler.ast.*
+import fly.compiler.basic.*
+import fly.compiler.basic.quiet
+import fly.compiler.codegen.*
+import fly.compiler.parser.*
+import fly.compiler.sema.*
+import fly.data.List
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// CodeGenSpeedSuite — what the generated code tells LLVM, and which calls it makes, so
+// that a program runs fast with every check on (fly-lang/fly#534, fly-lang/fly#535): the
+// calls of a failure cost nothing when LLVM decides what to inline; the slots a caller
+// makes for one call are `noalias`; `delete` asks the heap once; an array comes from
+// the runtime; a method nothing overrides is called by name behind a comparison; the
+// usual `new`, `delete` and small array are functions of the module (fly-lang/fly#539); the
+// key of the hashes is read without a call (fly-lang/fly#545); the reads and writes that cannot
+// overlap are told to LLVM (fly-lang/fly#544).
+// ─────────────────────────────────────────────────────────────────────────────
+
+// speedIR — the code of `src` as it is before LLVM's optimizer, generated for -O`level`; with a
+// level below 0, for -O0 and with the tags of CodeGenAlias.
+string speedIR(const string src, const int level) {
+    Parser p = new Parser(src)
+    ASTModule m = p.parseModule("t")
+    assert.assertTrue(p.isSuccess(), 91)
+    DiagnosticsEngine diags = p.getDiags()
+    List<ASTModule> mods = new List<ASTModule>()
+    mods.add(m)
+    SemaContext ctx = new SemaContext(diags)
+    List<SemaModule> res = ctx.Resolve(mods, false)
+    assert.assertFalse(diags.hasErrorOccurred(), 92)
+    CodeGenModule cgm = new CodeGenModule("t")
+    CodeGenOptions o = new CodeGenOptions()
+    o.setOptLevel(level)
+    cgm.setCodeGenOpts(o)
+    cgm.generate(ctx.getReg())
+    bool ok = false
+    assert.assertStr(cgm.verifyMsg(ok), "", 93)
+    if level < 0 {
+        // what the optimizer is given: the reads and writes that cannot overlap, tagged
+        CodeGenAlias alias = new CodeGenAlias(cgm)
+        alias.run()
+        delete alias
+        assert.assertStr(cgm.verifyMsg(ok), "", 94)
+    }
+    cgm.emitIR("/tmp/cg/speed.ll")
+    string ir = quiet.readStr("/tmp/cg/speed.ll")
+    delete o
+    delete cgm
+    delete ctx
+    delete mods
+    delete p
+    return ir
+}
+
+// count — how many times `part` is in `text`.
+int count(const string text, const string part) {
+    int n = 0
+    int from = 0
+    bool more = true
+    while more {
+        int at = 0
+        more, at = str.findFrom(text, part, from)
+        if more {
+            n = n + 1
+            from = at + str.len(part)
+        }
+    }
+    return n
+}
+
+suite CodeGenSpeedSuite {
+
+    void failureTest() {
+        case "the call of a stop is cold and counts for nothing when a function is inlined": {
+            string ir = speedIR("
+                int twice(const int n) \{ return n + n \}
+                void main() \{ int r = twice(21)
+                    fail r
+                \}
+            ", 0)
+            assert.assertTrue(str.contains(ir, "call void @__fly_trap_at("), 11)
+            assert.assertTrue(str.contains(ir, "\"call-inline-cost\"=\"0\""), 12)
+            assert.assertTrue(str.contains(ir, " cold "), 13)
+        }
+        case "the message of a fail is copied by the runtime, not in place": {
+            string ir = speedIR("
+                void main() \{ fail 7, \"no\" \}
+            ", 0)
+            assert.assertTrue(str.contains(ir, "call void @err_keep("), 14)
+            assert.assertFalse(str.contains(ir, "@malloc"), 15)
+        }
+    }
+
+    void slotTest() {
+        case "the failure, a const value and the result are slots nothing else reaches": {
+            string ir = speedIR("
+                int add(const int a, int b) \{ return a + b \}
+                void main() \{ int x = 1
+                    fail add(2, x)
+                \}
+            ", 0)
+            // the failure, const a, not b (the caller's variable), the result
+            string slots = "(ptr noalias %0, ptr noalias captures(none) %1, ptr %2, ptr noalias captures(none) %3)"
+            assert.assertTrue(str.contains(ir, slots), 21)
+        }
+        case "an object given to a const parameter is not one": {
+            string ir = speedIR("
+                public class Box \{ int v \}
+                void use(const Box b) \{ \}
+                void main() \{ Box b = new Box()
+                    use(b)
+                    delete b
+                \}
+            ", 0)
+            assert.assertTrue(str.contains(ir, "(ptr noalias %0, ptr %1)"), 22)
+        }
+    }
+
+    void heapTest() {
+        case "delete asks the heap once, then gives the object back": {
+            string ir = speedIR("
+                public class Box \{ int v \}
+                void main() \{ Box b = new Box()
+                    delete b
+                \}
+            ", 0)
+            assert.assertEqI(count(ir, "call i32 @obj_begin("), 1, 31)
+            assert.assertFalse(str.contains(ir, "@obj_check"), 32)
+            assert.assertFalse(str.contains(ir, "@obj_dying"), 33)
+            assert.assertTrue(str.contains(ir, "define weak_odr i1 @__fly_delete...f_t.Box("), 34)
+            assert.assertTrue(str.contains(ir, "double delete of a 'Box'"), 35)
+        }
+        case "an array comes from the runtime and goes back to it": {
+            string ir = speedIR("
+                void main() \{ int n = 3
+                    int[n] a
+                    fail a[0] + 1
+                \}
+            ", 0)
+            assert.assertTrue(str.contains(ir, "call ptr @arr_alloc("), 36)
+            assert.assertTrue(str.contains(ir, "call void @arr_free("), 37)
+            assert.assertFalse(str.contains(ir, "@calloc"), 38)
+        }
+    }
+
+    void callTest() {
+        string src = "
+            public class Shape \{
+                public int sides() \{ return 0 \}
+            \}
+            public class Odd : Shape \{
+                public int sides() \{ return 3 \}
+                public int more() \{ return 1 \}
+            \}
+            void main() \{ Odd o = new Odd()
+                Shape s = o
+                int r = o.more() + s.sides()
+                delete o
+                fail r
+            \}
+        "
+        case "a method nothing overrides is called by name when the table holds it": {
+            string ir = speedIR(src, 2)
+            assert.assertTrue(str.contains(ir, "icmp eq ptr %vfn"), 41)
+            assert.assertEqI(count(ir, "call.known:"), 2, 42)       // more(), and the release of `delete o`
+            assert.assertTrue(str.contains(ir, "4more(ptr %"), 43)             // a call: the definition says noalias
+            // the table's own entry is still called when it is another: a deleted object
+            assert.assertEqI(count(ir, "call void %vfn"), 2, 44)
+        }
+        case "one a class of the program overrides goes through the table alone": {
+            string ir = speedIR(src, 2)
+            assert.assertFalse(str.contains(ir, "5sides(ptr %"), 45)
+        }
+        case "without the optimizer every call goes through the table": {
+            string ir = speedIR(src, 0)
+            assert.assertFalse(str.contains(ir, "call.known"), 46)
+        }
+    }
+
+    // fly-lang/fly#539: an optimized module takes and gives back the slots of
+    // objects and small arrays itself, and calls the runtime for every other case
+    void shortWayTest() {
+        const string src = "
+            public class Box \{ int v \}
+            void main() \{ Box b = new Box()
+                int[3] xs
+                xs[0] = 1
+                delete b
+                fail xs[0]
+            \}
+        "
+        case "new, delete and a small array have functions of the module": {
+            string ir = speedIR(src, 2)
+            assert.assertTrue(str.contains(ir, "define internal ptr @__fly_heap_new(i64 %0, ptr %1)"), 51)
+            assert.assertTrue(str.contains(ir, "define internal i32 @__fly_heap_begin(ptr %0)"), 52)
+            assert.assertTrue(str.contains(ir, "define internal void @__fly_heap_free(ptr %0)"), 53)
+            assert.assertTrue(str.contains(ir, "define internal ptr @__fly_heap_array(i64 %0)"), 54)
+            assert.assertTrue(str.contains(ir, "define internal void @__fly_heap_array_free(ptr %0)"), 55)
+            // the runtime is asked once where its state is
+            assert.assertTrue(str.contains(ir, "@__fly_heap_gate = internal global ptr null"), 56)
+        }
+        case "each of them calls the runtime for the case it does not do": {
+            string ir = speedIR(src, 2)
+            assert.assertEqI(count(ir, "call ptr @obj_alloc_in("), 1, 57)
+            assert.assertEqI(count(ir, "call i32 @obj_begin("), 1, 58)
+            assert.assertEqI(count(ir, "call void @obj_free("), 1, 59)
+            assert.assertEqI(count(ir, "call ptr @arr_alloc("), 1, 60)
+            assert.assertEqI(count(ir, "call void @arr_free("), 1, 61)
+        }
+        case "without the optimizer the runtime is called each time": {
+            string ir = speedIR(src, 0)
+            assert.assertFalse(str.contains(ir, "__fly_heap_"), 62)
+            assert.assertTrue(str.contains(ir, "call ptr @obj_alloc_in("), 63)
+        }
+    }
+
+    // fly-lang/fly#545: the key of the hashes is read from where the runtime keeps it,
+    // asked once, and not by a call for each hash
+    void hashTest() {
+        const string src = "
+            int spread(const long key) \{ return key.hash() \}
+            void main() \{ fail spread(7) \}
+        "
+        case "an optimized module reads the key of the hashes itself": {
+            string ir = speedIR(src, 2)
+            assert.assertTrue(str.contains(ir, "define internal i64 @fly.hash.seed()"), 71)
+            assert.assertTrue(str.contains(ir, "@fly.hash.seed.p = internal global ptr null"), 72)
+            assert.assertEqI(count(ir, "call ptr @hash_seed_cell("), 1, 73)
+            assert.assertFalse(str.contains(ir, "call i64 @hash_seed("), 74)
+        }
+        case "without the optimizer it calls the runtime": {
+            string ir = speedIR(src, 0)
+            assert.assertTrue(str.contains(ir, "call i64 @hash_seed("), 75)
+            assert.assertFalse(str.contains(ir, "fly.hash.seed"), 76)
+        }
+    }
+
+    // fly-lang/fly#567: a string's buffer is taken, given back and let go by functions of
+    // the module, which keep for the thread the slot it gave back last
+    void stringTest() {
+        const string src = "
+            string label(const int n) \{ return \"n=\{n\}\" \}
+            void main() \{
+                string t = label(7)
+                fail 1, t
+            \}
+        "
+        case "an optimized module takes and lets go a string's buffer itself": {
+            string ir = speedIR(src, 2)
+            assert.assertTrue(str.contains(ir, "define internal ptr @__fly_heap_buf(i64"), 95)
+            assert.assertTrue(str.contains(ir, "define internal void @__fly_heap_buf_free(ptr"), 96)
+            assert.assertTrue(str.contains(ir, "define internal void @__fly_str_drop(ptr"), 97)
+            // where a thread's words are is asked of the runtime once for each thread
+            assert.assertTrue(str.contains(ir, "@__fly_thread_words = internal thread_local global i64 0"), 98)
+            assert.assertEqI(count(ir, "call i64 @thread_words("), 2, 104)
+            // each calls the runtime for the case it does not do
+            assert.assertEqI(count(ir, "@buf_alloc("), 2, 99)
+            assert.assertEqI(count(ir, "call void @str_release("), 1, 100)
+        }
+        case "without the optimizer the runtime is called each time": {
+            string ir = speedIR(src, 0)
+            assert.assertFalse(str.contains(ir, "__fly_str_drop"), 101)
+            assert.assertFalse(str.contains(ir, "__fly_thread_words"), 102)
+            assert.assertTrue(str.contains(ir, "call void @str_release("), 103)
+        }
+    }
+
+    // fly-lang/fly#544: a tag on what the types place: a field by its number, the address
+    // and the length of an array, an element of an array of numbers
+    void aliasTest() {
+        const string src = "
+            public class Cell \{ int n
+                long[] marks
+                bool[] flags
+                byte[] bytes
+                string name \}
+            long first(const Cell c) \{
+                c.n = 3
+                c.flags[0] = true
+                c.bytes[0] = 1
+                c.name = \"x\"
+                return c.marks[0]
+            \}
+            void main() \{ \}
+        "
+        case "a field, an array and its elements are tagged": {
+            string ir = speedIR(src, -1)
+            assert.assertTrue(str.contains(ir, "!\"field 1\""), 81)            // n, after the table
+            assert.assertTrue(str.contains(ir, "!\"array data\""), 82)
+            assert.assertTrue(str.contains(ir, "!\"array length\""), 83)
+            assert.assertTrue(str.contains(ir, "!\"element 64\""), 84)
+            assert.assertTrue(str.contains(ir, "!\"element bool\""), 85)
+        }
+        case "bytes, which a pointer may read anywhere, and a string are not": {
+            string ir = speedIR(src, -1)
+            assert.assertFalse(str.contains(ir, "!\"element 8\""), 86)
+            assert.assertFalse(str.contains(ir, "!\"field 5\""), 87)           // name: a string, set whole
+            assert.assertEqI(count(ir, "store i8 1, ptr %arr.elem"), 1, 88)
+            assert.assertFalse(str.contains(ir, "store i8 1, ptr %arr.elem, align 1, !tbaa"), 89)
+        }
+    }
+}

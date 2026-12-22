@@ -1,0 +1,94 @@
+// Overloads whose parameters differ only by the namespace or by the type argument are several
+// methods (fly-lang/fly#520): a call runs its own, and a derived class overrides only the one it
+// declares again.
+namespace probe.heap
+
+import fly.data.List
+import fly.os.io
+import probe.a
+import probe.b
+
+class Base {
+
+    public Base() {
+    }
+
+    public int f(const probe.a.P p) {
+        return 10 + p.x
+    }
+
+    public int f(const probe.b.P p) {
+        return 20 + p.x
+    }
+
+    public int g(const List<int> l) {
+        return 30 + (int)l.size()
+    }
+
+    public int g(const List<string> l) {
+        return 40 + (int)l.size()
+    }
+}
+
+// overrides one of each pair
+class Over : Base {
+
+    public Over() {
+    }
+
+    public int f(const probe.b.P p) {
+        return 50 + p.x
+    }
+
+    public int g(const List<int> l) {
+        return 60 + (int)l.size()
+    }
+}
+
+// the first method of the name is in the base class, the second one here
+class One {
+
+    public One() {
+    }
+
+    public int h(const List<int> l) {
+        return 70 + (int)l.size()
+    }
+}
+
+class Two : One {
+
+    public Two() {
+    }
+
+    public int h(const List<string> l) {
+        return 80 + (int)l.size()
+    }
+}
+
+// the calls through the base class
+string calls(const Base x, const probe.a.P p, const probe.b.P q, const List<int> l, const List<string> s) {
+    return "{x.f(p)} {x.f(q)} {x.g(l)} {x.g(s)}"
+}
+
+void main() {
+    probe.a.P p = new probe.a.P()
+    probe.b.P q = new probe.b.P()
+    List<int> l = new List<int>()
+    List<string> s = new List<string>()
+    s.add("one")
+    Base b = new Base()
+    Over o = new Over()
+    Two t = new Two()
+    One asOne = t
+    io.printLn(calls(b, p, q, l, s))
+    io.printLn(calls(o, p, q, l, s))
+    io.printLn("{t.h(l)} {t.h(s)} {asOne.h(l)}")
+    delete t
+    delete o
+    delete b
+    delete s
+    delete l
+    delete q
+    delete p
+}

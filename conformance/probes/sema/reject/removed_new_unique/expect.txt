@@ -1,0 +1,2 @@
+main.fly:10:13: error[removed-allocation]
+'new unique'

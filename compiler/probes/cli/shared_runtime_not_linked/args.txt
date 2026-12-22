@@ -1,0 +1,9 @@
+--lib-dyn
+--src-dir
+lib
+-o
+mylib
+--out-dir
+out
+--runtime-lib-dir
+R

@@ -1,0 +1,359 @@
+namespace fly.compiler.test.probes
+
+import fly.assert
+import fly.compiler.basic.*
+import fly.compiler.basic.quiet
+import fly.data.List
+import fly.os.fs
+import fly.os.fs.DirEntry
+import fly.os.path
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// CatalogueSuite — the catalogue of the diagnostics (compiler/lib/basic/DiagID.fly),
+// its census and its tests check each other (fly-lang/fly#563):
+//   - spec/Fly-Diagnostics.md, the list of every diagnostic and of the exit codes
+//     of `fly`, is the catalogue written out: when it differs, the suite writes it
+//     again and fails, so the new file goes with the change that made it;
+//   - every name a test gives (`error[<name>]`, `warning[<name>]`, `note[<name>]` in
+//     conformance/, the suites and ci/) is one of the catalogue;
+//   - every diagnostic of the catalogue has a test, but the few no test can give
+//     (conformance/diagnostics-untested.txt, each with the reason), and that list names only
+//     diagnostics with no test: it cannot go stale;
+//   - no source of `fly`, `fly-lsp` or `fly-registry` writes `error: ` or
+//     `warning: ` by hand: every diagnostic comes from the catalogue.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// censusPath — the census of the diagnostics.
+string censusPath() {
+    return "spec/Fly-Diagnostics.md"
+}
+
+// untestedPath — the diagnostics no test can give, one a line: the name, then why.
+string untestedPath() {
+    return "conformance/diagnostics-untested.txt"
+}
+
+// The directories whose files are the tests of the diagnostics.
+List<string> testRoots() {
+    List<string> roots = new List<string>()
+    roots.add("conformance")
+    roots.add("compiler/test")
+    roots.add("compiler/probes")
+    roots.add("driver/test")
+    roots.add("tools/lsp/test")
+    roots.add("tools/registry/test")
+    roots.add("ci")
+    return roots
+}
+
+// areaTitle — the heading of the section of the census for an area of the catalogue.
+string areaTitle(const string area) {
+    if str.equals(area, "syntax") {
+        return "Syntax"
+    }
+    if str.equals(area, "semantics") {
+        return "Semantics"
+    }
+    if str.equals(area, "header") {
+        return "Library headers"
+    }
+    if str.equals(area, "options") {
+        return "Command line"
+    }
+    if str.equals(area, "build") {
+        return "Build"
+    }
+    if str.equals(area, "manifest") {
+        return "Manifest"
+    }
+    if str.equals(area, "package") {
+        return "Packages and registry"
+    }
+    if str.equals(area, "tools") {
+        return "Tools"
+    }
+    return "Internal errors"
+}
+
+// areas — the areas of the catalogue, in the order of the census.
+List<string> areas() {
+    List<string> all = new List<string>()
+    all.add("syntax")
+    all.add("semantics")
+    all.add("header")
+    all.add("options")
+    all.add("build")
+    all.add("manifest")
+    all.add("package")
+    all.add("tools")
+    all.add("internal")
+    return all
+}
+
+// cell — `s` as it is written in a cell of a Markdown table: a '|' is escaped.
+string cell(const string s) {
+    return str.replace(s, "|", "\\|")
+}
+
+// filesUnder — every file below `dir`, into `into`.
+void filesUnder(const string dir, List<string> into) {
+    List<DirEntry> de = quiet.dirRead(dir)
+    if de == null {
+        return
+    }
+    for e in de {
+        string p = path.join(dir, e.name)
+        if path.isDir(p) {
+            filesUnder(p, into)
+        } else {
+            into.add(p)
+        }
+    }
+    delete de
+}
+
+// namesIn — the names `text` gives in the heads of diagnostics, `error[<name>]`,
+// `warning[<name>]`, `note[<name>]` (a regular expression of a CI script writes
+// `error\[<name>\]`), each followed by ";", into `acc`.
+string namesIn(const string text, const string acc) {
+    string res = acc
+    int n = str.len(text)
+    int i = 0
+    while i < n {
+        int c = str.byteAt(text, i)
+        if c == 91 {                                    // '['
+            string before = str.substring(text, 0, i)
+            if str.endsWith(before, "\\") {
+                before = str.substring(before, 0, str.len(before) - 1)
+            }
+            bool head = str.endsWith(before, "error") || str.endsWith(before, "warning") || str.endsWith(before, "note")
+            int k = i + 1
+            while k < n && ((str.byteAt(text, k) >= 97 && str.byteAt(text, k) <= 122) || str.byteAt(text, k) == 45
+                    || (str.byteAt(text, k) >= 48 && str.byteAt(text, k) <= 57)) {
+                k = k + 1
+            }
+            if head && k > i + 1 {
+                string name = str.substring(text, i + 1, k)
+                if str.contains(res, ";{name};") == false {
+                    res += "{name};"
+                }
+            }
+        }
+        i = i + 1
+    }
+    return res
+}
+
+// testedNames — ";a;b;": every name the tests give.
+string testedNames() {
+    List<string> roots = testRoots()
+    List<string> files = new List<string>()
+    for r in roots {
+        filesUnder(r, files)
+    }
+    string names = ";"
+    for f in files {
+        bool text = str.endsWith(f, ".fly") || str.endsWith(f, ".txt") || str.endsWith(f, ".sh")
+        if text || str.endsWith(f, ".ps1") {
+            names = namesIn(readText(f), names)
+        }
+    }
+    delete files
+    delete roots
+    return names
+}
+
+// untested — ";a;b;": the names conformance/diagnostics-untested.txt lists.
+string untested() {
+    string res = ";"
+    List<string> ls = fileLines(untestedPath())
+    for l in ls {
+        string t = str.trim(l)
+        if str.isEmpty(t) == false && str.startsWith(t, "#") == false {
+            // the name, then why no test can give it
+            bool spaced = false
+            int sp = 0
+            spaced, sp = str.find(t, " ")
+            if spaced {
+                t = str.substring(t, 0, sp)
+            }
+            res += "{t};"
+        }
+    }
+    delete ls
+    return res
+}
+
+// exampleOf — the conformance probe that shows `name`, "" when none does: the first,
+// in the order of the directories, whose expect.txt names it.
+string exampleOf(const string name, const List<string> probes) {
+    for p in probes {
+        if str.endsWith(p, "expect.txt") || str.endsWith(p, "expect-compile.txt") {
+            string text = readText(p)
+            if str.contains(text, "error[{name}]") || str.contains(text, "warning[{name}]")
+                    || str.contains(text, "note[{name}]") {
+                string dir = path.dirname(p)
+                if str.endsWith(dir, "/prog") || str.endsWith(dir, "\\prog") {
+                    dir = path.dirname(dir)
+                }
+                return str.replace(dir, "\\", "/")
+            }
+        }
+    }
+    return ""
+}
+
+// census — spec/Fly-Diagnostics.md as the catalogue says it.
+string census() {
+    List<string> probes = new List<string>()
+    filesUnder("conformance/probes", probes)
+    string t = "+++\n"
+    t += "title = \"Diagnostics\"\n"
+    t += "description = \"Every diagnostic of the Fly compiler and of its tools, and the exit codes of fly.\"\n"
+    t += "template = \"docs-page.html\"\n"
+    t += "weight = 2\n"
+    t += "+++\n\n"
+    t += "# Fly Diagnostics \{#fly-diagnostics\}\n\n"
+    t += "<!-- Written by CatalogueSuite from compiler/lib/basic/DiagID.fly: change the catalogue, not this file. -->\n\n"
+    t += "Every diagnostic `fly`, `fly-lsp` and `fly-registry` report, with its name, its level and its text, "
+    t += "grouped by the part of Fly that reports it. The form of a diagnostic, how its name is used and how its "
+    t += "text is written are in [the Language Reference, 1.1](@/docs/Fly-Language-Reference.md#diagnostics). "
+    t += "In a text, `%0`, `%1`... stand for the names and values the diagnostic is about. An example is the "
+    t += "conformance probe of the Fly repository that shows the diagnostic.\n\n"
+    t += "## Exit codes of fly \{#exit-codes\}\n\n"
+    t += "| Code | When |\n|---|---|\n"
+    t += "| 0 | the command did what it was asked |\n"
+    t += "| 1 | an error was reported; `fly fmt --check` found a file to reformat; a test failed |\n"
+    t += "| 2 | `fly fmt` was given no path, or a path it could not format |\n"
+    t += "| 3 | `fly new`: the project exists already, or its manifest would not be valid |\n"
+    t += "| 210 | the manifest does not parse |\n"
+    t += "| 211 | the manifest declares no class that extends `fly.meta.Manifest` |\n"
+    t += "| 212 | the manifest is not valid: one of its fields is wrong |\n"
+    List<string> all = areas()
+    for area in all {
+        string title = areaTitle(area)
+        t += "\n## {title} \{#{area}\}\n\n"
+        t += "| Name | Level | Text | Example |\n|---|---|---|---|\n"
+        for e in DiagCatalogue.entries {
+            if str.equals(e.area, area) {
+                string ex = exampleOf(e.name, probes)
+                if str.isEmpty(ex) {
+                    ex = "-"
+                } else {
+                    ex = "`{ex}`"
+                }
+                t += "| `{e.name}` | {levelName(e.level)} | `{cell(e.text)}` | {ex} |\n"
+            }
+        }
+    }
+    delete all
+    delete probes
+    return t
+}
+
+// censusProblem — "" when spec/Fly-Diagnostics.md is the census; otherwise the file is
+// written again, and what to do is returned.
+string censusProblem() {
+    string want = census()
+    string have = ""
+    if fs.exists(censusPath()) {
+        have = norm(readText(censusPath()))
+    }
+    if str.equals(norm(want), have) {
+        return ""
+    }
+    fs.writeStr(censusPath(), want, 420)
+    return "{censusPath()} did not match the catalogue: it was written again, commit it"
+}
+
+// coverageProblems — the names the tests give that the catalogue does not have, the
+// diagnostics with no test that the untested list does not name, and the names of that
+// list that are not untested diagnostics; "" when there is none.
+string coverageProblems() {
+    string tested = testedNames()
+    string listed = untested()
+    string res = ""
+    string known = ";"
+    for e in DiagCatalogue.entries {
+        known += "{e.name};"
+        bool has = str.contains(tested, ";{e.name};")
+        bool waived = str.contains(listed, ";{e.name};")
+        if has == false && waived == false {
+            res += " no test: {e.name};"
+        } elsif has && waived {
+            res += " tested, still listed in {untestedPath()}: {e.name};"
+        }
+    }
+    List<string> ts = str.split(tested, ";")
+    for n in ts {
+        if str.isEmpty(n) == false && str.contains(known, ";{n};") == false {
+            res += " a test names an unknown diagnostic: {n};"
+        }
+    }
+    delete ts
+    List<string> ls = str.split(listed, ";")
+    for n in ls {
+        if str.isEmpty(n) == false && str.contains(known, ";{n};") == false {
+            res += " {untestedPath()} names an unknown diagnostic: {n};"
+        }
+    }
+    delete ls
+    return res
+}
+
+// freeTextProblems — the lines of the sources of `fly`, `fly-lsp` and `fly-registry` that
+// write the head of a diagnostic by hand (`"error: "`, `": warning: "`) instead of taking it
+// from the catalogue; "" when there is none. A comment is not code.
+string freeTextProblems() {
+    List<string> roots = new List<string>()
+    roots.add("compiler/lib")
+    roots.add("driver/lib")
+    roots.add("tools/lsp/lib")
+    roots.add("tools/registry/lib")
+    List<string> files = new List<string>()
+    for r in roots {
+        filesUnder(r, files)
+    }
+    string res = ""
+    for f in files {
+        if str.endsWith(f, ".fly") {
+            List<string> ls = str.split(readText(f), "\n")
+            int n = 0
+            for l in ls {
+                n = n + 1
+                string t = str.trim(l)
+                bool head = str.contains(t, "\"error: ") || str.contains(t, "\"warning: ")
+                head = head || str.contains(t, ": error: ") || str.contains(t, ": warning: ")
+                if head && str.startsWith(t, "//") == false {
+                    res += " {f}:{n};"
+                }
+            }
+            delete ls
+        }
+    }
+    delete files
+    delete roots
+    return res
+}
+
+suite CatalogueSuite {
+
+    void censusTest() {
+        case "spec/Fly-Diagnostics.md is the catalogue written out": {
+            assert.assertStr(censusProblem(), "", 1)
+        }
+    }
+
+    void freeTextTest() {
+        case "no source of the tools writes the head of a diagnostic by hand": {
+            assert.assertStr(freeTextProblems(), "", 3)
+        }
+    }
+
+    void coverageTest() {
+        case "every diagnostic has a test, and every test names a diagnostic of the catalogue": {
+            assert.assertStr(coverageProblems(), "", 2)
+        }
+    }
+}

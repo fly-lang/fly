@@ -1,1 +1,0 @@
-the format ':08' does not fit a value of type 'bool': only a number is filled with zeros

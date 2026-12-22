@@ -143,4 +143,14 @@ suite CodecFuzzSuite {
             }
         }
     }
+
+    // fuzzed by `fly test --fuzz` (fly-lang/fly#533): any input, through the four decoders
+    void decodeFuzz(const string data) {
+        for kind in 0..3 {
+            string wrong = damagedDecodes(kind, data)
+            if wrong != "" {
+                fail 701, wrong
+            }
+        }
+    }
 }

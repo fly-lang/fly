@@ -11,7 +11,10 @@
 # library fly_compiler.so/.dylib, linked with LLVM and built into
 # lib/compiler, which a release leaves out, then copied into lib/ with its
 # shared runtime, fly-lang/fly#354), driver (fly, linking it), tools/lsp and
-# tools/registry (fly-lang/fly#296). One command builds it all.
+# tools/registry (fly-lang/fly#296). One command builds it all; then the runtime
+# and the standard library once more with --lto, which writes each as one file
+# with both forms: the machine code, and the form the optimizer of a link reads
+# (fly-lang/fly#547; a flag of their targets would reach the seed in stage 1).
 # `dist-debug` when FLY_DEBUG_SYMBOLS=1. The objects of the executables and of
 # the compiler library (--keep-objects) are moved to .fly/bootstrap/stage2/obj, outside what the release
 # packages: stage3.sh compares obj/fly.o with its own.
@@ -33,6 +36,16 @@ echo "stage2: fly build --profile $PROFILE --out-dir .fly/bootstrap/stage2 (the 
 start=$SECONDS
 "$FLY1" build --profile "$PROFILE" --out-dir .fly/bootstrap/stage2 --keep-objects \
     || { echo "error: stage2 fly build failed" >&2; exit 1; }
+OSKEY=linux; [ "$(uname -s)" = "Darwin" ] && OSKEY=macos
+for target in "runtime-$OSKEY" std; do
+    "$FLY1" build --profile "$PROFILE" --lto --target "$target" --out-dir .fly/bootstrap/stage2 \
+        || { echo "error: stage2 fly build --lto --target $target failed" >&2; exit 1; }
+done
+# The shared runtimes were linked from the two libraries before --lto wrote them
+# again, and the machine code in them did not change: a link from the new files
+# gives the same bytes. They must not look older than the libraries, or the next
+# link beside one would write it again (ToolChain.runtimeStale).
+find .fly/bootstrap/stage2 -name "libfly_runtime.$DYLIB_EXT" -exec touch {} +
 echo "stage2: built in $((SECONDS - start))s"
 
 # The stage is only meaningful if it produced ITS OWN compiler.

@@ -1,3 +1,52 @@
+// Leveled logging with timestamps, an optional file, and the lines of a call.
+//
+// ```fly
+// import fly.log
+// import fly.log.LogLevel
+//
+// void main() {
+//     log.setLevel(LogLevel.DEBUG)
+//     log.info("server listening")     // 2026-07-31 15:00:27 [INFO] #0 main.fly:6 server listening
+//     log.debug("cache warmed")        // printed too
+//     log.trace("byte-level detail")   // not printed: TRACE is more verbose than DEBUG
+// }
+// ```
+//
+// Every line goes to **stderr** as
+// `YYYY-MM-DD HH:MM:SS [LEVEL] #N file.fly:LINE message`, with the time in UTC; `setFile` appends
+// it to a file as well. A message prints when its level is the threshold or a more severe one.
+// Writing a line never fails: one that cannot be written is dropped.
+//
+// **The threshold** is read at the first message, or the first `getLevel` or `isOff`, from the
+// environment variable `FLY_LOG_LEVEL`: the name of a level in any case, or `off` to silence
+// everything; unset or unknown it is `INFO`. A program that calls `setLevel`, `setLevelName` or
+// `setOff` first wins, and the environment is never consulted. So `trace` and the lines of a call
+// are silent by default, and `FLY_LOG_LEVEL=trace` in the environment is enough to see them.
+//
+// **The thread and the place of a line** (from 0.21.0). Every line says who wrote it and where:
+//
+// ```text
+// 2026-12-13 20:11:08 [WARN] #0 main.fly:24 start
+// 2026-12-13 20:11:08 [INFO] #1 main.fly:9 working
+// 2026-12-13 20:11:08 [INFO] #2 main.fly:9 working
+// ```
+//
+// - `#N` is the thread: `#0` is the thread of `main`, also in a program with one thread. A thread
+//   started with `spawn` of `fly.sync` gets the next number, 1, 2, …, when it is started, and a
+//   number is never given again in the same run; when the same thread always starts the threads,
+//   each has the same number at every run. It is a number of Fly, not the identifier of the
+//   operating system.
+// - `file.fly:LINE` is where the call to `fly.log` is written: the name of the file, without its
+//   directory, and the line. The compiler passes it as a fixed text: nothing is looked up at run
+//   time. A function of your own that wraps `log.warn` shows the line inside it. A line has no
+//   place when the program was built with `--no-error-trace`, which keeps every file name out of
+//   the executable (`[WARN] #1 slow answer`), and when the function was called through a function
+//   value (`(void)(const string) say = log.warn`).
+//
+// **The lines of a call.** `enter`, `exit` and `exitFail` print at `TRACE`, for instrumentation
+// written by hand. They are not indented: the thread number, and `>` and `<` of the same name,
+// follow a call. The compiler's option `--trace-calls` logs every call of a program the same way,
+// with the values it takes and returns and the failure that leaves it.
 namespace fly.log
 
 import fly.llvm
@@ -8,40 +57,38 @@ import fly.os.fs
 import fly.os.time
 import fly.os.env
 
-// ─────────────────────────────────────────────────────────────────────────────
-// fly.log — leveled logging with timestamps and function-call tracing.
+// The position of a line is passed by the compiler (CodeGenTrace.logCall calls the
+// overload of the function that takes it). Internally a level is its RANK, ERROR=1 …
+// TRACE=5 (rankOf), and a message prints when its rank is <= the configured one.
 //
-// Lines go to stderr as `YYYY-MM-DD HH:MM:SS [LEVEL] #N file.fly:LINE message`;
-// setFile() adds an append-mode file sink on top. `#N` is the thread that wrote
-// the line: 0 for the thread of main, then 1, 2, … in the order the threads were
-// started (fly-lang/fly#468). `file.fly:LINE` is where the call is written: the
-// compiler passes it (CodeGenTrace.logCall calls the overload of the function
-// that takes it), so a line has none when the program was built with
-// --no-error-trace, and when the function was reached through a function value. The level ladder is the LogLevel enum,
-// severity-ordered; internally a level is its RANK, ERROR=1 … TRACE=5 (rankOf),
-// and a message prints when its rank is <= the configured one. The first emission (or getLevel/isOff) reads
-// FLY_LOG_LEVEL from the environment — a level name, or "off" to silence
-// everything; unset or unknown falls back to INFO. setLevel/setLevelName win
-// over the environment and stop it from being consulted.
-//
-// enter()/exit()/exitFail() print the lines of a call by hand, at TRACE: `> name`,
-// `< name`, `<! name`. The lines are not indented: with several threads the
-// thread number, and `>` and `<` of the same name, follow a call
-// (fly-lang/fly#468; up to 0.20.0 one counter of the whole program indented
-// them).
+// The lines of a call are not indented: up to 0.20.0 one counter of the whole program
+// indented them, so two threads indented each other's lines (fly-lang/fly#468).
 //
 // The compiler's --trace-calls option (fly-lang/fly#236) calls the hooks at the
 // end of this file at every user-function entry and exit: tracing, enterWith,
 // exitWith, exitFailWith, the exit that takes a position, quoted and ref. Those,
 // and the overloads that take a position, are called by their MANGLED SYMBOLS,
 // which are ABI: renaming them or changing their signatures breaks
-// codegen/CodeGenTrace.fly.
+// codegen/CodeGenTrace.fly (CodeGenTraceSuite pins the symbols).
 //
 // State lives in LogState static attributes (module globals, zero-initialized
 // — 0 therefore means "environment not read yet").
-// ─────────────────────────────────────────────────────────────────────────────
 
-public enum LogLevel { ERROR, WARN, INFO, DEBUG, TRACE }
+// The levels of a message, from the most severe to the most verbose: `ERROR`, `WARN`, `INFO`,
+// `DEBUG`, `TRACE`. `.value` runs from 0 (`ERROR`) to 4 (`TRACE`); `.name` is the tag printed
+// between brackets. As a threshold `ERROR` lets only errors through, `TRACE` everything.
+public enum LogLevel {
+    // an error, always worth reading
+    ERROR,
+    // something unexpected that the program survives
+    WARN,
+    // the normal progress of the program
+    INFO,
+    // details for whoever is looking for a defect
+    DEBUG,
+    // the most detailed level
+    TRACE
+}
 
 // LogState — the module state. Static attributes lower to zero-initialized
 // module globals; any declared initializer is decorative, so every field's
@@ -193,7 +240,7 @@ void emitL(const LogLevel lv, const string msg) {
 
 // ── configuration ─────────────────────────────────────────────────────────────
 
-// setLevel — set the threshold; messages of this level or a more severe one print.
+// Sets the threshold: messages of this level or a more severe one print.
 public void setLevel(const LogLevel level) {
     int v = rankOf(level)
     if v < 1 {
@@ -206,8 +253,8 @@ public void setLevel(const LogLevel level) {
     LogState.inited = 1
 }
 
-// setLevelName — setLevel by name ("error".."trace", any case); "off" silences
-// everything; an unknown name is ignored.
+// `setLevel` by name, `"error"` to `"trace"` in any case; `"off"` is `setOff`. An unknown name is
+// ignored.
 public void setLevelName(const string name) {
     if str.equalsIgnoreCase(name, "off") {
         setOff()
@@ -221,27 +268,27 @@ public void setLevelName(const string name) {
     LogState.inited = 1
 }
 
-// setOff — silence every level (there is no OFF enum entry; isOff() reports it).
+// Silences every level. There is no `OFF` in `LogLevel`: `isOff` tells.
 public void setOff() {
     LogState.level = 0
     LogState.inited = 1
 }
 
+// `true` when every level is silenced, by `setOff` or by the environment.
 public bool isOff() {
     ensureInit()
     return LogState.level == 0
 }
 
-// getLevel — the effective threshold. When isOff() it returns ERROR (the
-// least verbose defined entry); check isOff() first to distinguish.
+// The threshold in force. When `isOff()` it is `ERROR`, the least verbose level: ask `isOff()` to
+// tell the two apart.
 public LogLevel getLevel() {
     ensureInit()
     int v = LogState.level
     return levelFromValue(v)
 }
 
-// parseLevel — name to entry, unknown maps to INFO; isLevelName tells whether
-// the name is one of the five entries.
+// The level with a name, in any case; `INFO` for an unknown one, which `isLevelName` tells.
 public LogLevel parseLevel(const string name) {
     int v = parseValue(name)
     if v == 0 {
@@ -250,14 +297,15 @@ public LogLevel parseLevel(const string name) {
     return levelFromValue(v)
 }
 
+// `true` when the name is one of the five levels, in any case. `"off"` is not one.
 public bool isLevelName(const string name) {
     return parseValue(name) != 0
 }
 
-// setFile — mirror every printed line into an append-mode file (created on
-// first write). The stderr sink stays active. The path bytes are copied into
-// an owned buffer (see LogState).
+// Appends every printed line to the file `path` as well, which the first line creates when it
+// is not there; stderr stays active. A second call changes the file; `""` is ignored.
 public void setFile(const string path) {
+    // The path bytes are copied into an owned buffer (see LogState).
     int n = str.len(path)
     if n < 1 {
         return
@@ -281,8 +329,8 @@ public void setFile(const string path) {
     LogState.hasFile = 1
 }
 
-// reset — back to the pristine zero state (mainly for tests: the next emission
-// re-reads FLY_LOG_LEVEL).
+// Back to the start: no file, and no threshold, so the next message reads `FLY_LOG_LEVEL` again.
+// Mainly for tests.
 public void reset() {
     LogState.inited = 0
     LogState.level = 0
@@ -298,38 +346,44 @@ public void reset() {
 
 // ── message API ───────────────────────────────────────────────────────────────
 
+// Logs a message at `TRACE`.
 public void trace(const string msg) {
     emitL(LogLevel.TRACE, msg)
 }
+
+// Logs a message at `DEBUG`.
 public void debug(const string msg) {
     emitL(LogLevel.DEBUG, msg)
 }
+
+// Logs a message at `INFO`.
 public void info(const string msg) {
     emitL(LogLevel.INFO, msg)
 }
+
+// Logs a message at `WARN`.
 public void warn(const string msg) {
     emitL(LogLevel.WARN, msg)
 }
 
-// err — the ERROR-level message; `error` is a reserved type keyword, so the
-// io.printErr naming precedent applies.
+// Logs a message at `ERROR`. It is `err` because `error` is a reserved word.
 public void err(const string msg) {
     emitL(LogLevel.ERROR, msg)
 }
 
 // ── the lines of a call, by hand ─────────────────────────────────────────────
 
-// enter — `> name` at TRACE.
+// Logs `> name` at `TRACE`.
 public void enter(const string name) {
     enter(name, "")
 }
 
-// exit — `< name` at TRACE.
+// Logs `< name` at `TRACE`.
 public void exit(const string name) {
     exit(name, "")
 }
 
-// exitFail — like exit but marks a function left through an unhandled `fail`.
+// Logs `<! name` at `TRACE`, for a function left through an unhandled `fail`.
 public void exitFail(const string name) {
     exitFail(name, "")
 }

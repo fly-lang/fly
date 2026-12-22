@@ -4,13 +4,13 @@ import fly.compiler.basic.*
 import fly.compiler.ast.*
 import fly.compiler.parser.*
 import fly.data.*
-import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
 // ParserEnum — enum declaration parsing, split out of Parser. Static method
 // threading the Parser `p`.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// The part of the parser for enums.
 public class ParserEnum {
 
     public ParserEnum() { }
@@ -26,10 +26,9 @@ public class ParserEnum {
             nm = p.curText()
             p.bump()
         } else {
-            p.reportErr(DiagID.err_parser_identifier_expected)
+            p.reportErr(DiagID.expected_name)
         }
-        List<ASTType> bases = new List<ASTType>()
-        ASTEnum e = ASTBuilder.CreateEnum(p.getModule(), loc, nm, mods, bases)
+        ASTEnum e = ASTBuilder.CreateEnum(p.getModule(), loc, nm, mods)
         e.setNameLoc(nloc)
         List<ASTModifier> noMods = new List<ASTModifier>()   // an entry keeps no modifier
         p.expectPunct("\{")
@@ -51,9 +50,7 @@ public class ParserEnum {
                 p.checkDeclName()   // `enum E { new, class }` (fly-lang/fly#340)
                 SourceLocation eloc = p.curLoc()
                 if p.hasName(seen, p.curText()) {
-                    p.noteDecl(eloc, "t",
-                        str.concat(str.concat("constant '", p.curText()), str.concat("' is declared twice in enum '",
-                            str.concat(nm, "'"))))
+                    p.noteDecl(eloc, "k", p.curText(), nm)
                 }
                 seen.add(p.curText())
                 ASTEnumEntry entry = ASTBuilder.CreateEnumEntry(eloc, e, p.curText(), noMods)

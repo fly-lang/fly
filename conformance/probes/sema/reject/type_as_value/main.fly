@@ -1,0 +1,8 @@
+// A type is written in a declaration, not used as a value.
+
+class A {
+}
+
+void main() {
+    int n = A
+}

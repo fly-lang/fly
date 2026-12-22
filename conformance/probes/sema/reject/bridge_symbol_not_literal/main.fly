@@ -1,0 +1,14 @@
+// The C function a `call` names is a string literal, read when the program is built
+// (the build printed an error and still wrote a program, fly-lang/fly#561).
+import fly.bridge.c.Args
+import fly.bridge.c.CLang
+
+struct NoArgs : Args {
+}
+
+void main() {
+    CLang c = new CLang("c")
+    string sym = "abort"
+    c.call(sym, new NoArgs())
+    delete c
+}

@@ -1,0 +1,6 @@
+// An import names a namespace: a word must follow each '.'.
+
+import fly.(str)
+
+void main() {
+}

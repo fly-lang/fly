@@ -1,0 +1,134 @@
+namespace lib.defaults
+
+// fly-lang/fly#486: the default values of a library's parameters.
+public enum Mode {
+    FAST,
+    SAFE = 7
+}
+
+// not public: the header writes the value, not the name
+class Limits {
+    static const int RETRIES = 3 * 4
+    static const string MARK = "a\"b\\c\{d\}\n\t\x01é"
+    static const ulong TOP = 18446744073709551615
+    static const Mode PICKED = Mode.SAFE
+}
+
+public int scale(const int n, const int factor = 10) {
+    return n * factor
+}
+
+public int retries(const int n = Limits.RETRIES) {
+    return n
+}
+
+public string mark(const string s = Limits.MARK) {
+    return s
+}
+
+public string plain(const string s = "x y") {
+    return s
+}
+
+public ulong top(const ulong v = Limits.TOP) {
+    return v
+}
+
+public long lowest(const long v = -9223372036854775808) {
+    return v
+}
+
+public double half(const double d = -0.5) {
+    return d
+}
+
+public int flags(const bool on = !false, const byte b = 200, const uint u = (uint)16) {
+    if on {
+        return (int)b + (int)u
+    }
+    return 0
+}
+
+public Mode mode(const Mode m = Limits.PICKED) {
+    return m
+}
+
+public int length(const string[] xs = {}, const Box b = null) {
+    int n = 0
+    for x in xs {
+        n = n + 10
+    }
+    if b == null {
+        n = n + 1
+    }
+    return n
+}
+
+// The element type of `{}` is the one of the instance.
+public int count<T>(const T first, const T[] more = {}) {
+    int n = 1
+    for x in more {
+        n++
+    }
+    return n
+}
+
+public T pick<T>(const T a, const int times = Limits.RETRIES, const Mode m = Limits.PICKED) {
+    if times != 12 || m != Mode.SAFE {
+        fail 90, "default values of a generic function"
+    }
+    return a
+}
+
+public interface Shape {
+    int area(const int side = 4)
+}
+
+public class Box : Shape {
+
+    public int v
+
+    public Box(const int v = 5, const int w = Limits.RETRIES) {
+        this.v = v + w
+    }
+
+    public int add(const int n = 1) {
+        return this.v + n
+    }
+
+    public int area(const int side = 9) {
+        return side * side
+    }
+
+    public static int twice(const int n = 21) {
+        return n * 2
+    }
+
+    public T same<T>(const T a, const int n = 60 * 60) {
+        if n != 3600 {
+            fail 91, "default value of a generic method"
+        }
+        return a
+    }
+}
+
+public class Holder<T> {
+
+    public T item
+    public int n
+
+    public Holder(const T item, const int n = Limits.RETRIES) {
+        this.item = item
+        this.n = n
+    }
+}
+
+// every constructor wants an argument
+public class Strict {
+
+    public int v
+
+    public Strict(const int v) {
+        this.v = v
+    }
+}

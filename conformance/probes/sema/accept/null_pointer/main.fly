@@ -1,0 +1,74 @@
+// fly-lang/fly#526: `null` on a `pointer` is the address 0, where it is stored, compared,
+// given and returned. A function that takes an object is chosen before one that takes a
+// pointer.
+import fly.mem
+
+class Node {
+    public Node() {
+    }
+}
+
+class Holder {
+    public pointer at = null
+
+    public int made
+
+    public Holder(const pointer p) {
+        if p != null {
+            this.made = 1
+        } else {
+            this.made = 2
+        }
+    }
+}
+
+struct Span {
+    pointer from
+    pointer to
+}
+
+int kind(const pointer p) {
+    return 1
+}
+
+int kind(const Node n) {
+    return 2
+}
+
+int given(const pointer p = null) {
+    return p == null ? 4 : 5
+}
+
+pointer none() {
+    return null
+}
+
+void main() {
+    pointer p = mem.alloc(16)
+    if p == null || null == p {
+        fail 1, "a block is not at 0"
+    }
+    mem.free(p, 16)
+    p = null
+    if p != 0 || p != null || null != none() {
+        fail 2, "null is the address 0"
+    }
+    Holder h = new Holder(null)
+    if h.made != 2 || h.at != null {
+        fail 3, "an argument and a field"
+    }
+    Span s = {from = null, to = 8}
+    pointer[] ps = {null, s.to}
+    ps[1] = null
+    if s.from != null || s.to == null || ps[0] != null || ps[1] != null {
+        fail 4, "a struct and an array"
+    }
+    if given() != 4 || given(null) != 4 || given(8) != 5 || kind(null) != 2 {
+        fail 5, "the arguments of a call"
+    }
+    p = h.made == 2 ? null : s.to
+    if p != null || (pointer)null != 0 {
+        fail 6, "a branch and a cast"
+    }
+    delete h
+}

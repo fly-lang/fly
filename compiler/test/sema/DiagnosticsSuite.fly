@@ -116,7 +116,7 @@ suite DiagnosticsSuite {
             List<SemaModule> resolved = ctx.Resolve(modules, false)
             assert.assertTrue(diags.hasErrorOccurred(), 37)
             StoringDiagnosticConsumer sink = p.getSink()
-            assert.assertTrue(str.contains(sink.getMessage(0), "type name"), 38)
+            assert.assertTrue(str.contains(sink.getMessage(0), "is a type, not a value"), 38)
             delete ctx
             delete modules
             delete p

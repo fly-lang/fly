@@ -1,0 +1,2 @@
+--ftime-report
+--no-output

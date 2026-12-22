@@ -1,12 +1,12 @@
 namespace fly.lsp
 
+import fly.compiler.basic.*
 import fly.compiler.basic.quiet
 import fly.str
 import fly.json
 import fly.json.JsonValue
 import fly.hash
 import fly.os.fs
-import fly.os.io
 import fly.data.List
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -41,6 +41,8 @@ import fly.data.List
 // once per message and kept until the next).
 // ─────────────────────────────────────────────────────────────────────────────
 
+// One server for one client, over stdin and stdout. Each handler answers its own request, once; a
+// notification has no answer.
 public class LspServer {
     LspTransport transport
     LspAnalyzer analyzer
@@ -52,7 +54,6 @@ public class LspServer {
     List<string> bufTexts        // the editor's text of each open file, by index
     string compiledPath          // which file the analyzer's nav state holds
     uint compiledCrc             // CRC-32 of that file's content at compile time
-    List<string> diagFiles       // files carrying squiggles from the last publish
     List<string> textPaths       // the files whose text this message read…
     List<LspText> texts          // …and that text, to convert columns
 
@@ -67,7 +68,6 @@ public class LspServer {
         this.bufTexts = new List<string>()
         this.compiledPath = ""
         this.compiledCrc = 0
-        this.diagFiles = new List<string>()
         this.textPaths = new List<string>()
         this.texts = new List<LspText>()
     }
@@ -95,6 +95,8 @@ public class LspServer {
         }
     }
 
+    // One message, from its text to its answer: what the lifecycle refuses is refused here, the
+    // rest goes to `route`. A failure of a handler ends here too, and never stops the server.
     void dispatch(const string body) {
         JsonValue msg = null
         handle {
@@ -170,7 +172,7 @@ public class LspServer {
             if isRequest {
                 this.transport.sendError(idJson, 0 - 32603, str.concat("fly-lsp failed on ", method))
             } else {
-                io.printErrLn(str.concat("fly-lsp: failed on ", method))
+                diagReport(DiagID.request_failed, method)
             }
         }
         this.dropTexts()
@@ -339,6 +341,7 @@ public class LspServer {
 
     // ── lifecycle ────────────────────────────────────────────────────────────
 
+    // Answer what this server can do, and take the root of the project from the client.
     void onInitialize(const string idJson, const JsonValue msg) {
         this.initialized = true
         this.analyzer.setProjectRoot(this.extractRoot(msg))
@@ -408,6 +411,7 @@ public class LspServer {
         this.transport.sendResult(idJson, result)
     }
 
+    // Answer null and wait for `exit`: the process does not end here.
     void onShutdown(const string idJson) {
         this.shutdownSeen = true
         this.transport.sendResult(idJson, null)   // null → serialized as null
@@ -415,6 +419,7 @@ public class LspServer {
 
     // ── document sync ────────────────────────────────────────────────────────
 
+    // Whether the editor has this file open.
     bool isOpen(const string path) {
         int i = 0
         bool found = false
@@ -429,6 +434,7 @@ public class LspServer {
         return found
     }
 
+    // Keep the editor's text and compile the file, as it is on the disk.
     void onDidOpen(const JsonValue msg) {
         string path = this.extractPath(msg)
         if str.isEmpty(path) {
@@ -503,6 +509,7 @@ public class LspServer {
         }
     }
 
+    // Compile again, unless the file has the bytes of the last compile.
     void onDidSave(const JsonValue msg) {
         string path = this.extractPath(msg)
         if str.isEmpty(path) {
@@ -511,6 +518,7 @@ public class LspServer {
         this.recompileAndPublish(path)
     }
 
+    // Forget the file and its text, and clear its diagnostics in the editor.
     void onDidClose(const JsonValue msg) {
         string path = this.extractPath(msg)
         if str.isEmpty(path) {
@@ -545,21 +553,6 @@ public class LspServer {
         }
     }
 
-    // listHas — membership test for a path list (no Set in this std yet).
-    bool listHas(const List<string> xs, const string v) {
-        bool found = false
-        int i = 0
-        while i < xs.size() {
-            if str.equals(xs.get(i), v) {
-                found = true
-                i = (int)xs.size()
-            } else {
-                i = i + 1
-            }
-        }
-        return found
-    }
-
     // publishFor — one publishDiagnostics notification for `path`.
     void publishFor(const string path, const JsonValue arr) {
         JsonValue params = json.newObject()
@@ -568,6 +561,8 @@ public class LspServer {
         this.transport.sendNotification("textDocument/publishDiagnostics", params)
     }
 
+    // Compile `triggerFile` with what it imports, and send the diagnostics of every file that has
+    // some. `triggerFile` gets a message also when it has none, which clears the old ones.
     void recompileAndPublish(const string triggerFile) {
         // Coalescing: a save that did not change the bytes since the last
         // compile of this same file has nothing new to say — skip the (whole
@@ -615,8 +610,7 @@ public class LspServer {
         // when that file is itself compiled. Cross-file clearing becomes correct
         // only with a true whole-project check (rust-analyzer clears the previous
         // workspace set exactly because its cargo check IS workspace-wide).
-        delete this.diagFiles
-        this.diagFiles = files
+        delete files
         dropDiags(diags)
         delete diags
     }
@@ -627,6 +621,8 @@ public class LspServer {
     // file recompiles first (cheap at editor scale, and identical to what a
     // didOpen would have done) so navigation never answers from the wrong file.
 
+    // Make `path` the file the analyzer holds, compiling it when it is another. The diagnostics of
+    // that compile are not sent.
     void ensureCompiled(const string path) {
         if str.isEmpty(path) {
             return
@@ -690,6 +686,7 @@ public class LspServer {
         return o
     }
 
+    // Where the name under the cursor is declared, null when it is not known.
     void onDefinition(const string idJson, const JsonValue msg) {
         string path = this.extractPath(msg)
         this.ensureCompiled(path)
@@ -712,6 +709,7 @@ public class LspServer {
         delete t
     }
 
+    // The declaration of the name under the cursor, null when there is nothing to show.
     void onHover(const string idJson, const JsonValue msg) {
         string path = this.extractPath(msg)
         this.ensureCompiled(path)
@@ -730,6 +728,8 @@ public class LspServer {
         this.transport.sendResult(idJson, result)
     }
 
+    // The uses of the name under the cursor in this file, after its declaration when the client
+    // asks for that.
     void onReferences(const string idJson, const JsonValue msg) {
         string path = this.extractPath(msg)
         this.ensureCompiled(path)
@@ -772,6 +772,8 @@ public class LspServer {
         this.transport.sendResult(idJson, arr)
     }
 
+    // The uses of the name under the cursor in this file, all marked as reads: writes are not told
+    // apart.
     void onDocumentHighlight(const string idJson, const JsonValue msg) {
         string path = this.extractPath(msg)
         this.ensureCompiled(path)
@@ -794,6 +796,7 @@ public class LspServer {
         this.transport.sendResult(idJson, arr)
     }
 
+    // The outline of the file, as a flat list.
     void onDocumentSymbol(const string idJson, const JsonValue msg) {
         string path = this.extractPath(msg)
         this.ensureCompiled(path)
@@ -815,6 +818,7 @@ public class LspServer {
         this.transport.sendResult(idJson, arr)
     }
 
+    // The links of the file.
     void onDocumentLink(const string idJson, const JsonValue msg) {
         string path = this.extractPath(msg)
         this.ensureCompiled(path)
@@ -829,6 +833,7 @@ public class LspServer {
         this.transport.sendResult(idJson, arr)
     }
 
+    // The ranges the editor may fold.
     void onFoldingRange(const string idJson, const JsonValue msg) {
         string path = this.extractPath(msg)
         this.ensureCompiled(path)
@@ -847,6 +852,8 @@ public class LspServer {
         this.transport.sendResult(idJson, arr)
     }
 
+    // What may be written at the cursor. The line is read from the editor's text, not from the
+    // disk: it is the one being typed.
     void onCompletion(const string idJson, const JsonValue msg) {
         string path = this.extractPath(msg)
         this.ensureCompiled(path)
@@ -879,6 +886,7 @@ public class LspServer {
         this.transport.sendResult(idJson, arr)
     }
 
+    // The signature of the call around the cursor, null when there is none.
     void onSignatureHelp(const string idJson, const JsonValue msg) {
         string path = this.extractPath(msg)
         this.ensureCompiled(path)
@@ -909,6 +917,7 @@ public class LspServer {
         this.transport.sendResult(idJson, result)
     }
 
+    // The coloured names of the file, each as five numbers relative to the one before.
     void onSemanticTokens(const string idJson, const JsonValue msg) {
         string path = this.extractPath(msg)
         this.ensureCompiled(path)
@@ -978,6 +987,7 @@ public class LspServer {
         this.transport.sendResult(idJson, result)
     }
 
+    // The names of the parameters before the arguments, in the lines the client asks for.
     void onInlayHint(const string idJson, const JsonValue msg) {
         string path = this.extractPath(msg)
         this.ensureCompiled(path)
@@ -1020,6 +1030,7 @@ public class LspServer {
         this.transport.sendResult(idJson, arr)
     }
 
+    // Where the type of the variable under the cursor is declared, null when it is not known.
     void onTypeDefinition(const string idJson, const JsonValue msg) {
         string path = this.extractPath(msg)
         this.ensureCompiled(path)
@@ -1071,6 +1082,8 @@ public class LspServer {
         this.transport.sendResult(idJson, arr)
     }
 
+    // The names that contain the query, among the modules of the last compile: before the first one
+    // there are none.
     void onWorkspaceSymbol(const string idJson, const JsonValue msg) {
         string query = ""
         JsonValue params = this.member(msg, "params")
@@ -1107,7 +1120,6 @@ public class LspServer {
         delete this.analyzer
         delete this.openFiles
         delete this.bufTexts
-        delete this.diagFiles
         this.dropTexts()
         delete this.textPaths
         delete this.texts

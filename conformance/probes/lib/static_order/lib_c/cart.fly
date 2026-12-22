@@ -1,0 +1,11 @@
+namespace probe.sorder.cart
+
+import probe.sorder.conf.Config
+import probe.sorder.trace.Trace
+
+// It starts probe.sorder.conf first.
+public class Cart {
+
+    public static string label = "Total in {Config.currency}"
+    public static int at = Trace.add("cart;")
+}

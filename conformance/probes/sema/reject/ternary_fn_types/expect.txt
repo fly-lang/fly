@@ -1,0 +1,2 @@
+main.fly:17:19: error[ternary-types]
+'(int)(const int)' and '(int)(const string)'

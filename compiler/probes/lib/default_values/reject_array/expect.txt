@@ -1,1 +1,0 @@
-'Strict' has no constructor taking no arguments

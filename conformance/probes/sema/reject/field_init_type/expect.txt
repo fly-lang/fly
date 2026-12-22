@@ -1,0 +1,3 @@
+main.fly:2:20: error[type-mismatch]
+'string'
+'int'

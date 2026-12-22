@@ -5,65 +5,101 @@ import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Diagnostic — the diagnostics engine: a DiagnosticConsumer sink, a fluent
-// DiagnosticBuilder (with %0 formatting and FixItHints), and the
-// DiagnosticsEngine that maps id→level, renders "line:col: level: message", and
-// tracks error/warning counts.
+// DiagnosticBuilder (with %0 formatting), and the DiagnosticsEngine that maps
+// id→level, renders "line:col: level[name]: message", and tracks error/warning
+// counts. Every diagnostic is printed in one form (diagHead, diagSnippet):
+//   file.fly:3:5: error[reserved-word]: 'case' is a reserved word: …
+//       int case = 1
+//           ^~~~
 //
 // Nothing is emitted until the builder's explicit emit(); callers write:
 // engine.report(loc, id).addStr(x).emit().
 // ─────────────────────────────────────────────────────────────────────────────
 
-// formatMessage — substitute %0..%9 placeholders in a description with args[i].
+// formatMessage — `desc` with each %0..%9 replaced by the argument of that number; one with no
+// argument stays. The text is read once: a `%1` inside an argument is left as it is.
 public string formatMessage(const string desc, const List<string> args) {
-    string res = desc
-    int n = (int)args.size()
+    string res = ""
+    int n = str.len(desc)
+    int from = 0
     int i = 0
-    while i < n {
-        string ph = "%{i}"
-        // NOTE: must use a distinct temp — `res = replace(res, …)` (reassigning a
-        // string var from a result computed over itself) corrupts under this compiler.
-        string next = str.replace(res, ph, args.get(i))
-        res = next
+    while i < n - 1 {
+        int c = str.byteAt(desc, i)
+        if c == 37 {                                 // '%'
+            int d = str.byteAt(desc, i + 1)
+            int k = d - 48
+            if k >= 0 && k <= 9 && k < args.size() {
+                res += str.substring(desc, from, i)
+                res += args.get(k)
+                i = i + 1
+                from = i + 1
+            }
+        }
         i = i + 1
     }
-    return res
+    return str.concat(res, str.substring(desc, from, n))
 }
 
-// FixItHint — a suggested source edit attached to a diagnostic (insert/remove/
-// replace over a source range). A 1:1 analog of clang's FixItHint.
-public class FixItHint {
-    SourceRange range
-    string insertText
-
-    public FixItHint(const SourceRange range, const string insertText) {
-        this.range = range
-        this.insertText = insertText
+// diagHead — the first line of a diagnostic: `file:line:col: level[name]: message`, or
+// `line:col: …` for a buffer with no file name.
+public string diagHead(const string file, const int line, const int col, const DiagLevel level,
+                       const string name, const string message) {
+    string head = "{line}:{col}: {levelName(level)}[{name}]: {message}"
+    if str.isEmpty(file) {
+        return head
     }
-
-    public SourceRange getRange() {
-        return this.range
-    }
-    public string getInsertText() {
-        return this.insertText
-    }
+    return "{file}:{head}"
 }
 
-public FixItHint fixItInsert(const SourceLocation loc, const string text) {
-    return new FixItHint(srcRangeFromLoc(loc), text)
+// tokenLenAt — the length of the name or number that starts at `offset` in `sm`, at least 1.
+int tokenLenAt(const SourceManager sm, const int offset) {
+    int i = offset
+    int len = 0
+    bool go = true
+    while go {
+        int b = sm.byteAt(i)
+        bool isId = (b >= 97 && b <= 122) || (b >= 65 && b <= 90) || (b >= 48 && b <= 57) || b == 95
+        if isId {
+            len = len + 1
+            i = i + 1
+        } else {
+            go = false
+        }
+    }
+    if len < 1 {
+        len = 1
+    }
+    return len
 }
-public FixItHint fixItReplace(const SourceRange range, const string text) {
-    return new FixItHint(range, text)
-}
-public FixItHint fixItRemove(const SourceRange range) {
-    return new FixItHint(range, "")
+
+// diagSnippet — the source line of a diagnostic and, under it, a caret at its column with a
+// tilde under the rest of the name it points at; "" when it has no source.
+public string diagSnippet(const SourceManager sm, const SourceLocation loc, const int line, const int col) {
+    if sm == null || loc == null {
+        return ""
+    }
+    string srcLine = sm.getSourceLine(line)
+    int col0 = col - 1
+    if col0 < 0 {
+        col0 = 0
+    }
+    int tokLen = tokenLenAt(sm, loc.getOffset())
+    string tilde = ""
+    if tokLen > 1 {
+        tilde = str.repeat("~", tokLen - 1)
+    }
+    string pad = str.repeat(" ", col0)
+    return "{srcLine}\n{pad}^{tilde}"
 }
 
 // Diagnostic — a fully-formed diagnostic handed to a DiagnosticConsumer. Carries
-// the level + location (+ decoded line/col/filename) + the formatted message AND
-// the "line:col: level: message" rendered short form, plus the SourceManager so a
-// rich consumer (TextDiagnosticPrinter) can fetch the source line for a caret.
+// the level, the name of its entry in the catalogue, the location (+ decoded
+// line/col/filename), the formatted message AND the "line:col: level[name]: message"
+// rendered short form, plus the SourceManager so a rich consumer
+// (TextDiagnosticPrinter) can fetch the source line for a caret.
 public class Diagnostic {
     DiagLevel level
+    string name
     SourceLocation loc
     int line
     int col
@@ -72,9 +108,11 @@ public class Diagnostic {
     string rendered
     SourceManager sm
 
-    public Diagnostic(const DiagLevel level, const SourceLocation loc, const int line, const int col,
-                      const string filename, const string message, const string rendered, const SourceManager sm) {
+    public Diagnostic(const DiagLevel level, const string name, const SourceLocation loc, const int line,
+                      const int col, const string filename, const string message, const string rendered,
+                      const SourceManager sm) {
         this.level = level
+        this.name = name
         this.loc = loc
         this.line = line
         this.col = col
@@ -86,6 +124,9 @@ public class Diagnostic {
 
     public DiagLevel getLevel() {
         return this.level
+    }
+    public string getName() {
+        return this.name
     }
     public SourceLocation getLoc() {
         return this.loc
@@ -122,16 +163,17 @@ public class DiagnosticConsumer {
 // StoringDiagnosticConsumer — records rendered diagnostics for inspection/tests.
 public class StoringDiagnosticConsumer : DiagnosticConsumer {
     List<string> messages
-    // The same diagnostics kept FIELD BY FIELD. getRendered() is the "line:col:
-    // level: message" short form and carries no filename by contract (the LSP
-    // decodes it in fly.lsp.parseRendered), so a caller that needs to report or
-    // log a parse error structurally — with its file — reads these instead of
-    // re-parsing the rendered string. Line/col are stored pre-rendered as
-    // strings.
+    // The same diagnostics kept FIELD BY FIELD: a caller that reports or logs a
+    // parse error (with its file, its name and its source line) reads these.
+    // Line/col are stored pre-rendered as strings.
     List<string> levels
+    List<string> names
+    List<string> snippets
     List<string> files
     List<string> lines
     List<string> cols
+    List<int> lineNums
+    List<int> colNums
     List<string> texts
     int errors
     int warnings
@@ -140,23 +182,32 @@ public class StoringDiagnosticConsumer : DiagnosticConsumer {
         super()
         this.messages = new List<string>()
         this.levels = new List<string>()
+        this.names = new List<string>()
+        this.snippets = new List<string>()
         this.files = new List<string>()
         this.lines = new List<string>()
         this.cols = new List<string>()
+        this.lineNums = new List<int>()
+        this.colNums = new List<int>()
         this.texts = new List<string>()
         this.errors = 0
         this.warnings = 0
     }
 
+    // Copies what it keeps of the diagnostic, which its sender deletes next.
     public void handleDiagnostic(const Diagnostic diag) {
         this.messages.add(diag.getRendered())
         this.levels.add(levelName(diag.getLevel()))
+        this.names.add(diag.getName())
+        this.snippets.add(diagSnippet(diag.getSourceManager(), diag.getLoc(), diag.getLine(), diag.getColumn()))
         this.files.add(diag.getFilename())
         this.lines.add("{diag.getLine()}")
         this.cols.add("{diag.getColumn()}")
+        this.lineNums.add(diag.getLine())
+        this.colNums.add(diag.getColumn())
         this.texts.add(diag.getMessage())
         DiagLevel level = diag.getLevel()
-        if level == DiagLevel.Error || level == DiagLevel.Fatal {
+        if level == DiagLevel.Error || level == DiagLevel.Internal {
             this.errors = this.errors + 1
         } elsif level == DiagLevel.Warning {
             this.warnings = this.warnings + 1
@@ -166,11 +217,37 @@ public class StoringDiagnosticConsumer : DiagnosticConsumer {
     public int count() {
         return (int)this.messages.size()
     }
+    // The rendered form, `line:col: level[name]: message`; `getText` gives the message alone.
     public string getMessage(const int i) {
         return this.messages.get(i)
     }
     public string getLevelName(const int i) {
         return this.levels.get(i)
+    }
+    // The name of the diagnostic in the catalogue, `reserved-word`.
+    public string getName(const int i) {
+        return this.names.get(i)
+    }
+    // The source line and the caret under it, "" without a source.
+    public string getSnippet(const int i) {
+        return this.snippets.get(i)
+    }
+    // The diagnostic as the compiler prints it: diagHead, then the snippet on the lines below.
+    public string getPrinted(const int i) {
+        return this.printedIn(i, this.files.get(i))
+    }
+    // getPrinted with `file` in the head in place of the one the parser was given ("" for none).
+    public string printedIn(const int i, const string file) {
+        string head = "{file}:{this.lines.get(i)}:{this.cols.get(i)}: "
+        if str.isEmpty(file) {
+            head = "{this.lines.get(i)}:{this.cols.get(i)}: "
+        }
+        string full = "{head}{this.levels.get(i)}[{this.names.get(i)}]: {this.texts.get(i)}"
+        string snip = this.snippets.get(i)
+        if str.isEmpty(snip) {
+            return full
+        }
+        return "{full}\n{snip}"
     }
     public string getFile(const int i) {
         return this.files.get(i)
@@ -181,54 +258,52 @@ public class StoringDiagnosticConsumer : DiagnosticConsumer {
     public string getCol(const int i) {
         return this.cols.get(i)
     }
+    public int getLineNumber(const int i) {
+        return this.lineNums.get(i)
+    }
+    public int getColNumber(const int i) {
+        return this.colNums.get(i)
+    }
     public string getText(const int i) {
         return this.texts.get(i)
     }
     public int errorCount() {
         return this.errors
     }
-    public int warningCount() {
-        return this.warnings
-    }
 
     // delete() — the objects this one owns go with it.
     delete() {
         delete this.messages
         delete this.levels
+        delete this.names
+        delete this.snippets
         delete this.files
         delete this.lines
         delete this.cols
+        delete this.lineNums
+        delete this.colNums
         delete this.texts
     }
 }
 
-// DiagnosticBuilder — accumulates a diagnostic's arguments and fix-its, then emits
-// it via the engine. addStr/addInt/addFixIt return `this` for fluent chaining.
+// DiagnosticBuilder — accumulates a diagnostic's arguments, then emits it via the
+// engine. addStr returns `this` for fluent chaining.
 public class DiagnosticBuilder {
     DiagnosticsEngine engine
     DiagID id
     SourceLocation loc
     List<string> args
-    List<FixItHint> fixits
 
     public DiagnosticBuilder(const DiagnosticsEngine engine, const SourceLocation loc, const DiagID id) {
         this.engine = engine
         this.loc = loc
         this.id = id
         this.args = new List<string>()
-        this.fixits = new List<FixItHint>()
     }
 
+    // The value of the next placeholder of the message: the first call gives `%0`, the second `%1`.
     public DiagnosticBuilder addStr(const string s) {
         this.args.add(s)
-        return this
-    }
-    public DiagnosticBuilder addInt(const int n) {
-        this.args.add("{n}")
-        return this
-    }
-    public DiagnosticBuilder addFixIt(const FixItHint h) {
-        this.fixits.add(h)
         return this
     }
 
@@ -241,10 +316,8 @@ public class DiagnosticBuilder {
     public List<string> getArgs() {
         return this.args
     }
-    public List<FixItHint> getFixits() {
-        return this.fixits
-    }
 
+    // Reports the diagnostic. The builder stays, for the caller to delete.
     public void emit() {
         this.engine.emitDiagnostic(this)
     }
@@ -252,7 +325,6 @@ public class DiagnosticBuilder {
     // delete() — the objects this one owns go with it.
     delete() {
         delete this.args
-        delete this.fixits
     }
 }
 
@@ -282,16 +354,18 @@ public class DiagnosticsEngine {
         return b
     }
 
+    // Tells the consumer the diagnostic `b` holds, and counts it. A warning switched off, or about
+    // a `.fly.h` header, is dropped and not counted; with warnings as errors it becomes an error.
     public void emitDiagnostic(const DiagnosticBuilder b) {
         DiagLevel level = getDefaultLevel(b.getId())
         SourceLocation loc = b.getLoc()
-        string wname = warningName(b.getId())
+        string name = diagName(b.getId())
         // Apply warning options.
         if level == DiagLevel.Warning {
             if this.opts.isIgnoreWarnings() {
                 return
             }
-            if this.opts.isWarningDisabled(wname) {
+            if this.opts.isWarningDisabled(name) {
                 return
             }
             // a warning is about code being compiled: a shipped .fly.h header
@@ -304,9 +378,6 @@ public class DiagnosticsEngine {
             }
         }
         string msg = formatMessage(getDescription(b.getId()), b.getArgs())
-        if str.isEmpty(wname) == false {
-            msg += " [{wname}]"
-        }
         // Decode the location against ITS OWN buffer when it carries one: one
         // engine serves every module Sema resolves, and this.sm is only the
         // first input's. A location without a manager (synthetic) keeps the
@@ -320,15 +391,12 @@ public class DiagnosticsEngine {
         }
         int line = esm.getLineNumber(loc)
         int col = esm.getColumnNumber(loc)
-        string prefix = "{line}:{col}: "
-        string full = "{prefix}{levelName(level)}: {msg}"
-        PresumedLoc pl = esm.getPresumedLoc(loc)
-        string fname = pl.getFilename()
-        delete pl
+        string full = diagHead("", line, col, level, name, msg)
+        string fname = esm.getFilename()
         // the consumers copy what they keep: the diagnostic goes once they saw it
-        Diagnostic diag = new Diagnostic(level, loc, line, col, fname, msg, full, esm)
+        Diagnostic diag = new Diagnostic(level, name, loc, line, col, fname, msg, full, esm)
         this.consumer.handleDiagnostic(diag)
-        if level == DiagLevel.Error || level == DiagLevel.Fatal {
+        if level == DiagLevel.Error || level == DiagLevel.Internal {
             this.errorCount = this.errorCount + 1
             this.errorOccurred = true
         } elsif level == DiagLevel.Warning {
@@ -354,11 +422,5 @@ public class DiagnosticsEngine {
     }
     public int getNumErrors() {
         return this.errorCount
-    }
-    public int getNumWarnings() {
-        return this.warningCount
-    }
-    public DiagnosticConsumer getConsumer() {
-        return this.consumer
     }
 }

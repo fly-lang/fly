@@ -4,6 +4,7 @@ import fly.compiler.sema.SemaVisitor
 import fly.compiler.sema.SemaKind
 import fly.compiler.sema.SemaStmt
 import fly.compiler.sema.SemaExpr
+import fly.compiler.sema.SemaBinary
 import fly.compiler.ast.ASTStmt
 
 // SemaExprStmt — an expression used as a statement.
@@ -19,6 +20,18 @@ public class SemaExprStmt : SemaStmt {
     public SemaExpr getExpr() {
         return this.expr
     }
+
+    public SemaExpr returned() {
+        SemaBinary store = this.expr.asBinary()
+        if store == null {
+            return null
+        }
+        if store.isReturnMove() == false {
+            return null
+        }
+        return store.getRight()
+    }
+
     public void accept(const SemaVisitor v) {
         v.visit(this)
     }

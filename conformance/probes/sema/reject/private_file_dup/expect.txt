@@ -1,0 +1,3 @@
+h.fly:3:1: error[duplicate-overload]
+'h'
+namespace 'app'

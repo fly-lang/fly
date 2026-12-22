@@ -5,6 +5,7 @@ import fly.compiler.ast.ASTExpr
 import fly.compiler.ast.ASTExprKind
 import fly.compiler.ast.ASTVisitor
 
+// The operators with one operand; `NOT_LOG` is `!`, `NEG` the minus sign.
 public enum ASTUnaryKind {
     OP_UNARY_PRE_INCR,
     OP_UNARY_POST_INCR,
@@ -14,6 +15,7 @@ public enum ASTUnaryKind {
     OP_UNARY_NEG
 }
 
+// An operator with one operand, before or after it.
 public class ASTUnary : ASTExpr {
 
     ASTUnaryKind opKind
@@ -25,9 +27,6 @@ public class ASTUnary : ASTExpr {
         this.expr = expr
     }
 
-    public SourceLocation getOpLocation() {
-        return this.getLoc()
-    }
     public ASTUnaryKind getOpKind() {
         return this.opKind
     }

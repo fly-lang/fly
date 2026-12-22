@@ -1,36 +1,45 @@
+// Upper and lower case in every script. (From 0.21.0.)
+//
+// ```fly
+// import fly.unicode
+//
+// string up = unicode.toUpper("perché straße")               // PERCHÉ STRASSE
+// string low = unicode.toLower("È")                          // è
+// bool same = unicode.equalsIgnoreCase("straße", "STRASSE")  // true
+// ```
+//
+// The mappings are those of Unicode 18.0.0 that hold for every language, the full ones: some
+// make a text longer, as `ß`, which in upper case is `SS`. Nothing in this module fails. A byte
+// that is part of no character is copied as it is, and is equal only to itself.
+//
+// **Which one to use.** For the text that people write, `fly.unicode`. For the names that a
+// protocol or a program defines (headers, options, file extensions), `fly.str`, which maps the
+// letters A to Z only. In Unicode the Kelvin sign (U+212A) becomes a plain `k`, so two names
+// that differ would become equal.
+//
+// **Not covered:** the rules of a single language (the Turkish `i`), the ones that depend on the
+// place in a word (the final sigma), normalization, classes of characters such as "is a letter".
+//
+// **Cost.** Only a program that uses the module carries its tables, about 21 KB on Windows. A
+// text of ASCII characters never touches them.
 namespace fly.unicode
 
 import fly.llvm
 import fly.runtime
 import fly.str
 
-// ─────────────────────────────────────────────────────────────────────────────
-// fly.unicode — upper and lower case in every script (fly-lang/fly#459), by the
-// mappings of Unicode that hold everywhere: the full ones, so `ß` in upper case is
-// `SS`. Out: the rules of one language (the Turkish `i`), the ones that look at the
-// place in a word (the final sigma), normalization.
-//
-// Only a program that imports this module carries its tables, CaseTables.fly. For
-// names that a protocol or a program defines (headers, options, file extensions)
-// use fly.str: it maps A to Z only, which is their rule. Here the Kelvin sign is
-// a `k`, so two names that differ would become equal.
-//
-// A text of A to Z never touches the tables. A byte that is part of no character
-// is copied as it is, and is equal only to itself.
-// ─────────────────────────────────────────────────────────────────────────────
-
-// toUpper — `s` in upper case: "perché straße" gives "PERCHÉ STRASSE".
+// `s` in upper case: `perché straße` gives `PERCHÉ STRASSE`.
 public string toUpper(const string s) {
     return mapped(s, CaseTables.UPPER, CaseTables.UPPER_ROWS, 97, 224)
 }
 
-// toLower — `s` in lower case: "È" gives "è".
+// `s` in lower case: `È` gives `è`.
 public string toLower(const string s) {
     return mapped(s, CaseTables.LOWER, CaseTables.LOWER_ROWS, 65, 32)
 }
 
-// equalsIgnoreCase — are `a` and `b` the same text but for the case? By the case
-// folding of Unicode: "straße" and "STRASSE" are. Nothing is allocated.
+// `true` when `a` and `b` are the same text but for the case, by the case folding of Unicode:
+// `straße` and `STRASSE` are. It allocates nothing.
 public bool equalsIgnoreCase(const string a, const string b) {
     int na = 0
     int nb = 0

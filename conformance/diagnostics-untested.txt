@@ -1,0 +1,29 @@
+# The diagnostics of the catalogue (compiler/lib/basic/DiagID.fly) that no test can give,
+# one a line: the name, then why (fly-lang/fly#563, fly-lang/fly#564). CatalogueSuite fails
+# for a diagnostic with no test that is not here, and for a name here that a test names.
+# Every other diagnostic has a test: a probe, a suite case or a check of ci/.
+
+# build
+suite-program-missing      the linker reports success and writes no program: --suite runs only for the machine fly runs on
+dsymutil-not-found         macOS only: dsymutil is missing from next to fly and from PATH
+dsymutil-failed            macOS only: dsymutil runs and fails
+# package
+registry-answer-unreadable the local registry answers 200 with a body that is not JSON: fly-registry never does
+registry-start-timeout     fly-registry starts and never writes its address, nor an error
+registry-not-stopped       the local registry takes the request to stop and goes on running
+registry-no-answer         the local registry accepts a connection and never answers
+registry-status            the local registry fails a request with no JSON error: fly-registry never does
+dependency-manifest-unreadable the Manifest.fly of a dependency, read and checked once, changes before the build reads it again
+dependency-not-locked      a Manifest.fly of a dependency changes between the resolution and the build
+# tools
+request-failed             a notification to fly-lsp fails while it is handled: a defect of fly-lsp
+registry-server-failed     the loop of fly-registry fails to poll or accept: a fault of the system
+# internal: each says the compiler is wrong, no correct program gives it
+verification-failed        internal: LLVM refuses the module the code generator made
+optimization-failed        internal: LLVM cannot optimize or emit the module
+missing-struct-type        internal: a class reaches the code generator with no layout
+unbound-return-slot        internal: a variable marked as the return slot of a function that has none
+bridge-call-arguments      internal: a call of fly.bridge.c with fewer than two arguments
+bridge-call-args-type      internal: a call of fly.bridge.c whose arguments are not an object
+parse-failed               internal: the parser of fly-lsp fails and reports nothing
+unlowered-intrinsic        internal: a function llvm.fly.h declares reaches the code generator with no lowering

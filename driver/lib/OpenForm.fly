@@ -1,0 +1,251 @@
+namespace fly.driver
+
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// OpenForm — the form the optimizer of a link reads, taken out of a library
+// built with --lto (fly-lang/fly#547). Such a library is one object file with
+// both forms: the machine code, and the LLVM bitcode of the same module in a
+// section the linker leaves out (`.llvm.lto` in an ELF object, `.flylto` in a
+// COFF one, `__LLVM,__bitcode` in a Mach-O one). A link with --lto gives the
+// linker the bitcode in place of the file.
+//
+// Bitcode is read by the LLVM that wrote it or by a later one. A second section
+// says which one wrote it, as the text `fly-lto-llvm=22`, the major version
+// (`.flylto.v`, `.flyltv`, `__LLVM,__flyltov`): a `fly` with an earlier LLVM
+// links the machine code of the library instead (fly-lang/fly#565).
+//
+// The file is read as what it is, whatever the system `fly` runs on: an ELF
+// object (64-bit, little endian), a COFF object (also in the form for many
+// sections) or a Mach-O object (64-bit). Anything else, and an object without
+// the section, has no open form.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// The bytes of a library file, and what is found in them.
+public class OpenForm {
+
+    string file
+    long size
+
+    public OpenForm(const string file) {
+        this.file = file
+        this.size = (long)str.len(file)
+    }
+
+    // bitcode — the form the optimizer reads, "" when the file has none.
+    public string bitcode() {
+        if this.size < 64 {
+            return ""
+        }
+        string bc = this.section(".llvm.lto", ".flylto", "__bitcode")
+        // what the section holds starts as bitcode does: "BC" 0xC0 0xDE, or the
+        // number 0x0B17C0DE of the header LLVM puts before it for macOS
+        OpenForm found = new OpenForm(bc)
+        bool starts = found.is4(0, 66, 67, 192, 222) || found.is4(0, 222, 192, 23, 11)
+        delete found
+        if starts == false {
+            return ""
+        }
+        return bc
+    }
+
+    // llvmMajor — the major version of the LLVM that wrote the bitcode, 0 when
+    // the file does not say.
+    public int llvmMajor() {
+        string text = this.section(".flylto.v", ".flyltv", "__flyltov")
+        string head = "fly-lto-llvm="
+        if str.startsWith(text, head) == false {
+            return 0
+        }
+        string digits = str.substring(text, str.len(head), str.len(text))
+        int n = str.len(digits)
+        if n == 0 || n > 4 {
+            return 0
+        }
+        int major = 0
+        int i = 0
+        while i < n {
+            int d = (int)str.byteAt(digits, i) - 48
+            if d < 0 || d > 9 {
+                return 0
+            }
+            major = major * 10 + d
+            i = i + 1
+        }
+        return major
+    }
+
+    // section — what a section of the file holds, "" when it has none: the one
+    // named `elfName` in an ELF object, `coffName` in a COFF one, `machName` of
+    // the segment `__LLVM` in a Mach-O one.
+    string section(const string elfName, const string coffName, const string machName) {
+        if this.size < 64 {
+            return ""
+        }
+        if this.is4(0, 127, 69, 76, 70) {                   // 0x7F "ELF"
+            return this.elf(elfName)
+        }
+        if this.is4(0, 207, 250, 237, 254) {                // 0xFEEDFACF
+            return this.machO(machName)
+        }
+        return this.coff(coffName)
+    }
+
+    // The section `wanted` of an ELF object.
+    string elf(const string wanted) {
+        if this.u8(4) != 2 || this.u8(5) != 1 {             // 64-bit, little endian
+            return ""
+        }
+        long shoff = this.u64(40)
+        long entry = this.u16(58)
+        long count = this.u16(60)
+        long namesAt = this.u16(62)
+        if shoff <= 0 || entry < 64 || this.fits(shoff, 64) == false {
+            return ""
+        }
+        // an object with many sections says how many, and where their names
+        // are, in the first section header
+        if count == 0 {
+            count = this.u64(shoff + 32)
+        }
+        if namesAt == 65535 {
+            namesAt = this.u32(shoff + 40)
+        }
+        if count <= 0 || count > this.size || namesAt >= count || this.fits(shoff, count * entry) == false {
+            return ""
+        }
+        long names = this.u64(shoff + namesAt * entry + 24)
+        long namesSize = this.u64(shoff + namesAt * entry + 32)
+        if this.fits(names, namesSize) == false {
+            return ""
+        }
+        long i = 1
+        while i < count {
+            long sh = shoff + i * entry
+            long name = this.u32(sh)
+            if name < namesSize && this.nameIs(names + name, wanted) {
+                return this.slice(this.u64(sh + 24), this.u64(sh + 32))
+            }
+            i = i + 1
+        }
+        return ""
+    }
+
+    // The section `wanted` of a COFF object for x86-64 or ARM64.
+    string coff(const string wanted) {
+        long machine = this.u16(0)
+        long count = this.u16(2)
+        long at = 20 + this.u16(16)
+        if machine == 0 && count == 65535 {
+            // the form for many sections: a longer header, the count in 32 bits
+            if this.u16(4) < 2 {
+                return ""
+            }
+            machine = this.u16(6)
+            count = this.u32(44)
+            at = 56
+        }
+        if machine != 34404 && machine != 43620 {           // 0x8664, 0xAA64
+            return ""
+        }
+        if count <= 0 || count > this.size || this.fits(at, count * 40) == false {
+            return ""
+        }
+        long i = 0
+        while i < count {
+            long sh = at + i * 40
+            if this.nameIs(sh, wanted) {
+                return this.slice(this.u32(sh + 20), this.u32(sh + 16))
+            }
+            i = i + 1
+        }
+        return ""
+    }
+
+    // The section `wanted` of the segment `__LLVM` of a Mach-O object.
+    string machO(const string wanted) {
+        long commands = this.u32(16)
+        long at = 32
+        long c = 0
+        while c < commands && this.fits(at, 8) {
+            long cmd = this.u32(at)
+            long cmdSize = this.u32(at + 4)
+            if cmdSize < 8 || this.fits(at, cmdSize) == false {
+                return ""
+            }
+            if cmd == 25 && cmdSize >= 72 {                 // LC_SEGMENT_64
+                long sections = this.u32(at + 64)
+                if sections > (cmdSize - 72) / 80 {
+                    return ""
+                }
+                long s = 0
+                while s < sections {
+                    long sh = at + 72 + s * 80
+                    if this.nameIs(sh, wanted) && this.nameIs(sh + 16, "__LLVM") {
+                        return this.slice(this.u32(sh + 48), this.u64(sh + 40))
+                    }
+                    s = s + 1
+                }
+            }
+            at = at + cmdSize
+            c = c + 1
+        }
+        return ""
+    }
+
+    // fits — the `count` bytes from `at` are in the file.
+    bool fits(const long at, const long count) {
+        return at >= 0 && count >= 0 && at <= this.size && count <= this.size - at
+    }
+
+    // slice — the `count` bytes from `at`, "" when they are not all in the file.
+    string slice(const long at, const long count) {
+        if count <= 0 || this.fits(at, count) == false {
+            return ""
+        }
+        return str.substring(this.file, (int)at, (int)(at + count))
+    }
+
+    // nameIs — the bytes at `at` are `name` and a 0 after it.
+    bool nameIs(const long at, const string name) {
+        int n = str.len(name)
+        if this.fits(at, (long)n + 1) == false {
+            return false
+        }
+        int i = 0
+        while i < n {
+            if str.byteAt(this.file, (int)at + i) != str.byteAt(name, i) {
+                return false
+            }
+            i = i + 1
+        }
+        return str.byteAt(this.file, (int)at + n) == 0
+    }
+
+    // is4 — the four bytes at `at`.
+    bool is4(const long at, const long a, const long b, const long c, const long d) {
+        return this.u8(at) == a && this.u8(at + 1) == b && this.u8(at + 2) == c && this.u8(at + 3) == d
+    }
+
+    // The byte at `at`; 0 outside the file.
+    long u8(const long at) {
+        if at < 0 || at >= this.size {
+            return 0
+        }
+        int b = (int)str.byteAt(this.file, (int)at)
+        return (long)(b & 255)
+    }
+
+    // The little-endian numbers of 2, 4 and 8 bytes at `at`.
+    long u16(const long at) {
+        return this.u8(at) | (this.u8(at + 1) << 8)
+    }
+
+    long u32(const long at) {
+        return this.u16(at) | (this.u16(at + 2) << 16)
+    }
+
+    long u64(const long at) {
+        return this.u32(at) | (this.u32(at + 4) << 32)
+    }
+}

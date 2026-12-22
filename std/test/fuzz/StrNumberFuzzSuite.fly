@@ -343,4 +343,18 @@ suite StrNumberFuzzSuite {
             }
         }
     }
+
+    // fuzzed by `fly test --fuzz` (fly-lang/fly#533): any input read as each kind of integer, in
+    // bases 10 and 16
+    void integersFuzz(const string data) {
+        for kind in 0..3 {
+            string wrong = intWrong(kind, data, 10)
+            if wrong == "" {
+                wrong = intWrong(kind, data, 16)
+            }
+            if wrong != "" {
+                fail 701, wrong
+            }
+        }
+    }
 }

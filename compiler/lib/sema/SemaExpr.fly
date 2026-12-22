@@ -7,6 +7,7 @@ import fly.compiler.sema.SemaType
 import fly.compiler.sema.SemaCall
 import fly.compiler.sema.SemaBinary
 import fly.compiler.sema.SemaUnary
+import fly.compiler.sema.SemaTernary
 import fly.compiler.sema.SemaFuncRef
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -15,9 +16,9 @@ import fly.compiler.sema.SemaFuncRef
 // produced for it, and the ownership flags below.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// The type may be null: for `null`, for a reference still pending and after an error.
 public class SemaExpr : SemaNode {
 
-    SemaExpr child
     SemaExpr parent
     SemaType type
     pointer llvmValue   // CodeGen back-pointer: the LLVM value (null until codegen'd)
@@ -131,6 +132,17 @@ public class SemaExpr : SemaNode {
     public SemaUnary asUnary() {
         return null
     }
+    // asTernary — the narrowing check looks into the branches of `c ? a : b`
+    // (fly-lang/fly#570)
+    public SemaTernary asTernary() {
+        return null
+    }
+
+    // asLocalVar — this expression as a local variable, null when it is none.
+    public SemaLocalVar asLocalVar() {
+        return null
+    }
+
     // asError — `error` or a part of it (fly-lang/fly#444)
     public SemaError asError() {
         return null
@@ -179,18 +191,10 @@ public class SemaExpr : SemaNode {
     public SemaExpr getParent() {
         return this.parent
     }
-    public SemaExpr getChild() {
-        return this.child
-    }
-    public void setChild(const SemaExpr child) {
-        this.child = child
-    }
 
-    // setParent — link this expr under `parent` and make this its child (both
-    // directions are set).
+    // setParent — link this expr under `parent`.
     public void setParent(const SemaExpr parent) {
         this.parent = parent
-        parent.setChild(this)
     }
     // accept — base no-op; concrete leaves override with v.visit(this).
     public void accept(const SemaVisitor v) { }

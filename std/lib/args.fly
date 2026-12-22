@@ -1,3 +1,32 @@
+// The options of a program, from its command line.
+//
+// ```fly
+// import fly.args.Args
+// import fly.os.io
+// import fly.str
+//
+// Args a = new Args("fly-registry", "Serves Fly packages")
+// a.option("port", "p", "5000", "TCP port")
+// a.flag("once", "", "serve one request and stop")
+// a.parse()
+// int port = str.toInt(a.get("port"))
+// bool once = a.has("once")
+// io.printLn(a.help())
+// delete a
+// ```
+//
+// A program declares its options with `option` and `flag`, calls `parse`, then reads them by
+// name.
+//
+// - Accepted: `--port 80`, `--port=80`, `-p 80`. When an option comes twice, the last one counts.
+//   After `--`, everything is an argument.
+// - The argument after an option is its value unless it starts with `-`: `--port --once` is a
+//   missing value, so a forgotten value never takes the next option with it. A value that starts
+//   with `-` is written `--offset=-5`. A lone `-` is an ordinary value or argument.
+// - Short names are not joined: no `-abc`, no `-p80`, and no `-p=80`. There are no subcommands.
+// - An argument that starts with `-` and is no option, such as `-5`, goes after `--`.
+//
+// The module fails with the constants of `ArgsError`.
 namespace fly.args
 
 import fly.data.List
@@ -5,31 +34,19 @@ import fly.mem
 import fly.runtime
 import fly.str
 
-// ─────────────────────────────────────────────────────────────────────────────
-// fly.args — the options of a program (fly-lang/fly#460).
-//
-// A program declares its options with option() and flag(), calls parse(), then
-// reads them by name; help() is the text to show. An option is written
-// `--port 80`, `--port=80` or `-p 80`, and the last one counts when it comes
-// twice; every other argument is in rest(), in order, and so is everything after
-// `--`.
-//
-// The argument after an option is its value unless it starts with `-`: a misspelled
-// or missing value never takes the next option with it. A value that does start
-// with `-` is written `--offset=-5`; a lone `-` is an ordinary value or argument.
-// ─────────────────────────────────────────────────────────────────────────────
-
-// ArgsError — the failures of this module.
+// The failures of this module. The message names the option as it was written, without the
+// value after it or after its `=`.
 public enum ArgsError {
-    // an option on the command line that was not declared
+    // an option on the command line that was not declared: `unknown option '--prot'`
     UNKNOWN_OPTION = 1,
-    // an option without its value
+    // an option without its value: `option '--port' needs a value`
     MISSING_VALUE = 2,
-    // a value given to a flag
+    // a value given to a flag: `option '--once' takes no value`
     UNEXPECTED_VALUE = 3,
-    // get or has of a name that was not declared
+    // `get` or `has` of a name that was not declared; `get` of a flag
     NOT_DECLARED = 4,
-    // a declaration with a name that cannot be written, or already taken
+    // a name that is empty, starts with `-`, holds `=` or is taken; a short name that is not one
+    // character, is `-` or `=`, or is taken
     BAD_DECLARATION = 5
 }
 
@@ -44,14 +61,15 @@ class ArgsOption {
     bool given
 }
 
+// The options a program accepts, and what its command line gave.
 public class Args {
     private string program
     private string about
     private List<ArgsOption> declared
     private List<string> others
 
-    // Args — the options of the program `name`; `about` says in a line what the
-    // program does. Both are for help().
+    // The options of the program `name`; `about` says in a line what the program does, and may be
+    // `""`. Both are for `help`.
     public Args(const string name, const string about) {
         this.program = name
         this.about = about
@@ -67,19 +85,36 @@ public class Args {
         delete this.others
     }
 
-    // option — declare `--name` with a value, `defaultValue` when it is not given.
-    // `shortName` is its one-character form, "" for none; `help` its line in help().
+    // Declare `--name`, an option with a value, which is `defaultValue` when it is not given.
+    // `shortName` is its one-character form, `""` for none; `help` is its line in `help()`. Fails
+    // with `ArgsError.BAD_DECLARATION`.
     public void option(const string name, const string shortName, const string defaultValue, const string help) {
         this.declare(name, shortName, defaultValue, help, false)
     }
 
-    // flag — declare `--name` without a value: has() says whether it was given.
+    // Declare `--name`, an option without a value: `has` says whether it was given. `shortName`
+    // and `help` are as in `option`, and it fails in the same way.
     public void flag(const string name, const string shortName, const string help) {
         this.declare(name, shortName, "", help, true)
     }
 
-    // parse — read the arguments of the program. Fails with UNKNOWN_OPTION,
-    // MISSING_VALUE or UNEXPECTED_VALUE, and the message names the option.
+    // Read the arguments of the program. Fails with `ArgsError.UNKNOWN_OPTION`, `MISSING_VALUE` or
+    // `UNEXPECTED_VALUE`. A program that wants its own message handles the failure:
+    //
+    // ```fly
+    // import fly.args.Args
+    // import fly.os.env
+    // import fly.os.io
+    //
+    // Args a = new Args("tool", "")
+    // handle {
+    //     a.parse()
+    // }
+    // if error {
+    //     io.printErrLn("error: {error.message}")
+    //     env.exit(1)
+    // }
+    // ```
     public void parse() {
         List<string> args = programArgs()
         handle {
@@ -91,8 +126,8 @@ public class Args {
         }
     }
 
-    // parse — as above, for the arguments in `args` (the name of the program is not
-    // one of them). What an earlier parse() found is forgotten.
+    // Read the arguments in `args`, without the name of the program: for tests. What an earlier
+    // `parse` found is forgotten.
     public void parse(const List<string> args) {
         for o in this.declared {
             o.value = o.byDefault
@@ -148,8 +183,8 @@ public class Args {
         }
     }
 
-    // get — the value of the option `name`, its default when it was not given.
-    // Fails with NOT_DECLARED when no option with a value has that name.
+    // The value of the option `name`, its default when it was not given. Fails with
+    // `ArgsError.NOT_DECLARED` when no option with a value has that name.
     public string get(const string name) {
         ArgsOption o = this.named(name)
         if o == null {
@@ -161,7 +196,7 @@ public class Args {
         return o.value
     }
 
-    // has — was the option or the flag `name` given. Fails with NOT_DECLARED.
+    // Was the option or the flag `name` on the command line. Fails with `ArgsError.NOT_DECLARED`.
     public bool has(const string name) {
         ArgsOption o = this.named(name)
         if o == null {
@@ -170,14 +205,22 @@ public class Args {
         return o.given
     }
 
-    // rest — the arguments that are not options. The list is this object's: the
-    // caller does not delete it, and the next parse() fills it again.
+    // The arguments that are not options, in order. The list belongs to this object: do not delete
+    // it. The next `parse` fills it again.
     public List<string> rest() {
         return this.others
     }
 
-    // help — the program, then a line for each option in the order they were
-    // declared; no line break at the end.
+    // The text that explains the program: its name, then a line for each option in the order they
+    // were declared. There is no line break at the end. The program decides when to print it: no
+    // option `--help` is declared by itself.
+    //
+    // ```text
+    // fly-registry - Serves Fly packages
+    //
+    //   -p, --port <value>  TCP port (default: 5000)
+    //       --once          serve one request and stop
+    // ```
     public string help() {
         int width = 0
         for o in this.declared {

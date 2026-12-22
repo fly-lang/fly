@@ -1,0 +1,352 @@
+namespace fly.driver.test.coverage
+
+import fly.assert
+import fly.compiler.basic.quiet
+import fly.compiler.codegen.CoverageMap
+import fly.data.List
+import fly.driver.CoverageReport
+import fly.driver.commands
+import fly.driver.commands.CoverageOption
+import fly.os.env
+import fly.os.fs
+import fly.os.path
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// CoverageSuite — `--coverage` (fly-lang/fly#223): how the report is put together from
+// the marks, and a project built and run with `fly build --coverage` and
+// `fly test --coverage`.
+//
+// The project is the hard part: a run-time error, a thread, a process the suite starts,
+// the instances of a template, a lambda, two statements on a line. In its sources each
+// line that must not run ends with `// no`; the case compares that with the report.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// tempRoot — a directory of its own below the system's temporary one, empty.
+private string tempRoot(const string name) {
+    string tmp = ""
+    _, tmp = env.find("TMPDIR")
+    if str.isEmpty(tmp) {
+        _, tmp = env.find("TEMP")
+    }
+    if str.isEmpty(tmp) {
+        tmp = "/tmp"
+    }
+    string dir = path.join(tmp, name)
+    fs.dirDeleteAll(dir)
+    fs.dirCreateAll(dir, 493)
+    return dir
+}
+
+// flyDir — the directory of the most recent fly the bootstrap built under `repo`.
+private string flyDir(const string repo) {
+    string[] stages = {"stage2", "stage2/bin", "stage1", "stage1/bin"}
+    for s in stages {
+        string d = "{repo}/.fly/bootstrap/{s}"
+        if fs.exists("{d}/fly") || fs.exists("{d}/fly.exe") {
+            return d
+        }
+    }
+    return "{repo}/.fly/bootstrap/stage0/bin"
+}
+
+// marksOf — the content of a file with marks: `marks` as `0` and `1`, then what they stand for, in
+// the source `file` whose text is `text`.
+private string marksOf(const string marks, const string file, const string text, const string lines) {
+    string head = str.padRight("fly-cov 1 0123456789abcdef {str.len(marks)}", 63, " ")
+    string bytes = str.replace(str.replace(marks, "0", "\0"), "1", "\x01")
+    return "{head}\n{bytes}file {CoverageMap.fileLine(file, text)}\n{lines}"
+}
+
+// wrongLines — the lines of the source `file` whose `// no` and whose mark in the lcov text `info`
+// do not agree, "" for none. A line the report does not have must have no `// no`.
+private string wrongLines(const string file, const string info) {
+    bool has = false
+    int from = 0
+    has, from = str.find(info, "SF:{file}\n")
+    if has == false {
+        return "{file} is not in the report"
+    }
+    int to = 0
+    _, to = str.findFrom(info, "end_of_record", from)
+    string part = str.substring(info, from, to)
+    List<string> lines = str.split(fs.readStr(file), "\n")
+    string wrong = ""
+    int n = 0
+    for l in lines {
+        n = n + 1
+        bool must = str.endsWith(str.trim(l), "// no") == false
+        bool not = str.contains(part, "\nDA:{n},0\n")
+        if (must && not) || (must == false && not == false) {
+            wrong += " {n}"
+        }
+    }
+    delete lines
+    return wrong
+}
+
+suite CoverageSuite {
+
+    void reportTest() {
+        case "a statement has run when any program ran it, a line when all its statements did": {
+            string repo = env.cwdGet()
+            string dir = tempRoot("fly_cover_report")
+            string text = "one\ntwo\nthree\nfour\nfive\nsix\n"
+            fs.writeStr(path.join(dir, "a.fly"), text, 420)
+            env.cwdSet(dir)
+            string lines = "f 1 5 app.f\ns 2 5\ns 3 5\ns 3 20\ns 4 5\ns 5 5\ns 6 5\n"
+            CoverageReport r = new CoverageReport()
+            r.addText(marksOf("1110000", "a.fly", text, lines))
+            r.addText(marksOf("1010100", "a.fly", text, lines))
+            string shown = r.text()
+            string info = r.lcov()
+            delete r
+            env.cwdSet(repo)
+            fs.dirDeleteAll(dir)
+            // line 2 ran in the first program, line 4 in the second; of the two statements of
+            // line 3 only one ever ran
+            string want = "coverage\n  a.fly   lines 2/5 40.0%   functions 1/1 100.0%   not run: 3, 5-6\n"
+            assert.assertStr(shown, "{want}  total   lines 2/5 40.0%   functions 1/1 100.0%\n", 101)
+            string lcov = "TN:\nSF:a.fly\nFN:1,app.f\nFNDA:1,app.f\nFNF:1\nFNH:1\n"
+            lcov += "DA:2,1\nDA:3,0\nDA:4,1\nDA:5,0\nDA:6,0\n"
+            assert.assertStr(info, "{lcov}LF:5\nLH:2\nend_of_record\n", 102)
+        }
+        case "the overloads of a function have each a name, and a percentage is never rounded up": {
+            string repo = env.cwdGet()
+            string dir = tempRoot("fly_cover_names")
+            fs.writeStr(path.join(dir, "a.fly"), "x", 420)
+            env.cwdSet(dir)
+            string lines = ""
+            string marks = ""
+            for i in 1..2000 {
+                lines += "s {i} 5\n"
+                marks += "1"
+            }
+            CoverageReport r = new CoverageReport()
+            r.addText(marksOf("{marks}010", "a.fly", "x", "{lines}s 2001 5\nf 1 5 f\nf 9 5 f\n"))
+            string shown = r.text()
+            string info = r.lcov()
+            delete r
+            env.cwdSet(repo)
+            fs.dirDeleteAll(dir)
+            assert.assertTrue(str.contains(shown, "lines 2000/2001 99.9%"), 103)
+            assert.assertTrue(str.contains(shown, "functions 1/2 50.0%"), 104)
+            assert.assertTrue(str.contains(info, "FN:1,f\nFN:9,f@9\nFNDA:1,f\nFNDA:0,f@9\n"), 105)
+        }
+        case "a source that changed, one outside the project and one the build wrote are left out": {
+            string repo = env.cwdGet()
+            string dir = tempRoot("fly_cover_out")
+            fs.dirCreateAll(path.join(dir, "in/.fly/gen"), 493)
+            fs.writeStr(path.join(dir, "out.fly"), "x", 420)
+            fs.writeStr(path.join(dir, "in/old.fly"), "new text", 420)
+            fs.writeStr(path.join(dir, "in/.fly/gen/made.fly"), "x", 420)
+            env.cwdSet(path.join(dir, "in"))
+            CoverageReport r = new CoverageReport()
+            r.addText(marksOf("1", "../out.fly", "x", "s 1 1\n"))
+            r.addText(marksOf("1", "old.fly", "old text", "s 1 1\n"))
+            r.addText(marksOf("1", ".fly/gen/made.fly", "x", "s 1 1\n"))
+            r.addText("not a file with marks")
+            string shown = r.text()
+            string info = r.lcov()
+            delete r
+            env.cwdSet(repo)
+            fs.dirDeleteAll(dir)
+            assert.assertStr(info, "", 106)
+            assert.assertTrue(str.contains(shown, "left out, it changed after the build: "), 107)
+            assert.assertTrue(str.contains(shown, "nothing to report"), 108)
+        }
+        case "reset clears the marks and keeps the rest of the file": {
+            string dir = tempRoot("fly_cover_reset")
+            string lines = "s 1 1\ns 2 1\n"
+            string file = path.join(dir, "x.cov")
+            fs.writeBytes(file, marksOf("11", "a.fly", "x", lines), 420)
+            CoverageReport.reset(dir)
+            string after = fs.readBytes(file)
+            fs.dirDeleteAll(dir)
+            assert.assertStr(after, marksOf("00", "a.fly", "x", lines), 109)
+        }
+    }
+
+    void projectTest() {
+        case "a project: traps, threads, processes, templates and lambdas are counted": {
+            string repo = env.cwdGet()
+            env.set("FLYLANG_BIN", flyDir(repo))
+            string dir = tempRoot("fly_cover_project")
+            fs.dirCreateAll(path.join(dir, "src"), 493)
+            fs.dirCreateAll(path.join(dir, "app"), 493)
+            fs.dirCreateAll(path.join(dir, "test"), 493)
+            fs.writeStr(path.join(dir, "Manifest.fly"), """import fly.meta.*
+
+class Manifest : fly.meta.Manifest {
+    string name = "cover"
+    string version = "1.0.0"
+    Target[] targets = {
+        { name = "child", entry = "app/child.fly", srcDirs = { "app", "src" } }
+    }
+}
+""", 420)
+            fs.writeStr(path.join(dir, "src/cover.fly"), """namespace cover
+
+import fly.assert
+
+public class Box<T> {
+
+    T value
+
+    public Box(const T v) {
+        this.value = v
+    }
+
+    public T get() {
+        return this.value
+    }
+
+    public T never() {
+        return this.value                           // no
+    }
+}
+
+public int trap(const int n) {
+    int before = n + 1
+    int r = before / (n - n)
+    return r                                        // no
+}
+
+public int kind(const int n) {
+    if n == 0 {
+        return 0                                    // no
+    } elsif n == 1 {
+        return 1
+    } elsif n == 2 {
+        return 2                                    // no
+    }
+    if n > 100 return 3                             // no
+    test {
+        assert.assertTrue(n > 2, 9)
+    }
+    return 4
+}
+
+public int apply(const int n, const (int)(const int) f) {
+    return f(n)
+}
+
+public int lambdas(const int n) {
+    return apply(n, (const int x) {
+        if x > 10 {
+            return x                                // no
+        }
+        return x * 2
+    })
+}
+
+public int steps(const int n) {
+    int s = 0
+    for int i = 0; i < n; i++ {
+        s = s + i
+    }
+    switch s {
+        case 0:
+            s = 1                                   // no
+        default:
+            s = s + 1
+    }
+    handle {
+        fail 3, "x"
+    }
+    if error {
+        s = s + 1
+    } else {
+        s = 0                                       // no
+    }
+    return s
+}
+
+public int inChild(const int n) {
+    if n == 1 {
+        return 7
+    }
+    return 0                                        // no
+}
+
+public void inThread() {
+    int c = 7
+    c = c + 1
+}
+""", 420)
+            fs.writeStr(path.join(dir, "src/island.fly"), """namespace cover.island
+
+public int alone() {
+    return 1                                        // no
+}
+""", 420)
+            fs.writeStr(path.join(dir, "app/child.fly"), """import cover
+import fly.os.env
+
+void main() {
+    env.exit(cover.inChild(1))
+}
+""", 420)
+            fs.writeStr(path.join(dir, "test/CoverSuite.fly"), """import fly.assert
+import fly.os.proc
+import fly.sync
+import fly.sync.Thread
+import cover
+import cover.Box
+
+suite CoverSuite {
+
+    void coverTest() {
+        case "a run-time error": {
+            assert.assertEqI(cover.trap(1), 0, 1)
+        } expect fail 134
+        case "the rest": {
+            assert.assertEqI(cover.kind(1), 1, 2)
+            assert.assertEqI(cover.kind(50), 4, 3)
+            Box<int> a = new Box<int>(3)
+            Box<string> b = new Box<string>("x")
+            assert.assertEqI(a.get(), 3, 4)
+            delete a
+            delete b
+            assert.assertEqI(cover.lambdas(3), 6, 5)
+            assert.assertEqI(cover.steps(3), 5, 6)
+            Thread t = sync.spawn(() {
+                cover.inThread()
+            })
+            t.join()
+            delete t
+            assert.assertEqI(proc.run(".fly/coverage/debug/child"), 7, 7)
+        }
+    }
+}
+""", 420)
+            env.cwdSet(dir)
+            CoverageOption.on = true
+            int built = commands.cmdBuild("", "", false, "", false, 0)
+            int tested = commands.cmdTest("", false, "", "")
+            string info = quiet.readStr(".fly/coverage/lcov.info")
+            int again = commands.cmdTest("", false, "", "")      // nothing to compile: the marks start again
+            string infoAgain = quiet.readStr(".fly/coverage/lcov.info")
+            CoverageOption.on = false
+            bool plain = fs.exists(".fly/debug") || fs.exists(".fly/test")
+            string cover = wrongLines("src/cover.fly", info)
+            string island = wrongLines("src/island.fly", info)
+            string child = wrongLines("app/child.fly", info)
+            env.cwdSet(repo)
+            fs.dirDeleteAll(dir)
+            env.del("FLYLANG_BIN")
+
+            assert.assertEqI(built, 0, 201)
+            assert.assertEqI(tested, 0, 202)
+            assert.assertStr(cover, "", 203)
+            assert.assertStr(island, "", 204)
+            assert.assertStr(child, "", 205)
+            assert.assertFalse(str.contains(info, "Suite.fly"), 206)         // the tests are not counted
+            assert.assertTrue(str.contains(info, "FNDA:0,cover.Box.never\n"), 207)
+            assert.assertTrue(str.contains(info, "FNDA:1,cover.Box.get\n"), 208)
+            assert.assertFalse(plain, 209)                                   // directories of its own
+            assert.assertEqI(again, 0, 210)
+            assert.assertStr(infoAgain, info, 211)
+        }
+    }
+}

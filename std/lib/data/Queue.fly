@@ -2,34 +2,47 @@ namespace fly.data
 
 import fly.error.RuntimeError
 
-// Queue<T> — FIFO over a RawRing (fly-lang/fly#387): enqueue at the back, dequeue
-// and peek at the front. Ownership: enqueue clones owned values (string);
-// dequeue hands the value to the caller and releases the slot; clear and delete
-// release the live elements. Sizes are `pointer` (the Fly usize).
+// A Queue is a RawRing with an iterator and a change count (fly-lang/fly#387).
+
+// A queue: the first element put in is the first taken out.
+//
+// ```fly
+// import fly.data.Queue
+// import fly.os.io
+//
+// Queue<string> jobs = new Queue<string>()
+// jobs.enqueue("build")
+// jobs.enqueue("test")
+// while jobs.isEmpty() == false {
+//     string job = jobs.dequeue()
+//     io.printLn(job)         // build, test
+// }
+// delete jobs
+// ```
 public class Queue<T> : Iterable<T> {
     RawRing<T> ring
     pointer mods            // structural changes so far: what an iterator checks (fly-lang/fly#395)
 
+    // A new empty queue.
     public Queue() {
         this.ring = new RawRing<T>()
         this.mods = 0
     }
 
+    // Puts `val` at the back.
     public void enqueue(const T val) {
         this.ring.addLast(val)
         this.mods = this.mods + 1
     }
 
-    // dequeue — the front element, taken out; an empty queue fails with
-    // DataError.EMPTY.
+    // Takes the front element out and returns it. An empty queue fails with `DataError.EMPTY`.
     public T dequeue() {
         T res = this.ring.removeFirst()
         this.mods = this.mods + 1
         return res
     }
 
-    // peek — the front element, left in; an empty queue fails with
-    // DataError.EMPTY.
+    // The front element, left in. An empty queue fails with `DataError.EMPTY`.
     public T peek() {
         if this.ring.len == 0 {
             fail DataError.EMPTY, "empty container"
@@ -37,22 +50,24 @@ public class Queue<T> : Iterable<T> {
         return this.ring.get(0)
     }
 
+    // True when the queue has no element.
     public bool isEmpty() {
         return this.ring.len == 0
     }
 
-    // iterator — a new iterator over the elements, the front first: the order
-    // dequeue() gives them (fly-lang/fly#395). The caller deletes it.
+    // A new iterator over the elements, the front first, the order `dequeue` gives them: what
+    // `for … in` walks. The caller deletes it.
     public Iterator<T> iterator() {
         return new QueueIterator<T>(this)
     }
 
+    // The number of elements.
     public pointer size() {
         return this.ring.len
     }
 
-    // clear — release every element and the storage: the container is empty, as a
-    // new one, and may be filled again.
+    // Takes every element out and gives the storage back: the queue is empty, as a new one, and may
+    // be filled again. Objects (class instances) that were in it are not deleted.
     public void clear() {
         this.mods = this.mods + 1
         this.ring.release()
@@ -64,23 +79,29 @@ public class Queue<T> : Iterable<T> {
     }
 }
 
-// QueueIterator — the iterator of a Queue: from the front to the back.
+// The iterator of a `Queue`, from the front to the back. `queue.iterator()` gives one, and
+// `for … in` uses it.
 public class QueueIterator<T> : Iterator<T> {
     Queue<T> queue
     pointer at
     pointer seen
 
+    // A new iterator at the first element of `queue`. It walks the queue itself, not a copy.
     public QueueIterator(const Queue<T> queue) {
         this.queue = queue
         this.at = 0
         this.seen = queue.mods
     }
 
+    // True while `next` has an element to give. Fails with `RuntimeError.CONTAINER_CHANGED` when
+    // the queue changed since the iterator was made.
     public bool hasNext() {
         this.check()
         return this.at < this.queue.ring.len
     }
 
+    // The next element; the iterator moves past it. Past the end it fails with `DataError.EMPTY`,
+    // and with `RuntimeError.CONTAINER_CHANGED` when the queue changed since the iterator was made.
     public T next() {
         this.check()
         if this.at >= this.queue.ring.len {

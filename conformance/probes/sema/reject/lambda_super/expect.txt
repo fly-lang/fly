@@ -1,0 +1,2 @@
+main.fly:10:26: error[bad-capture]
+'super'

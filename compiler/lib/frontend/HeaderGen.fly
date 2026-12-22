@@ -3,6 +3,7 @@ namespace fly.compiler.frontend
 import fly.compiler.basic.quiet
 import fly.compiler.ast.*
 import fly.compiler.basic.*
+import fly.compiler.codegen.CoverageMap
 import fly.compiler.sema.SemaBuilder
 import fly.compiler.basic.charinfo
 import fly.data.List
@@ -33,13 +34,15 @@ import fly.str
 // archive".
 // ─────────────────────────────────────────────────────────────────────────────
 
+// The writer of headers. It has no state: its functions are static.
 public class HeaderGen {
+
+    // the source file of the header being written, as its `// fly-cov` lines name it, or "" in a
+    // build without `--coverage` (fly-lang/fly#223)
+    static string coverFile = ""
 
     public HeaderGen() { }
 
-    // typeStr — a type printed as it appears in source: a builtin keyword, or a
-    // qualified `A.B.C` name preserving generic args `<X, Y>`. Empty for void/complex/
-    // error (callers emit an explicit `void` where a return type is required).
     // fnTypeStr — a function type as written (fly-lang/fly#376): the return
     // types in parentheses (`void` for none), the parameter types with their
     // `const`, then `nofail`. "" when a part cannot be written.
@@ -107,6 +110,9 @@ public class HeaderGen {
         return r
     }
 
+    // typeStr — a type printed as it appears in source: a builtin keyword, or a
+    // qualified `A.B.C` name preserving generic args `<X, Y>`. Empty for void/complex/
+    // error (callers emit an explicit `void` where a return type is required).
     public static string typeStr(const ASTType t) {
         if t == null {
             return ""
@@ -261,7 +267,6 @@ public class HeaderGen {
         return dv
     }
 
-    // paramListStr — `p0, p1, …` for a function/method signature.
     // returnTypeListStr — `A, B, C` for a multi-return declaration; "" when the
     // function has no extra return types (the ordinary single/void case).
     public static string returnTypeListStr(const List<ASTType> rts) {
@@ -291,6 +296,7 @@ public class HeaderGen {
         return ret
     }
 
+    // paramListStr — `p0, p1, …` for a function/method signature.
     public static string paramListStr(const List<ASTParam> params) {
         string s = ""
         int i = 0
@@ -470,7 +476,7 @@ public class HeaderGen {
         while i < nodes.size() {
             ASTNode nd = nodes.get(i)
             if HeaderGen.isPublicDecl(nd) {
-                DiagnosticBuilder b = diags.report(m.getLoc(), DiagID.warn_header_lib_default_namespace)
+                DiagnosticBuilder b = diags.report(m.getLoc(), DiagID.lib_default_namespace)
                 b.addStr(HeaderGen.declName(nd))
                 b.emit()
                 delete b
@@ -550,7 +556,15 @@ public class HeaderGen {
             ei = ei + 1
         }
 
-        // public free functions
+        // public free functions. A short one goes with its body (fly-lang/fly#567):
+        // a program that calls it compiles the body too and its optimizer puts it
+        // where the call is, as it does a generic's; the library keeps the function
+        // for every other caller. Not in a module with generics, whose templates
+        // already bring their own private helpers.
+        string shortSrc = ""
+        if HeaderGen.hasGenericDecl(m) == false && HeaderGen.shipsBodies(m) {
+            shortSrc = quiet.readStr(str.concat(stem, ".fly"))
+        }
         int fi = 0
         while fi < nodes.size() {
             ASTNode nd = nodes.get(fi)
@@ -562,6 +576,10 @@ public class HeaderGen {
                 if f.getFunctionKind() == ASTFunctionKind.F_FUNCTION && f.getTypeParams().size() == 0 {
                     if HeaderGen.hasModifier(f.getModifiers(), ASTModifierKind.MOD_PUBLIC) {
                         h = str.concat(h, HeaderGen.funcSig(f))
+                        string shortBody = HeaderGen.shortBody(m, f, shortSrc)
+                        if str.isEmpty(shortBody) == false {
+                            h = "{h} {shortBody}"
+                        }
                         h = str.concat(h, lf)
                     }
                 }
@@ -704,10 +722,34 @@ public class HeaderGen {
     // markLib — header text `text` with the `// fly-lib <lib>` line before its
     // namespace line; `text` itself when `lib` is "".
     public static string markLib(const string text, const string lib) {
-        if str.isEmpty(lib) {
+        return HeaderGen.markWith(text, HeaderGen.libMarkPrefix(), lib)
+    }
+
+    // startMarkPrefix — the line that names the routine which gives the static
+    // fields of the library their first values (CodeGenStatics, fly-lang/fly#529).
+    public static string startMarkPrefix() {
+        return "// fly-start "
+    }
+
+    // markStart — header text `text` with the `// fly-start <sym>` line; `text`
+    // itself when the library has nothing to start. Every part says it, also one
+    // with no static field: using any of them starts the whole library.
+    public static string markStart(const string text, const string sym) {
+        return HeaderGen.markWith(text, HeaderGen.startMarkPrefix(), sym)
+    }
+
+    // partStart — the start routine a part of a header names, "" when none.
+    public static string partStart(const string part) {
+        return HeaderGen.markOf(part, HeaderGen.startMarkPrefix())
+    }
+
+    // markWith — `text` with the line `prefix``value` before its namespace line;
+    // `text` itself when `value` is "".
+    static string markWith(const string text, const string prefix, const string value) {
+        if str.isEmpty(value) {
             return text
         }
-        string mark = "{HeaderGen.libMarkPrefix()}{lib}\n"
+        string mark = "{prefix}{value}\n"
         bool hasAt = false
         int at = 0
         hasAt, at = str.find(text, "\nnamespace ")
@@ -719,7 +761,12 @@ public class HeaderGen {
 
     // partLib — the library a part of a header is marked with, "" when none.
     public static string partLib(const string part) {
-        string key = str.concat("\n", HeaderGen.libMarkPrefix())
+        return HeaderGen.markOf(part, HeaderGen.libMarkPrefix())
+    }
+
+    // markOf — what the line `prefix`… of a part of a header says, "" when it has none.
+    static string markOf(const string part, const string prefix) {
+        string key = str.concat("\n", prefix)
         bool hasAt = false
         int at = 0
         hasAt, at = str.find(part, key)
@@ -867,26 +914,68 @@ public class HeaderGen {
     // descriptor of its `fail`, no object (fly-lang/fly#444, fly-lang/fly#445).
     // Version 4: a parameter that is not `const` owns the value it is given, and
     // the function releases it when it assigns the parameter (fly-lang/fly#502).
+    // Version 5: a static field has its value before `main`, and a program that uses the
+    // library calls its start routine for it (startMark, fly-lang/fly#529); and an array
+    // goes back to the runtime (arr_free, fly-lang/fly#534), not to the system's free(),
+    // and so does the buffer of a container (buf_free, fly-lang/fly#552).
+    // The number of an interface holds its type arguments too (CodeGenClass.ifaceId,
+    // fly-lang/fly#527).
     public static string abiMark() {
-        return "// fly-abi 4"
+        return "// fly-abi {HeaderGen.abiVersion()}"
+    }
+
+    // abiVersion — the version of the headers this Fly writes and reads.
+    public static int abiVersion() {
+        return 5
+    }
+
+    // abiOf — the version the first line of the header text `src` gives, -1 when
+    // it has none (a header written by hand, before version 2, or cut).
+    public static int abiOf(const string src) {
+        string mark = "// fly-abi "
+        if str.startsWith(src, mark) == false {
+            return -1
+        }
+        int n = str.len(src)
+        int i = str.len(mark)
+        int v = 0
+        bool any = false
+        while i < n && str.byteAt(src, i) >= 48 && str.byteAt(src, i) <= 57 && v < 100000 {
+            v = v * 10 + (str.byteAt(src, i) - 48)
+            any = true
+            i++
+        }
+        if any == false {
+            return -1
+        }
+        return v
     }
 
     // olderAbi — is the header text `src` written before abiMark? One with an
     // earlier mark is: its calls may lend a value where a function of today releases
     // it, and before version 3 a failure holds an object where a program of today
-    // reads a descriptor. One with no mark (written by hand, or before
-    // version 2) is when it passes strings, which had no count in front then.
+    // reads a descriptor. One with no mark is refused apart (Frontend).
     public static bool olderAbi(const string src) {
-        if str.startsWith(src, HeaderGen.abiMark()) {
-            return false
+        int v = HeaderGen.abiOf(src)
+        return v >= 0 && v < HeaderGen.abiVersion()
+    }
+
+    // bridgeText — is `src` the header of fly.llvm or fly.runtime, the ones the
+    // toolchain writes without a mark? Its first line that is not a comment or
+    // blank names the namespace.
+    public static bool bridgeText(const string src) {
+        List<string> lines = str.split(src, "\n")
+        bool found = false
+        bool done = false
+        for l in lines {
+            string t = str.trim(l)
+            if done == false && str.isEmpty(t) == false && str.startsWith(t, "//") == false {
+                found = t == "namespace fly.llvm" || t == "namespace fly.runtime"
+                done = true
+            }
         }
-        if str.startsWith(src, "// fly-abi ") {
-            return true
-        }
-        if str.contains(src, "string ") || str.contains(src, "string[") || str.contains(src, "string>") {
-            return true
-        }
-        return str.contains(src, "string,") || str.contains(src, "string)")
+        delete lines
+        return found
     }
 
     // abiExempt — a header of namespace `ns` that olderAbi does not refuse: the
@@ -959,6 +1048,140 @@ public class HeaderGen {
         return h
     }
 
+    // shipsBodies — may the short functions of `m` go into its header with their
+    // bodies. Not those of the runtime and of the bridges: their names are the C
+    // names of what they call.
+    static bool shipsBodies(const ASTModule m) {
+        ASTNameSpace ns = m.getNameSpace()
+        if ns == null {
+            return false
+        }
+        string name = ""
+        for part in ns.getNames() {
+            if str.isEmpty(name) == false {
+                name = str.concat(name, ".")
+            }
+            name = str.concat(name, part.getName())
+        }
+        if str.equals(name, "fly.runtime") || str.equals(name, "fly.llvm") || str.startsWith(name, "fly.bridge") {
+            return false
+        }
+        // the compiler and the driver are libraries of Fly's own programs alone
+        if str.startsWith(name, "fly.compiler") || str.startsWith(name, "fly.driver") {
+            return false
+        }
+        return str.startsWith(name, "fly.")
+    }
+
+    // importsPlain — does `m` import the namespace `first.second` itself, with no
+    // alias: its last name is then the prefix of the calls.
+    static bool importsPlain(const ASTModule m, const string first, const string second) {
+        for imp in m.getImports() {
+            List<ASTName> names = imp.getNames()
+            if names.size() == 2 && imp.isWildcard() == false && imp.getAlias().size() == 0 {
+                if str.equals(names.get(0).getName(), first) && str.equals(names.get(1).getName(), second) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    // shortBody — the body of `f` as its source `src` writes it, braces included,
+    // when it can go into the header: 24 lines at most, no `wipe` and no `wait`,
+    // nothing in it named like a declaration of the module that is not public
+    // (a private helper, a private type), which a program could not reach, and no
+    // generic named with its arguments (`List<string>`): the program that reads
+    // the header would make that instance for itself, called or not. The
+    // prefixes `llvm.` and `runtime.` are written in full: the program that
+    // compiles the body may have a namespace of that name. "" otherwise, and when
+    // the source is not at hand.
+    static string shortBody(const ASTModule m, const ASTFunction f, const string src) {
+        ASTBlockStmt body = f.getBody()
+        if body == null || str.isEmpty(src) || f.isWipe() || f.isWait() {
+            return ""
+        }
+        const int from = body.getLoc().getOffset()
+        const int to = f.getEndLoc().getOffset()
+        if from <= 0 || to <= from || to >= str.len(src) {
+            return ""
+        }
+        if HeaderGen.charAt(src, from) != 123 || HeaderGen.charAt(src, to) != 125 {
+            return ""
+        }
+        string text = str.substring(src, from, to + 1)
+        if str.count(text, "\n") > 24 {
+            return ""
+        }
+        if HeaderGen.namesInstance(text) {
+            return ""
+        }
+        for nd in m.getNodes() {
+            string name = HeaderGen.declName(nd)
+            if str.isEmpty(name) == false && HeaderGen.isPublicDecl(nd) == false {
+                if HeaderGen.containsWord(text, name) {
+                    return ""
+                }
+            }
+        }
+        // `llvm` and `runtime` in the body are the two imports, or the body stays
+        for prefix in {"llvm", "runtime"} {
+            if HeaderGen.containsWord(text, prefix) {
+                if HeaderGen.importsPlain(m, "fly", prefix) == false {
+                    return ""
+                }
+                text = HeaderGen.fullPrefix(text, "{prefix}.", "fly.{prefix}.")
+            }
+        }
+        return text
+    }
+
+    // namesInstance — does `text` name a generic with its arguments: a `<` right
+    // after a name and right before a name or a `(` (`List<string>`,
+    // `Map<(int)(int), T>`). A comparison is written with spaces around it.
+    static bool namesInstance(const string text) {
+        const int n = str.len(text)
+        int i = 1
+        while i < n - 1 {
+            if HeaderGen.charAt(text, i) == 60 {
+                const int after = HeaderGen.charAt(text, i + 1)
+                if charinfo.isIdentifierBody(HeaderGen.charAt(text, i - 1)) {
+                    if charinfo.isIdentifierBody(after) || after == 40 {
+                        return true
+                    }
+                }
+            }
+            i = i + 1
+        }
+        return false
+    }
+
+    // fullPrefix — `text` with every `brief` that starts a name (nothing of a name
+    // and no dot before it) written as `full`.
+    static string fullPrefix(const string text, const string brief, const string full) {
+        string out = ""
+        int from = 0
+        bool found = false
+        int at = 0
+        found, at = str.findFrom(text, brief, from)
+        while found {
+            bool starts = at == 0
+            if starts == false {
+                const int before = HeaderGen.charAt(text, at - 1)
+                starts = charinfo.isIdentifierBody(before) == false && before != 46
+            }
+            out = str.concat(out, str.substring(text, from, at))
+            if starts {
+                out = str.concat(out, full)
+            } else {
+                out = str.concat(out, brief)
+            }
+            from = at + str.len(brief)
+            found, at = str.findFrom(text, brief, from)
+        }
+        return str.concat(out, str.substring(text, from, str.len(text)))
+    }
+
     // templatesText — the template half of the header: every generic declaration
     // copied VERBATIM out of the module's own source text between its start and end
     // locations, plus the private helpers those bodies reach. Slicing rather than
@@ -1026,7 +1249,7 @@ public class HeaderGen {
                                         grew = true
                                         if diags != null {
                                             DiagnosticBuilder b = diags.report(nd.getNameLoc(),
-                                                    DiagID.warn_header_private_shipped)
+                                                    DiagID.header_private)
                                             b.addStr(nm)
                                             b.addStr(path.basename(outPath))
                                             b.emit()
@@ -1065,6 +1288,7 @@ public class HeaderGen {
         return ""
     }
 
+    // Whether a class, an enum or a function carries `public`; false for any other node.
     public static bool isPublicDecl(const ASTNode nd) {
         ASTClass c = nd.asClass()
         if c != null {
@@ -1081,6 +1305,7 @@ public class HeaderGen {
         return false
     }
 
+    // Whether `s` is one of `l`, compared by value.
     public static bool listHasStr(const List<string> l, const string s) {
         int i = 0
         while i < l.size() {
@@ -1171,7 +1396,22 @@ public class HeaderGen {
         } else { // +1: take the closing brace
             text = HeaderGen.sliceDefaults(src, nd, start, e + 1)
         }
+        if str.isEmpty(HeaderGen.coverFile) == false {
+            text = "{HeaderGen.coverLine(src, b, start)}{lf}{text}"
+        }
         return str.concat(text, str.concat(lf, lf))
+    }
+
+    // coverLine — `// fly-cov <line> <crc32> <path>`, the line that says where the text below comes
+    // from, for the marks a program makes when it compiles it (CoverageMap). The text starts at
+    // `start`, or at `b` when that is negative.
+    static string coverLine(const string src, const int b, const int start) {
+        int from = start
+        if from < 0 {
+            from = b
+        }
+        int line = str.count(str.substring(src, 0, from), "\n") + 1
+        return "// fly-cov {line} {CoverageMap.fileLine(HeaderGen.coverFile, src)}"
     }
 
     // sliceDefaults — src[from, to), the text of the declaration `nd`, with the
@@ -1294,6 +1534,8 @@ public class HeaderGen {
         return ok
     }
 
+    // Whether `w` is a modifier a declaration can begin with. `wipe` and `nofail` are not: they
+    // come after the parameters.
     public static bool isModifierWord(const string w) {
         if str.equals(w, "public") {
             return true
@@ -1780,19 +2022,10 @@ public class HeaderGen {
                         // the type calls the archive's fieldinit routine
                         // (fly-lang/fly#243). An archive whose header says nothing
                         // (one built by an older release) is never called.
-                        // A static field is marked only when its initializer
-                        // is not a constant: the archive's staticinit routine
-                        // runs on the first use of such a field
-                        // (fly-lang/fly#256); a constant one is the value the
-                        // archive's variable starts at. One of a struct type
-                        // declared without a value is marked too when the
-                        // struct's members have one, and an array with a size
-                        // (fly-lang/fly#503).
-                        if HeaderGen.hasModifier(v.getModifiers(), ASTModifierKind.MOD_STATIC) {
-                            if v.isLazyInit() {
-                                h = str.concat(h, " = 0  // set by the archive's static initializer")
-                            }
-                        } elsif v.getExpr() != null {
+                        // A static field has no mark: its library gives it its value
+                        // before `main` (startMark, fly-lang/fly#529).
+                        bool isStatic = HeaderGen.hasModifier(v.getModifiers(), ASTModifierKind.MOD_STATIC)
+                        if isStatic == false && v.getExpr() != null {
                             h = str.concat(h, " = 0  // set by the archive's field initializer")
                         }
                         h = str.concat(h, lf)
@@ -1925,7 +2158,7 @@ public class HeaderGen {
                     h = str.concat(h, HeaderGen.nofailStr(f))
                     h = str.concat(h, lf)
                     if hs.diags != null {
-                        DiagnosticBuilder b = hs.diags.report(f.getNameLoc(), DiagID.warn_header_private_method)
+                        DiagnosticBuilder b = hs.diags.report(f.getNameLoc(), DiagID.header_private_method)
                         b.addStr(f.getName())
                         b.addStr(path.basename(hs.outPath))
                         b.emit()

@@ -1,0 +1,31 @@
+namespace probe.statics.ledger
+
+import fly.data.List
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Ledger — one of the modules of StaticInitSuite (fly-lang/fly#529): static fields
+// whose initializers are not constants, used by those of other modules.
+// ─────────────────────────────────────────────────────────────────────────────
+
+public class Ledger {
+
+    public static List<string> lines = new List<string>()
+    public static int opened = Ledger.open()
+
+    public static int open() {
+        lines.add("open")
+        return 1
+    }
+
+    public static void add(const string line) {
+        lines.add(line)
+    }
+
+    public static int count() {
+        return (int)lines.size()
+    }
+
+    public static string at(const int i) {
+        return lines.get(i)
+    }
+}

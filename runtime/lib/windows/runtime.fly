@@ -9,8 +9,8 @@ import fly.llvm
 //
 // This backend keeps no static state for directories or arguments:
 //   • Directory enumeration — there is no int-fd → 64-bit FindFirstFile HANDLE
-//     table, so the fd protocol is UNSUPPORTED here (fs_getdents returns -1;
-//     fs_open on a directory returns -1 via _wopen). A directory is listed with
+//     table, so the fd protocol is UNSUPPORTED here (fs_open
+//     on a directory returns -1 via _wopen). A directory is listed with
 //     dir_open/dir_read/dir_close, whose state lives in a malloc'd context.
 //     Regular-file I/O and stat are unaffected.
 //   • env_args — recovered statelessly from GetCommandLineW(), split with the
@@ -52,6 +52,8 @@ public void CreateThread(const pointer attrs, const ulong stack, const pointer s
         const int flags, const pointer threadId, pointer out) {}
 public void CloseHandle(const pointer h, int out) {}
 public void GetFileSizeEx(const pointer h, const pointer size, int out) {}
+public void GetFileTime(const pointer h, const pointer created, const pointer accessed, const pointer written,
+        int out) {}
 // thread-local slot of the wipe calls (tls_key_new, ObjHeapState.fly)
 public void TlsAlloc(int out) {}
 public void TlsGetValue(const int index, pointer out) {}
@@ -130,6 +132,9 @@ public void GetSystemTimeAsFileTime(const pointer ft) {}
 public void QueryPerformanceCounter(const pointer cnt, int out) {}
 public void QueryPerformanceFrequency(const pointer freq, int out) {}
 public void Sleep(const int ms) {}
+// stop (fly-lang/fly#543)
+public void SetConsoleCtrlHandler(const pointer handler, const int add, int out) {}
+public void SetEvent(const pointer h, int out) {}
 // environment — the wide calls: Fly's strings are UTF-8, the ANSI ones would read
 // and write them in the machine's code page (fly-lang/fly#345)
 public void GetCurrentDirectoryW(const int n, const pointer buf, int out) {}
@@ -153,6 +158,7 @@ public void QueryFullProcessImageNameW(const pointer process, const int flags, c
         int out) {}
 public void GetCommandLineW(pointer out) {}
 public void strlen(const pointer s, ulong out) {}
+public void memchr(const pointer s, const int c, const ulong n, pointer out) {}
 // math (libm) — declaration-only externs
 // text <-> double (libc): strtod parses, _gcvt formats with N significant digits.
 // Declaration-only; fly.str goes through the num_* primitives below.
@@ -186,9 +192,15 @@ public void tls_key_new(long out) {
     }
 }
 
-// tls_get / tls_set — the calling thread's value of the word `key`.
+// tls_get / tls_set — the calling thread's value of the word `key`. The thread's error code
+// stays as it was: TlsGetValue sets it to 0, and a string is taken or given back, from the
+// thread's own data blocks (fly-lang/fly#553), between a call that failed and the reading of
+// its code.
 public void tls_get(const long key, pointer out) {
+    int e = 0
+    fly.runtime.GetLastError(e)
     fly.runtime.TlsGetValue((int)key, out)
+    fly.runtime.SetLastError(e)
 }
 
 public void tls_set(const long key, const pointer value) {
@@ -198,10 +210,13 @@ public void tls_set(const long key, const pointer value) {
 
 // ── Object heap: virtual memory (ObjHeapState.fly) ─────────────────────────────────
 
+// `size` bytes of address space that nobody can read or write yet; 0 when the system has none left.
 public void vm_reserve(const ulong size, pointer out) {
     fly.runtime.VirtualAlloc(0, size, 8192, 1, out)                // MEM_RESERVE, PAGE_NOACCESS
 }
 
+// Make `size` bytes of a reservation usable: 1, or 0 when the system has no memory left. New pages
+// are all zero.
 public void vm_commit(const pointer p, const ulong size, int out) {
     pointer q = 0
     fly.runtime.VirtualAlloc(p, size, 4096, 4, q)                  // MEM_COMMIT, PAGE_READWRITE
@@ -212,11 +227,13 @@ public void vm_commit(const pointer p, const ulong size, int out) {
     }
 }
 
+// Give the memory of these pages back, and keep their addresses: an access fails until `vm_commit`.
 public void vm_decommit(const pointer p, const ulong size) {
     int ok = 0
     fly.runtime.VirtualFree(p, size, 16384, ok)                    // MEM_DECOMMIT
 }
 
+// Give back a reservation, addresses and memory. Always the whole of it: `size` is not used here.
 public void vm_release(const pointer p, const ulong size) {
     int ok = 0
     fly.runtime.VirtualFree(p, 0, 32768, ok)                       // MEM_RELEASE: the whole reservation
@@ -246,18 +263,18 @@ public void mem_alloc(const ulong size, pointer out) {
         fly.runtime.mem_oom()
     }
 }
+
+// Release a block of `mem_alloc`. `size` is not used: the C library knows it.
 public void mem_free(const pointer ptr, const ulong size) {
-    fly.runtime.free(ptr)
+    // a buffer of a container may be the heap's (fly-lang/fly#552): buf_free tells
+    fly.runtime.buf_free(ptr)
 }
+
+// The block at `ptr` with room for `newSize` bytes, moved when it must be: `ptr` is not valid any
+// more. Never null: without memory the program stops (`mem_oom`).
 public void mem_realloc(const pointer ptr, const ulong newSize, pointer out) {
-    ulong s = newSize
-    if s == 0 {
-        s = 1
-    }
-    fly.runtime.realloc(ptr, s, out)
-    if out == 0 {
-        fly.runtime.mem_oom()
-    }
+    // as mem_free: buf_realloc grows a block of the system as realloc does
+    fly.runtime.buf_realloc(ptr, newSize, out)
 }
 // mem_usable — how many bytes the block at `ptr` (not null) can hold: what was
 // asked for, or a little more (str_grow keeps its spare room there).
@@ -360,6 +377,9 @@ public void os_error_kind(const int code, int out) {
 }
 
 // ── I/O — GetStdHandle + WriteFile (fd 1=stdout, 2=stderr) ────────────────────
+
+// Up to `count` bytes of `buf` to stdout (`fd` 1) or stderr (2): how many went, which may be fewer,
+// or -1 on failure and for any other `fd`.
 public void io_write(const int fd, const pointer buf, const ulong count, long out) {
     int stdh = 0
     if fd == 1 {
@@ -396,6 +416,9 @@ public void io_write(const int fd, const pointer buf, const ulong count, long ou
 }
 
 // ── Process ───────────────────────────────────────────────────────────────────
+
+// End the process the normal way: the atexit handlers run, and with them the end of the object
+// heap.
 public void proc_exit(const int code) {
     fly.runtime.exit(code)
 }
@@ -409,7 +432,7 @@ public void proc_abort(const int code) {
 
 // ── Filesystem ────────────────────────────────────────────────────────────────
 // POSIX O_* → UCRT _open flags. O_RDONLY=0/WRONLY=1/RDWR=2; CREAT 64→0x100,
-// TRUNC 512→0x200, APPEND 1024→0x8.
+// EXCL 128→0x400, TRUNC 512→0x200, APPEND 1024→0x8.
 private void winOpenFlags(const int flags, int out) {
     int wf = 0
     int rw = flags & 3
@@ -423,6 +446,10 @@ private void winOpenFlags(const int flags, int out) {
     int cCreat = flags & 64
     if cCreat != 0 {
         wf = wf | 256
+    }
+    int cExcl = flags & 128
+    if cExcl != 0 {
+        wf = wf | 1024
     }
     int cTrunc = flags & 512
     if cTrunc != 0 {
@@ -595,12 +622,30 @@ private void winAttrs(const pointer path, const pointer info, int out) {
 
 // winFind — the entry `path` names, as FindFirstFile reports it (it does not
 // follow a symbolic link), into `ffd` (WIN32_FIND_DATAW, 592 bytes): 1 when it is
-// there, 0 otherwise.
+// there, 0 otherwise. FindFirstFile refuses a path that ends with a separator
+// (`d/`, `C:\`), which names a directory, or the directory a link leads to:
+// GetFileAttributesEx reads that one, into the same first 36 bytes.
 private void winFind(const pointer path, const pointer ffd, int out) {
     pointer w = 0
     winWidePath(path, w)
     if w == 0 {
         out = 0
+        return
+    }
+    int tail = 0
+    winEndsWithSeparator(path, tail)
+    if tail != 0 {
+        int ok = 0
+        fly.runtime.GetFileAttributesExW(w, 0, ffd, ok)
+        freeKeep(w)
+        if ok == 0 {
+            out = 0
+            return
+        }
+        int attr = 0
+        llvm.ptrReadInt(ffd, 0, attr)
+        llvm.ptrPokeInt(ffd, 0, attr & (0 - 1025))                 // the link is followed: no REPARSE_POINT
+        out = 1
         return
     }
     pointer h = 0
@@ -615,6 +660,39 @@ private void winFind(const pointer path, const pointer ffd, int out) {
     int rc = 0
     fly.runtime.FindClose(h, rc)
     out = 1
+}
+
+// winEndsWithSeparator — 1 when the last byte of `path` is `/` or `\`, else 0.
+private void winEndsWithSeparator(const pointer path, int out) {
+    out = 0
+    ulong len = 0
+    fly.runtime.strlen(path, len)
+    if len == 0 {
+        return
+    }
+    byte last = 0
+    llvm.ptrByteAt(path, (pointer)(len - 1), last)
+    if last == 47 || last == 92 {
+        out = 1
+    }
+}
+
+// winIsLink — 1 when the WIN32_FIND_DATAW at `ffd` is of a symbolic link or of a
+// junction: a reparse point (attribute 0x400) whose tag (dwReserved0@36) has the
+// bit of those that stand for another name, 0x20000000. The other reparse points
+// (a directory of OneDrive, a compressed file) are what they seem.
+private void winIsLink(const pointer ffd, int out) {
+    out = 0
+    int attr = 0
+    llvm.ptrReadInt(ffd, 0, attr)
+    if (attr & 1024) == 0 {
+        return
+    }
+    int tag = 0
+    llvm.ptrReadInt(ffd, 36, tag)
+    if (tag & 536870912) != 0 {
+        out = 1
+    }
 }
 
 // winCreateFile — CreateFileW on `path`; INVALID_HANDLE_VALUE (-1) on failure.
@@ -650,14 +728,30 @@ public void fs_open(const pointer path, const int flags, const int mode, int out
     fly.runtime._wopen(w, wf, mode, fd)
     if fd < 0 {
         crtFailed()
+        if (flags & 192) == 192 {
+            // O_CREAT and O_EXCL: the name of a directory is taken as that of a
+            // file is, where Windows says "access denied"
+            int why = 0
+            fly.runtime.GetLastError(why)
+            int mode0 = 0
+            fs_mode(path, mode0)
+            if mode0 >= 0 {
+                why = 80                                           // ERROR_FILE_EXISTS
+            }
+            fly.runtime.SetLastError(why)
+        }
     }
     freeKeep(w)
     out = fd
 }
+
+// Close `fd`; a failure is not reported.
 public void fs_close(const int fd) {
     int r = 0
     fly.runtime._close(fd, r)
 }
+
+// Up to `count` bytes from `fd` into `buf`: how many came, 0 at the end, -1 on failure.
 public void fs_read(const int fd, const pointer buf, const ulong count, long out) {
     int c = 0
     llvm.longToInt((long)count, c)
@@ -669,6 +763,8 @@ public void fs_read(const int fd, const pointer buf, const ulong count, long out
     }
     out = r
 }
+
+// Up to `count` bytes of `buf` to `fd`: how many went, which may be fewer, or -1 on failure.
 public void fs_write(const int fd, const pointer buf, const ulong count, long out) {
     int c = 0
     llvm.longToInt((long)count, c)
@@ -680,6 +776,9 @@ public void fs_write(const int fd, const pointer buf, const ulong count, long ou
     }
     out = r
 }
+
+// Move in `fd`, from its start (`whence` 0), from here (1) or from its end (2): the new position
+// from the start, -1 on failure.
 public void fs_seek(const int fd, const long offset, const int whence, long out) {
     fly.runtime.SetLastError(0)
     fly.runtime._lseeki64(fd, offset, whence, out)
@@ -716,6 +815,8 @@ private void winSizeFromInfo(const pointer info, long out) {
     long loL = lo & 4294967295
     out = (hiL << 32) | loL
 }
+
+// The size in bytes of the file `path` leads to, -1 when there is none.
 public void fs_size(const pointer path, long out) {
     pointer info = 0
     fly.runtime.malloc(40, info)
@@ -761,6 +862,9 @@ private void winLinkedSize(const pointer path, const pointer scratch, long out) 
     fly.runtime.CloseHandle(h, rc)
     fly.runtime.SetLastError(why)
 }
+
+// A st_mode made from the attributes, as Windows has no such thing: 0755 for a directory, 0644 for
+// any other file; -1 when there is none. A read-only file does not show.
 public void fs_mode(const pointer path, int out) {
     pointer info = 0
     fly.runtime.malloc(40, info)
@@ -800,6 +904,8 @@ public void fs_lsize(const pointer path, long out) {
     }
     freeKeep(ffd)
 }
+
+// Like `fs_mode`, of a link itself: 0755 with the type of a link.
 public void fs_lmode(const pointer path, int out) {
     pointer ffd = 0
     fly.runtime.malloc(592, ffd)
@@ -813,11 +919,12 @@ public void fs_lmode(const pointer path, int out) {
     } else {
         int attr = 0
         llvm.ptrReadInt(ffd, 0, attr)
-        int isrep = attr & 1024
+        int islink = 0
+        winIsLink(ffd, islink)
         int isdir = attr & 16
-        if isrep != 0 {
+        if islink != 0 {
             out = 41453
-        } else {                  // reparse → S_IFLNK 0120755
+        } else {                  // link → S_IFLNK 0120755
             if isdir != 0 {
                 out = 16877
             } else {
@@ -856,6 +963,9 @@ public void num_gcvt(const double v, const int digits, const pointer buf) {
     pointer p = 0
     fly.runtime._gcvt(v, digits, buf, p)
 }
+
+// When `path` was last changed, in nanoseconds since 1970; -1 when there is none. Here a link gives
+// its own time, not the one of what it leads to.
 public void fs_mtime(const pointer path, long out) {
     pointer info = 0
     fly.runtime.malloc(40, info)
@@ -868,9 +978,49 @@ public void fs_mtime(const pointer path, long out) {
         out = 0 - 1
     } else {
         winMtimeFromInfo(info, out)
+        int attr = 0
+        llvm.ptrReadInt(info, 0, attr)
+        if (attr & 1024) != 0 {
+            // a link: the attributes are the link's own. The time asked for is
+            // the one of what it leads to.
+            winLinkedMtime(path, info, out)
+        }
     }
     freeKeep(info)
 }
+
+// winLinkedMtime — fs_mtime of what the link `path` leads to, -1 when it leads nowhere; `info` is
+// the block of winAttrs, where the time goes.
+private void winLinkedMtime(const pointer path, const pointer info, long out) {
+    out = 0 - 1
+    pointer w = 0
+    winWidePath(path, w)
+    if w == 0 {
+        return
+    }
+    pointer h = 0
+    // FILE_READ_ATTRIBUTES, shared with everyone, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS: a
+    // directory opens with it
+    fly.runtime.CreateFileW(w, 128, 7, 0, 3, 33554432, 0, h)
+    freeKeep(w)
+    pointer inv = 0
+    inv = inv - 1
+    if h == inv {
+        return
+    }
+    int ok = 0
+    fly.runtime.GetFileTime(h, 0, 0, info + 20, ok)
+    if (ok & 255) != 0 {
+        winMtimeFromInfo(info, out)
+    }
+    int why = 0
+    fly.runtime.GetLastError(why)
+    int rc = 0
+    fly.runtime.CloseHandle(h, rc)
+    fly.runtime.SetLastError(why)
+}
+
+// The same time of a link, read from the entry in its directory.
 public void fs_lmtime(const pointer path, long out) {
     pointer ffd = 0
     fly.runtime.malloc(592, ffd)
@@ -886,6 +1036,9 @@ public void fs_lmtime(const pointer path, long out) {
     }
     freeKeep(ffd)
 }
+
+// Create a directory: 0, or -1 on failure, also when it exists. `mode` is not used: Windows has no
+// such permissions.
 public void fs_mkdir(const pointer path, const int mode, int out) {
     pointer w = 0
     winWidePath(path, w)
@@ -902,6 +1055,8 @@ public void fs_mkdir(const pointer path, const int mode, int out) {
         out = 0
     }
 }
+
+// Remove an empty directory: 0, or -1 on failure.
 public void fs_rmdir(const pointer path, int out) {
     pointer w = 0
     winWidePath(path, w)
@@ -918,6 +1073,8 @@ public void fs_rmdir(const pointer path, int out) {
         out = 0
     }
 }
+
+// Delete a file, or a link but not what it leads to: 0, or -1 on failure.
 public void fs_unlink(const pointer path, int out) {
     pointer w = 0
     winWidePath(path, w)
@@ -935,6 +1092,9 @@ public void fs_unlink(const pointer path, int out) {
         int why = 0
         fly.runtime.GetLastError(why)
         winUnlinkReadOnly(path, w, ok)
+        if ok == 0 {
+            winUnlinkDirLink(path, w, ok)
+        }
         fly.runtime.SetLastError(why)
     }
     freeKeep(w)
@@ -943,6 +1103,31 @@ public void fs_unlink(const pointer path, int out) {
     } else {
         out = 0
     }
+}
+// winUnlinkDirLink — `path` (wide `w`) is a link to a directory, a junction or a
+// symbolic link: remove the link, as unlink does on Linux and macOS, and leave
+// the directory it leads to; 1 when it is gone. DeleteFile takes only links to
+// files (fly-lang/fly#514).
+private void winUnlinkDirLink(const pointer path, const pointer w, int out) {
+    out = 0
+    pointer ffd = 0
+    fly.runtime.malloc(592, ffd)
+    if ffd == 0 {
+        fly.runtime.mem_oom()
+    }
+    int there = 0
+    winFind(path, ffd, there)
+    int islink = 0
+    int attr = 0
+    if there != 0 {
+        winIsLink(ffd, islink)
+        llvm.ptrReadInt(ffd, 0, attr)
+    }
+    fly.runtime.free(ffd)
+    if islink == 0 || (attr & 16) == 0 {
+        return
+    }
+    fly.runtime.RemoveDirectoryW(w, out)
 }
 // winUnlinkReadOnly — `path` (wide `w`) is read-only: clear the flag and delete
 // it; 1 when it is gone. A file that was not read-only is left as it was.
@@ -974,6 +1159,9 @@ private void winUnlinkReadOnly(const pointer path, const pointer w, int out) {
     }
     out = ok
 }
+
+// Rename `src`, in place of a file `dst` that exists: 0, or -1 on failure, also when the two are on
+// different volumes.
 public void fs_rename(const pointer src, const pointer dst, int out) {
     pointer ws = 0
     winWidePath(src, ws)
@@ -998,9 +1186,13 @@ public void fs_rename(const pointer src, const pointer dst, int out) {
         out = 0
     }
 }
+
+// Does nothing and reports success: what was written may not have reached the device.
 public void fs_fsync(const int fd, int out) {
     out = 0                                            // no-op (matches C)
 }
+
+// Cut or extend the file `path` to `size` bytes: 0, or -1 on failure.
 public void fs_truncate(const pointer path, const long size, int out) {
     pointer h = 0
     winCreateFile(path, 1073741824, 0, 3, h)          // GENERIC_WRITE, OPEN_EXISTING
@@ -1026,6 +1218,9 @@ public void fs_truncate(const pointer path, const long size, int out) {
     int rc = 0
     fly.runtime.CloseHandle(h, rc)
 }
+
+// Only the owner's write bit of `mode` counts: without it the file becomes read-only. 0, or -1 on
+// failure.
 public void fs_chmod(const pointer path, const int mode, int out) {
     int attr = 128                                     // FILE_ATTRIBUTE_NORMAL
     int wbit = mode & 128
@@ -1079,12 +1274,10 @@ public void fs_symlink(const pointer target, const pointer link, int out) {
         out = 0 - 1
     }
 }
+
+// Not implemented: always -1, with the code ERROR_NOT_SUPPORTED.
 public void fs_readlink(const pointer path, const pointer buf, const ulong size, int out) {
     fly.runtime.SetLastError(50)                       // ERROR_NOT_SUPPORTED: not implemented on Windows
-    out = 0 - 1
-}
-// Directory enumeration is UNSUPPORTED without static dir-fd state (see header).
-public void fs_getdents(const int fd, const pointer buf, const ulong size, int out) {
     out = 0 - 1
 }
 
@@ -1140,6 +1333,9 @@ public void dir_open(const pointer path, pointer out) {
     llvm.ptrPokeInt(ctx, 8, 1)                     // hasPending
     out = ctx
 }
+
+// The next entries as linux_dirent64 records, at most `size` bytes: how many bytes, 0 at the end.
+// An error of the system reads as the end.
 public void dir_read(const pointer ctx, const pointer buf, const ulong size, int out) {
     int szi = 0
     llvm.longToInt((long)size, szi)
@@ -1176,6 +1372,11 @@ public void dir_read(const pointer ctx, const pointer buf, const ulong size, int
                 if isdir != 0 { // DT_DIR
                     dt = 4
                 }
+                int islink = 0
+                winIsLink(ctx + 16, islink)
+                if islink != 0 { // DT_LNK: a junction has the directory's attribute too
+                    dt = 10
+                }
                 llvm.ptrPokeByte(rec, 18, dt)      // d_type
                 if name_len > 0 {
                     int conv = 0
@@ -1199,6 +1400,8 @@ public void dir_read(const pointer ctx, const pointer buf, const ulong size, int
     }
     out = written
 }
+
+// Close the directory and release the context.
 public void dir_close(const pointer ctx) {
     long hl = 0
     llvm.ptrReadLong(ctx, 0, hl)
@@ -1243,6 +1446,8 @@ public void time_now_ns(long out) {
     out = unixTicks * 100
     fly.runtime.free(ft)
 }
+
+// Nanoseconds of a clock that never goes back, to measure durations: its start means nothing.
 public void time_mono_ns(long out) {
     pointer cnt = 0
     pointer freq = 0
@@ -1278,6 +1483,10 @@ public void time_mono_ns(long out) {
     fly.runtime.free(cnt)
     fly.runtime.free(freq)
 }
+
+// Sleep for `sec` seconds and `nsec` nanoseconds, cut to whole milliseconds. Sleep takes 32 bits
+// of them: a wait past 2^31 - 1 is the caller's to cut in parts, as fly.os.time.sleep does
+// (fly-lang/fly#517).
 public void time_sleep(const long sec, const long nsec) {
     long ms = sec * 1000 + nsec / 1000000
     if ms < 0 {
@@ -1289,6 +1498,8 @@ public void time_sleep(const long sec, const long nsec) {
 }
 
 // ── Environment ──────────────────────────────────────────────────────────────
+
+// Copy a Fly string into a fresh NUL-terminated C buffer (malloc'd).
 private void toCStr(const string s, pointer out) {
     int n = 0
     llvm.strSize(s, n)
@@ -1310,6 +1521,9 @@ private void toCStr(const string s, pointer out) {
     llvm.ptrPokeByte(buf, n, z)
     out = buf
 }
+
+// Copy the NUL-terminated C string at src into dst[0..cap), truncated to cap-1 bytes;
+// NUL-terminates dst; returns the number of bytes copied.
 private void copyCStr(const pointer src, const pointer dst, const ulong cap, int out) {
     long capL = 0
     llvm.ulongToLong(cap, capL)
@@ -1335,6 +1549,8 @@ private void copyCStr(const pointer src, const pointer dst, const ulong cap, int
     llvm.ptrPokeByte(dst, i, 0)
     out = i
 }
+
+// Change the current directory of the whole process: 0, or -1 on failure.
 public void env_chdir(const pointer path, int out) {
     pointer w = 0
     winWide(path, w)
@@ -1351,6 +1567,8 @@ public void env_chdir(const pointer path, int out) {
         out = 0
     }
 }
+
+// Set a variable of this process, in place of the value it had: 0, or -1 on failure.
 public void env_set(const pointer key, const pointer val, int out) {
     pointer wk = 0
     winWide(key, wk)
@@ -1372,6 +1590,8 @@ public void env_set(const pointer key, const pointer val, int out) {
         out = 0
     }
 }
+
+// Remove a variable of this process: 0, or -1 on failure.
 public void env_delete(const pointer key, int out) {
     pointer wk = 0
     winWide(key, wk)
@@ -1388,6 +1608,8 @@ public void env_delete(const pointer key, int out) {
         out = 0
     }
 }
+
+// The current directory, in UTF-8, into `buf`; its length, or -1, also when it does not fit.
 public void env_getcwd(const pointer buf, const ulong cap, int out) {
     int need = 0
     fly.runtime.GetCurrentDirectoryW(0, 0, need)                   // units, NUL included
@@ -1410,7 +1632,20 @@ public void env_getcwd(const pointer buf, const ulong cap, int out) {
     winNarrowInto(w, buf, cap, out)
     freeKeep(w)
 }
-// env_get — the value of `key`, -1 when it is not set, empty, or does not fit.
+// winEnvNothing — the answer of env_get when the system gave no characters: 0 and
+// an empty `buf` for a variable that is set to nothing (no error), -1 for one
+// that is not set.
+private void winEnvNothing(const pointer buf, const ulong size, int out) {
+    int why = 0
+    fly.runtime.GetLastError(why)
+    if why != 0 || size == 0 {
+        out = 0 - 1
+        return
+    }
+    llvm.ptrPokeByte(buf, 0, 0)
+    out = 0
+}
+// env_get — the value of `key`, -1 when it is not set or does not fit.
 public void env_get(const pointer key, const pointer buf, const ulong size, int out) {
     pointer wk = 0
     winWide(key, wk)
@@ -1419,10 +1654,11 @@ public void env_get(const pointer key, const pointer buf, const ulong size, int 
         return
     }
     int need = 0
+    fly.runtime.SetLastError(0)
     fly.runtime.GetEnvironmentVariableW(wk, 0, 0, need)             // units, NUL included
     if need <= 0 {
         freeKeep(wk)
-        out = 0 - 1
+        winEnvNothing(buf, size, out)
         return
     }
     pointer w = 0
@@ -1431,9 +1667,15 @@ public void env_get(const pointer key, const pointer buf, const ulong size, int 
         fly.runtime.mem_oom()
     }
     int r = 0
+    fly.runtime.SetLastError(0)
     fly.runtime.GetEnvironmentVariableW(wk, w, need, r)
     freeKeep(wk)
-    if r <= 0 || r >= need {
+    if r == 0 {
+        freeKeep(w)
+        winEnvNothing(buf, size, out)
+        return
+    }
+    if r < 0 || r >= need {
         freeKeep(w)
         out = 0 - 1
         return
@@ -1441,6 +1683,8 @@ public void env_get(const pointer key, const pointer buf, const ulong size, int 
     winNarrowInto(w, buf, size, out)
     freeKeep(w)
 }
+
+// The name of this machine into `buf`: the NetBIOS one, in capitals. Its length, -1 on failure.
 public void env_hostname(const pointer buf, const ulong size, int out) {
     // 256 units: a NetBIOS name has 15 characters at most.
     pointer w = 0
@@ -1464,6 +1708,8 @@ public void env_hostname(const pointer buf, const ulong size, int out) {
     fly.runtime.free(szp)
     fly.runtime.free(w)
 }
+
+// Always "x86_64", the only processor this backend is built for, into `buf`; its length.
 public void env_arch(const pointer buf, const ulong size, int out) {
     pointer src = 0
     toCStr("x86_64", src)
@@ -1549,6 +1795,8 @@ public void env_kernel(const pointer buf, const ulong size, int out) {
     out = p
     fly.runtime.free(tmp)
 }
+
+// The build number of Windows in decimal into `buf`, which must have room for it; its length.
 public void env_kernelversion(const pointer buf, const ulong size, int out) {
     pointer v3 = 0
     fly.runtime.malloc(12, v3)
@@ -1631,6 +1879,8 @@ private void versionInfo(const pointer v3) {
     }
     fly.runtime.free(info)
 }
+
+// Always "windows", into `buf`; its length.
 public void env_osname(const pointer buf, const ulong size, int out) {
     pointer src = 0
     toCStr("windows", src)
@@ -1693,10 +1943,12 @@ public void env_all_count(int out) {
         if u == 0 {
             short u2 = 0
             llvm.ptrReadShort(env, i * 2 + 2, u2)
+            if i > 0 {
+                n = n + 1                               // the end of a variable, the last one too
+            }
             if u2 == 0 {
                 go = false
             } else {
-                n = n + 1
                 i = i + 1
             }
         } else {
@@ -1707,6 +1959,9 @@ public void env_all_count(int out) {
     fly.runtime.FreeEnvironmentStringsW(env, rc)
     out = n
 }
+
+// The first `count` variables, as KEY=VALUE, into the slots at `arr_base`: each a fresh copy the
+// caller frees.
 public void env_all_fill(const pointer arr_base, const int count) {
     pointer env = 0
     fly.runtime.GetEnvironmentStringsW(env)
@@ -1753,6 +2008,9 @@ public void env_args_count(int out) {
     winSplitArgs(cl, 0, 0, out)
     fly.runtime.free(cl)
 }
+
+// The first `count` arguments, the program's name included, into the slots at `arr_base`: each a
+// fresh copy the caller frees.
 public void env_args_fill(const pointer arr_base, const int count) {
     pointer cl = 0
     winCommandLine(cl)
@@ -2253,6 +2511,7 @@ public void cpu_count(int out) {
     }
 }
 
+// Clear `n` bytes at `p`.
 private void zeroMem(const pointer p, const int n) {
     int i = 0
     while i < n {
@@ -2260,6 +2519,9 @@ private void zeroMem(const pointer p, const int n) {
         i = i + 1
     }
 }
+
+// Copy the NUL-terminated `src` into `buf` at `pos`, without its NUL; `nextpos` is where the next
+// one goes.
 void appendCStr(const pointer buf, const int pos, const pointer src, int nextpos) {
     int p = pos
     int i = 0
@@ -2346,6 +2608,9 @@ public void futex_wait(const pointer addr, const int expected) {
     fly.runtime.WaitOnAddress(addr, cmp, 4, 0 - 1, r)   // INFINITE
     fly.runtime.free(cmp)
 }
+
+// Wake threads that sleep on the word `addr`: one when `count` is 1, all of them for any other
+// number. The result is `count`: the system does not say how many there were.
 public void futex_wake(const pointer addr, const int count, int out) {
     if count == 1 {
         fly.runtime.WakeByAddressSingle(addr)
@@ -2355,12 +2620,19 @@ public void futex_wake(const pointer addr, const int count, int out) {
         out = count
     }
 }
+
+// Load with acquire order: what the thread that stored the value wrote before is seen too.
 public void atomic_load_i32(const pointer addr, int out) {
     fly.runtime.__atomic_load_4(addr, 2, out)
 }
+
+// Store with release order: a thread that loads `val` also sees what was written before.
 public void atomic_store_i32(const pointer addr, const int val) {
     fly.runtime.__atomic_store_4(addr, val, 3)
 }
+
+// Store `desired` if the word is `expected`; the value that was found, so equal to `expected` when
+// it was stored.
 public void atomic_cas_i32(const pointer addr, const int expected, const int desired, int out) {
     pointer exp = 0
     fly.runtime.malloc(4, exp)
@@ -2373,6 +2645,8 @@ public void atomic_cas_i32(const pointer addr, const int expected, const int des
     llvm.ptrReadInt(exp, 0, out)
     fly.runtime.free(exp)
 }
+
+// Add `delta` in one step; the value the word had before.
 public void atomic_fetch_add_i32(const pointer addr, const int delta, int out) {
     fly.runtime.__atomic_fetch_add_4(addr, delta, 4, out)
 }
@@ -2392,23 +2666,7 @@ public void atomic_fetch_add_i32(const pointer addr, const int delta, int out) {
 // TIME_WAIT relief — a different security model — and nothing in scope needs it,
 // so net_reuseaddr is a documented no-op that reports success.
 
-// net_init — run WSAStartup so a caller can fail early. 0 ok, -1 error.
-public void net_init(int out) {
-    pointer wsa = 0
-    fly.runtime.malloc(512, wsa)                    // WSADATA is ~408 bytes; never read
-    if wsa == 0 {
-        fly.runtime.mem_oom()
-    }
-    int rc = 0
-    fly.runtime.WSAStartup(514, wsa, rc)            // MAKEWORD(2,2)
-    freeKeep(wsa)
-    if rc != 0 {
-        out = 0 - 1
-    } else {
-        out = 0
-    }
-}
-
+// Close a socket; one below 0 is ignored, and a failure is not reported.
 public void net_close(const long s) {
     if s < 0 {
         return
@@ -2417,6 +2675,7 @@ public void net_close(const long s) {
     fly.runtime.closesocket(s, rc)
 }
 
+// Close one direction of a connection or both; `how`: 0=read 1=write 2=both. 0 ok, -1 error.
 public void net_shutdown(const long s, const int how, int out) {
     if s < 0 {
         fly.runtime.os_error_set(10038)            // WSAENOTSOCK: not a socket
@@ -2454,6 +2713,7 @@ public void net_reuseaddr(const long s, int out) {
 //   • LINGER is two u_shorts (4 bytes), where POSIX uses two ints (8 bytes).
 // Getting either wrong is silently accepted by the kernel and then misbehaves.
 
+// Set an option of a socket whose value is an int: 0, or -1 on failure, also for a socket below 0.
 private void setIntOpt(const long s, const int level, const int opt, const int val, int out) {
     if s < 0 {
         out = 0 - 1
@@ -2475,18 +2735,27 @@ private void setIntOpt(const long s, const int level, const int opt, const int v
     }
 }
 
+// TCP_NODELAY: send small writes immediately (Nagle off).
 public void net_set_nodelay(const long s, const int on, int out) {
     setIntOpt(s, 6, 1, on, out)
 }
+
+// SO_KEEPALIVE: the system checks now and then that a silent connection is still there.
 public void net_set_keepalive(const long s, const int on, int out) {
     setIntOpt(s, 65535, 8, on, out)
 }
+
+// SO_BROADCAST: a UDP socket may send to a broadcast address.
 public void net_set_broadcast(const long s, const int on, int out) {
     setIntOpt(s, 65535, 32, on, out)
 }
+
+// SO_RCVBUF: the size asked for the system's receive buffer, which may choose another.
 public void net_set_recvbuf(const long s, const int bytes, int out) {
     setIntOpt(s, 65535, 4098, bytes, out)
 }
+
+// SO_SNDBUF: the size asked for the system's send buffer, which may choose another.
 public void net_set_sendbuf(const long s, const int bytes, int out) {
     setIntOpt(s, 65535, 4097, bytes, out)
 }
@@ -2500,6 +2769,8 @@ public void net_set_recv_timeout(const long s, const int ms, int out) {
     }
     setIntOpt(s, 65535, 4102, msec, out)            // SO_RCVTIMEO
 }
+
+// `net_send` gives up after `ms` milliseconds; 0 or less waits for ever.
 public void net_set_send_timeout(const long s, const int ms, int out) {
     int msec = ms
     if msec < 0 {
@@ -2558,6 +2829,8 @@ public void net_set_nonblocking(const long s, const int on, int out) {
     }
 }
 
+// The pending SO_ERROR, cleared by the read. 0 = none, and -1 only when the query itself failed.
+// This is how a non-blocking connect reports its outcome.
 public void net_sock_error(const long s, int out) {
     if s < 0 {
         fly.runtime.os_error_set(10038)            // WSAENOTSOCK: not a socket
@@ -2589,6 +2862,8 @@ public void net_sock_error(const long s, int out) {
     }
 }
 
+// Accept connections on a bound socket; `backlog` is how many may wait for `net_accept`. 0, or -1
+// on failure.
 public void net_listen(const long s, const int backlog, int out) {
     if s < 0 {
         fly.runtime.os_error_set(10038)            // WSAENOTSOCK: not a socket
@@ -2604,6 +2879,7 @@ public void net_listen(const long s, const int backlog, int out) {
     }
 }
 
+// Block until a connection arrives; the new socket, <0 on error.
 public void net_accept(const long s, long out) {
     if s < 0 {
         fly.runtime.os_error_set(10038)            // WSAENOTSOCK: not a socket
@@ -3116,18 +3392,24 @@ public void net_poll(const pointer entries, const int count, const int timeoutMs
 }
 
 // ── Fly string-array slot helpers ────────────────────────────────────────────
+
+// Slot `idx` of the array refers to the `size` bytes at `ptr`, which are not copied.
 public void str_slot_set(const pointer arr_base, const int idx, const pointer ptr, const int size) {
     int off = idx * 16
     llvm.ptrPokeLong(arr_base, off, (long)ptr)
     llvm.ptrPokeInt(arr_base, off + 8, size)
     llvm.ptrPokeInt(arr_base, off + 12, 0)
 }
+
+// The address of the bytes of slot `idx`.
 public void str_slot_ptr(const pointer arr_base, const int idx, pointer out) {
     int off = idx * 16
     long v = 0
     llvm.ptrReadLong(arr_base, off, v)
     out = v
 }
+
+// The length in bytes of slot `idx`.
 public void str_slot_size(const pointer arr_base, const int idx, int out) {
     int off = idx * 16
     llvm.ptrReadInt(arr_base, off + 8, out)
@@ -3334,6 +3616,7 @@ public void crash_report(const int sig, const pointer info, const pointer stackR
     }
 }
 
+// The report of a failure on stderr: `error <code>`, then `: <msg>` when there is a message.
 public void err_print(const int code, const pointer msg) {
     wrLit(2, "error ")
     wrDec(2, code)
@@ -3365,12 +3648,14 @@ public void err_print_at(const int code, const pointer what, const pointer file,
     wrNl(2)
 }
 
+// The first line of a suite's report. Reports go to stdout.
 public void suite_begin(const pointer name) {
     wrLit(1, "suite ")
     wrCStr(1, name)
     wrNl(1)
 }
 
+// The line of a test method, above those of its cases.
 public void suite_method(const pointer name) {
     wrLit(1, "  ")
     wrCStr(1, name)
@@ -3384,15 +3669,7 @@ public void suite_case_begin(const pointer label) {
     wrLit(1, " ...")
 }
 
-public void suite_case_result(const int code, const pointer msg) {
-    if code == 0 {
-        wrLit(1, " ok")
-        wrNl(1)
-        return
-    }
-    wrFail(code, msg)
-}
-
+// A whole line for a step that is not a case (`label`: the setup, for example) and failed.
 public void suite_step_fail(const pointer label, const int code, const pointer msg) {
     wrLit(1, "    ")
     wrCStr(1, label)
@@ -3400,6 +3677,7 @@ public void suite_step_fail(const pointer label, const int code, const pointer m
     wrFail(code, msg)
 }
 
+// The last line of a suite's report: how many cases there were, passed and failed.
 public void suite_end(const pointer name, const int total, const int failed) {
     wrLit(1, "suite ")
     wrCStr(1, name)
@@ -3411,4 +3689,65 @@ public void suite_end(const pointer name, const int total, const int failed) {
     wrDec(1, failed)
     wrLit(1, " failed")
     wrNl(1)
+}
+
+// ── stop (fly-lang/fly#543): the Windows side; StopState.fly has the rest ────
+// The console handler, `entry`, runs on a thread the system starts for each event:
+// CTRL_C_EVENT 0, CTRL_BREAK_EVENT 1, CTRL_CLOSE_EVENT 2, CTRL_LOGOFF_EVENT 5,
+// CTRL_SHUTDOWN_EVENT 6. For the last three the process ends as soon as the
+// handler returns, so a stop that was taken keeps its handler waiting: the program
+// ends on its own, within the time the system gives (5 s for a closed console).
+
+// stopYield — let another thread run.
+void stopYield() {
+    fly.runtime.Sleep(0)
+}
+
+// stopStart — the event that wakes the thread of fly.os.signal, and the handler.
+void stopStart(const pointer c, const pointer entry) {
+    pointer ev = 0
+    fly.runtime.CreateEventW(0, 1, 0, 0, ev)            // manual reset, not set
+    llvm.ptrPokeLong(c, 32, (long)ev)
+    int r = 0
+    fly.runtime.SetConsoleCtrlHandler(entry, 1, r)
+}
+
+// stopWake — wake the thread of fly.os.signal.
+void stopWake(const pointer c) {
+    long ev = 0
+    llvm.ptrReadLong(c, 32, ev)
+    int r = 0
+    fly.runtime.SetEvent((pointer)ev, r)
+}
+
+// stop_wait — for the thread of fly.os.signal: wait for the first stop; out is its
+// signal, 2 for Ctrl+C and Ctrl+Break, 15 for the others.
+public void stop_wait(int out) {
+    pointer c = StopState.cell
+    out = 0
+    if c == 0 {
+        return
+    }
+    long ev = 0
+    llvm.ptrReadLong(c, 32, ev)
+    int r = 0
+    fly.runtime.WaitForSingleObject((pointer)ev, 0 - 1, r)    // INFINITE
+    llvm.ptrReadInt(c, 48, out)
+}
+
+// stop_signal — the console handler's body: out 1 when the stop was taken, 0 for
+// the system's own handler, which ends the process as before.
+public void stop_signal(const int ctrl, int out) {
+    int sig = 15
+    if ctrl == 0 || ctrl == 1 {
+        sig = 2
+    }
+    int taken = 0
+    fly.runtime.stop_event(sig, taken)
+    out = taken
+    if taken != 0 && sig == 15 {
+        while true {
+            fly.runtime.Sleep(0 - 1)
+        }
+    }
 }

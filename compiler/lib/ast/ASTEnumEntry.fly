@@ -6,6 +6,8 @@ import fly.compiler.ast.ASTExpr
 import fly.compiler.ast.ASTExprKind
 import fly.compiler.ast.ASTVisitor
 
+// A constant of an enum. `index` is its position from 0, `value` its number: they differ as
+// soon as an entry writes its own value.
 public class ASTEnumEntry : ASTExpr {
 
     ASTEnum enumType

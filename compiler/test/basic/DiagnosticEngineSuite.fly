@@ -3,19 +3,60 @@ import fly.data.*
 import fly.str
 import fly.assert
 
-// DiagnosticEngineSuite — the diagnostic subsystem: id→description/level,
-// %0 formatting, engine reporting + counts, options, fix-its, partial diagnostics.
+// DiagnosticEngineSuite — the diagnostic subsystem: the catalogue (id→row,
+// description/level/name), %0 formatting, engine reporting + counts, options.
 suite DiagnosticEngineSuite {
 
     void idsTest() {
-        case "description + level + class": {
+        case "description + level + name": {
             Pool casePool = openPool()
-            assert.assertStr(getDescription(DiagID.err_parser_multiple_namespace),
-                "a file can contain only one 'namespace' declaration", 1)
-            assert.assertTrue(getDefaultLevel(DiagID.err_parser_syntax_error) == DiagLevel.Error, 2)
-            assert.assertTrue(getDiagClass(DiagID.err_parser_invalid_id) == DiagClass.CLASS_ERROR, 3)
+            assert.assertStr(getDescription(DiagID.namespace_twice),
+                "a file has one 'namespace' declaration at most", 1)
+            assert.assertTrue(getDefaultLevel(DiagID.unexpected_token) == DiagLevel.Error, 2)
+            assert.assertStr(diagName(DiagID.reserved_word), "reserved-word", 3)
             assert.assertStr(levelName(DiagLevel.Error), "error", 4)
             assert.assertStr(levelName(DiagLevel.Warning), "warning", 5)
+            assert.assertTrue(getDefaultLevel(DiagID.unused_variable) == DiagLevel.Warning, 6)
+            assert.assertTrue(isWarningName("unused-variable"), 7)
+            assert.assertFalse(isWarningName("undeclared-name"), 8)
+            assert.assertTrue(str.contains(warningNames(), "missing-const"), 9)
+            delete casePool
+        }
+        case "every row is at the position of its id, with a name of its own": {
+            Pool casePool = openPool()
+            int n = diagCount()
+            int bad = 0
+            int i = 0
+            while i < n {
+                DiagEntry e = DiagCatalogue.entries[i]
+                if e.id.value != i {
+                    bad = bad + 1
+                }
+                // a name is lower case letters and digits, words joined by '-'
+                int k = 0
+                int len = str.len(e.name)
+                if len == 0 {
+                    bad = bad + 1
+                }
+                while k < len {
+                    int c = str.byteAt(e.name, k)
+                    bool ok = (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || (c == 45 && k > 0 && k < len - 1)
+                    if ok == false {
+                        bad = bad + 1
+                    }
+                    k = k + 1
+                }
+                int j = i + 1
+                while j < n {
+                    DiagEntry o = DiagCatalogue.entries[j]
+                    if str.equals(o.name, e.name) {
+                        bad = bad + 1
+                    }
+                    j = j + 1
+                }
+                i = i + 1
+            }
+            assert.assertEqI(bad, 0, 16)
             delete casePool
         }
     }
@@ -25,8 +66,8 @@ suite DiagnosticEngineSuite {
             Pool casePool = openPool()
             List<string> args = new List<string>()
             args.add("class")
-            string m = formatMessage(getDescription(DiagID.err_parser_invalid_id), args)
-            assert.assertStr(m, "'class' is a reserved keyword and cannot be used as an identifier", 10)
+            string m = formatMessage(getDescription(DiagID.reserved_word), args)
+            assert.assertStr(m, "'class' is a reserved word: it cannot be used as a name", 10)
             delete args
             delete casePool
         }
@@ -35,6 +76,19 @@ suite DiagnosticEngineSuite {
             List<string> args = new List<string>()
             string m = formatMessage("plain message", args)
             assert.assertStr(m, "plain message", 11)
+            delete args
+            delete casePool
+        }
+        case "a %1 inside an argument stays as it is (fly-lang/fly#525)": {
+            Pool casePool = openPool()
+            List<string> args = new List<string>()
+            args.add("100%1 of %0")
+            args.add("second")
+            assert.assertStr(formatMessage("'%0' and '%1'", args), "'100%1 of %0' and 'second'", 12)
+            assert.assertStr(formatMessage("%1%0%1", args), "second100%1 of %0second", 13)
+            // no argument for it, or no number after it
+            assert.assertStr(formatMessage("%2 50% %", args), "%2 50% %", 14)
+            assert.assertStr(formatMessage("", args), "", 15)
             delete args
             delete casePool
         }
@@ -50,7 +104,7 @@ suite DiagnosticEngineSuite {
             assert.assertFalse(eng.hasErrorOccurred(), 20)
             // offset 5 is the 'b' of "bad": line 1, column 6
             SourceLocation loc = slGetFileLoc(5)
-            DiagnosticBuilder db = eng.report(loc, DiagID.err_parser_unexpected_top_level_token)
+            DiagnosticBuilder db = eng.report(loc, DiagID.unexpected_top_level)
             db.addStr("bad")
             db.emit()
             assert.assertTrue(eng.hasErrorOccurred(), 21)
@@ -58,8 +112,10 @@ suite DiagnosticEngineSuite {
             assert.assertEqI(sink.count(), 1, 23)
             assert.assertEqI(sink.errorCount(), 1, 24)
             string msg = sink.getMessage(0)
-            // "1:6: error: unexpected 'bad' at top level; ..."
-            assert.assertTrue(str.startsWith(msg, "1:6: error: unexpected 'bad' at top level"), 25)
+            // "1:6: error[unexpected-top-level]: unexpected 'bad' at top level; ..."
+            assert.assertTrue(str.startsWith(msg, "1:6: error[unexpected-top-level]: unexpected 'bad' at top level"),
+                              25)
+            assert.assertStr(sink.getName(0), "unexpected-top-level", 26)
             delete db
             delete eng
             delete sink
@@ -77,7 +133,7 @@ suite DiagnosticEngineSuite {
             SourceManager sm = newSourceManager("t", "x")
             DiagnosticsEngine eng = new DiagnosticsEngine(opts, sink, sm)
             // errors are still reported regardless of ignoreWarnings
-            DiagnosticBuilder db = eng.report(slGetFileLoc(0), DiagID.err_parser_syntax_error)
+            DiagnosticBuilder db = eng.report(slGetFileLoc(0), DiagID.unexpected_token)
             db.emit()
             assert.assertEqI(eng.getNumErrors(), 1, 30)
             assert.assertEqI(sink.count(), 1, 31)
@@ -85,47 +141,6 @@ suite DiagnosticEngineSuite {
             delete eng
             delete sink
             delete opts
-            delete casePool
-        }
-    }
-
-    void partialTest() {
-        case "PartialDiagnostic replays through engine": {
-            Pool casePool = openPool()
-            DiagnosticOptions opts = new DiagnosticOptions()
-            StoringDiagnosticConsumer sink = new StoringDiagnosticConsumer()
-            SourceManager sm = newSourceManager("t", "abc")
-            DiagnosticsEngine eng = new DiagnosticsEngine(opts, sink, sm)
-            PartialDiagnostic pd = new PartialDiagnostic(DiagID.err_parser_invalid_id, slGetFileLoc(0))
-            pd.addStr("int")
-            pd.emitWith(eng)
-            assert.assertEqI(eng.getNumErrors(), 1, 40)
-            assert.assertTrue(str.contains(sink.getMessage(0), "'int' is a reserved keyword"), 41)
-            delete pd
-            delete eng
-            delete sink
-            delete opts
-            delete casePool
-        }
-    }
-
-    void fixItTest() {
-        case "fix-it hints construct": {
-            Pool casePool = openPool()
-            SourceLocation loc = slGetFileLoc(5)
-            FixItHint ins = fixItInsert(loc, ";")
-            assert.assertStr(ins.getInsertText(), ";", 50)
-            SourceRange r = srcRange(slGetFileLoc(2), slGetFileLoc(4))
-            FixItHint rep = fixItReplace(r, "out")
-            assert.assertStr(rep.getInsertText(), "out", 51)
-            FixItHint rem = fixItRemove(r)
-            assert.assertStr(rem.getInsertText(), "", 52)
-            delete rem
-            delete rep
-            delete r
-            SourceRange ir = ins.getRange()     // fixItInsert made it; a hint does not own its range
-            delete ir
-            delete ins
             delete casePool
         }
     }

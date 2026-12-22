@@ -1,0 +1,2 @@
+main.fly:2:26: error[missing-return]
+'lambda'

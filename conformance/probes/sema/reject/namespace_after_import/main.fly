@@ -1,0 +1,8 @@
+// The namespace of a file is its first declaration: before every import.
+import fly.str
+
+namespace app
+
+void main() {
+    int n = str.len("ab")
+}

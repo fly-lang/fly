@@ -3,18 +3,23 @@ namespace fly.compiler.frontend
 import fly.compiler.frontend.*
 import fly.compiler.basic.*
 import fly.data.List
+import fly.json
 import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
 // LogDiagnosticPrinter — accumulates a structured machine-readable log of every
 // diagnostic, serialised as JSON or as a flat text log. Each entry records
-// level/file/line/col/message; toJson()/toText() serialise the collected log.
+// level/code/file/line/col/message, the code being the name of the diagnostic in the
+// catalogue; toJson()/toText() serialise the collected log.
 //
 // line/col are kept pre-rendered as strings.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// Collects the diagnostics for `--log-file`. It writes no file: the `Frontend` writes the text of
+// `toTextReport` or `toJsonReport`.
 public class LogDiagnosticPrinter : DiagnosticConsumer {
     List<string> levels
+    List<string> codes
     List<string> files
     List<string> lines
     List<string> cols
@@ -23,6 +28,7 @@ public class LogDiagnosticPrinter : DiagnosticConsumer {
     public LogDiagnosticPrinter() {
         super()
         this.levels = new List<string>()
+        this.codes = new List<string>()
         this.files = new List<string>()
         this.lines = new List<string>()
         this.cols = new List<string>()
@@ -30,16 +36,18 @@ public class LogDiagnosticPrinter : DiagnosticConsumer {
     }
 
     public void handleDiagnostic(const Diagnostic diag) {
-        this.add(diagLevelName(diag.getLevel()), diag.getFilename(),
+        this.add(levelName(diag.getLevel()), diag.getName(), diag.getFilename(),
                  "{diag.getLine()}", "{diag.getColumn()}",
                  diag.getMessage())
     }
 
     // add — record one entry directly. Used by handleDiagnostic and by the
-    // Frontend for PARSER errors, which bypass the DiagnosticsEngine (they are
-    // pre-rendered strings; line/col arrive as already-formatted text).
-    public void add(const string level, const string file, const string line, const string col, const string message) {
+    // Frontend for PARSER errors, which the Parser keeps in its own sink (line/col
+    // arrive as already-formatted text).
+    public void add(const string level, const string code, const string file, const string line, const string col,
+                    const string message) {
         this.levels.add(level)
+        this.codes.add(code)
         this.files.add(file)
         this.lines.add(line)
         this.cols.add(col)
@@ -50,13 +58,9 @@ public class LogDiagnosticPrinter : DiagnosticConsumer {
         return (int)this.levels.size()
     }
 
-    // jsonEscape — escape `\` then `"` so messages embed safely in JSON strings.
+    // jsonEscape — `s` as it is written inside a JSON string, without the quotes around it.
     public string jsonEscape(const string s) {
-        string bs = "\\"
-        string q = "\""
-        string a = str.replace(s, bs, str.concat(bs, bs))
-        string b = str.replace(a, q, str.concat(bs, q))
-        return b
+        return json.escape(s)
     }
 
     // jstr — a JSON `"key":"val"` pair (val quoted), with real `"` bytes.
@@ -71,7 +75,7 @@ public class LogDiagnosticPrinter : DiagnosticConsumer {
         return "{q}{key}{q}:{val}"
     }
 
-    // toJson — `[{"level":..,"file":..,"line":N,"column":M,"message":".."}, …]`.
+    // toJson — `[{"level":..,"code":..,"file":..,"line":N,"column":M,"message":".."}, …]`.
     // Each entry is built as ONE nested concat expression: repeatedly reassigning
     // `entry = concat(entry, …)` self-aliases and frees the first fragment under
     // this compiler (see the formatMessage note in basic/Diagnostic.fly).
@@ -85,11 +89,12 @@ public class LogDiagnosticPrinter : DiagnosticConsumer {
                 sep = ","
             }
             string p1 = this.jstr("level", this.levels.get(i))
+            string p1c = this.jstr("code", this.codes.get(i))
             string p2 = this.jstr("file", this.jsonEscape(this.files.get(i)))
             string p3 = this.jnum("line", this.lines.get(i))
             string p4 = this.jnum("column", this.cols.get(i))
             string p5 = this.jstr("message", this.jsonEscape(this.messages.get(i)))
-            string body = "{p1},{p2},{p3},{p4},{p5}"
+            string body = "{p1},{p1c},{p2},{p3},{p4},{p5}"
             string entry = "\{{body}\}"
             string acc = str.concat(res, str.concat(sep, entry))
             res = acc
@@ -129,14 +134,14 @@ public class LogDiagnosticPrinter : DiagnosticConsumer {
         return "\{{body}\}"
     }
 
-    // toText — one `level: file:line:col: message` line per diagnostic.
+    // toText — one `level[code]: file:line:col: message` line per diagnostic.
     public string toText() {
         string res = ""
         int n = (int)this.levels.size()
         int i = 0
         while i < n {
             string loc = "{this.files.get(i)}:{this.lines.get(i)}:{this.cols.get(i)}: "
-            string line = "{this.levels.get(i)}: {loc}{this.messages.get(i)}"
+            string line = "{this.levels.get(i)}[{this.codes.get(i)}]: {loc}{this.messages.get(i)}"
             string acc = "{res}{line}\n"
             res = acc
             i = i + 1
@@ -147,6 +152,7 @@ public class LogDiagnosticPrinter : DiagnosticConsumer {
     // delete() — the objects this one owns go with it.
     delete() {
         delete this.levels
+        delete this.codes
         delete this.files
         delete this.lines
         delete this.cols

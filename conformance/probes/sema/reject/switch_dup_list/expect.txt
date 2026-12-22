@@ -1,0 +1,3 @@
+main.fly:7:17: error[duplicate-case]
+3
+main.fly:5:14: note[previous-case]

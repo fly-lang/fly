@@ -1,0 +1,2 @@
+main.fly:6:23: error[no-matching-function]
+'size'

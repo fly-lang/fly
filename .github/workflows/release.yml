@@ -8,14 +8,18 @@ on:
 env:
   WIN_FILE: win-x64.zip
   LINUX_FILE: linux-x86_64.tar.gz
+  LINUX_ARM_FILE: linux-aarch64.tar.gz
   MACOS_FILE: macos-arm64.tar.gz
+  LINUX_SYSROOT_FILE: sysroot-linux-x86_64.tar.gz
+  LINUX_ARM_SYSROOT_FILE: sysroot-linux-aarch64.tar.gz
 
 jobs:
 
-  # The push of the version commit to release/* already built these files, lean, and
-  # tested them on the three systems. When those runs are green and the merge changed
-  # nothing, the release publishes THEIR artifacts: what ships is what was tested, and
-  # nothing is built twice. Otherwise the build workflows run here.
+  # The push of the version commit to release/* already built these files, lean, tested
+  # them on the four platforms and ran the cross builds between them (build.yml). When
+  # that run is green and the merge changed nothing, the release publishes ITS artifacts:
+  # what ships is what was tested, and nothing is built twice. Otherwise the four build
+  # workflows and the cross builds run here.
   find-build:
     runs-on: ubuntu-latest
     outputs:
@@ -23,6 +27,7 @@ jobs:
       linux_run: ${{ steps.find.outputs.linux_run }}
       windows_run: ${{ steps.find.outputs.windows_run }}
       macos_run: ${{ steps.find.outputs.macos_run }}
+      linux_aarch64_run: ${{ steps.find.outputs.linux_aarch64_run }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -42,6 +47,13 @@ jobs:
     with:
       debug_symbols: "0"
 
+  build-linux-aarch64:
+    needs: find-build
+    if: needs.find-build.outputs.reuse != 'true'
+    uses: ./.github/workflows/build-linux-aarch64.yml
+    with:
+      debug_symbols: "0"
+
   build-windows:
     needs: find-build
     if: needs.find-build.outputs.reuse != 'true'
@@ -56,14 +68,31 @@ jobs:
     with:
       debug_symbols: "0"
 
+  # Every host builds for every other platform, and the programs run there
+  # (fly-lang/fly#537): required before anything is published.
+  cross:
+    needs: [find-build, build-linux, build-linux-aarch64, build-windows, build-macos]
+    if: >-
+      !cancelled() && needs.find-build.outputs.reuse != 'true' &&
+      needs.build-linux.result == 'success' && needs.build-linux-aarch64.result == 'success' &&
+      needs.build-windows.result == 'success' && needs.build-macos.result == 'success'
+    uses: ./.github/workflows/cross.yml
+    with:
+      linux-x86_64: ${{ needs.build-linux.outputs.artifact }}
+      linux-aarch64: ${{ needs.build-linux-aarch64.outputs.artifact }}
+      win-x64: ${{ needs.build-windows.outputs.artifact }}
+      macos-arm64: ${{ needs.build-macos.outputs.artifact }}
+
   release:
-    needs: [find-build, build-linux, build-windows, build-macos]
-    # With a build to reuse the three builds are skipped, which would skip this job too.
+    needs: [find-build, build-linux, build-linux-aarch64, build-windows, build-macos, cross]
+    # With a build to reuse the builds and the cross builds are skipped here (the run
+    # found ran them, green), which would skip this job too.
     if: >-
       !cancelled() && needs.find-build.result == 'success' &&
       (needs.find-build.outputs.reuse == 'true' ||
-       (needs.build-linux.result == 'success' && needs.build-windows.result == 'success' &&
-        needs.build-macos.result == 'success'))
+       (needs.build-linux.result == 'success' && needs.build-linux-aarch64.result == 'success' &&
+        needs.build-windows.result == 'success' && needs.build-macos.result == 'success' &&
+        needs.cross.result == 'success'))
     runs-on: ubuntu-latest
     # Naming one permission takes the others away: these are all the job has.
     permissions:
@@ -95,6 +124,32 @@ jobs:
           run-id: ${{ needs.find-build.outputs.linux_run || github.run_id }}
           github-token: ${{ needs.find-build.outputs.reuse == 'true' && github.token || '' }}
 
+      - name: Download Linux aarch64 artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: linux-aarch64-lean
+          path: .fly/bootstrap/linux-aarch64
+          run-id: ${{ needs.find-build.outputs.linux_aarch64_run || github.run_id }}
+          github-token: ${{ needs.find-build.outputs.reuse == 'true' && github.token || '' }}
+
+      # The system files of each Linux platform, for `fly build --platform` on
+      # another machine (fly-lang/fly#537): a download of their own.
+      - name: Download the Linux sysroot
+        uses: actions/download-artifact@v4
+        with:
+          name: sysroot-linux-x86_64
+          path: .
+          run-id: ${{ needs.find-build.outputs.linux_run || github.run_id }}
+          github-token: ${{ needs.find-build.outputs.reuse == 'true' && github.token || '' }}
+
+      - name: Download the Linux aarch64 sysroot
+        uses: actions/download-artifact@v4
+        with:
+          name: sysroot-linux-aarch64
+          path: .
+          run-id: ${{ needs.find-build.outputs.linux_aarch64_run || github.run_id }}
+          github-token: ${{ needs.find-build.outputs.reuse == 'true' && github.token || '' }}
+
       - name: Download Windows artifact
         uses: actions/download-artifact@v4
         with:
@@ -117,6 +172,13 @@ jobs:
           # download-artifact@v4 drops the Unix executable bit; restore it.
           chmod +x bin/*
           tar -czvf "$GITHUB_WORKSPACE/fly-${{ steps.version.outputs.version }}-${{ env.LINUX_FILE }}" *
+
+      - name: Package Linux aarch64
+        run: |
+          cd .fly/bootstrap/linux-aarch64
+          # download-artifact@v4 drops the Unix executable bit; restore it.
+          chmod +x bin/*
+          tar -czvf "$GITHUB_WORKSPACE/fly-${{ steps.version.outputs.version }}-${{ env.LINUX_ARM_FILE }}" *
 
       - name: Package macOS
         run: |
@@ -144,6 +206,7 @@ jobs:
         run: |
           cp tools/installer/install.sh tools/installer/install.ps1 .
           cmp install.sh .fly/bootstrap/linux/lib/install.sh
+          cmp install.sh .fly/bootstrap/linux-aarch64/lib/install.sh
           cmp install.sh .fly/bootstrap/macos/lib/install.sh
           cmp install.ps1 .fly/bootstrap/windows/lib/install.ps1
 
@@ -151,8 +214,11 @@ jobs:
         run: |
           ls -la fly-* install.sh install.ps1
           [ -f "fly-${{ steps.version.outputs.version }}-${{ env.LINUX_FILE }}" ] || exit 1
+          [ -f "fly-${{ steps.version.outputs.version }}-${{ env.LINUX_ARM_FILE }}" ] || exit 1
           [ -f "fly-${{ steps.version.outputs.version }}-${{ env.WIN_FILE }}" ] || exit 1
           [ -f "fly-${{ steps.version.outputs.version }}-${{ env.MACOS_FILE }}" ] || exit 1
+          [ -f "fly-${{ steps.version.outputs.version }}-${{ env.LINUX_SYSROOT_FILE }}" ] || exit 1
+          [ -f "fly-${{ steps.version.outputs.version }}-${{ env.LINUX_ARM_SYSROOT_FILE }}" ] || exit 1
 
       # SHA256SUMS ships with the archives, so a release can be verified without
       # trusting the download channel, and the hashes a later bootstrap pins
@@ -161,8 +227,11 @@ jobs:
       - name: Checksums
         run: |
           sha256sum "fly-${{ steps.version.outputs.version }}-${{ env.LINUX_FILE }}" \
+                    "fly-${{ steps.version.outputs.version }}-${{ env.LINUX_ARM_FILE }}" \
                     "fly-${{ steps.version.outputs.version }}-${{ env.WIN_FILE }}" \
                     "fly-${{ steps.version.outputs.version }}-${{ env.MACOS_FILE }}" \
+                    "fly-${{ steps.version.outputs.version }}-${{ env.LINUX_SYSROOT_FILE }}" \
+                    "fly-${{ steps.version.outputs.version }}-${{ env.LINUX_ARM_SYSROOT_FILE }}" \
                     install.sh install.ps1 > SHA256SUMS
           cat SHA256SUMS
           sha256sum -c SHA256SUMS
@@ -198,13 +267,15 @@ jobs:
           To install it, see [flylang.org/install](https://flylang.org/install).
 
           Built and tested on:
-          - Linux (Ubuntu)
+          - Linux (Ubuntu; x86_64 and aarch64)
           - Windows (x64)
           - macOS (arm64, Apple Silicon; macOS 13+)
           NOTES
           gh release create "v$VERSION" --draft --target "$GITHUB_SHA" --title "Fly $VERSION" --notes-file notes.md \
-              "fly-$VERSION-${{ env.LINUX_FILE }}" "fly-$VERSION-${{ env.WIN_FILE }}" \
-              "fly-$VERSION-${{ env.MACOS_FILE }}" install.sh install.ps1 SHA256SUMS
+              "fly-$VERSION-${{ env.LINUX_FILE }}" "fly-$VERSION-${{ env.LINUX_ARM_FILE }}" \
+              "fly-$VERSION-${{ env.WIN_FILE }}" "fly-$VERSION-${{ env.MACOS_FILE }}" \
+              "fly-$VERSION-${{ env.LINUX_SYSROOT_FILE }}" "fly-$VERSION-${{ env.LINUX_ARM_SYSROOT_FILE }}" \
+              install.sh install.ps1 SHA256SUMS
 
       - name: Publish it
         env:
@@ -212,8 +283,10 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           files=$(gh release view "v$VERSION" --json assets --jq '[.assets[] | select(.state == "uploaded") | .name] | sort | join(" ")')
-          want=$(printf '%s\n' "fly-$VERSION-${{ env.LINUX_FILE }}" "fly-$VERSION-${{ env.WIN_FILE }}" \
-              "fly-$VERSION-${{ env.MACOS_FILE }}" install.sh install.ps1 SHA256SUMS | LC_ALL=C sort | xargs)
+          want=$(printf '%s\n' "fly-$VERSION-${{ env.LINUX_FILE }}" "fly-$VERSION-${{ env.LINUX_ARM_FILE }}" \
+              "fly-$VERSION-${{ env.WIN_FILE }}" "fly-$VERSION-${{ env.MACOS_FILE }}" \
+              "fly-$VERSION-${{ env.LINUX_SYSROOT_FILE }}" "fly-$VERSION-${{ env.LINUX_ARM_SYSROOT_FILE }}" \
+              install.sh install.ps1 SHA256SUMS | LC_ALL=C sort | xargs)
           got=$(printf '%s\n' $files | LC_ALL=C sort | xargs)
           [ "$got" = "$want" ] || { echo "ERROR: the draft has: $got"; echo "expected: $want"; exit 1; }
           gh release edit "v$VERSION" --draft=false --latest
@@ -226,7 +299,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read
@@ -252,6 +325,14 @@ jobs:
           grep -q "Checked the SHA-256 and the attestation" install.log
           mkdir hello && cd hello
           bash -lc 'fly --version && fly init --name hello && fly run'
+          # a build for another platform downloads that platform's release and its
+          # system files (fly-lang/fly#537)
+          case "$(uname -s)-$(uname -m)" in
+            Linux-x86_64) other=linux-aarch64 ;;
+            *) other=linux-x86_64 ;;
+          esac
+          bash -lc "fly build --platform $other"
+          find ".fly/$other" -name hello -type f | grep -q .
           bash -lc 'fly versions && fly upgrade && fly uninstall --all'
           [ ! -e "$HOME/.flylang/versions" ]
 
@@ -266,8 +347,175 @@ jobs:
           if (-not $log.Contains('Checked the SHA-256 and the attestation')) { throw 'the attestation was not checked' }
           $env:Path = [Environment]::GetEnvironmentVariable('Path', 'User') + ';' + $env:Path
           mkdir hello | Out-Null; cd hello
-          foreach ($c in '--version', 'init --name hello', 'run', 'versions', 'upgrade', 'uninstall --all') {
+          # 'build --platform': the release of linux-x86_64 and its system files are
+          # downloaded (fly-lang/fly#537)
+          foreach ($c in '--version', 'init --name hello', 'run', 'build --platform linux-x86_64', 'versions', 'upgrade',
+                  'uninstall --all') {
             fly $c.Split(' ')
             if ($LASTEXITCODE -ne 0) { throw "fly $c failed" }
           }
+          if (-not (Get-ChildItem -Recurse -File -Filter hello '.fly\linux-x86_64')) { throw 'no program for linux-x86_64' }
           if (Test-Path "$HOME\.flylang\current") { throw 'fly uninstall --all left current' }
+
+      # Who already has Fly gets the new version with fly upgrade, run by the release before.
+      - name: The release before
+        run: |
+          before=$(gh release list -R fly-lang/fly -L 100 --exclude-drafts --exclude-pre-releases --json tagName --jq '
+              (env.VERSION | split(".") | map(tonumber)) as $new |
+              [.[].tagName | ltrimstr("v") | split(".") | map(tonumber) | select(. < $new)] |
+              max | map(tostring) | join(".")')
+          gh release download "v$before" -R fly-lang/fly -p 'install.*' -D before
+          echo "BEFORE=$before" | tee -a "$GITHUB_ENV"
+
+      - name: Upgrade from the release before (Linux, macOS)
+        if: runner.os != 'Windows'
+        run: |
+          # the first release with Linux on aarch64 has no release before it there
+          if [ "$(uname -m)" = aarch64 ] &&
+              ! gh release view "v$BEFORE" -R fly-lang/fly --json assets --jq '.assets[].name' | grep -q linux-aarch64; then
+            echo "::notice::Fly $BEFORE has no linux-aarch64 archive: no upgrade to test on this platform"
+            exit 0
+          fi
+          sh before/install.sh --version "$BEFORE"
+          mkdir upgraded && cd upgraded
+          bash -lc 'fly --version && fly init --name upgraded && fly run' | tee ../before.log
+          grep -qF "fly version $BEFORE " ../before.log
+          bash -lc 'fly upgrade' | tee ../upgrade.log
+          grep -qF "Fly $VERSION is installed" ../upgrade.log
+          grep -qF "Checked the SHA-256 and the attestation" ../upgrade.log
+          bash -lc 'fly --version && fly run' | tee ../after.log
+          grep -qF "fly version $VERSION " ../after.log
+          bash -lc "fly use $BEFORE && fly --version" | tee ../back.log
+          grep -qF "fly version $BEFORE " ../back.log
+          bash -lc "fly use $VERSION && fly uninstall $BEFORE && fly versions && fly uninstall --all"
+          [ ! -e "$HOME/.flylang/versions" ]
+
+      - name: Upgrade from the release before (Windows)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # The fly that ran the uninstall above is deleted once it has ended.
+          for ($i = 0; $i -lt 60 -and (Test-Path "$HOME\.flylang"); $i++) { Start-Sleep 1 }
+          powershell -NoProfile -ExecutionPolicy Bypass -File before\install.ps1 -Version $env:BEFORE
+          if ($LASTEXITCODE -ne 0) { throw "Fly $env:BEFORE was not installed" }
+          $env:Path = [Environment]::GetEnvironmentVariable('Path', 'User') + ';' + $env:Path
+          mkdir upgraded | Out-Null; cd upgraded
+          function Step([string]$Arguments, [string[]]$Expected = @()) {
+            $out = fly $Arguments.Split(' ') | Out-String
+            $code = $LASTEXITCODE
+            "> fly $Arguments"; $out
+            if ($code -ne 0) { throw "fly $Arguments failed" }
+            foreach ($text in $Expected) { if (-not $out.Contains($text)) { throw "fly $Arguments did not say: $text" } }
+          }
+          Step '--version' "fly version $env:BEFORE "
+          Step 'init --name upgraded'
+          Step 'run'
+          Step 'upgrade' "Fly $env:VERSION is installed", 'Checked the SHA-256 and the attestation'
+          Step '--version' "fly version $env:VERSION "
+          Step 'run'
+          Step "use $env:BEFORE"
+          Step '--version' "fly version $env:BEFORE "
+          Step "use $env:VERSION"
+          Step "uninstall $env:BEFORE"
+          Step 'versions'
+          Step 'uninstall --all'
+          if (Test-Path "$HOME\.flylang\current") { throw 'fly uninstall --all left current' }
+
+  # The benchmarks of the published version: fly-lang/benchmarks measures it against C++,
+  # Rust, Go, Java and Python, and the programs of the Benchmarks Game and Are We Fast Yet
+  # beside their C and Java versions, and publishes the tables as its release v<version>.
+  # They inform: this job never fails the release.
+  benchmarks:
+    needs: release
+    if: ${{ !cancelled() && needs.release.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    continue-on-error: true
+    env:
+      # A fine-grained token with Actions: write on fly-lang/benchmarks only: the token of
+      # this workflow cannot start a workflow in another repository.
+      GH_TOKEN: ${{ secrets.BENCHMARKS_TOKEN }}
+      VERSION: ${{ needs.release.outputs.version }}
+    steps:
+      - name: Start the benchmarks of the release
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::warning::BENCHMARKS_TOKEN is not set: start the Benchmarks workflow of fly-lang/benchmarks by hand, version $VERSION"
+            exit 0
+          fi
+          gh workflow run benchmarks.yml -R fly-lang/benchmarks -f version="$VERSION"
+          echo "Started the benchmarks of Fly $VERSION: https://github.com/fly-lang/benchmarks/actions"
+
+  # The release on flylang.org (fly-lang/fly#531): its docs frozen, the pages of its standard
+  # library, the tables of its benchmarks, its install page and its installer, all made by
+  # scripts/publish-release.sh of fly-lang/web and pushed to the main of fly-lang/web, whose
+  # deploy publishes them. It waits for the benchmarks, which run on their own (a few minutes).
+  # When a piece is missing it fails and pushes nothing: "Re-run failed jobs" once the piece is
+  # there, or follow "Adding a release" in the README of fly-lang/web. Run again on the same
+  # release, it pushes nothing.
+  site:
+    needs: [release, installed, benchmarks]
+    if: ${{ !cancelled() && needs.release.result == 'success' && needs.installed.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      attestations: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.release.outputs.version }}
+      # A fine-grained token with Contents: read and write on fly-lang/web only: the token of
+      # this workflow cannot push to another repository.
+      SITE_TOKEN: ${{ secrets.SITE_TOKEN }}
+    steps:
+      - name: The token for fly-lang/web
+        run: |
+          if [ -z "$SITE_TOKEN" ]; then
+            echo "::error::SITE_TOKEN is not set: publish Fly $VERSION on the site by hand (README of fly-lang/web, \"Adding a release\")"
+            exit 1
+          fi
+
+      # The sources of the release: the tag v<version> is this commit.
+      - uses: actions/checkout@v4
+        with:
+          path: fly
+
+      - uses: actions/checkout@v4
+        with:
+          repository: fly-lang/web
+          token: ${{ secrets.SITE_TOKEN }}
+          path: web
+
+      - name: Install Fly
+        run: |
+          echo "FLYLANG_HOME=$RUNNER_TEMP/flylang" >> "$GITHUB_ENV"
+          gh release download "v$VERSION" -R fly-lang/fly -p install.sh -D installer
+          FLYLANG_HOME="$RUNNER_TEMP/flylang" sh installer/install.sh --version "$VERSION" --no-modify-path
+
+      - name: Install Zola
+        run: |
+          # The version of the deploy of fly-lang/web.
+          ZOLA_VERSION="0.23.6"
+          curl -fsSL "https://github.com/getzola/zola/releases/download/v${ZOLA_VERSION}/zola-v${ZOLA_VERSION}-x86_64-unknown-linux-gnu.tar.gz" \
+            | tar xz
+          sudo mv zola /usr/local/bin/
+
+      - name: The site of the release
+        run: bash web/scripts/publish-release.sh --wait 60 "$VERSION" fly "$FLYLANG_HOME/versions/$VERSION/bin/fly"
+
+      - name: Push it
+        working-directory: web
+        run: |
+          git add -A
+          if git diff --cached --quiet; then
+            echo "flylang.org has Fly $VERSION already: nothing to push"
+            exit 0
+          fi
+          git diff --cached --stat
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -q -m "Release $VERSION: docs, standard library pages, benchmarks, install page" \
+              -m "Published by the release workflow of fly-lang/fly: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          # Someone may have pushed to fly-lang/web meanwhile.
+          git push origin HEAD:main || { git pull --rebase origin main && git push origin HEAD:main; }
+          echo "Pushed: the deploy of fly-lang/web publishes Fly $VERSION, https://github.com/fly-lang/web/actions"

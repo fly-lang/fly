@@ -1,1 +1,0 @@
-the two branches of '?:' have no common type: '(int)(const int)' and '(int)(const string)'

@@ -1,0 +1,37 @@
+namespace fly.runtime
+
+import fly.llvm
+
+// ─────────────────────────────────────────────────────────────────────────────
+// coverage_base — where the code built with `--coverage` marks what it runs
+// (fly-lang/fly#223): the file the compiler wrote for the module, mapped shared
+// with every other process that runs the same code. A mark is in the file as soon
+// as it is written, so it outlives a process that stops with a run-time error or
+// is killed, and the marks of all the processes add up with nothing to merge.
+//
+// The file (CoverageMap.fly writes it): a line of 64 bytes, `fly-cov 1 `, the 16
+// characters of the module's id, the number of marks, then one byte for each mark,
+// 0 until its code has run; after them, what each mark stands for.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// The address of the first of the `count` marks of the file `file`, or 0 when the marks cannot go
+// there: the file is gone, it is not a file of this kind, or it was written for another build of
+// the module (`id`, 16 characters).
+public void coverage_base(const pointer file, const pointer id, const int count, pointer out) {
+    out = 0
+    pointer map = 0
+    fly.runtime.file_map(file, (long)count + 64, map)
+    if map == 0 {
+        return
+    }
+    for i in 0..15 {
+        byte want = 0
+        byte got = 0
+        llvm.ptrReadByte(id, i, want)
+        llvm.ptrReadByte(map, 10 + i, got)
+        if want != got {
+            return
+        }
+    }
+    out = map + 64
+}

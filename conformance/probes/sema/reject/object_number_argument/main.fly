@@ -1,0 +1,26 @@
+// fly-lang/fly#519: an object is no argument for a number, nor the reverse.
+class Node {
+    long at = 0
+}
+
+void takeLong(const long n) {
+}
+
+void takePointer(const pointer n) {
+}
+
+void takeDouble(const double n) {
+}
+
+void takeIt(const Node s) {
+}
+
+void main() {
+    Node s = new Node()
+    pointer p = 4096
+    takeLong(s)
+    takePointer(s)
+    takeDouble(s)
+    takeIt(5)
+    takeIt(p)
+}

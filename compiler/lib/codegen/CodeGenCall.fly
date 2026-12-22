@@ -26,10 +26,15 @@ import fly.str
 // arrays directly).
 // ─────────────────────────────────────────────────────────────────────────────
 
+// Calls to functions and through function values, and what both share with method calls: the
+// arguments and the returned values. It has no state.
 public class CodeGenCall {
 
     public CodeGenCall() { }
 
+    // A call to a function known by name. One of `fly.llvm` or `fly.runtime` has no Fly symbol
+    // and is replaced by its own code; one that logs takes its position along; the others are
+    // plain calls.
     public static void call(const CodeGenExpr cge, const SemaCall node) {
         SemaFunctionBase fn = node.getFunction()
 
@@ -71,6 +76,7 @@ public class CodeGenCall {
             SemaFunctionType fft = ft.asFunctionType()
             if fft != null {
                 cgm.noteFuncValue(fn, fft)
+                cgm.getStatics().call(cge.getFailNode(), fn)
             }
         }
         // a lambda that captures: a new environment, a value nobody else
@@ -165,10 +171,11 @@ public class CodeGenCall {
         pointer err = cge.getErrPtr()
         argAddrs.add(err)
 
-        // (1b) a RECEIVER-LESS class-method call (a static `ClassName.m(args)`,
-        // or a bare same-class helper call) still targets the method ABI
-        // `void (errPtr, this, params…)` — fill the `this` slot with null
-        // (a static/suite-helper body never dereferences it).
+        // (1b) a RECEIVER-LESS class-method call is a static one (`ClassName.m(args)`
+        // or a bare `m(args)`): it still targets the method ABI
+        // `void (errPtr, this, params…)` — fill the `this` slot with null (a static
+        // body never reads it). A bare call to a method of the object has `this`
+        // as its receiver (fly-lang/fly#541) and never comes here.
         SemaClassMethod scm = fn.asClassMethod()
         if scm != null {
             pointer thisPty = cge.ptrType()

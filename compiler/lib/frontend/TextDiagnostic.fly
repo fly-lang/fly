@@ -4,93 +4,28 @@ import fly.compiler.basic.*
 import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
-// TextDiagnostic — renders a Diagnostic as caret text, in one class (no abstract
-// renderer base with virtual hooks). Produces:
-//
-//   <file>:<line>:<col>: <level>: <message>
-//       <source line>
-//                ^~~~
-//
-// Limits: MONOCHROME (fly.os.io has no terminal color), no tab expansion /
-// UTF-8 column mapping (carets assume 1 col == 1 byte), single ^ + ~ underline
-// across the identifier at the caret (only the location is used, never a range).
+// TextDiagnostic — renders one diagnostic the way the compiler prints it:
+//   file.fly:3:5: error[reserved-word]: 'case' is a reserved word: …
+//       int case = 1
+//           ^~~~
+// The head is diagHead, the source line and the caret diagSnippet (basic/Diagnostic.fly),
+// so a parse error stored by the Parser prints the same way.
 // ─────────────────────────────────────────────────────────────────────────────
-
-// diagLevelName — display name for a level ("error"/"warning"/…).
-public string diagLevelName(const DiagLevel level) {
-    if level == DiagLevel.Fatal {
-        return "fatal error"
-    }
-    if level == DiagLevel.Error {
-        return "error"
-    }
-    if level == DiagLevel.Warning {
-        return "warning"
-    }
-    if level == DiagLevel.Remark {
-        return "remark"
-    }
-    return "note"
-}
 
 public class TextDiagnostic {
     public TextDiagnostic() { }
 
-    // tokenLenAt — length of the identifier at buffer `offset` (>=1), for the `~`
-    // underline. Uses SourceManager.byteAt (returns int) to avoid byte/int compares.
-    public int tokenLenAt(const SourceManager sm, const int offset) {
-        int i = offset
-        int len = 0
-        bool go = true
-        while go {
-            int b = sm.byteAt(i)
-            bool isId = (b >= 97 && b <= 122) || (b >= 65 && b <= 90) || (b >= 48 && b <= 57) || b == 95
-            if isId {
-                len = len + 1
-                i = i + 1
-            } else {
-                go = false
-            }
-        }
-        if len < 1 {
-            len = 1
-        }
-        return len
-    }
-
-    // header — "<file>:<line>:<col>: <level>: <message>".
     public string header(const Diagnostic diag) {
-        string lc = "{diag.getLine()}:{diag.getColumn()}: "
-        string lvl = str.concat(diagLevelName(diag.getLevel()), ": ")
-        return "{diag.getFilename()}:{lc}{lvl}{diag.getMessage()}"
+        return diagHead(diag.getFilename(), diag.getLine(), diag.getColumn(), diag.getLevel(), diag.getName(),
+                        diag.getMessage())
     }
 
-    // render — the full caret diagnostic. Falls back to the header alone when no
-    // SourceManager is attached (e.g. a location-less diagnostic).
     public string render(const Diagnostic diag) {
         string head = this.header(diag)
-        SourceManager sm = diag.getSourceManager()
-        if sm == null {
+        string snip = diagSnippet(diag.getSourceManager(), diag.getLoc(), diag.getLine(), diag.getColumn())
+        if str.isEmpty(snip) {
             return head
         }
-
-        string srcLine = sm.getSourceLine(diag.getLine())
-        int col0 = diag.getColumn() - 1
-        if col0 < 0 {
-            col0 = 0
-        }
-        SourceLocation dloc = diag.getLoc()
-        int tokLen = this.tokenLenAt(sm, dloc.getOffset())
-
-        string pad = str.repeat(" ", col0)
-        string tilde = ""
-        if tokLen > 1 {
-            tilde = str.repeat("~", tokLen - 1)
-        }
-        string underline = "{pad}^{tilde}"
-
-        string nl = "\n"
-        return str.concat(head, str.concat(nl,
-              str.concat(srcLine, str.concat(nl, underline))))
+        return "{head}\n{snip}"
     }
 }

@@ -1,3 +1,0 @@
-invalid number literal '0x10'
-invalid number literal '0b101'
-no hexadecimal, binary or suffixed literals

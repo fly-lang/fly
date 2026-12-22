@@ -75,12 +75,17 @@ suite OsEnvSuite {
             env.del("FLY_ENV_TEST_VAR")
         }
         case "an empty value reads as empty through find": {
-            // set or not set, by system: only the value is the same everywhere
+            // set to nothing is set, on every system (fly-lang/fly#517)
             env.set("FLY_ENV_TEST_EMPTY", "")
             string value = "untouched"
-            _, value = env.find("FLY_ENV_TEST_EMPTY")
+            bool found = false
+            found, value = env.find("FLY_ENV_TEST_EMPTY")
+            assert.assertTrue(found, 121)
             assert.assertEmpty(value, 105)
+            assert.assertEmpty(env.get("FLY_ENV_TEST_EMPTY"), 122)
             env.del("FLY_ENV_TEST_EMPTY")
+            found, _ = env.find("FLY_ENV_TEST_EMPTY")
+            assert.assertFalse(found, 123)
         }
         case "values with spaces and punctuation survive": {
             env.set("FLY_ENV_TEST_VAR", "a b=c:d/e")

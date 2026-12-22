@@ -17,6 +17,7 @@ import fly.data.List
 // `getKind()` + the typed views kept here (getExprRef, getTypeRef, getParamTypes).
 // ─────────────────────────────────────────────────────────────────────────────
 
+// Of the views, only the one that goes with the kind is set; the others are null.
 public class Symbol : Pooled {
 
     string name
@@ -72,12 +73,14 @@ public class Symbol : Pooled {
     public string getName() {
         return this.name
     }
+    // An import alias has the kind of what it stands for.
     public SymbolKind getKind() {
         if this.aliasOf != null {
             return this.aliasOf.getKind()
         }
         return this.kind
     }
+    // An import alias gives what it stands for.
     public SemaNode getRef() {
         if this.aliasOf != null {
             return this.aliasOf.getRef()
@@ -89,6 +92,7 @@ public class Symbol : Pooled {
         return this.used
     }
 
+    // On an import alias, the symbol it stands for is marked too.
     public void setUsed(const bool u) {
         this.used = u
         if this.aliasOf != null {
@@ -96,8 +100,7 @@ public class Symbol : Pooled {
         }
     }
 
-    // A parameter the body writes itself (`p = …`, `p++`, a receiver, an out
-    // argument, `delete p`). Read by the missing-const warning (fly-lang/fly#259).
+    // The variable of a `for … in`, which the body may read but not assign.
     public bool isLoopVar() {
         return this.loopVar
     }
@@ -106,6 +109,8 @@ public class Symbol : Pooled {
         this.loopVar = v
     }
 
+    // A parameter the body writes itself (`p = …`, `p++`, a receiver, an out
+    // argument, `delete p`). Read by the missing-const warning (fly-lang/fly#259).
     public bool isWritten() {
         return this.written
     }

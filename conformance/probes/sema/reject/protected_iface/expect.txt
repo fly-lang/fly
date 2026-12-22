@@ -1,0 +1,2 @@
+main.fly:2:5: error[protected-placement]
+a member of an interface

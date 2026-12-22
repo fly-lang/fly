@@ -1,5 +1,6 @@
 namespace fly.registry.main
 
+import fly.compiler.basic.*
 import fly.registry.Fetcher
 import fly.registry.RegistryHandler
 import fly.registry.Store
@@ -191,6 +192,7 @@ class Desk {
     AtomicInt busy
     AtomicInt closed
 
+    // The handler stays the caller's. `server` is set right after: the server needs the desk first.
     Desk(const RegistryHandler handler) {
         this.handler = handler
         this.turn = new Mutex()
@@ -243,7 +245,7 @@ bool serve(const string root, const Address address, const string host, const in
         server.listen(address, port)
     }
     if error {
-        io.printErrLn("error: cannot listen on {host}:{port}: {error.message}")
+        diagReport(DiagID.cannot_listen, host, "{port}", error.message)
         delete server
         delete desk
         return false
@@ -290,7 +292,7 @@ bool serve(const string root, const Address address, const string host, const in
     }
     bool failed = error
     if failed {
-        io.printErrLn("error: {error.message}")
+        diagReport(DiagID.registry_server_failed, error.message)
     }
     desk.closed.set(1)
     watch.join()
@@ -300,13 +302,15 @@ bool serve(const string root, const Address address, const string host, const in
     return failed == false
 }
 
+// Read the command line, take the lock of the registry and serve until it is stopped. Another
+// fly-registry that runs already is a success; whatever goes wrong exits with 1.
 void main() {
     Args a = options()
     string problem = problemIn(a)
     string usage = a.help()
     if problem != "" {
         delete a
-        io.printErrLn("error: {problem} (see fly-registry --help)")
+        diagReport(DiagID.tool_arguments, "fly-registry", problem)
         env.exit(1)
         return
     }
@@ -323,7 +327,7 @@ void main() {
     }
     int idle = numberIn(idleText, 0, 86400)
     if idle < 0 {
-        io.printErrLn("error: option '--idle' needs a number of seconds from 0 to 86400")
+        diagReport(DiagID.bad_idle)
         env.exit(1)
         return
     }
@@ -338,7 +342,7 @@ void main() {
             port = numberIn(str.substring(listen, at + 1, str.len(listen)), 0, 65535)
         }
         if found == false || host == "" || port < 0 {
-            io.printErrLn("error: '{listen}' is not an address: write <address>:<port>, as 127.0.0.1:4567")
+            diagReport(DiagID.bad_listen_address, listen)
             env.exit(1)
             return
         }
@@ -350,13 +354,13 @@ void main() {
         delete all
     }
     if error {
-        io.printErrLn("error: cannot listen on {host}:{port}: {error.message}")
+        diagReport(DiagID.cannot_listen, host, "{port}", error.message)
         env.exit(1)
         return
     }
     string root = registryRoot()
     if root == "" {
-        io.printErrLn("error: no directory for the registry: set FLYLANG_HOME")
+        diagReport(DiagID.no_registry_home)
         env.exit(1)
         return
     }
@@ -364,7 +368,7 @@ void main() {
         fs.dirCreateAll(root, 493)
     }
     if error {
-        io.printErrLn("error: cannot make '{root}': {error.message}")
+        diagReport(DiagID.directory_not_made, root, error.message)
         env.exit(1)
         return
     }
@@ -377,7 +381,7 @@ void main() {
         store = new Store(root)
     }
     if error {
-        io.printErrLn("error: {error.message}")
+        diagReport(DiagID.store_not_opened, error.message)
         release(root)
         env.exit(1)
         return

@@ -1,0 +1,41 @@
+main.fly:19:5: error[type-mismatch]
+'int'
+'Color'
+main.fly:30:17: error[binary-operand-types]
+'Color' and 'int'
+main.fly:31:17: error[binary-operand-types]
+'long' and 'Color'
+main.fly:32:17: error[binary-operand-types]
+'Color' and 'byte'
+main.fly:33:17: error[binary-operand-types]
+'Color' and 'long'
+main.fly:34:17: error[binary-operand-types]
+'Color' and 'double'
+main.fly:35:17: error[binary-operand-types]
+'pointer' and 'Color'
+main.fly:36:17: error[binary-operand-types]
+'Color' and 'int'
+main.fly:37:17: error[binary-operand-types]
+'Color' and 'Size'
+main.fly:38:16: error[type-mismatch]
+'int'
+'Color'
+main.fly:39:16: error[type-mismatch]
+'long'
+'Color'
+main.fly:40:16: error[type-mismatch]
+'Size'
+'Color'
+main.fly:41:16: error[type-mismatch]
+'int'
+'Color'
+main.fly:42:31: error[type-mismatch]
+'int'
+'Color'
+main.fly:43:7: error[type-mismatch]
+'int'
+'Color'
+main.fly:44:12: error[type-mismatch]
+'int'
+'Color'
+!backend

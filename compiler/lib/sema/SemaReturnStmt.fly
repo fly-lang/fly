@@ -6,7 +6,8 @@ import fly.compiler.sema.SemaStmt
 import fly.compiler.sema.SemaExpr
 import fly.compiler.ast.ASTStmt
 
-// SemaReturnStmt — a return (with optional value, via the out-param model).
+// SemaReturnStmt — a return. Its expression is always null: the values are stored in
+// the out params by the statements the resolver puts before it (ResolverStmt.ret).
 public class SemaReturnStmt : SemaStmt {
 
     SemaExpr expr

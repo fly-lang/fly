@@ -1,0 +1,5 @@
+main.fly:10:17: warning[free-not-destructor]
+'Old'
+!'WithDtor' has no destructor
+!'Derived' has no destructor
+!'Sized' has no destructor

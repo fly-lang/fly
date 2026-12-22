@@ -137,6 +137,7 @@ public string notificationJson(const string method, const JsonValue params) {
     return s
 }
 
+// The half that reads stdin and writes stdout.
 public class LspTransport {
     Reader inR
     Writer outW
@@ -234,18 +235,6 @@ public class LspTransport {
     // send — frame `body` and write it to stdout.
     public void send(const string body) {
         io.writeString(this.outW, frameFor(body))
-    }
-
-    // sendNode — serialize a fly.json tree, send it, AND FREE IT. Every response
-    // path funnels through here so no caller can leak or double-free a tree.
-    public void sendNode(const JsonValue root) {
-        if root == null {
-            return
-        }
-        JsonValue tree = root
-        string body = tree.write()
-        delete tree
-        this.send(body)
     }
 
     // sendResult — success response for request `idJson` (the id's own JSON

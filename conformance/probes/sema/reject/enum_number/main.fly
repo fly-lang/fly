@@ -1,0 +1,45 @@
+// fly-lang/fly#526: an enum is compared with, and takes, a value of its own enum. A
+// number is `.value`: with a `long` the comparison stopped in the backend, with an `int`
+// it compiled, and `Color c = 7` made a color that does not exist.
+enum Color {
+    RED,
+    GREEN
+}
+
+enum Size {
+    SMALL,
+    LARGE
+}
+
+struct P {
+    Color c
+}
+
+Color pick(const int n) {
+    return n
+}
+
+void main() {
+    int i = 1
+    long n = 1
+    byte b = 1
+    double d = 1
+    pointer p = 1
+    Color c = Color.GREEN
+    Size s = Size.LARGE
+    bool a0 = c == i
+    bool a1 = n == c
+    bool a2 = c != b
+    bool a3 = c < n
+    bool a4 = c == d
+    bool a5 = p == c
+    bool a6 = c == 1
+    bool a7 = c == s
+    Color c0 = 1
+    Color c1 = n
+    Color c2 = s
+    P q = {c = 1}
+    Color[] all = {Color.RED, 1}
+    c = i
+    all[0] = i
+}

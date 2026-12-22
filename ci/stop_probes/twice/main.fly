@@ -1,0 +1,19 @@
+import fly.os.io
+import fly.os.signal
+import fly.os.time
+import fly.os.time.Duration
+
+// A second stop ends the program at once, while the function of the first one
+// still runs (fly-lang/fly#543).
+void main() {
+    signal.onStop(() {
+        io.print("stopping slowly\n")
+        Duration slow = {nsec = 20000000000}
+        time.sleep(slow)
+        io.print("never here\n")
+    })
+    io.print("ready\n")
+    Duration pause = {nsec = 20000000000}
+    time.sleep(pause)
+    io.print("never here either\n")
+}

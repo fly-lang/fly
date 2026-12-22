@@ -1,0 +1,280 @@
+namespace conformance.lang
+
+import probe.statics.atlas.Atlas
+import probe.statics.ledger.Ledger
+import probe.statics.north.North
+import probe.statics.shop.Shop
+import probe.statics.south.South
+import fly.assert
+import fly.str
+import fly.data.List
+
+// ─────────────────────────────────────────────────────────────────────────────
+// StaticInitSuite — static field initializers that are not constants
+// (fly-lang/fly#529).
+//
+// A static field whose initializer is a constant starts at it and no code runs.
+// Any other initializer runs before `main`, here before the first suite, whether
+// the program uses the field or not: in the order they are written inside a file,
+// and file after file, one after those that hold the static fields its
+// initializers use. A field read before its initializer ran holds its zero value.
+// What is made of constants only, an array or a struct, is there before all.
+//
+// What happens when one fails, and the libraries: conformance/probes/heap/static_init_fail
+// and conformance/probes/lib/static_init.
+//
+// Assert codes: 1xx one file, 2xx read too early, 3xx constants, 4xx the order of
+// the files, 5xx objects.
+// ─────────────────────────────────────────────────────────────────────────────
+
+private class SiBox {
+
+    public int v
+
+    public SiBox(const int v) {
+        this.v = v
+    }
+}
+
+// SiTrace — what ran, in order. Its own field is a constant.
+private class SiTrace {
+
+    public static string log = ""
+
+    public static int note(const string what, const int v) {
+        log = str.concat(log, what)
+        return v
+    }
+}
+
+private class SiReg {
+
+    public static int plain = 1
+    public static int b = plain + 1
+    public static int n = compute()
+    public static List<int> xs = new List<int>()
+    public static SiBox box = new SiBox(SiTrace.note("box;", 7))
+    public static string name = str.concat("re", "g")
+    public static int late = SiTrace.note("late;", n + b)
+    public static const SiBox ORIGIN = new SiBox(3)
+    public int own
+
+    public SiReg() {
+        this.own = 0
+    }
+
+    public static int compute() {
+        return SiTrace.note("n;", 40)
+    }
+
+    public static int bump() {
+        n = n + 1
+        return n
+    }
+
+    public int bumpFrom() {
+        n = n + 10
+        this.own = n
+        return this.own
+    }
+}
+
+private class SiWrite {
+
+    public static int v = SiTrace.note("w;", 3)
+    public static int next = v + 1
+}
+
+// SiUnused — nothing in the suite names it.
+private class SiUnused {
+
+    static int v = SiTrace.note("unused;", 1)
+}
+
+private class SiBoxOf<T> {
+
+    public static int made = SiTrace.note("generic;", 5)
+
+    T item
+
+    public SiBoxOf(const T v) {
+        this.item = v
+        made = made + 1
+    }
+}
+
+private class SiLoop {
+
+    public static int a = SiLoop.peek()
+    public static int b = SiTrace.note("", 2)
+    public static string text = "<{SiLoop.after}>"
+    public static string after = str.concat("af", "ter")
+
+    public static int peek() {
+        return SiLoop.b + 10
+    }
+}
+
+private class SiPing {
+
+    public static int a = SiPong.b + 1
+}
+
+private class SiPong {
+
+    public static int b = SiPing.a + 1
+}
+
+private struct SiSize {
+    int width = 80
+    int[2] pad
+}
+
+private class SiTable {
+
+    public static int total = SiTable.fill()
+    public static int[3] slots
+    public static SiSize size
+    public static SiSize[2] sizes
+    public static string[] days = {"mon", "tue"}
+    public static SiSize wide = {width = 100}
+    public static (int)(const int) twice = siTwice
+    // these two wait for their turn, so fill() finds them empty
+    public static int[siCount()] counted
+    public static string[] made = {str.concat("a", "b")}
+    public static string seen
+
+    public static int fill() {
+        slots[0] = 5
+        seen = "{siLen(made)} {days[1]} {sizes[1].width} {size.pad[1]} {twice(4)}"
+        return slots[0] + size.width + wide.width
+    }
+}
+
+int siTwice(const int n) {
+    return n * 2
+}
+
+int siCount() {
+    return 4
+}
+
+int siLen(const string[] xs) {
+    int n = 0
+    for x in xs {
+        n++
+    }
+    return n
+}
+
+private class SiOwner {
+
+    public static SiBox kept = new SiBox(11)
+    public static SiBox later
+}
+
+// spec: class-members, leak-report, static-modifier, generic-instantiation
+suite StaticInitSuite {
+
+    // ── one file ─────────────────────────────────────────────────────────────
+    void orderTest() {
+        case "every initializer ran, in the order they are written": {
+            assert.assertStr(SiTrace.log, "n;box;late;w;unused;generic;", 101)
+        }
+        case "the values": {
+            assert.assertEqI(SiReg.plain, 1, 102)
+            assert.assertEqI(SiReg.b, 2, 104)
+            assert.assertEqI(SiReg.n, 40, 106)
+            assert.assertEqI(SiReg.box.v, 7, 107)
+            assert.assertStr(SiReg.name, "reg", 108)
+            assert.assertEqI(SiReg.late, 42, 109)
+            List<int> xs = SiReg.xs
+            xs.add(5)
+            assert.assertEqI((int)xs.size(), 1, 110)
+        }
+        case "a static const takes a value that is not a constant": {
+            assert.assertEqI(SiReg.ORIGIN.v, 3, 113)
+        }
+        case "a write runs nothing": {
+            SiWrite.v = 5
+            assert.assertEqI(SiWrite.v, 5, 115)
+            assert.assertEqI(SiWrite.next, 4, 116)
+        }
+        case "a method names the static fields of its class bare": {
+            assert.assertEqI(SiReg.bump(), 41, 117)
+            SiReg r = new SiReg()
+            assert.assertEqI(r.bumpFrom(), 51, 118)
+            assert.assertEqI(SiReg.n, 51, 119)
+            delete r
+        }
+        case "a generic class has one field, set once": {
+            SiBoxOf<int> i = new SiBoxOf<int>(1)
+            SiBoxOf<string> s = new SiBoxOf<string>("x")
+            assert.assertEqI(SiBoxOf.made, 7, 120)
+            delete i
+            delete s
+        }
+        case "nothing ran again": {
+            assert.assertStr(SiTrace.log, "n;box;late;w;unused;generic;", 121)
+        }
+    }
+
+    // ── read too early ───────────────────────────────────────────────────────
+    void zeroTest() {
+        case "a later field read through a call is at zero": {
+            assert.assertEqI(SiLoop.a, 10, 201)
+            assert.assertEqI(SiLoop.b, 2, 202)
+        }
+        case "a later string is empty": {
+            assert.assertStr(SiLoop.text, "<>", 203)
+            assert.assertStr(SiLoop.after, "after", 204)
+        }
+        case "two classes that need each other": {
+            assert.assertEqI(SiPing.a, 1, 205)
+            assert.assertEqI(SiPong.b, 2, 206)
+        }
+    }
+
+    // ── made of constants only ───────────────────────────────────────────────
+    void constantsTest() {
+        case "an array with a size and a struct are there before every initializer": {
+            assert.assertEqI(SiTable.total, 185, 301)
+            assert.assertEqI(SiTable.slots[0], 5, 302)
+        }
+        case "so are arrays of structs, literals and functions; what needs a call is not": {
+            assert.assertStr(SiTable.seen, "0 tue 80 0 8", 303)
+            assert.assertEqI(siLen(SiTable.made), 1, 304)
+            assert.assertEqI(SiTable.counted[3], 0, 305)
+        }
+    }
+
+    // ── the order of the files ───────────────────────────────────────────────
+    void filesTest() {
+        case "a file runs after those its initializers use": {
+            assert.assertEqI(Ledger.opened, 1, 401)
+            assert.assertStr(Ledger.at(0), "open", 402)
+            assert.assertStr(Ledger.at(1), "shop", 403)
+            assert.assertStr(Ledger.at(2), "atlas", 404)
+            assert.assertEqI(Shop.id, 2, 405)
+            assert.assertEqI(Atlas.page, 32, 406)
+        }
+        case "two files that need each other go by name": {
+            assert.assertEqI(North.a, 1, 407)
+            assert.assertEqI(South.b, 2, 408)
+        }
+    }
+
+    // ── objects ──────────────────────────────────────────────────────────────
+    void objectTest() {
+        // What a static field holds is not reported as not deleted, here or at
+        // the end of main (conformance/probes/heap/static_held).
+        case "a static field keeps its object": {
+            assert.assertEqI(SiOwner.kept.v, 11, 501)
+            SiOwner.later = new SiBox(12)
+            assert.assertEqI(SiOwner.later.v, 12, 502)
+        }
+        case "it is still there in the next case": {
+            assert.assertEqI(SiOwner.later.v, 12, 503)
+        }
+    }
+}

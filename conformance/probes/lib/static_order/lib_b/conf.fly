@@ -1,0 +1,14 @@
+namespace probe.sorder.conf
+
+import probe.sorder.trace.Trace
+
+// Used by probe.sorder.cart alone: the program does not know it.
+public class Config {
+
+    public static string currency = Config.load()
+
+    static string load() {
+        int _n = Trace.add("conf;")
+        return "EUR"
+    }
+}

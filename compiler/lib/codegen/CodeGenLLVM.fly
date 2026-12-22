@@ -13,12 +13,12 @@ import fly.data.List
 // handle, so we pack the handle ADDRESSES into a contiguous heap buffer (one
 // 8-byte slot each) and pass the buffer address as the array pointer.
 //
-// Marshalling takes a `List<pointer>` of handle addresses (`ptr`), NOT a
-// `List<pointer>`: a generic List of value structs does not round-trip in the
-// self-host containers (only class handles and primitives do), whereas List<pointer>
-// works. All single-handle LLVM ops go straight through getLLVM().
+// Marshalling takes a `List<pointer>` of handle addresses, not a list of structs that
+// wrap one: a handle is a plain `pointer` everywhere in this compiler. All single-handle
+// LLVM ops go straight through getLLVM().
 // ─────────────────────────────────────────────────────────────────────────────
 
+// One per module. The `…N` methods take a list and free the C array they make of it.
 public class CodeGenLLVM {
 
     LLVM llvm
@@ -49,6 +49,8 @@ public class CodeGenLLVM {
         return buf
     }
 
+    // Frees the buffer `packAddrs` made of `count` addresses; nothing to do for the 0 of an empty
+    // list.
     public void freeBuf(const pointer buf, const int count) {
         if buf != 0 {
             pointer sz = count * 8

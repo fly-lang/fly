@@ -1,3 +1,0 @@
-main.fly:3:5: error: a variable cannot be declared at top level
-!unclosed
-!parameter

@@ -61,11 +61,9 @@ public class Probe : SemaVisitor {
     public void visit(const SemaMember node) { }
     public void visit(const SemaCast node) { }
     public void visit(const SemaEnumEntry node) { }
-    public void visit(const SemaEnumList node) { }
     public void visit(const SemaEnumAccessor node) { }
     public void visit(const SemaBoolValue node) { }
     public void visit(const SemaFloatValue node) { }
-    public void visit(const SemaComplexValue node) { }
     public void visit(const SemaStringValue node) { }
     public void visit(const SemaArrayValue node) { }
     public void visit(const SemaStructValue node) { }
@@ -75,6 +73,10 @@ public class Probe : SemaVisitor {
     public void visit(const SemaClassInstance node) { }
     public void visit(const SemaClassAttribute node) { }
     public void visit(const SemaError node) { }
+    public void visit(const SemaArrayAccess node) { }
+    public void visit(const SemaValueOp node) { }
+    public void visit(const SemaFuncRef node) { }
+    public void visit(const SemaInterp node) { }
 }
 
 suite CodeGenVisitorSuite {

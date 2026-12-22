@@ -1,1 +1,0 @@
-'protected' cannot be written on a function

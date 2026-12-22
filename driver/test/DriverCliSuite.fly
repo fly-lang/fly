@@ -82,11 +82,26 @@ suite DriverCliSuite {
             assert.assertEqI(d.missingValue("-o"), 1, 50)
             delete d
         }
+        case "-static and -static-pie were removed": {
+            // fly-lang/fly#542: refused before anything is read or linked
+            Driver d = new Driver()
+            List<string> one = new List<string>()
+            one.add("fly")
+            one.add("-static")
+            assert.assertEqI(d.run(one), 1, 60)
+            List<string> two = new List<string>()
+            two.add("fly")
+            two.add("--static-pie")
+            assert.assertEqI(d.run(two), 1, 61)
+            delete one
+            delete two
+            delete d
+        }
         case "normalizeArg: single-dash long options gain the -- spelling": {
             Driver d = new Driver()
             assert.assertStr(d.normalizeArg("-debug"), "--debug", 65)
             assert.assertStr(d.normalizeArg("-emit-ll"), "--emit-ll", 66)
-            assert.assertStr(d.normalizeArg("-static"), "--static", 67)
+            assert.assertStr(d.normalizeArg("-pie"), "--pie", 67)
             assert.assertStr(d.normalizeArg("-help"), "--help", 68)
             delete d
         }
@@ -234,7 +249,21 @@ suite DriverCliSuite {
             assert.assertEqI(d.suiteError(true, false, false), 7, 191)
             assert.assertEqI(d.suiteError(true, true, true), 7, 192)
             assert.assertEqI(d.suiteError(false, false, true), 0, 193)
-            assert.assertTrue(str.startsWith(d.axisErrorText(7), "error: cannot specify --suite with"), 194)
+            assert.assertTrue(str.startsWith(d.axisErrorText(7), "error[suite-not-run]: cannot use '--suite' with"), 194)
+            delete d
+        }
+        case "--lto without optimization or with nothing to link is an error (fly-lang/fly#547)": {
+            // ltoError(lto, optLevel, linkStep, createLibrary)
+            Driver d = new Driver()
+            assert.assertEqI(d.ltoError(false, 0, false, false), 0, 1960)
+            assert.assertEqI(d.ltoError(true, 2, true, false), 0, 1961)
+            assert.assertEqI(d.ltoError(true, 1, false, true), 0, 1962)
+            assert.assertEqI(d.ltoError(true, 0, true, false), 8, 1963)
+            assert.assertEqI(d.ltoError(true, 0, false, true), 8, 1964)
+            assert.assertEqI(d.ltoError(true, 2, false, false), 9, 1965)
+            assert.assertStr(d.axisErrorText(8),
+                    "error[lto-without-optimization]: cannot use '--lto' without optimization: add '-O1' or higher", 1966)
+            assert.assertTrue(str.startsWith(d.axisErrorText(9), "error[lto-without-link]: cannot use '--lto' with '-c'"), 1967)
             delete d
         }
     }

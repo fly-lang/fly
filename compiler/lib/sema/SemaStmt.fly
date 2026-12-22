@@ -3,6 +3,7 @@ import fly.compiler.sema.SemaVisitor
 
 import fly.compiler.sema.SemaKind
 import fly.compiler.sema.SemaNode
+import fly.compiler.sema.SemaExpr
 import fly.compiler.ast.ASTStmt
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -10,6 +11,7 @@ import fly.compiler.ast.ASTStmt
 // Holds a back-pointer to the originating AST statement.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// The AST statement is null for a block the resolver makes itself, as around a `for … in`.
 public class SemaStmt : SemaNode {
 
     ASTStmt ast
@@ -22,6 +24,13 @@ public class SemaStmt : SemaNode {
     public ASTStmt getAST() {
         return this.ast
     }
+
+    // returned — the value a `return` with one value gives, when this statement is the one
+    // that stores it (ResolverStmt.ret); null for any other.
+    public SemaExpr returned() {
+        return null
+    }
+
     // accept — base no-op; concrete leaves override with v.visit(this).
     public void accept(const SemaVisitor v) { }
 }

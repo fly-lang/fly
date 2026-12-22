@@ -1,0 +1,17 @@
+// A method that restricts T to a class is called only on instances whose T is that class or a subclass.
+
+class Animal {
+}
+
+class Box<T> {
+    T value
+
+    public void feed<T : Animal>() {
+    }
+}
+
+void main() {
+    Box<int> b = new Box<int>()
+    b.feed()
+    delete b
+}

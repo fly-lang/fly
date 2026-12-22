@@ -34,6 +34,7 @@ import fly.data.List
 // struct of which one field was read.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// Taking, copying and releasing the values a slot owns, by the type of the slot. It has no state.
 public class CodeGenOwn {
 
     public CodeGenOwn() { }

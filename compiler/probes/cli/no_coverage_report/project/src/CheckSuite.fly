@@ -1,0 +1,10 @@
+import fly.assert
+
+suite CheckSuite {
+
+    void oneTest() {
+        case "one is one": {
+            assert.assertEqI(1, 1, 1)
+        }
+    }
+}

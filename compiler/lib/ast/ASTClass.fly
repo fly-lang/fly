@@ -8,6 +8,7 @@ import fly.compiler.ast.ASTType
 import fly.compiler.ast.ASTVisitor
 import fly.data.List
 
+// The keyword the declaration starts with.
 public enum ASTClassKind {
     CLASS,
     INTERFACE,
@@ -15,6 +16,9 @@ public enum ASTClassKind {
     SUITE
 }
 
+// A class, interface, struct or test suite. `nodes` are its fields and methods in source order,
+// constructors and the destructor among the methods; `bases` is what follows the `:`, base
+// class and interfaces together, for the resolver to tell apart.
 public class ASTClass : ASTNode {
 
     List<ASTNode> nodes

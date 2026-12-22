@@ -1,16 +1,30 @@
 namespace fly.data
 
+// A box for one value, which can be read and replaced. An object (class instance) in it is not
+// deleted with the box.
+//
+// ```fly
+// import fly.data.Wrapper
+//
+// Wrapper<int> counter = new Wrapper<int>(42)
+// counter.set(counter.get() + 1)
+// int n = counter.get()       // 43
+// delete counter
+// ```
 public class Wrapper<T> {
     T value
 
+    // A new box that holds `v`.
     public Wrapper(T v) {
         this.value = v
     }
 
+    // The value in the box.
     public T get() {
         return this.value
     }
 
+    // The value in the box becomes `v`. An object that was there is not deleted.
     public void set(T v) {
         this.value = v
     }

@@ -1,0 +1,2 @@
+main.fly:8:9: error[loop-variable-assign]
+'x'

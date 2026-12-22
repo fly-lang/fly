@@ -1,0 +1,7 @@
+// A parameter is a type followed by a name.
+
+void f(int) {
+}
+
+void main() {
+}

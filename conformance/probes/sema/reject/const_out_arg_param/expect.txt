@@ -1,0 +1,6 @@
+main.fly:10:10: error[const-assign]
+'b'
+main.fly:5:15: note[parameter-not-const]
+'b'
+'swap'
+'b'

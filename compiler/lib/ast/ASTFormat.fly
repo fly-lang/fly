@@ -14,6 +14,7 @@ import fly.str
 // not go with a base. Whether it fits the value's type is the resolver's to say.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// A parsed format. Built by `parse`: the constructor alone only holds the text and the defaults.
 public class ASTFormat {
 
     string text

@@ -1,2 +1,0 @@
-main.fly:3:14: error: unterminated character literal
-!unclosed block

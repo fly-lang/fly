@@ -60,24 +60,23 @@ public class CachedModule {
     }
 }
 
+// The cache.
 public class ASTModuleCache {
 
     Map<string, CachedModule> byPath
     List<CachedModule> entries      // what byPath holds, to delete it
     List<Pool> retired              // the pools of the modules replaced since dropRetired
     Map<string, int> partsOf        // header path → how many modules it holds (fly-lang/fly#411)
-    int hits
-    int misses
 
     public ASTModuleCache() {
         this.byPath = new Map<string, CachedModule>()
         this.entries = new List<CachedModule>()
         this.retired = new List<Pool>()
         this.partsOf = new Map<string, int>()
-        this.hits = 0
-        this.misses = 0
     }
 
+    // Deletes every module the cache holds, the retired ones too, with the pool of its file: no
+    // analysis that read them may still be alive.
     delete() {
         this.dropRetired()
         int i = (int)this.entries.size() - 1
@@ -108,7 +107,6 @@ public class ASTModuleCache {
     // left empty, when one is absent or out of date.
     public bool lookupParts(const string path, List<ASTModule> res) {
         if this.partsOf.has(path) == false {
-            this.misses = this.misses + 1
             return false
         }
         int n = this.partsOf.get(path)
@@ -138,16 +136,13 @@ public class ASTModuleCache {
     // lookupKey — the module stored under `key`, still matching the file `path`.
     public ASTModule lookupKey(const string path, const string key) {
         if this.byPath.has(key) == false {
-            this.misses = this.misses + 1
             return null
         }
         CachedModule c = this.byPath.get(key)
         Stat st = quiet.stat(path)
         if st.size == c.size && st.mtime_sec == c.mtimeSec && st.mtime_nsec == c.mtimeNsec {
-            this.hits = this.hits + 1
             return c.mod
         }
-        this.misses = this.misses + 1
         return null
     }
 
@@ -192,12 +187,5 @@ public class ASTModuleCache {
             i = i - 1
         }
         this.retired.clear()
-    }
-
-    public int getHits() {
-        return this.hits
-    }
-    public int getMisses() {
-        return this.misses
     }
 }

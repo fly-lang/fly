@@ -1,1 +1,0 @@
-'this' can only be a receiver

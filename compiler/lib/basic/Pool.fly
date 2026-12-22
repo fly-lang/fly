@@ -32,6 +32,7 @@ import fly.data.List
 // base constructor (`super(...)`) down to this one.
 public class Pooled {
 
+    // From here on the pool deletes the object, when one is active.
     public Pooled() {
         this.enroll()
     }
@@ -62,6 +63,8 @@ public Pool openPool() {
     return p
 }
 
+// The owner of a set of `Pooled` objects. Building one changes nothing: `activate` makes it the
+// pool new objects join.
 public class Pool {
 
     List<Pooled> items      // the members, in the order they were built

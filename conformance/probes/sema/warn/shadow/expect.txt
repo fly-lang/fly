@@ -1,0 +1,6 @@
+main.fly:5:13: warning[shadow]
+'total'
+local variable
+main.fly:8:9: warning[shadow]
+'x'
+parameter

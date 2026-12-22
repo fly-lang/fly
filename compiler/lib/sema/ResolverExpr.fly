@@ -12,7 +12,8 @@ public class ResolverExpr {
     public ResolverExpr() { }
 
     // identifier — resolve a name to the variable it references (via the symbol's
-    // exprRef). Function/type identifiers and member chains come later.
+    // exprRef), or to the value of the function it names
+    // (ResolverFunctionValue.reference). A type or a namespace is no value: reported.
     public static void identifier(const Resolver r, const ASTIdentifier node) {
         // The implicit `error` variable: reads as bool ("did the last handle
         // block record a failure?"). handle blocks update it automatically.
@@ -26,7 +27,7 @@ public class ResolverExpr {
         // `_` is no variable: it only discards a value in a multi-assignment
         // (fly-lang/fly#391)
         if str.equals(node.getName(), "_") {
-            r.diag(node.getLoc(), DiagID.err_sema_discard_read)
+            r.diag(node.getLoc(), DiagID.discard_read)
             r.setCurrentExpr(null)
             return
         }
@@ -34,7 +35,7 @@ public class ResolverExpr {
         Symbol sym = reg.LookupName(node.getName(), r.getCurrentScope())
         // type arguments name an instance of a generic function (fly-lang/fly#384)
         if sym != null && node.getTypeArgs().size() > 0 && sym.getKind() != SymbolKind.FUNCTION {
-            r.diagStr(node.getLoc(), DiagID.err_sema_not_generic, node.getName())
+            r.diagStr(node.getLoc(), DiagID.not_generic, node.getName())
             r.setCurrentExpr(null)
             return
         }
@@ -48,7 +49,7 @@ public class ResolverExpr {
                 SemaType et = e.getType()
                 if et != null {
                     if et.isError() {
-                        r.diagStr(node.getLoc(), DiagID.err_sema_error_var_read, node.getName())
+                        r.diagStr(node.getLoc(), DiagID.error_variable_read, node.getName())
                     }
                 }
                 if e.getKind() == SemaKind.INSTANCE_VAR {
@@ -65,7 +66,7 @@ public class ResolverExpr {
                     // `this`, written: the object, captured as a reference
                     if sym.getKind() == SymbolKind.VAR {
                         if ResolverLambda.inConstructor(lf) {
-                            r.diag(node.getLoc(), DiagID.err_sema_this_value_in_ctor)
+                            r.diag(node.getLoc(), DiagID.incomplete_this)
                             r.setCurrentExpr(null)
                             return
                         }
@@ -74,7 +75,7 @@ public class ResolverExpr {
                     }
                     // a field named without `this.`: inside a lambda the object
                     // is written (fly-lang/fly#378)
-                    r.diagStr(node.getLoc(), DiagID.err_sema_lambda_bare_field, node.getName())
+                    r.diagStr(node.getLoc(), DiagID.lambda_bare_field, node.getName())
                     r.setCurrentExpr(null)
                     return
                 }
@@ -93,14 +94,14 @@ public class ResolverExpr {
                 // they are genuine values whose exprRef, if absent, is handled upstream.)
                 SymbolKind sk = sym.getKind()
                 if sk == SymbolKind.NAMESPACE {
-                    r.diagStr(node.getLoc(), DiagID.err_sema_not_a_value, node.getName())
+                    r.diagStr(node.getLoc(), DiagID.namespace_as_value, node.getName())
                 } elsif sk == SymbolKind.FUNCTION {
                     // a named function as a value (fly-lang/fly#376)
                     ResolverFunctionValue.reference(r, node)
                     return
                 } elsif sk == SymbolKind.TYPE || sk == SymbolKind.CLASS || sk == SymbolKind.ENUM ||
                         sk == SymbolKind.BUILTIN_TYPE {
-                    r.diagStr(node.getLoc(), DiagID.err_sema_type_not_a_value, node.getName())
+                    r.diagStr(node.getLoc(), DiagID.type_as_value, node.getName())
                 }
             }
         } else {
@@ -110,12 +111,15 @@ public class ResolverExpr {
                 told = r.reportPrivate(node.getLoc(), node.getName(), true, null)
             }
             if told == false {
-                r.diagStr(node.getLoc(), DiagID.err_sema_unresolved_identifier, node.getName())
+                r.diagStr(node.getLoc(), DiagID.undeclared_name, node.getName())
             }
         }
         r.setCurrentExpr(e)
     }
 
+    // Any operator with two operands, assignments included: the checks on the operand types,
+    // the result type and, for an assignment, whether the left side can be written. The left
+    // operand is resolved first, since a function value on the right is chosen by its type.
     public static void binary(const Resolver r, const ASTBinary node) {
         ASTExpr l = node.getLeftExpr()
         l.accept(r)
@@ -143,7 +147,7 @@ public class ResolverExpr {
         if node.getBinaryKind() != ASTBinaryKind.OP_BINARY_ASSIGN && left != null && right != null {
             SemaTypeParam otp = typeParamOperand(left.getType(), right.getType())
             if otp != null {
-                r.diagStr(node.getOpLocation(), DiagID.err_sema_type_param_operator, otp.getName())
+                r.diagStr(node.getOpLocation(), DiagID.type_parameter_operator, otp.getName())
                 // no second error where the value goes: a comparison is still a
                 // truth value, an arithmetic result has no type to check
                 if node.isArith() == false && node.isCompoundAssign() == false {
@@ -155,8 +159,28 @@ public class ResolverExpr {
                 return
             }
         }
+        // a `null` compared with a pointer is its address 0 (fly-lang/fly#526)
         if node.isCompare() && left != null && right != null {
-            checkSignCompare(r, node.getOpLocation(), DiagID.err_sema_sign_compare, left.getType(), right.getType(),
+            if isPointerType(left.getType()) {
+                nullFits(right, left.getType())
+            } elsif isPointerType(right.getType()) {
+                nullFits(left, right.getType())
+            }
+        }
+        // an operand of a kind the operator does not compute with (a struct or an
+        // object where it needs a number): one error, at the operator
+        if left != null && right != null &&
+                checkOperandKinds(r, node, left, right) == false {
+            if node.isArith() {
+                b.setType(null)
+            } elsif node.isCompoundAssign() == false {
+                b.setType(SemaBuiltin.getBoolType())
+            }
+            r.setCurrentExpr(b)
+            return
+        }
+        if node.isCompare() && left != null && right != null {
+            checkSignCompare(r, node.getOpLocation(), DiagID.sign_compare, left.getType(), right.getType(),
                     lLit, lNeg, rLit, rNeg)
             checkArrayCompare(r, node.getOpLocation(), left.getType(), right.getType())
             checkStructCompare(r, node.getOpLocation(), left.getType(), right.getType())
@@ -190,23 +214,9 @@ public class ResolverExpr {
                                     // common type: `u + i` trapped at run time (#338).
                                     // A shift count is not mixed into the value.
                                     if isShift(node.getBinaryKind()) == false {
-                                        checkSignCompare(r, node.getOpLocation(), DiagID.err_sema_sign_mix, lt, rtp,
+                                        checkSignCompare(r, node.getOpLocation(), DiagID.sign_mix, lt, rtp,
                                                 lLit, lNeg, rLit, rNeg)
                                     }
-                                }
-                            }
-                            // A string combines only with a string (`a + b` is
-                            // concatenation). `"a" + 1` used to resolve as a
-                            // string-typed binary and reach codegen with one
-                            // operand that is not a string at all.
-                            bool lStr = lt.isString()
-                            bool rStr = rtp.isString()
-                            if lStr != rStr {
-                                bool anyGeneric = lt.getKind() == SemaKind.TYPE_PARAM ||
-                                        rtp.getKind() == SemaKind.TYPE_PARAM
-                                if anyGeneric == false {
-                                    r.diagStr2(node.getOpLocation(), DiagID.err_sema_types_operation, lt.getName(),
-                                            rtp.getName())
                                 }
                             }
                         }
@@ -256,10 +266,13 @@ public class ResolverExpr {
                 // Assignment compatibility: the assignee's type must accept the RHS
                 if left != null {
                     if right != null {
+                        checkNullValue(r, node.getOpLocation(), left.getType(), right)
                         checkAssignTypes(r, node.getOpLocation(), left.getType(), right.getType())
-                        // narrowing applies to a plain `=`; a compound `a += b`
-                        // computes in the assignee's own type by definition
-                        if node.isCompoundAssign() == false {
+                        // a compound `a += b` stores `a + b` into `a`: `b` goes in as with
+                        // `=` (fly-lang/fly#571). A shift count is not stored.
+                        bool shifts = bk == ASTBinaryKind.OP_BINARY_ASSIGN_SHIFT_L
+                            || bk == ASTBinaryKind.OP_BINARY_ASSIGN_SHIFT_R
+                        if shifts == false {
                             checkNarrowing(r, node.getOpLocation(), left.getType(), right)
                         }
                     }
@@ -270,7 +283,7 @@ public class ResolverExpr {
                     // variable ITSELF is protected: `p.x = 1` through a const `p`
                     // writes a field of the object, which const does not cover.
                     if str.isEmpty(na) == false {
-                        r.diagStr(node.getOpLocation(), DiagID.err_sema_not_assignable, na)
+                        r.diagStr(node.getOpLocation(), DiagID.not_assignable, na)
                     } elsif writesConst(r, l, left) {
                         string cn = "?"
                         ASTIdentifier cid = l.asIdentifier()
@@ -284,24 +297,14 @@ public class ResolverExpr {
                         ResolverExpr.diagConstWrite(r, node.getOpLocation(), cn, left)
                     }
                 }
-                // `s += t` appends (CodeGenExprOps.compoundAssign), as `s = s + t`;
-                // no other compound operator applies to a string.
-                if node.isCompoundAssign() && left != null && right != null {
-                    SemaType clt = left.getType()
-                    SemaType crt = right.getType()
-                    if clt != null && crt != null && clt.isString() {
-                        if bk != ASTBinaryKind.OP_BINARY_ASSIGN_ADD {
-                            r.diagStr2(node.getOpLocation(), DiagID.err_sema_types_operation, clt.getName(),
-                                    crt.getName())
-                        }
-                    }
-                }
             }
         }
         checkConstArith(r, node, b, left, right)
         r.setCurrentExpr(b)
     }
 
+    // `!x` is a bool whatever `x` is, `-x`, `++` and `--` keep the type of the operand. The
+    // last two write it: refused on a const variable.
     public static void unary(const Resolver r, const ASTUnary node) {
         ASTExpr e = node.getExpr()
         e.accept(r)
@@ -318,19 +321,36 @@ public class ResolverExpr {
         if inner != null {
             SemaTypeParam utp = typeParamOperand(inner.getType(), null)
             if utp != null {
-                r.diagStr(node.getLoc(), DiagID.err_sema_type_param_operator, utp.getName())
+                r.diagStr(node.getLoc(), DiagID.type_parameter_operator, utp.getName())
+                r.setCurrentExpr(u)
+                return
+            }
+        }
+        // `!` takes a truth value or a number, `-`, `++` and `--` a number only
+        // (fly-lang/fly#519); none of them takes `null` (fly-lang/fly#526)
+        if inner != null && inner.isNullLiteral() {
+            r.diagStr(node.getLoc(), DiagID.unary_operand_type, "null")
+            r.setCurrentExpr(u)
+            return
+        }
+        if inner != null {
+            SemaType ut = inner.getType()
+            bool negates = uk == ASTUnaryKind.OP_UNARY_NOT_LOG
+            if ut != null && ut.isNumber() == false && (negates && isTruthValue(ut)) == false {
+                r.diagStr(node.getLoc(), DiagID.unary_operand_type, ut.getName())
+                if negates == false {
+                    u.setType(null)
+                }
                 r.setCurrentExpr(u)
                 return
             }
         }
         if inner != null {
-            // `-5` is still a constant for the narrowing check: re-record the
-            // literal under the unary that negates it.
+            // `-5` and `-1.5` are still constants for the narrowing check: re-record
+            // the literal under the unary that negates it (`- -5` is 5 again).
             if uk == ASTUnaryKind.OP_UNARY_NEG {
                 if inner == r.getLitExpr() {
-                    if r.isLitNeg() == false {
-                        r.noteLiteral(u, r.getLitRaw(), true)
-                    }
+                    r.noteLiteral(u, r.getLitRaw(), r.isLitNeg() == false)
                 }
             }
             if uk == ASTUnaryKind.OP_UNARY_NEG {
@@ -348,7 +368,7 @@ public class ResolverExpr {
                 ResolverExpr.noteParamWrite(r, e)
                 string na = notAssignable(inner)
                 if str.isEmpty(na) == false {
-                    r.diagStr(node.getLoc(), DiagID.err_sema_not_assignable, na)
+                    r.diagStr(node.getLoc(), DiagID.not_assignable, na)
                 } elsif writesConst(r, e, inner) {
                     string un = "?"
                     ASTIdentifier uid = e.asIdentifier()
@@ -399,7 +419,7 @@ public class ResolverExpr {
             if bt != null {
                 bn = bt.getName()
             }
-            r.diagStr(node.getLoc(), DiagID.err_sema_subscript_not_array, bn)
+            r.diagStr(node.getLoc(), DiagID.subscript_not_array, bn)
             r.setCurrentExpr(null)
             return
         }
@@ -414,7 +434,7 @@ public class ResolverExpr {
             if it != null {
                 inm = it.getName()
             }
-            r.diagStr(node.getLoc(), DiagID.err_sema_subscript_index_not_int, inm)
+            r.diagStr(node.getLoc(), DiagID.subscript_not_integer, inm)
             r.setCurrentExpr(null)
             return
         }
@@ -442,17 +462,19 @@ public class ResolverExpr {
             } elsif interpType(e.getType()) == false {
                 SemaType t = e.getType()
                 if t == null {
-                    r.diagStr(x.getLoc(), DiagID.err_sema_interp_type, "null")
+                    r.diagStr(x.getLoc(), DiagID.interpolation_type, "null")
                 } elsif t.isError() == false {
-                    r.diagStr(x.getLoc(), DiagID.err_sema_interp_type, t.getName())
+                    r.diagStr(x.getLoc(), DiagID.interpolation_type, t.getName())
                 }
                 ok = false
             } else {
                 ASTFormat f = node.getFormats().get(i)
                 if f != null {
-                    string why = formatMisfit(f, e.getType())
-                    if str.isEmpty(why) == false {
-                        r.diagStr3(x.getLoc(), DiagID.err_sema_interp_format, f.getText(), e.getType().getName(), why)
+                    bool misfit = false
+                    DiagID why = DiagID.format_base_type
+                    misfit, why = formatMisfit(f, e.getType())
+                    if misfit {
+                        r.diagStr2(x.getLoc(), why, f.getText(), e.getType().getName())
                         ok = false
                     }
                 }
@@ -468,19 +490,19 @@ public class ResolverExpr {
         r.setCurrentExpr(new SemaInterp(node, node.getTexts(), exprs, SemaBuiltin.getStringType()))
     }
 
-    // formatMisfit — why the format `f` cannot write a value of type `t`
-    // (fly-lang/fly#454); "" when it can.
-    public static string formatMisfit(const ASTFormat f, const SemaType t) {
+    // formatMisfit — can the format `f` not write a value of type `t`
+    // (fly-lang/fly#454), and the diagnostic that says why; false when it can.
+    public static bool, DiagID formatMisfit(const ASTFormat f, const SemaType t) {
         if f.getBase() != 10 && t.isInteger() == false {
-            return "only an integer is written in base 16 or 2"
+            return true, DiagID.format_base_type
         }
         if f.getDecimals() >= 0 && t.isFloat() == false {
-            return "only a float or a double has decimals"
+            return true, DiagID.format_decimals_type
         }
         if f.isZero() && t.isNumber() == false {
-            return "only a number is filled with zeros"
+            return true, DiagID.format_zero_type
         }
-        return ""
+        return false, DiagID.format_base_type
     }
 
     // interpType — a value of type `t` can be written in a string literal.
@@ -494,6 +516,8 @@ public class ResolverExpr {
         return t.isString() || t.isInteger() || t.isFloat() || t.isBool() || t.isEnum()
     }
 
+    // Two branches of function type choose each other's overload before their types are
+    // compared. The result type is chosen by `SemaBuilder.CreateTernary`.
     public static void ternary(const Resolver r, const ASTTernary node) {
         ASTExpr c = node.getConditionExpr()
         c.accept(r)
@@ -503,18 +527,30 @@ public class ResolverExpr {
         SemaExpr trueE = ResolverFunctionValue.arm(r, te)
         bool tLit = trueE != null && trueE == r.getLitExpr()
         bool tNeg = r.isLitNeg()
+        string tRaw = ""
+        if tLit {
+            tRaw = r.getLitRaw()
+        }
         ASTExpr fe = node.getFalseExpr()
         SemaExpr falseE = ResolverFunctionValue.arm(r, fe)
         bool fLit = falseE != null && falseE == r.getLitExpr()
         bool fNeg = r.isLitNeg()
+        string fRaw = ""
+        if fLit {
+            fRaw = r.getLitRaw()
+        }
         ResolverFunctionValue.bindArms(r, trueE, te.getLoc(), falseE, fe.getLoc())
         SemaTernary t = SemaBuilder.CreateTernary(node, cond, trueE, falseE)
+        t.setArmLiterals(tRaw, tNeg, fRaw, fNeg)
         if trueE != null && falseE != null {
+            checkTernaryNull(r, node.getLoc(), trueE, falseE)
             checkTernaryTypes(r, node.getLoc(), trueE.getType(), falseE.getType(), tLit, tNeg, fLit, fNeg)
         }
         r.setCurrentExpr(t)
     }
 
+    // Gives null, with nothing reported here, when the operand did not resolve: its error is out
+    // already.
     public static void cast(const Resolver r, const ASTCast node) {
         ASTExpr e = node.getExpr()
         e.accept(r)
@@ -528,6 +564,9 @@ public class ResolverExpr {
         ASTType tt = node.getToType()
         tt.accept(r)
         SemaType toType = r.getCurrentType()
+        if nullFits(from, toType) == false {
+            r.diagStr2(node.getLoc(), DiagID.invalid_cast, "null", typeLabel(toType, toType))
+        }
         checkCastTypes(r, node.getLoc(), from.getType(), toType)
         SemaCast c = SemaBuilder.CreateCast(node, from, toType)
         r.setCurrentExpr(c)
@@ -535,7 +574,8 @@ public class ResolverExpr {
 
     // member — `obj.field` / `this.field`: resolve the receiver expression, then
     // look up the field on its class (LookupAttribute traverses the inheritance
-    // chain). Enum accessors / static / namespace member access are Stage 7+.
+    // chain). Enum accessors, static fields and names of a namespace are handled
+    // here too, each before the receiver is taken for an object.
     public static void member(const Resolver r, const ASTMember node) {
         ASTExpr parent = node.getParent()
         if parent == null {
@@ -558,7 +598,7 @@ public class ResolverExpr {
                             SemaClassType sbase = sbases.get(0)
                             SemaClassAttribute sattr = sbase.LookupAttribute(node.getName())
                             if sattr == null {
-                                r.diagStr(node.getLoc(), DiagID.err_sema_unknown_member, node.getName())
+                                r.diagStr(node.getLoc(), DiagID.unknown_member, node.getName())
                                 r.setCurrentExpr(null)
                                 return
                             }
@@ -583,6 +623,12 @@ public class ResolverExpr {
                             return
                         }
                     }
+                    // no base to read the field of (Reference 6.8)
+                    if scls != null {
+                        r.diagStr(parent.getLoc(), DiagID.super_without_base, scls.getName())
+                    } else {
+                        r.diag(parent.getLoc(), DiagID.super_outside_method)
+                    }
                     r.setCurrentExpr(null)
                     return
                 }
@@ -599,7 +645,7 @@ public class ResolverExpr {
         // type arguments name an instance of a generic function of a
         // namespace (fly-lang/fly#384), never a field
         if node.getTypeArgs().size() > 0 {
-            r.diagStr(node.getLoc(), DiagID.err_sema_not_generic, node.getName())
+            r.diagStr(node.getLoc(), DiagID.not_generic, node.getName())
             r.setCurrentExpr(null)
             return
         }
@@ -666,10 +712,7 @@ public class ResolverExpr {
                 if accValue {
                     accTy = SemaBuiltin.getIntType()
                 }
-                // var slot stays null: codegen reads NON-entry receivers through
-                // the accessor's parent expr (narrowing to SemaVar would need a
-                // new base virtual — the bootstrap mis-dispatches those)
-                SemaEnumAccessor acc = new SemaEnumAccessor(pen, accEntry, null, accName, accTy)
+                SemaEnumAccessor acc = new SemaEnumAccessor(pen, accEntry, accName, accTy)
                 // non-literal receivers (locals, params, field chains like
                 // `this.kind`) travel as the accessor's parent expr; codegen
                 // gens the parent for the runtime i32 value
@@ -679,7 +722,7 @@ public class ResolverExpr {
                 r.setCurrentExpr(acc)
                 return
             }
-            r.diagStr(node.getLoc(), DiagID.err_sema_unknown_member, node.getName())
+            r.diagStr(node.getLoc(), DiagID.unknown_member, node.getName())
             r.setCurrentExpr(null)
             return
         }
@@ -698,13 +741,13 @@ public class ResolverExpr {
             // A member of a value that is not an object (an array, a number, a
             // string): there is none. Resolving to nothing without a diagnostic made
             // `xs.size` read 0, or crash the compiler inside an expression.
-            r.diagStr(node.getLoc(), DiagID.err_sema_unknown_member, node.getName())
+            r.diagStr(node.getLoc(), DiagID.unknown_member, node.getName())
             r.setCurrentExpr(null)
             return
         }
         SemaClassAttribute attr = pcls.LookupAttribute(node.getName())
         if attr == null {
-            r.diagStr(node.getLoc(), DiagID.err_sema_unknown_member, node.getName())
+            r.diagStr(node.getLoc(), DiagID.unknown_member, node.getName())
             r.setCurrentExpr(null)
             return
         }
@@ -759,7 +802,7 @@ public class ResolverExpr {
         }
         SemaHandleStmt h = r.getHandled()
         if h == null {
-            r.diagStr(node.getLoc(), DiagID.err_sema_no_handled_error, node.getName())
+            r.diagStr(node.getLoc(), DiagID.no_handled_error, node.getName())
             r.setCurrentExpr(null)
             return true
         }
@@ -788,7 +831,7 @@ public class ResolverExpr {
                 r.setCurrentExpr(entry)
                 return true
             }
-            r.diagStr(node.getLoc(), DiagID.err_sema_unknown_member, node.getName())
+            r.diagStr(node.getLoc(), DiagID.unknown_member, node.getName())
             r.setCurrentExpr(null)
             return true
         }
@@ -889,16 +932,12 @@ public class ResolverExpr {
         if k == SemaKind.CALL {
             return "the result of a call"
         }
-        if k == SemaKind.VALUE || k == SemaKind.ENUM_ENTRY || k == SemaKind.ENUM_LIST {
+        if k == SemaKind.VALUE || k == SemaKind.ENUM_ENTRY {
             return "a constant"
         }
         return "the result of an expression"
     }
 
-    // writesConst — does writing `left` (resolved from `ast`) assign a const?
-    // A const local, parameter or member expression carries the flag itself; a
-    // field named bare inside a method (`v = 1`) resolves to the attribute shared
-    // by every use, which cannot carry a per-site flag, so it is judged here.
     // noteParamWrite — `target` is written: the left side of an assignment, the
     // operand of ++/--, a receiver of a multi-assignment, a variable passed to a
     // non-const parameter, the operand of delete. When it is a parameter named bare,
@@ -931,7 +970,7 @@ public class ResolverExpr {
             s.setWritten(true)
         }
         if assigns && s.isLoopVar() {
-            r.diagStr(target.getLoc(), DiagID.err_sema_forin_var_assign, id.getName())
+            r.diagStr(target.getLoc(), DiagID.loop_variable_assign, id.getName())
         }
     }
 
@@ -940,12 +979,16 @@ public class ResolverExpr {
     public static void diagConstWrite(const Resolver r, const SourceLocation loc, const string name,
             const SemaExpr target) {
         if target.isCaptured() {
-            r.diagStr(loc, DiagID.err_sema_capture_assign, name)
+            r.diagStr(loc, DiagID.capture_assign, name)
             return
         }
-        r.diagStr(loc, DiagID.err_sema_const_assign, name)
+        r.diagStr(loc, DiagID.const_assign, name)
     }
 
+    // writesConst — does writing `left` (resolved from `ast`) assign a const?
+    // A const local, parameter or member expression carries the flag itself; a
+    // field named bare inside a method (`v = 1`) resolves to the attribute shared
+    // by every use, which cannot carry a per-site flag, so it is judged here.
     public static bool writesConst(const Resolver r, const ASTExpr ast, const SemaExpr left) {
         if left.isConstVar() {
             return true
@@ -992,14 +1035,19 @@ public class ResolverExpr {
             SemaExpr ev = r.getCurrentExpr()
             if ev != null {
                 vals.add(ev)
+                SemaType et = ev.getType()
                 if elemT == null {
-                    elemT = ev.getType()
+                    elemT = et
+                } elsif expectedEl != null || elemT.isNumber() {
+                    // `long[] n = {aStruct}` stored an address (fly-lang/fly#519)
+                    checkNullValue(r, ae.getLoc(), elemT, ev)
+                    checkAssignTypes(r, ae.getLoc(), elemT, et)
                 }
             }
             i = i + 1
         }
         if elemT == null {
-            r.diag(node.getLoc(), DiagID.err_sema_cannot_infer_array_type)
+            r.diag(node.getLoc(), DiagID.empty_array_type)
             r.setCurrentExpr(null)
             delete vals
             return
@@ -1025,11 +1073,11 @@ public class ResolverExpr {
             }
         }
         if ok == false {
-            r.diagStr(node.getLoc(), DiagID.err_sema_not_supported,
-                      "struct literals without a struct-typed target (declare as 'T v = \{...\}')")
+            r.diag(node.getLoc(), DiagID.struct_literal_without_type)
             r.setCurrentExpr(null)
             return
         }
+        node.setDecl(ct.getAST())
         SemaStructValue sv = SemaBuilder.CreateStructValue(node, ct)
         List<string> names = node.getNames()
         List<ASTExpr> exprs = node.getExprs()
@@ -1038,7 +1086,7 @@ public class ResolverExpr {
             string nm = names.get(i)
             SemaClassAttribute a = ct.LookupAttribute(nm)
             if a == null {
-                r.diagStr(node.getLoc(), DiagID.err_sema_unresolved_identifier, nm)
+                r.diagStr(node.getLoc(), DiagID.undeclared_name, nm)
             } else {
                 ASTExpr fe = exprs.get(i)
                 SemaType saved = r.getExpectedType()
@@ -1047,6 +1095,7 @@ public class ResolverExpr {
                 r.setExpectedType(saved)
                 SemaExpr se = r.getCurrentExpr()
                 if se != null {
+                    checkNullValue(r, fe.getLoc(), a.getType(), se)
                     checkAssignTypes(r, fe.getLoc(), a.getType(), se.getType())
                     checkNarrowing(r, fe.getLoc(), a.getType(), se)
                     sv.addField(nm, se)
@@ -1073,10 +1122,10 @@ public SemaType promoteNumberTypes(const SemaType left, const SemaType right) {
 // class is the target or derives from it, fly-lang/fly#267) and for an enum the
 // same enum. Constant narrowing and array element equality are checked
 // elsewhere or not yet. Used by the binary-assign resolution (a `return` is one),
-// the decl-initializer, field-initializer and struct-literal checks. A null
-// side is skipped — an unresolved expr (already diagnosed), or a null/unset
-// literal, which carries no type — as are generic type variables (substituted
-// at monomorphization).
+// the decl-initializer, field-initializer, struct-literal and array-literal
+// checks. A null side is skipped — an unresolved expr (already diagnosed), or a
+// null/unset literal, which carries no type — as are generic type variables
+// (substituted at monomorphization).
 public void checkAssignTypes(const Resolver r, const SourceLocation loc, const SemaType lhs, const SemaType rhs) {
     if lhs == null {
         return
@@ -1088,21 +1137,21 @@ public void checkAssignTypes(const Resolver r, const SourceLocation loc, const S
     // only where a T, or the class or interface its constraint names, goes
     if lhs.getKind() == SemaKind.TYPE_PARAM || rhs.getKind() == SemaKind.TYPE_PARAM {
         if typeParamAssignable(lhs, rhs) == false {
-            r.diagStr2(loc, DiagID.err_sema_type_mismatch, typeLabel(rhs, lhs), typeLabel(lhs, rhs))
+            r.diagStr2(loc, DiagID.type_mismatch, typeLabel(rhs, lhs), typeLabel(lhs, rhs))
         }
         return
     }
     bool ok = true
     if lhs.isNumber() {
-        // class handles are pointer-sized: class → long/pointer stays legal
-        ok = rhs.isNumber() || rhs.isClass()
+        // an object or a struct is no number: what is stored for it is an
+        // address (fly-lang/fly#519)
+        ok = rhs.isNumber()
     } elsif lhs.isString() {
         ok = rhs.isString()
     } elsif lhs.isArray() {
         ok = rhs.isArray()
     } elsif lhs.isClass() {
-        // integer → class is legal (class handles are pointer-sized slots)
-        ok = rhs.isClass() || rhs.isInteger()
+        ok = rhs.isClass()
         // a class value goes only where its class, or a base or an interface of
         // it, is expected (fly-lang/fly#267): the kind alone let any
         // class into any class variable
@@ -1116,10 +1165,8 @@ public void checkAssignTypes(const Resolver r, const SourceLocation loc, const S
         // else true (fly-lang/fly#199); a string, an array or an object does not
         ok = rhs.isBool() || rhs.isNumber()
     } elsif lhs.isEnum() {
-        ok = rhs.isEnum() || rhs.isInteger()
-        if ok && rhs.isEnum() {
-            ok = lhs.isEquals(rhs)
-        }
+        // an enum only, its own: a number is no constant of it (fly-lang/fly#526)
+        ok = rhs.isEnum() && lhs.isEquals(rhs)
     } elsif lhs.isFunction() {
         // a function value of the same shape; a `nofail` one fits a type that
         // may fail, never the reverse (fly-lang/fly#376)
@@ -1130,14 +1177,43 @@ public void checkAssignTypes(const Resolver r, const SourceLocation loc, const S
             ok = SemaFunctionType.sameShape(lf, rf, true)
         }
         if ok && SemaFunctionType.fits(lf, rf) == false {
-            r.diagStr2(loc, DiagID.err_sema_fn_value_can_fail, rhs.getName(), lhs.getName())
+            r.diagStr2(loc, DiagID.function_value_can_fail, rhs.getName(), lhs.getName())
             return
         }
     } elsif rhs.isFunction() {
         ok = false
     }
     if ok == false {
-        r.diagStr2(loc, DiagID.err_sema_type_mismatch, typeLabel(rhs, lhs), typeLabel(lhs, rhs))
+        r.diagStr2(loc, DiagID.type_mismatch, typeLabel(rhs, lhs), typeLabel(lhs, rhs))
+    }
+}
+
+// isPointerType — is `t` the `pointer` type, the number that holds an address?
+public bool isPointerType(const SemaType t) {
+    return t != null && t.isInteger() && str.equals(t.getName(), "pointer")
+}
+
+// nullFits — can `e` go where a `t` goes, if it is the `null` literal? `null` is no
+// object, no function, and the address 0 of a `pointer`, whose type it then takes;
+// every other type has a value of its own for "nothing" (fly-lang/fly#526: stored as
+// an address it went past the end of an `int`, and a string was read through it).
+// True for an expression that is not `null`.
+public bool nullFits(const SemaExpr e, const SemaType t) {
+    if e == null || t == null || e.isNullLiteral() == false {
+        return true
+    }
+    if isPointerType(t) {
+        e.setType(t)
+        return true
+    }
+    return t.isFunction() || (t.isClass() && isStructType(t) == false)
+}
+
+// checkNullValue — `null` stored in a variable, a field, an element or a parameter
+// of type `lhs`: an error where nullFits says no.
+public void checkNullValue(const Resolver r, const SourceLocation loc, const SemaType lhs, const SemaExpr value) {
+    if nullFits(value, lhs) == false {
+        r.diagStr2(loc, DiagID.type_mismatch, "null", typeLabel(lhs, lhs))
     }
 }
 
@@ -1257,12 +1333,15 @@ public string qualifiedName(const SemaType t) {
 // stored into a number type of equal or higher rank, never a lower one. Without
 // it `int n = aLong` compiled and silently kept the low 32 bits.
 //
-// Two constants are exempt, because their value is known to fit:
+// Constants are exempt when their value is known to fit:
 //   - an INTEGER LITERAL whose value fits the target (`byte b = 200`,
 //     `short s = -5`, `uint x = 3144134277`) — literals are typed int/long by
 //     default, so every small-typed initializer would otherwise need a cast;
-//   - a FLOAT LITERAL stored into a `float` (`float f = 1.5`): literals are
-//     typed double, and rounding a written constant is not a hidden loss.
+//   - a FLOAT LITERAL stored into a `float` (`float f = 1.5`, `float g = -1.5`,
+//     fly-lang/fly#569): literals are typed double, and rounding a written constant
+//     is not a hidden loss;
+//   - a conditional whose two branches are exempt or fit (`byte b = c ? 1 : 2`,
+//     fly-lang/fly#570).
 // Everything else that loses range needs an explicit cast, which checkCastTypes
 // accepts across the whole numeric group. A `bool` target is not a number and is
 // left to checkAssignTypes.
@@ -1273,16 +1352,59 @@ public void checkNarrowing(const Resolver r, const SourceLocation loc, const Sem
     if rhsExpr == null {
         return
     }
-    SemaType rhs = rhsExpr.getType()
-    if rhs == null {
+    string raw = ""
+    bool neg = false
+    if rhsExpr == r.getLitExpr() {
+        raw = r.getLitRaw()
+        neg = r.isLitNeg()
+    }
+    int v = narrowVerdict(lhs, rhsExpr, raw, neg)
+    if v == 0 {
         return
+    }
+    SemaType rhs = rhsExpr.getType()
+    if v == 2 {
+        r.diagStr2(loc, DiagID.lossy_conversion, rhs.getName(), lhs.getName())
+        return
+    }
+    r.diagStr2(loc, DiagID.narrowing, rhs.getName(), lhs.getName())
+}
+
+// narrowVerdict — what storing `e` into `lhs` gives: 0 nothing, 1 a narrowing error,
+// 2 a lossy-conversion warning. `raw` holds the digits of `e` when it is a literal
+// ("" when it is none), `neg` whether the literal is negated. A conditional gives
+// the worse verdict of its two branches.
+int narrowVerdict(const SemaType lhs, const SemaExpr e, const string raw, const bool neg) {
+    if e == null {
+        return 0
+    }
+    SemaType rhs = e.getType()
+    if rhs == null {
+        return 0
     }
     if lhs.isNumber() == false {
-        return
+        return 0
     }
     if rhs.isNumber() == false {
-        return
+        return 0
     }
+    SemaTernary t = e.asTernary()
+    if t != null {
+        SemaExpr te = t.getTrueExpr()
+        SemaExpr fe = t.getFalseExpr()
+        if te != null && fe != null {
+            int a = narrowVerdict(lhs, te, t.getTrueLit(), t.isTrueNeg())
+            int b = narrowVerdict(lhs, fe, t.getFalseLit(), t.isFalseNeg())
+            if a == 1 || b == 1 {
+                return 1
+            }
+            if a == 2 || b == 2 {
+                return 2
+            }
+            return 0
+        }
+    }
+    bool lit = str.isEmpty(raw) == false
     int lr = lhs.getRank()
     int rr = rhs.getRank()
     // An integer into a floating type is implicit but may round: a float holds 24
@@ -1297,46 +1419,38 @@ public void checkNarrowing(const Resolver r, const SourceLocation loc, const Sem
         if lr > 320 {
             mbits = 53
         }
-        if ibits > mbits && rhsExpr != r.getLitExpr() {
-            r.diagStr2(loc, DiagID.warn_sema_lossy_conversion, rhs.getName(), lhs.getName())
+        if ibits > mbits && lit == false {
+            return 2
         }
-        return
+        return 0
     }
     // A signed value into an unsigned type has no counterpart when it is negative
     // (`uint u = -1` is 4294967295): it needs a cast, whatever the ranks, unless it
     // is a literal that fits. `pointer` is exempt: address arithmetic.
     if lhs.isInteger() && rhs.isInteger() {
         if isSignedInt(rhs) && isPlainUnsignedInt(lhs) {
-            if rhsExpr == r.getLitExpr() {
-                if intLiteralFits(r.getLitRaw(), r.isLitNeg(), lr) {
-                    return
-                }
+            if lit && intLiteralFits(raw, neg, lr) {
+                return 0
             }
-            r.diagStr2(loc, DiagID.err_sema_narrowing, rhs.getName(), lhs.getName())
-            return
+            return 1
         }
     }
     if lr >= rr {
-        return
+        return 0
     }
-
     bool bothInt = lhs.isInteger() && rhs.isInteger()
     if bothInt {
-        if rhsExpr == r.getLitExpr() {
-            if intLiteralFits(r.getLitRaw(), r.isLitNeg(), lr) {
-                return
-            }
+        if lit && intLiteralFits(raw, neg, lr) {
+            return 0
         }
-    } else {
-        if rhsExpr.getKind() == SemaKind.VALUE {
-            bool lFloat = lhs.isInteger() == false
-            bool rFloat = rhs.isInteger() == false
-            if lFloat && rFloat {
-                return
-            }
+    } elsif e.getKind() == SemaKind.VALUE || lit {
+        bool lFloat = lhs.isInteger() == false
+        bool rFloat = rhs.isInteger() == false
+        if lFloat && rFloat {
+            return 0
         }
     }
-    r.diagStr2(loc, DiagID.err_sema_narrowing, rhs.getName(), lhs.getName())
+    return 1
 }
 
 // intLiteralFits — does the decimal literal `raw` (negated when `neg`) fit an
@@ -1429,7 +1543,7 @@ public void checkCastTypes(const Resolver r, const SourceLocation loc, const Sem
     // (fly-lang/fly#383)
     if fromType.getKind() == SemaKind.TYPE_PARAM || toType.getKind() == SemaKind.TYPE_PARAM {
         if fromType.isEquals(toType) == false {
-            r.diagStr2(loc, DiagID.err_sema_type_param_cast, fromType.getName(), toType.getName())
+            r.diagStr2(loc, DiagID.type_parameter_cast, fromType.getName(), toType.getName())
         }
         return
     }
@@ -1468,13 +1582,13 @@ public void checkCastTypes(const Resolver r, const SourceLocation loc, const Sem
     SemaEnumType fromEnum = fromType.asEnum()
     SemaEnumType toEnum = toType.asEnum()
     if fromEnum != null && toEnum != null {
-        if fromEnum.isDerivedOrEquals(toEnum) {
+        if fromEnum.isEquals(toEnum) {
             return
         }
     }
 
     // every other combination is invalid
-    r.diagStr2(loc, DiagID.err_sema_invalid_cast, fromType.getName(), toType.getName())
+    r.diagStr2(loc, DiagID.invalid_cast, fromType.getName(), toType.getName())
 }
 
 // checkCondition — an `if` / `elsif` / loop / ternary condition must be `bool`
@@ -1487,6 +1601,10 @@ public void checkCondition(const Resolver r, const SourceLocation loc, const Sem
     if cond == null {
         return
     }
+    if cond.isNullLiteral() {
+        r.diagStr(loc, DiagID.condition_type, "null")
+        return
+    }
     SemaType t = cond.getType()
     if t == null {
         return
@@ -1497,7 +1615,7 @@ public void checkCondition(const Resolver r, const SourceLocation loc, const Sem
     if t.isError() {
         return
     }
-    r.diagStr(loc, DiagID.err_sema_condition_not_bool, t.getName())
+    r.diagStr(loc, DiagID.condition_type, t.getName())
 }
 
 // checkConstArith — an integer operator the program would stop on, known at
@@ -1537,7 +1655,7 @@ public void checkConstArith(const Resolver r, const ASTBinary node, const SemaBi
     long count = rv.getInt()
     if str.equals(op, "/") || str.equals(op, "%") {
         if count == 0 {
-            r.diagStr(node.getOpLocation(), DiagID.err_sema_const_div_zero, op)
+            r.diagStr(node.getOpLocation(), DiagID.constant_division_by_zero, op)
             delete f
             return
         }
@@ -1548,7 +1666,7 @@ public void checkConstArith(const Resolver r, const ASTBinary node, const SemaBi
             bits = bits + 1
         }
         if count < 0 || count >= bits {
-            r.diagStr2(node.getOpLocation(), DiagID.err_sema_const_shift, "{count}", t.getName())
+            r.diagStr2(node.getOpLocation(), DiagID.constant_shift_range, "{count}", t.getName())
         }
         delete f
         return
@@ -1565,7 +1683,7 @@ public void checkConstArith(const Resolver r, const ASTBinary node, const SemaBi
     }
     SemaConstValue v = f.fold(b)
     if v == null && f.isOverflowed() {
-        r.diagStr2(node.getOpLocation(), DiagID.err_sema_const_overflow, op, t.getName())
+        r.diagStr2(node.getOpLocation(), DiagID.constant_overflow, op, t.getName())
     }
     delete f
 }
@@ -1588,7 +1706,7 @@ public void checkConstNeg(const Resolver r, const ASTUnary node, const SemaUnary
     f.setRunTimeShifts(true)
     if f.fold(inner) != null {
         if f.fold(u) == null && f.isOverflowed() {
-            r.diagStr2(node.getLoc(), DiagID.err_sema_const_overflow, "-", t.getName())
+            r.diagStr2(node.getLoc(), DiagID.constant_overflow, "-", t.getName())
         }
     }
     delete f
@@ -1714,12 +1832,12 @@ public bool checkMemberAccess(const Resolver r, const SourceLocation loc, const 
     }
     if vis == SemaVisibilityKind.PRIVATE {
         if classMayAccess(r, owner) == false {
-            r.diagStr2(loc, DiagID.err_sema_symbol_not_accessible, name, on)
+            r.diagStr2(loc, DiagID.private_access, name, on)
             return false
         }
     } elsif vis == SemaVisibilityKind.PROTECTED {
         if classMayAccessProtected(r, owner) == false {
-            r.diagStr2(loc, DiagID.err_sema_symbol_protected, name, on)
+            r.diagStr2(loc, DiagID.protected_access, name, on)
             return false
         }
     }
@@ -1756,7 +1874,7 @@ public void checkProtectedPlacement(const Resolver r, const List<ASTModifier> mo
     while i < mods.size() {
         ASTModifier m = mods.get(i)
         if m.getModifierKind() == ASTModifierKind.MOD_PROTECTED {
-            r.diagStr(m.getLoc(), DiagID.err_sema_protected_placement, what)
+            r.diagStr(m.getLoc(), DiagID.protected_placement, what)
         }
         i = i + 1
     }
@@ -1798,7 +1916,7 @@ public void checkArrayCompare(const Resolver r, const SourceLocation loc, const 
         return
     }
     if lt.isArray() || rt.isArray() {
-        r.diagStr2(loc, DiagID.err_sema_types_operation, lt.getName(), rt.getName())
+        r.diagStr2(loc, DiagID.binary_operand_types, lt.getName(), rt.getName())
     }
 }
 
@@ -1808,7 +1926,7 @@ public void checkArrayCompare(const Resolver r, const SourceLocation loc, const 
 // the signed type is the wider one (`aLong < aUint` compares exactly). The
 // literal operands are passed in because only the last literal is tracked.
 //
-// The same rule holds for arithmetic (`id` err_sema_sign_mix, fly-lang/fly#338):
+// The same rule holds for arithmetic (`id` sign_mix, fly-lang/fly#338):
 // `aUint + anInt` has no type holding both, and trapped at run time.
 public void checkSignCompare(const Resolver r, const SourceLocation loc, const DiagID id, const SemaType lt,
         const SemaType rt, const bool lLit, const bool lNeg, const bool rLit, const bool rNeg) {
@@ -1839,6 +1957,23 @@ public void checkSignCompare(const Resolver r, const SourceLocation loc, const D
     r.diagStr2(loc, id, st.getName(), ut.getName())
 }
 
+// checkTernaryNull — a `null` branch of `c ? a : b` goes with what `null` goes into
+// (nullFits); two of them have no type to give.
+public void checkTernaryNull(const Resolver r, const SourceLocation loc, const SemaExpr a, const SemaExpr b) {
+    if a.isNullLiteral() && b.isNullLiteral() {
+        r.diagStr2(loc, DiagID.ternary_types, "null", "null")
+        return
+    }
+    SemaType at = a.getType()
+    SemaType bt = b.getType()
+    if nullFits(a, bt) == false {
+        r.diagStr2(loc, DiagID.ternary_types, "null", typeLabel(bt, bt))
+    }
+    if nullFits(b, at) == false {
+        r.diagStr2(loc, DiagID.ternary_types, typeLabel(at, at), "null")
+    }
+}
+
 // checkTernaryTypes — the two branches of `c ? a : b` need a common type
 // (fly-lang/fly#338): two numbers (the wider one, SemaBuilder.CreateTernary; a
 // signed and an unsigned of one width only as arithmetic allows them), two
@@ -1856,13 +1991,13 @@ public void checkTernaryTypes(const Resolver r, const SourceLocation loc, const 
     // a T goes with the same T only (fly-lang/fly#383)
     if a.getKind() == SemaKind.TYPE_PARAM || b.getKind() == SemaKind.TYPE_PARAM {
         if a.isEquals(b) == false {
-            r.diagStr2(loc, DiagID.err_sema_ternary_types, typeLabel(a, b), typeLabel(b, a))
+            r.diagStr2(loc, DiagID.ternary_types, typeLabel(a, b), typeLabel(b, a))
         }
         return
     }
     bool ok = false
     if a.isNumber() && b.isNumber() {
-        checkSignCompare(r, loc, DiagID.err_sema_sign_mix, a, b, aLit, aNeg, bLit, bNeg)
+        checkSignCompare(r, loc, DiagID.sign_mix, a, b, aLit, aNeg, bLit, bNeg)
         return
     } elsif a.isString() && b.isString() {
         ok = true
@@ -1882,7 +2017,7 @@ public void checkTernaryTypes(const Resolver r, const SourceLocation loc, const 
         }
     }
     if ok == false {
-        r.diagStr2(loc, DiagID.err_sema_ternary_types, typeLabel(a, b), typeLabel(b, a))
+        r.diagStr2(loc, DiagID.ternary_types, typeLabel(a, b), typeLabel(b, a))
     }
 }
 
@@ -1902,8 +2037,132 @@ public void checkStructCompare(const Resolver r, const SourceLocation loc, const
         st = rt
     }
     if st != null {
-        r.diagStr(loc, DiagID.err_sema_struct_compare, st.getName())
+        r.diagStr(loc, DiagID.struct_compare, st.getName())
     }
+}
+
+// isTruthValue — a bool, or the `error` of a handle, which reads as one.
+public bool isTruthValue(const SemaType t) {
+    return t.isBool() || t.isError()
+}
+
+// isBitwise — `&`, `|`, `^` and their compound forms.
+public bool isBitwise(const ASTBinaryKind k) {
+    return k == ASTBinaryKind.OP_BINARY_ARITH_AND || k == ASTBinaryKind.OP_BINARY_ARITH_OR ||
+            k == ASTBinaryKind.OP_BINARY_ARITH_XOR || k == ASTBinaryKind.OP_BINARY_ASSIGN_AND ||
+            k == ASTBinaryKind.OP_BINARY_ASSIGN_OR || k == ASTBinaryKind.OP_BINARY_ASSIGN_XOR
+}
+
+// isErrorCode — is `e` the `error.code` of a handle?
+public bool isErrorCode(const SemaExpr e) {
+    SemaError failure = e.asError()
+    return failure != null && failure.isCode()
+}
+
+// isBitOperator — an operator on the bits of an integer: `&`, `|`, `^`, the shifts
+// and their compound forms.
+public bool isBitOperator(const ASTBinaryKind k) {
+    return isBitwise(k) || isShift(k) || k == ASTBinaryKind.OP_BINARY_ASSIGN_SHIFT_L ||
+            k == ASTBinaryKind.OP_BINARY_ASSIGN_SHIFT_R
+}
+
+// isFloating — a `float` or a `double`.
+public bool isFloating(const SemaType t) {
+    return t != null && t.isNumber() && t.isInteger() == false
+}
+
+// operandKindsFit — do two operands have a kind the operator of `node` computes
+// with? A null type is the `null` literal, which is compared with an object and
+// computes nothing (next to a `pointer` it has its type, nullFits); a floating value
+// has no bits to compute with.
+public bool operandKindsFit(const ASTBinary node, const SemaType lt, const SemaType rt) {
+    ASTBinaryKind k = node.getBinaryKind()
+    if lt == null || rt == null {
+        if node.isCompare() == false {
+            return false
+        }
+        // `null == null`, or a struct, which has a check of its own
+        return (lt == null || lt.isClass()) && (rt == null || rt.isClass())
+    }
+    if isBitOperator(k) && (isFloating(lt) || isFloating(rt)) {
+        return false
+    }
+    if node.isCompare() {
+        // an object with an object, a string with a string; structs, arrays and
+        // bools have checks of their own
+        if isStructType(lt) || isStructType(rt) || lt.isArray() || rt.isArray() ||
+                lt.isBool() || rt.isBool() {
+            return true
+        }
+        // an enum with itself only, its number is `.value` (fly-lang/fly#526)
+        if (lt.isEnum() || rt.isEnum()) && lt.isEquals(rt) == false {
+            return false
+        }
+        return lt.isClass() == rt.isClass() && lt.isString() == rt.isString()
+    }
+    if k == ASTBinaryKind.OP_BINARY_LOGIC_AND || k == ASTBinaryKind.OP_BINARY_LOGIC_OR {
+        bool leftOk = lt.isNumber() || isTruthValue(lt)
+        bool rightOk = rt.isNumber() || isTruthValue(rt)
+        return leftOk && rightOk
+    }
+    // the value of `n += x` goes into a number: checkAssignTypes refuses any other
+    if node.isCompoundAssign() && lt.isNumber() {
+        return true
+    }
+    bool adds = k == ASTBinaryKind.OP_BINARY_ARITH_ADD || k == ASTBinaryKind.OP_BINARY_ASSIGN_ADD
+    if adds && lt.isString() && rt.isString() {
+        return true
+    }
+    if isBitwise(k) && isTruthValue(lt) && isTruthValue(rt) {
+        return true
+    }
+    return lt.isNumber() && rt.isNumber()
+}
+
+// checkOperandKinds — the operands of an operator other than `=` are of a kind
+// it computes with (fly-lang/fly#519): `b - a` on two structs, `n && obj` and
+// `3 + true` used to reach the backend, or to read the address of the value.
+// False, and reported, when they are not. Arithmetic and shifts take numbers,
+// `&`, `|` and `^` two numbers or two bools, `&&` and `||` bools and numbers;
+// `+` and `+=` also take two strings. An enum is compared, never computed with.
+// The operators on function values have a check of their own.
+public bool checkOperandKinds(const Resolver r, const ASTBinary node, const SemaExpr left, const SemaExpr right) {
+    if node.getBinaryKind() == ASTBinaryKind.OP_BINARY_ASSIGN {
+        return true
+    }
+    SemaType lt = left.getType()
+    SemaType rt = right.getType()
+    // an operand without a type is `null`, or has had its error
+    if lt == null && left.isNullLiteral() == false {
+        return true
+    }
+    if rt == null && right.isNullLiteral() == false {
+        return true
+    }
+    if lt != null && lt.isFunction() {
+        return true
+    }
+    if rt != null && rt.isFunction() {
+        return true
+    }
+    // `error.code` is compared with a constant of any enum (fly-lang/fly#444)
+    if node.isCompare() && ((isErrorCode(left) && rt != null && rt.isEnum()) ||
+            (isErrorCode(right) && lt != null && lt.isEnum())) {
+        return true
+    }
+    if operandKindsFit(node, lt, rt) {
+        return true
+    }
+    string ln = "null"
+    if lt != null {
+        ln = typeLabel(lt, lt)
+    }
+    string rn = "null"
+    if rt != null {
+        rn = typeLabel(rt, rt)
+    }
+    r.diagStr2(node.getOpLocation(), DiagID.binary_operand_types, ln, rn)
+    return false
 }
 
 // checkBoolCompare — a bool compares with a bool only: `t == 1` and `a < b > c`
@@ -1920,7 +2179,7 @@ public void checkBoolCompare(const Resolver r, const SourceLocation loc, const S
     if lt.isError() || rt.isError() {
         return
     }
-    r.diagStr2(loc, DiagID.err_sema_types_operation, lt.getName(), rt.getName())
+    r.diagStr2(loc, DiagID.binary_operand_types, lt.getName(), rt.getName())
 }
 
 // isStructType — `t` is a struct (a value), not a class, interface or suite.
@@ -1952,5 +2211,5 @@ public void checkFunctionOperands(const Resolver r, const SourceLocation loc, co
     if rt != null {
         rn = rt.getName()
     }
-    r.diagStr2(loc, DiagID.err_sema_types_operation, ln, rn)
+    r.diagStr2(loc, DiagID.binary_operand_types, ln, rn)
 }

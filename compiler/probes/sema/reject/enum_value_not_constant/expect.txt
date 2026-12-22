@@ -1,2 +1,0 @@
-the value of the enum constant 'LATE' must be a constant integer
-the value of the enum constant 'TEXT' must be a constant integer

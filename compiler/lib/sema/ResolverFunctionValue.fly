@@ -20,6 +20,7 @@ import fly.str
 //     callee is the value (SemaCall.getCallee).
 // ─────────────────────────────────────────────────────────────────────────────
 
+// Static functions only, like the other Resolver companions.
 public class ResolverFunctionValue {
 
     public ResolverFunctionValue() { }
@@ -29,7 +30,7 @@ public class ResolverFunctionValue {
         List<SemaFunction> cands = ResolverFunctionValue.candidates(r, node.getName())
         if cands.size() == 0 {
             // a method: not a value in this issue
-            r.diagStr(node.getLoc(), DiagID.err_sema_function_not_a_value, node.getName())
+            r.diagStr(node.getLoc(), DiagID.method_as_value, node.getName())
             delete cands
             r.setCurrentExpr(null)
             return
@@ -115,7 +116,7 @@ public class ResolverFunctionValue {
             i = i + 1
         }
         if tpl == null {
-            r.diagStr(self.getLoc(), DiagID.err_sema_not_generic, name)
+            r.diagStr(self.getLoc(), DiagID.not_generic, name)
             r.setCurrentExpr(null)
             return false
         }
@@ -154,7 +155,7 @@ public class ResolverFunctionValue {
             if only != null {
                 ResolverFunctionValue.bindRef(r, fr, only, self.getLoc())
             } elsif r.getPendingRefArg() != self {
-                r.diagStr(self.getLoc(), DiagID.err_sema_function_value_needs_type, name)
+                r.diagStr(self.getLoc(), DiagID.function_value_ambiguous, name)
             }
         }
         r.setCurrentExpr(fr)
@@ -206,6 +207,7 @@ public class ResolverFunctionValue {
         return res
     }
 
+    // Is `f`, the same object, in `l`? A function seen through two scopes is one candidate.
     public static bool holds(const List<SemaFunction> l, const SemaFunction f) {
         int i = 0
         while i < l.size() {
@@ -262,7 +264,7 @@ public class ResolverFunctionValue {
             found = ResolverFunctionValue.single(cands)
         }
         if found == null {
-            r.diagStr2(loc, DiagID.err_sema_function_value_no_match, fr.getName(), t.getName())
+            r.diagStr2(loc, DiagID.function_value_no_match, fr.getName(), t.getName())
             return
         }
         ResolverFunctionValue.bindRef(r, fr, found, loc)
@@ -366,7 +368,6 @@ public class ResolverFunctionValue {
             SemaEnumType savedEnum = r.getCurrentEnum()
             SemaFunctionBase savedFn = r.getCurrentFunction()
             SemaBlockStmt savedBlock = r.getCurrentSemaBlock()
-            SemaError savedEH = r.getCurrentErrorHandler()
             SemaModule savedMod = r.getCurrentModule()
             SemaType savedExp = r.getExpectedType()
             ASTExpr savedArg = r.getPendingRefArg()
@@ -379,7 +380,6 @@ public class ResolverFunctionValue {
             r.setCurrentEnum(savedEnum)
             r.setCurrentFunctionBase(savedFn)
             r.setCurrentSemaBlock(savedBlock)
-            r.setCurrentErrorHandler(savedEH)
             r.setCurrentModule(savedMod)
             r.setExpectedType(savedExp)
             r.setPendingRefArg(savedArg)
@@ -424,7 +424,7 @@ public class ResolverFunctionValue {
                     if pft != null {
                         ResolverFunctionValue.bindTo(r, fr, pft, loc)
                     } else {
-                        r.diagStr(loc, DiagID.err_sema_function_value_needs_type, fr.getName())
+                        r.diagStr(loc, DiagID.function_value_ambiguous, fr.getName())
                     }
                 }
             }
@@ -435,7 +435,7 @@ public class ResolverFunctionValue {
                     aft = at.asFunctionType()
                 }
                 if aft != null && aft.isNofail() == false {
-                    r.diagStr(loc, DiagID.err_sema_fn_arg_can_fail, ResolverFunctionValue.valueName(aa))
+                    r.diagStr(loc, DiagID.function_argument_can_fail, ResolverFunctionValue.valueName(aa))
                 }
             }
             i = i + 1
@@ -481,6 +481,8 @@ public class ResolverFunctionValue {
         return t.asFunctionType()
     }
 
+    // One side of a `? :`, with `t` the type of the other: nothing to do unless it is still
+    // pending. With `t` null it stays so, and the error is reported here.
     static void bindArm(const Resolver r, const SemaExpr e, const SourceLocation loc, const SemaFunctionType t) {
         if e == null {
             return
@@ -498,7 +500,7 @@ public class ResolverFunctionValue {
         } elsif t != null {
             ResolverFunctionValue.bindTo(r, fr, t, loc)
         } else {
-            r.diagStr(loc, DiagID.err_sema_function_value_needs_type, fr.getName())
+            r.diagStr(loc, DiagID.function_value_ambiguous, fr.getName())
         }
     }
 
@@ -577,6 +579,24 @@ public class ResolverFunctionValue {
         return r.getCurrentExpr()
     }
 
+    // staticCallee — `Cls.name(args)` where `Cls` has no static method `name`
+    // that takes the arguments but a static field of a function type: the field
+    // read, as `Cls.name` (fly-lang/fly#530). Null when there is no such field.
+    public static SemaExpr staticCallee(const Resolver r, const ASTCall node, const SemaClassType cls) {
+        SemaClassAttribute fa = ResolverFunctionValue.fieldOf(cls, node.getName())
+        if fa == null || fa.isStatic() == false {
+            return null
+        }
+        SemaType ft = fa.getType()
+        if ft == null || ft.isFunction() == false {
+            return null
+        }
+        ASTExpr recv = node.getParent()
+        ASTMember m = ASTBuilder.CreateMember(node.getLoc(), node.getName(), recv)
+        m.accept(r)
+        return r.getCurrentExpr()
+    }
+
     // fieldOf — the instance or static field `name` of `cls` or a base of it.
     public static SemaClassAttribute fieldOf(const SemaClassType cls, const string name) {
         SemaClassType c = cls
@@ -634,7 +654,7 @@ public class ResolverFunctionValue {
             i = i + 1
         }
         if ok == false {
-            r.diagStr2(node.getLoc(), DiagID.err_sema_fn_value_call_args, node.getName(), ct.getName())
+            r.diagStr2(node.getLoc(), DiagID.function_value_arguments, node.getName(), ct.getName())
             return null
         }
         SemaCall sc = SemaBuilder.CreateCall(node, ResolverCall.callResultType(sig), sig)

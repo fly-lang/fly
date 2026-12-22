@@ -2,17 +2,20 @@ namespace fly.data
 
 import fly.error.RuntimeError
 
-// RawRing<T> — the circular buffer under Queue and Deque (fly-lang/fly#387):
-// elements added and taken at both ends in O(1), in a power-of-two block where
-// the element at position i sits at slot (head + i) & (cap - 1). A building block
-// for containers: it has no iterator and no change count, which the container
-// around it keeps.
-// Ownership: as RawList — owned values (string) are cloned on insert and freed on
-// removal, clear and delete; trivial values are copied; handles are borrowed.
+// The circular buffer under Queue and Deque (fly-lang/fly#387): a power-of-two block where the
+// element at position i sits at slot (head + i) & (cap - 1).
 //
-// Sizes, cursors and positions are `pointer` (the Fly usize); `(head - 1) &
-// (cap - 1)` stays right under unsigned wraparound. The class is final: a
-// container calls its methods directly (fly-lang/fly#424).
+// Sizes, cursors and positions are `pointer` (the Fly usize); `(head - 1) & (cap - 1)` stays right
+// under unsigned wraparound. The class is final: a container calls its methods directly
+// (fly-lang/fly#424).
+
+// The internals of `Queue` and `Deque`, not a container for a program: use those. It is public as a
+// building block for a container: a ring buffer, where elements are added and taken at both ends in
+// O(1), that has no iterator and does not notice a change during a walk, which the container around
+// it does.
+//
+// It holds its elements as every container of the module does: strings and arrays by one more
+// reference, structs by copy, objects by a reference it never deletes.
 public final class RawRing<T> {
     pointer items
     pointer head
@@ -21,6 +24,7 @@ public final class RawRing<T> {
     pointer stride
     RawList<T> line         // sort lends it the block, laid out from slot 0 (sort)
 
+    // A new empty buffer, with no storage yet.
     public RawRing() {
         this.items = 0
         this.head = 0
@@ -30,12 +34,13 @@ public final class RawRing<T> {
         this.line = null
     }
 
+    // The number of elements.
     public pointer size() {
         return this.len
     }
 
-    // get — the element at position `idx` from the front; past the end it fails
-    // with RuntimeError.INDEX.
+    // The element at position `idx` from the front. A position not below `size()` fails with
+    // `RuntimeError.INDEX`.
     public T get(const pointer idx) {
         if idx >= this.len {
             fail RuntimeError.INDEX, "index out of range"
@@ -45,14 +50,14 @@ public final class RawRing<T> {
         return res
     }
 
-    // addLast — `val` after the last element.
+    // Puts `val` after the last element.
     public void addLast(const T val) {
         this.room(val)
         fly.llvm.slotPokeT(this.items, this.slot(this.len) * this.stride, val)
         this.len = this.len + 1
     }
 
-    // addFirst — `val` before the first element.
+    // Puts `val` before the first element.
     public void addFirst(const T val) {
         this.room(val)
         pointer h = (this.head - 1) & (this.cap - 1)
@@ -61,8 +66,7 @@ public final class RawRing<T> {
         this.len = this.len + 1
     }
 
-    // removeFirst — the first element, taken out: the caller owns it. An empty
-    // buffer fails with DataError.EMPTY.
+    // Takes the first element out and returns it. An empty buffer fails with `DataError.EMPTY`.
     public T removeFirst() {
         if this.len == 0 {
             fail DataError.EMPTY, "empty container"
@@ -76,8 +80,7 @@ public final class RawRing<T> {
         return res
     }
 
-    // removeLast — the last element, taken out: the caller owns it. An empty
-    // buffer fails with DataError.EMPTY.
+    // Takes the last element out and returns it. An empty buffer fails with `DataError.EMPTY`.
     public T removeLast() {
         if this.len == 0 {
             fail DataError.EMPTY, "empty container"
@@ -91,7 +94,7 @@ public final class RawRing<T> {
         return res
     }
 
-    // has — an element equal to `val` is in the buffer: a walk from the front.
+    // True when an element equal to `val` is in the buffer. It walks the buffer from the front.
     public bool has<T : Equatable<T>>(const T val) {
         pointer i = 0
         while i < this.len {
@@ -105,10 +108,10 @@ public final class RawRing<T> {
         return false
     }
 
-    // sort — the elements in their natural order from the front, as
-    // RawList.sort. The elements are laid out from slot 0 first, and the block
-    // goes through the one sort engine of RawList.
+    // Puts the elements in their natural order from the front, as `RawList.sort`.
     public void sort<T : Comparable<T>>() {
+        // The elements are laid out from slot 0 first, and the block goes through the one sort
+        // engine of RawList.
         if this.len < 2 {
             return
         }
@@ -118,8 +121,10 @@ public final class RawRing<T> {
         this.takeBack()
     }
 
-    // sort(cmp) — the elements in the order of `cmp` from the front, as
-    // RawList.sort(cmp).
+    // Puts the elements in the order of `cmp` from the front: `cmp(a, b)` is negative when `a`
+    // comes first, 0 when the two are equal, positive when `a` comes after. In place and not
+    // stable. When `cmp` fails, the sort fails with the same failure, and every element is still in
+    // the buffer, in some order.
     public void sort(const (int)(const T, const T) cmp) {
         if this.len < 2 {
             return
@@ -130,7 +135,7 @@ public final class RawRing<T> {
         this.takeBack()
     }
 
-    // clear — every element goes; the storage stays for the next add.
+    // Takes every element out. The storage stays for the next element.
     public void clear() {
         T probe
         pointer i = 0
@@ -142,12 +147,11 @@ public final class RawRing<T> {
         this.len = 0
     }
 
-    // release — every element and the storage go: the buffer is empty, as a new
-    // one, and the next add allocates again.
+    // Takes every element out and gives the storage back: the buffer is empty, as a new one.
     public void release() {
         this.clear()
         if this.items != 0 {
-            fly.runtime.mem_free(this.items, this.cap * this.stride)
+            fly.runtime.buf_free(this.items)
         }
         this.items = 0
         this.cap = 0
@@ -203,7 +207,7 @@ public final class RawRing<T> {
     // slot 0.
     private void moveTo(const pointer newcap) {
         pointer ni = 0
-        fly.runtime.mem_alloc(newcap * this.stride, ni)
+        fly.runtime.buf_alloc(newcap * this.stride, ni)
         pointer i = 0
         while i < this.len {
             pointer src = this.items + this.slot(i) * this.stride
@@ -213,7 +217,7 @@ public final class RawRing<T> {
             i = i + 1
         }
         if this.items != 0 {
-            fly.runtime.mem_free(this.items, this.cap * this.stride)
+            fly.runtime.buf_free(this.items)
         }
         this.items = ni
         this.head = 0

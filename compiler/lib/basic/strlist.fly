@@ -3,7 +3,7 @@ namespace fly.compiler.basic.strlist
 import fly.str
 
 // fly.compiler.basic.strlist — helpers for a ";"-delimited string list (";a;b;" → a, b), the encoding
-// used where a real List<string> is avoided (fly.data.List stores long). Shared by
+// some options and path lists use in place of a List<string>. Shared by
 // FrontendOptions (its list-valued options) and ToolChain (input/path lists). Only
 // fresh substrings of the immutable source are taken (never `x = substring(x,…)`,
 // which the self-host miscompiles).

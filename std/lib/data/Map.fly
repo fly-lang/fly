@@ -2,47 +2,90 @@ namespace fly.data
 
 import fly.error.RuntimeError
 
-// Map<K, V> — unordered hash map over a RawTable (fly-lang/fly#387). A key is
-// hashed with hash() and told apart with equals(): numbers, bool, pointer,
-// string, enums and plain structs have their own; a class key implements
-// Hashable (hash and equals). The hash is mixed with a random seed drawn once
-// per process (fly-lang/fly#327): where a key lands, and so the order of keys(),
-// changes from one run to the next.
-// Ownership: keys and values each follow the same rule independently — owned
-// values (string) are cloned on insert and freed on update, remove and clear;
-// trivial values are copied; handles are borrowed. Sizes are `pointer` (the Fly
-// usize).
+// A Map is a RawTable with an iterator and a change count (fly-lang/fly#387). The seed of the hash:
+// fly-lang/fly#327.
+
+// A hash map: one value for each key, in no order.
+//
+// ```fly
+// import fly.data.List
+// import fly.data.Map
+//
+// Map<string, int> ages = new Map<string, int>()
+// ages.put("ada", 36)
+// ages.put("ada", 37)                 // replaces the value
+// ages.put("alan", 41)
+// int a = ages.get("ada")             // 37
+// bool found = false
+// int bob = 0
+// found, bob = ages.find("bob")       // false, 0: get("bob") would fail
+//
+// List<string> names = ages.keys()
+// names.sort()                        // "ada", "alan"
+// for name in names {
+//     int age = ages.get(name)
+// }
+// delete names
+// delete ages
+// ```
+//
+// **Keys.** A key is found by its value, with `hash` and `equals`: two keys that are equal in the
+// natural order (see the module) are one key, wherever they were built. `-0.0` and `0.0` are one
+// key, and so is every NaN; a struct is hashed member by member. A class key implements `Hashable`.
+// The key already in the map stays when `put` replaces its value.
+//
+// **The order is unspecified** and changes from one run of the program to the next: no program may
+// rely on it. Use a `Tree` for an order, or sort the list `keys` gives.
+//
+// **The hash is keyed** with random bits of the operating system, drawn once when the program
+// starts. Where a key lands cannot be predicted from outside, so keys chosen to collide (a HashDoS
+// attack) spread like any others. The `hash` of a class is mixed with the same bits.
 public class Map<K : Hashable<K>, V> : Iterable<Entry<K, V>> {
     RawTable<K, V> table
     pointer mods            // structural changes so far: what an iterator checks (fly-lang/fly#395)
 
+    // A new empty map.
     public Map() {
         this.table = new RawTable<K, V>()
         this.mods = 0
     }
 
-    // put — `key` holds `val`. Only a new key changes what an iterator walks
-    // (fly-lang/fly#395).
+    // Gives `key` the value `val`: a new key goes in, the value of a key already there is replaced.
+    // Only a new key counts as a change for a loop that walks the map. An object that is replaced
+    // is not deleted.
     public void put(const K key, const V val) {
         if this.table.put(key, val) {
             this.mods = this.mods + 1
         }
     }
 
-    // get — the value of `key`; a key that is not there fails with
-    // DataError.NO_KEY (find answers whether it is there).
+    // The value of `key`. A key that is not in the map fails with `DataError.NO_KEY`: use `find`
+    // for one that may be missing.
     public V get(const K key) {
         return this.table.get(key)
     }
 
+    // True when `key` is in the map.
     public bool has(const K key) {
         return this.table.has(key)
     }
 
-    // find — has and get in one lookup (fly-lang/fly#388): true and the value
-    // when the key is there, false and the zero value of V when it is not. A
-    // stored zero comes back with true, which get alone cannot tell from a
-    // missing key.
+    // `has` and `get` in one lookup: true and the value when `key` is in the map, false and the
+    // zero value of `V` when it is not. It does not fail for a missing key, and a stored zero comes
+    // back with true, so the two are told apart. `_` discards the value that is not needed.
+    //
+    // ```fly
+    // import fly.data.Map
+    //
+    // Map<string, int> stock = new Map<string, int>()
+    // stock.put("nails", 0)
+    //
+    // bool found = false
+    // int n = 0
+    // found, n = stock.find("nails")      // true, 0: in the map, none left
+    // found, n = stock.find("screws")     // false, 0: not in the map
+    // delete stock
+    // ```
     public bool, V find(const K key) {
         bool found = false
         V res
@@ -50,39 +93,40 @@ public class Map<K : Hashable<K>, V> : Iterable<Entry<K, V>> {
         return found, res
     }
 
+    // Takes `key` and its value out; does nothing when the key is not there. Objects taken out are
+    // not deleted.
     public void remove(const K key) {
         if this.table.remove(key) {
             this.mods = this.mods + 1
         }
     }
 
-    // iterator — a new iterator over the entries, each key with its value, in
-    // the order of keys() (unspecified), with no copy of the map
-    // (fly-lang/fly#395). The caller deletes it.
+    // A new iterator over the entries, each key with its value, in the order of `keys`, which is
+    // unspecified: what `for … in` walks. The caller deletes it.
     public Iterator<Entry<K, V>> iterator() {
         return new MapIterator<K, V>(this)
     }
 
+    // The number of keys.
     public pointer size() {
         return this.table.count
     }
 
-    // keys — the keys, in a new List the caller deletes (fly-lang/fly#213). Their
-    // order is unspecified (it follows the buckets, see above) but matches
-    // values(): the i-th value belongs to the i-th key while the map does not
-    // change.
+    // The keys, in a new list that the caller deletes: it stays valid when the map changes or is
+    // deleted. Their order is unspecified but is the one of `values`: while the map does not
+    // change, the value at index `i` of `values` belongs to the key at index `i` of `keys`.
     public List<K> keys() {
         return this.table.keys()
     }
 
-    // values — the values, in a new List the caller deletes, in the order of
-    // keys() (fly-lang/fly#213).
+    // The values, in a new list that the caller deletes, in the order of `keys`.
     public List<V> values() {
         return this.table.values()
     }
 
-    // clear — release every element and the storage: the container is empty, as a
-    // new one, and may be filled again.
+    // Takes every key and value out and gives the storage back: the map is empty, as a new one, and
+    // may be filled again. Objects (class instances) that were in it, keys or values, are not
+    // deleted.
     public void clear() {
         this.mods = this.mods + 1
         this.table.clear()
@@ -94,12 +138,14 @@ public class Map<K : Hashable<K>, V> : Iterable<Entry<K, V>> {
     }
 }
 
-// MapIterator — the iterator of a Map: bucket by bucket.
+// The iterator of a `Map`, in the order of `keys`, which is unspecified. `map.iterator()` gives
+// one, and `for … in` uses it.
 public class MapIterator<K : Hashable<K>, V> : Iterator<Entry<K, V>> {
     Map<K, V> map
     pointer at              // the next occupied bucket, or cap at the end
     pointer seen
 
+    // A new iterator at the first entry of `map`. It walks the map itself, not a copy.
     public MapIterator(const Map<K, V> map) {
         this.map = map
         this.at = 0
@@ -107,11 +153,16 @@ public class MapIterator<K : Hashable<K>, V> : Iterator<Entry<K, V>> {
         this.seek()
     }
 
+    // True while `next` has an entry to give. Fails with `RuntimeError.CONTAINER_CHANGED` when the
+    // map changed since the iterator was made.
     public bool hasNext() {
         this.check()
         return this.at < this.map.table.cap
     }
 
+    // The next entry, a key with its value; the iterator moves past it. Past the end it fails with
+    // `DataError.EMPTY`, and with `RuntimeError.CONTAINER_CHANGED` when the map changed since the
+    // iterator was made.
     public Entry<K, V> next() {
         this.check()
         Entry<K, V> e

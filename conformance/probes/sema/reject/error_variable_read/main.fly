@@ -1,0 +1,8 @@
+// A value of the type 'error' is not read: a program tests the implicit 'error' after 'handle'.
+
+void f(error e) {
+    bool b = e
+}
+
+void main() {
+}

@@ -1,0 +1,2 @@
+error[private-access]
+'Only'

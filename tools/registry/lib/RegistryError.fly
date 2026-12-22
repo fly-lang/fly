@@ -5,6 +5,8 @@ namespace fly.registry
 // answers each with an HTTP status and the message of the failure.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// Nothing else of fly-registry fails with a code of its own: what is not one of these is answered
+// with 500.
 public enum RegistryError {
     // a name, a version or a request that cannot be read
     BAD_REQUEST = 1,

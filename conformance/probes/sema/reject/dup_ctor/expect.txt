@@ -1,0 +1,4 @@
+main.fly:9:12: error[duplicate-constructor]
+'Box'
+'Box'
+'Box'

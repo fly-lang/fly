@@ -16,10 +16,10 @@ import fly.meta.*
 
 class Manifest : fly.meta.Manifest {
     string name = "fly"
-    string version = "0.23.0"
+    string version = "0.24.0"
     string description = "The Fly programming language: compiler, runtime, standard library and tools"
     string license = "Apache-2.0"
-    string flyVersion = "0.22.0"
+    string flyVersion = "0.23.0"
     string homepage = "https://flylang.org"
     string repository = "https://github.com/fly-lang/fly"
 
@@ -75,22 +75,28 @@ class Manifest : fly.meta.Manifest {
         { name = "runtime-linux", os = "linux", lib = "static", artifact = "fly_runtime_lib", dir = "lib",
           files = { "runtime/lib/linux/runtime.fly", "runtime/lib/posix/proc_spawn.fly",
                     "runtime/lib/zone_table.fly",
-                    "runtime/lib/ObjHeapState.fly",
+                    "runtime/lib/ObjHeapState.fly", "runtime/lib/StopState.fly",
                     "runtime/lib/HashState.fly", "runtime/lib/suite_case_child.fly",
-                    "runtime/lib/err_msg_at.fly", "runtime/lib/ErrTraceState.fly" } },
+                    "runtime/lib/err_msg_at.fly", "runtime/lib/ErrTraceState.fly",
+                    "runtime/lib/coverage_base.fly", "runtime/lib/posix/file_map.fly",
+                    "runtime/lib/fuzz_map.fly" } },
         { name = "runtime-macos", os = "macos", lib = "static", artifact = "fly_runtime_lib", dir = "lib",
           files = { "runtime/lib/macos/runtime.fly", "runtime/lib/posix/proc_spawn.fly",
                     "runtime/lib/zone_table.fly",
-                    "runtime/lib/ObjHeapState.fly",
+                    "runtime/lib/ObjHeapState.fly", "runtime/lib/StopState.fly",
                     "runtime/lib/HashState.fly", "runtime/lib/suite_case_child.fly",
-                    "runtime/lib/err_msg_at.fly", "runtime/lib/ErrTraceState.fly" } },
+                    "runtime/lib/err_msg_at.fly", "runtime/lib/ErrTraceState.fly",
+                    "runtime/lib/coverage_base.fly", "runtime/lib/posix/file_map.fly",
+                    "runtime/lib/fuzz_map.fly" } },
         { name = "runtime-windows", os = "windows", lib = "static", artifact = "fly_runtime_lib", dir = "lib",
           files = { "runtime/lib/windows/runtime.fly", "runtime/lib/windows/ecdsa_load.fly",
                     "runtime/lib/windows/aes_load.fly",
                     "runtime/lib/windows/proc_spawn.fly",
-                    "runtime/lib/ObjHeapState.fly",
+                    "runtime/lib/ObjHeapState.fly", "runtime/lib/StopState.fly",
                     "runtime/lib/HashState.fly", "runtime/lib/suite_case_child.fly",
-                    "runtime/lib/err_msg_at.fly", "runtime/lib/ErrTraceState.fly" } },
+                    "runtime/lib/err_msg_at.fly", "runtime/lib/ErrTraceState.fly",
+                    "runtime/lib/coverage_base.fly", "runtime/lib/windows/file_map.fly",
+                    "runtime/lib/fuzz_map.fly" } },
         // TLS and the keys of fly.crypto, the things only a library of the
         // system does: one of these archives is linked with the runtime, the stub when
         // the program wants none of them (ToolChain.addTlsArchives). On Windows the
@@ -147,8 +153,12 @@ class Manifest : fly.meta.Manifest {
                    ".fly/bootstrap/llvm/bin/lldb-dap", ".fly/bootstrap/llvm/bin/lldb-argdumper" } },
         { name = "llvm-linux-lib", os = "linux", dir = "lib",
           copy = { ".fly/bootstrap/llvm/lib/libLLVM.so.22.1", ".fly/bootstrap/llvm/lib/liblldb.so.22.1" } },
+        // compiler-rt of the processor .fly/bootstrap/llvm is for: a pattern, so the
+        // other one copies nothing (fly-lang/fly#227)
         { name = "llvm-linux-builtins", os = "linux", dir = "lib/clang/22/lib/x86_64-unknown-linux-gnu",
-          copy = { ".fly/bootstrap/llvm/lib/clang/22/lib/x86_64-unknown-linux-gnu/libclang_rt.builtins.a" } },
+          copy = { ".fly/bootstrap/llvm/lib/clang/22/lib/x86_64-unknown-linux-gnu/libclang_rt.builtins*.a" } },
+        { name = "llvm-linux-builtins-aarch64", os = "linux", dir = "lib/clang/22/lib/aarch64-unknown-linux-gnu",
+          copy = { ".fly/bootstrap/llvm/lib/clang/22/lib/aarch64-unknown-linux-gnu/libclang_rt.builtins*.a" } },
         { name = "llvm-macos-bin", os = "macos", dir = "bin",
           copy = { ".fly/bootstrap/llvm/bin/ld64.lld", ".fly/bootstrap/llvm/bin/lldb", ".fly/bootstrap/llvm/bin/lldb-dap",
                    ".fly/bootstrap/llvm/bin/lldb-argdumper", ".fly/bootstrap/llvm/bin/debugserver*", ".fly/bootstrap/llvm/bin/dsymutil*" } },

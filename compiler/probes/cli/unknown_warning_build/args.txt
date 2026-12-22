@@ -1,0 +1,2 @@
+build
+--no-warn=bogus

@@ -1,0 +1,3 @@
+error[private-other-file]
+'Mode'
+'shapes.fly'

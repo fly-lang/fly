@@ -95,8 +95,7 @@ suite SemaToplevelSuite {
             SymbolTable st = new SymbolTable(null)
             SemaModule sm = new SemaModule(am, st)
             List<ASTModifier> mods = new List<ASTModifier>()
-            List<ASTType> bases = new List<ASTType>()
-            ASTEnum ae = new ASTEnum(loc, "Color", mods, bases)
+            ASTEnum ae = new ASTEnum(loc, "Color", mods)
             SemaEnumType col = new SemaEnumType(ae, sm, st)
             SemaType ct = col
             assert.assertTrue(ct.isEnum(), 30)

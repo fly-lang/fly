@@ -52,11 +52,17 @@ if ($LASTEXITCODE -ne 0) { Write-Host "error: build_stage2.ps1 failed (exit $LAS
 # Control Flow Guard (fly-lang/fly#357).
 # test_gc_sections: a program holds only the code it reaches, and all of it
 # (fly-lang/fly#476).
+# test_lto: a program built with --lto is optimized together with the runtime, the
+# standard library and the libraries built that way, and prints the same
+# (fly-lang/fly#547).
 # test_version_info: a program and a library carry the name and the version of their
 # manifest, the toolchain's own included (fly-lang/fly#489).
 # test_oom: a program that runs out of memory (string, objects, a container, the
 # TLS backend, in a Job object with a memory limit) stops with "fatal error: out
 # of memory" (fly-lang/fly#359, fly-lang/fly#363).
+# test_stop: Ctrl+Break reaches a program: the functions of fly.os.signal.onStop run,
+# a server stops by itself, a second stop or a program that asks for nothing ends
+# (fly-lang/fly#543).
 # test_shared_tls: a program built with --tls finds TLS in the runtime it shares
 # with its dynamic libraries, whoever built it (fly-lang/fly#478).
 # What the compiler must refuse, the run-time traps, the object report and the
@@ -66,7 +72,7 @@ if ($LASTEXITCODE -ne 0) { Write-Host "error: build_stage2.ps1 failed (exit $LAS
 # and a project built with `fly build` reads its own manifest.
 # test_installer: the script that installs Fly, from this stage packed as a release,
 # in a temporary home, and the commands that run it (fly-lang/fly#261).
-foreach ($step in 'test_lsp', 'test_registry', 'test_tools', 'test_abi', 'test_leaks', 'test_dbg', 'test_hardening', 'test_gc_sections', 'test_version_info', 'test_oom', 'test_shared_tls', 'test_fly_build', 'test_installer') {
+foreach ($step in 'test_lsp', 'test_registry', 'test_tools', 'test_abi', 'test_leaks', 'test_dbg', 'test_hardening', 'test_gc_sections', 'test_lto', 'test_version_info', 'test_oom', 'test_stop', 'test_shared_tls', 'test_fly_build', 'test_installer') {
     & ".\ci\windows\$step.ps1"
     if ($LASTEXITCODE -ne 0) { Write-Host "error: $step.ps1 failed (exit $LASTEXITCODE)"; exit 1 }
 }

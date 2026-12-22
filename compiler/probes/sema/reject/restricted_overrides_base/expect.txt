@@ -1,1 +1,0 @@
-it restricts the type parameter of its class, and such a method overrides nothing

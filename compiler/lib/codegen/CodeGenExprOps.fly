@@ -21,6 +21,8 @@ import fly.str
 // small (the "Broken function" codegen bug bites large many-branch methods).
 // ─────────────────────────────────────────────────────────────────────────────
 
+// Assignments, operators, comparisons, casts and `?:`, with the checks they need (overflow,
+// division by 0, shift, conversion). It has no state.
 public class CodeGenExprOps {
 
     public CodeGenExprOps() { }
@@ -1586,12 +1588,22 @@ public class CodeGenExprOps {
         pointer ty = cge.lowerType(e.getType())
         pointer old
         llvm.buildLoad2(b, ty, addr, "ld", old)
+        SemaType et = e.getType()
         pointer one
-        llvm.constInt(ty, 1, true, one)
+        // `d++` on a float or a double is `d += 1` (fly-lang/fly#526)
+        bool floating = et != null && et.isFloat()
+        if floating {
+            llvm.constRealOfString(ty, "1.0", one)
+        } else {
+            llvm.constInt(ty, 1, true, one)
+        }
         pointer nv
         bool incr = k == ASTUnaryKind.OP_UNARY_PRE_INCR || k == ASTUnaryKind.OP_UNARY_POST_INCR
-        SemaType et = e.getType()
-        if CodeGenExprOps.isCheckedInt(et) {
+        if floating && incr {
+            llvm.buildFAdd(b, old, one, "inc", nv)
+        } elsif floating {
+            llvm.buildFSub(b, old, one, "dec", nv)
+        } elsif CodeGenExprOps.isCheckedInt(et) {
             bool eu = cge.isUnsignedInt(et)
             if incr {
                 nv = CodeGenExprOps.checkedArith(cge, "add", old, one, eu, "++")

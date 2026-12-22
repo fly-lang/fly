@@ -1,0 +1,1 @@
+main.fly:4:9: error[final-override]

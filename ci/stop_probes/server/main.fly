@@ -1,0 +1,18 @@
+import fly.net
+import fly.net.http
+import fly.net.http.Request
+import fly.net.http.Server
+import fly.os.io
+
+// A server stops at the stop with nothing written for it: run() returns
+// (fly-lang/fly#543).
+void main() {
+    Server s = new Server((const Request q) {
+        return http.reply(200, "text/plain", "ok")
+    })
+    s.listen(net.loopback(), 0)
+    io.print("ready\n")
+    s.run()
+    io.print("server stopped\n")
+    delete s
+}

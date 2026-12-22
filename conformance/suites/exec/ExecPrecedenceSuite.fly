@@ -1,0 +1,124 @@
+namespace conformance.exec
+
+import fly.assert
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ExecPrecedenceSuite — EXECUTED checks of the precedence table (bug-hunt
+// Phase 1). The docs (Appendix B) specify ONE shared left-to-right level for
+// || && | & ^ << >>, and since the B011 fix the parser's binPrec is FLAT
+// accordingly. From 0.15 two different operators of
+// that level, or a comparison under a bitwise one, need parentheses: the 3xx
+// cases pin the same-operator chains and the parenthesized groupings.
+//
+// Assert codes: 1xx arithmetic levels, 2xx shift placement, 3xx one-level
+// group, 4xx comparisons+ternary, 5xx short-circuit (B017 pins).
+// ─────────────────────────────────────────────────────────────────────────────
+
+// FREE functions on purpose: a suite helper called through `this` AVs (B018).
+bool execPrecSideAnd() {
+    fail 7
+    return true
+}
+
+bool execPrecSideOr() {
+    fail 9
+    return true
+}
+
+// spec: operator-precedence, expression-mixing-operators, expression-logical, lexical-comparison
+// spec: lexical-logical
+suite ExecPrecedenceSuite {
+
+    void arithmeticLevelsTest() {
+        case "multiplicative binds tighter than additive": {
+            int r = 2 + 3 * 4
+            assert.assertEqI(r, 14, 101)
+            int s = (2 + 3) * 4
+            assert.assertEqI(s, 20, 102)
+        }
+        case "same level is left associative": {
+            int r = 10 - 2 - 3
+            assert.assertEqI(r, 5, 111)
+            int s = 100 / 10 / 2
+            assert.assertEqI(s, 5, 112)
+            int t = 2 * 3 % 4
+            assert.assertEqI(t, 2, 113)                  // (2*3) % 4
+        }
+    }
+
+    void shiftPlacementTest() {
+        case "shift is looser than addition": {
+            int r = 1 << 2 + 3
+            assert.assertEqI(r, 32, 201)                 // 1 << (2+3)
+            int s = 16 >> 1 + 1
+            assert.assertEqI(s, 4, 202)                  // 16 >> 2
+        }
+        case "shift is looser than multiplication": {
+            int r = 2 * 3 << 1
+            assert.assertEqI(r, 12, 211)                 // (2*3) << 1
+        }
+    }
+
+    // From 0.15 two DIFFERENT operators of the one-level group need parentheses
+    // (the unparenthesized forms are rejected: conformance/probes/sema/reject/mixed_*);
+    // the same operator still chains left to right.
+    void bitwiseOneLevelTest() {
+        case "the same operator chains left to right": {
+            int r = 12 & 6 & 4
+            assert.assertEqI(r, 4, 301)
+            int s = 32 >> 2 >> 1
+            assert.assertEqI(s, 4, 302)
+            bool t = true && true && false
+            assert.assertFalse(t, 303)
+        }
+        case "parentheses pick the grouping of or and and": {
+            int r = (4 | 2) & 3
+            assert.assertEqI(r, 2, 311)
+            int s = 4 | (2 & 3)
+            assert.assertEqI(s, 6, 312)
+        }
+        case "parentheses pick the grouping of or, xor and shift": {
+            int r = (1 | 2) ^ 3
+            assert.assertEqI(r, 0, 321)
+            int s = (1 | 8) >> 2
+            assert.assertEqI(s, 2, 322)
+        }
+        case "parentheses pick the grouping of logic or and and": {
+            bool r = (true || false) && false
+            assert.assertFalse(r, 331)
+            bool s = true || (false && false)
+            assert.assertTrue(s, 332)
+        }
+    }
+
+    void compareTernaryTest() {
+        case "additive binds tighter than equality": {
+            bool r = 1 + 2 == 3
+            assert.assertTrue(r, 401)
+        }
+        case "comparisons chain left to right into bool": {
+            bool r = 3 < 5 == true
+            assert.assertTrue(r, 411)                    // (3<5) == true
+        }
+        case "ternary is looser than the comparison": {
+            // B013: the compiler follows the documented grouping
+            // (cond ? then : else) and yields 10
+            int r = 1 + 2 == 3 ? 10 : 20
+            assert.assertEqI(r, 10, 421)
+        }
+    }
+
+    void shortCircuitTest() {
+        // If short-circuit ever regressed, the helper's fail would run and the
+        // case-runner would report FAIL(7)/FAIL(9) on its own — the value
+        // asserts are enough.
+        case "false && call skips the call (B017)": {
+            bool r = false && execPrecSideAnd()
+            assert.assertFalse(r, 501)
+        }
+        case "true || call skips the call (B017)": {
+            bool r = true || execPrecSideOr()
+            assert.assertTrue(r, 511)
+        }
+    }
+}

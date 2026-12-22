@@ -1,0 +1,11 @@
+import fly.os.io
+import fly.os.time
+import fly.os.time.Duration
+
+// A program that asks for nothing ends at the stop, as before (fly-lang/fly#543).
+void main() {
+    io.print("ready\n")
+    Duration pause = {nsec = 20000000000}
+    time.sleep(pause)
+    io.print("never here\n")
+}

@@ -1,0 +1,26 @@
+// fly-lang/fly#519: a struct is no argument for a number, nor the reverse.
+struct Span {
+    long at = 0
+}
+
+void takeLong(const long n) {
+}
+
+void takePointer(const pointer n) {
+}
+
+void takeDouble(const double n) {
+}
+
+void takeIt(const Span s) {
+}
+
+void main() {
+    Span s = new Span()
+    pointer p = 4096
+    takeLong(s)
+    takePointer(s)
+    takeDouble(s)
+    takeIt(5)
+    takeIt(p)
+}

@@ -9,6 +9,7 @@ import fly.data.List
 // notes, plus an "all" stream that preserves emission order.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// Keeps the diagnostics as text instead of showing them, for a test that reads them back.
 public class TextDiagnosticBuffer : DiagnosticConsumer {
     List<string> errors
     List<string> warnings
@@ -23,11 +24,12 @@ public class TextDiagnosticBuffer : DiagnosticConsumer {
         this.all = new List<string>()
     }
 
+    // Keeps the rendered text under its level, and in the stream of them all.
     public void handleDiagnostic(const Diagnostic diag) {
         string text = diag.getRendered()
         this.all.add(text)
         DiagLevel level = diag.getLevel()
-        if level == DiagLevel.Error || level == DiagLevel.Fatal {
+        if level == DiagLevel.Error || level == DiagLevel.Internal {
             this.errors.add(text)
         } elsif level == DiagLevel.Warning {
             this.warnings.add(text)
@@ -47,6 +49,7 @@ public class TextDiagnosticBuffer : DiagnosticConsumer {
     public int noteCount() {
         return (int)this.notes.size()
     }
+    // Every diagnostic: errors, warnings and notes together.
     public int count() {
         return (int)this.all.size()
     }
@@ -59,6 +62,7 @@ public class TextDiagnosticBuffer : DiagnosticConsumer {
     public string getNote(const int i) {
         return this.notes.get(i)
     }
+    // The `i`-th diagnostic in the order of emission, whatever its level.
     public string get(const int i) {
         return this.all.get(i)
     }

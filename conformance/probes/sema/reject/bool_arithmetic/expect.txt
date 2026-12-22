@@ -1,0 +1,82 @@
+main.fly:8:17: error[binary-operand-types]
+'bool' and 'bool'
+main.fly:9:17: error[binary-operand-types]
+'bool' and 'int'
+main.fly:10:16: error[binary-operand-types]
+'int' and 'bool'
+main.fly:11:17: error[binary-operand-types]
+'bool' and 'bool'
+main.fly:12:17: error[binary-operand-types]
+'bool' and 'int'
+main.fly:13:16: error[binary-operand-types]
+'int' and 'bool'
+main.fly:14:17: error[binary-operand-types]
+'bool' and 'bool'
+main.fly:15:17: error[binary-operand-types]
+'bool' and 'int'
+main.fly:16:16: error[binary-operand-types]
+'int' and 'bool'
+main.fly:17:17: error[binary-operand-types]
+'bool' and 'bool'
+main.fly:18:17: error[binary-operand-types]
+'bool' and 'int'
+main.fly:19:16: error[binary-operand-types]
+'int' and 'bool'
+main.fly:20:17: error[binary-operand-types]
+'bool' and 'bool'
+main.fly:21:17: error[binary-operand-types]
+'bool' and 'int'
+main.fly:22:16: error[binary-operand-types]
+'int' and 'bool'
+main.fly:23:17: error[binary-operand-types]
+'bool' and 'bool'
+main.fly:24:17: error[binary-operand-types]
+'bool' and 'int'
+main.fly:25:16: error[binary-operand-types]
+'int' and 'bool'
+main.fly:26:17: error[binary-operand-types]
+'bool' and 'bool'
+main.fly:27:17: error[binary-operand-types]
+'bool' and 'int'
+main.fly:28:16: error[binary-operand-types]
+'int' and 'bool'
+main.fly:29:17: error[binary-operand-types]
+'bool' and 'int'
+main.fly:30:16: error[binary-operand-types]
+'int' and 'bool'
+main.fly:31:17: error[binary-operand-types]
+'bool' and 'int'
+main.fly:32:16: error[binary-operand-types]
+'int' and 'bool'
+main.fly:33:17: error[binary-operand-types]
+'bool' and 'int'
+main.fly:34:16: error[binary-operand-types]
+'int' and 'bool'
+main.fly:35:7: error[binary-operand-types]
+'bool' and 'bool'
+main.fly:36:7: error[binary-operand-types]
+'bool' and 'bool'
+main.fly:37:7: error[binary-operand-types]
+'bool' and 'bool'
+main.fly:38:7: error[binary-operand-types]
+'bool' and 'bool'
+main.fly:39:7: error[binary-operand-types]
+'bool' and 'bool'
+main.fly:40:7: error[binary-operand-types]
+'bool' and 'bool'
+main.fly:41:7: error[binary-operand-types]
+'bool' and 'bool'
+main.fly:42:7: error[binary-operand-types]
+'bool' and 'int'
+main.fly:43:7: error[binary-operand-types]
+'bool' and 'int'
+main.fly:44:7: error[type-mismatch]
+'bool'
+'int'
+main.fly:45:14: error[unary-operand-type]
+'bool'
+main.fly:46:6: error[unary-operand-type]
+'bool'
+main.fly:47:6: error[unary-operand-type]
+'bool'
+!backend

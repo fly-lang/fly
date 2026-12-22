@@ -1,3 +1,41 @@
+// Streams of bytes: read them and write them, whole, by line or through a buffer, and print to
+// the console.
+//
+// ```fly
+// import fly.os.fs
+// import fly.os.fs.File
+// import fly.os.io
+// import fly.os.io.Reader
+//
+// void main() {
+//     File f = fs.open("notes.txt")       // fails with FsError.NOT_FOUND when missing
+//     Reader r = io.fileReader(f)
+//     bool more = false
+//     string line = ""
+//     more, line = io.readLine(r)
+//     while more {
+//         io.printLn(line)
+//         more, line = io.readLine(r)
+//     }
+//     delete r
+//     delete f
+// }
+// ```
+//
+// A `Reader` gives bytes, a `Writer` takes them: the functions here work on any class that
+// implements one of the two. `fileReader` and `fileWriter` make one of an open `File`; `stdin`,
+// `stdout` and `stderr` give the streams of the program; `readerNew` and `writerNew` put a buffer
+// in front of another one, so that many small reads or writes ask the system once per bufferful.
+//
+// **Failures.** The module has no enum of its own: it fails with the `FsError` of `fly.os.fs`
+// (`import fly.os.fs.FsError`). A read or a write that the system refuses fails, usually with
+// `ACCESS_DENIED`, `DISK_FULL` or `OTHER`; the message has the operation and the system's code,
+// and the path when the stream is a `File`. A function that reads or writes through a `Reader` or
+// a `Writer` lets its failure through, with nothing left to free. The end of the data is not a
+// failure: a read gives 0, a line read gives `false`. The `print` functions never fail.
+//
+// **Closing.** `close` (or `bufClose`, `bufWriterClose`) releases what the stream itself holds,
+// its buffer. The object goes with `delete`, and a `File` stays open until it is deleted itself.
 namespace fly.os.io
 
 import fly.llvm
@@ -8,43 +46,58 @@ import fly.os.fs.FsError
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
-// Buf is a heap-allocated byte buffer used as the raw data carrier for IO
-// operations.  ptr points to the first byte; size is the number of valid bytes;
-// cap is the total allocated capacity.
+// Bytes in memory: what a `Reader` fills and a `Writer` sends.
+//
+// One that `readAll`, `readExact` or `fs.read` returns owns its bytes: `bufFree` releases them.
+// One that `peek` returns borrows them, and must not be freed. One made by hand is released by
+// whoever made it:
+//
+// ```fly
+// import fly.mem
+// import fly.os.io
+// import fly.os.io.Buf
+// import fly.os.io.Reader
+//
+// Buf b = new Buf()
+// b.ptr = mem.alloc(512)
+// b.cap = 512
+// Reader r = io.stdin()
+// long n = r.read(b, 512)         // up to 512 bytes; b.size is n
+// delete r
+// io.bufFree(b)
+// ```
 public struct Buf {
-    // Raw pointer to the allocated memory region.
+    // the address of the first byte
     pointer ptr
-    // Number of valid (written) bytes currently in the buffer.
+    // how many bytes are valid
     ulong size
-    // Total allocated capacity in bytes.
+    // how many bytes the block at `ptr` can hold
     ulong cap
 }
 
-// Reader is the interface for sequential byte-stream sources.
-// Implementations must be classes (e.g. FileReader, BufReader).
+// Something that gives bytes in order. Only a class can implement it.
 public interface Reader {
-    // read fills buf with up to n bytes and returns the byte count: 0 at the end
-    // of the data. A read that the system refuses fails with an FsError.
+    // Put up to `n` bytes in `buf`, which must have room for them, and their number in
+    // `buf.size`. Returns the number: 0 at the end of the data, and fewer than `n` are normal
+    // before it. A read that the system refuses fails with an `FsError`.
     long read(Buf buf, const ulong n)
-    // close releases what the reader itself holds (a buffer). The File it reads
-    // stays open: its owner deletes it.
+    // Release what the reader itself holds, a buffer. The `File` it reads stays open.
     void close()
 }
 
-// Writer is the interface for sequential byte-stream sinks.
-// Implementations must be classes (e.g. FileWriter, BufWriter).
+// Something that takes bytes in order. Only a class can implement it.
 public interface Writer {
-    // write sends the n bytes of buf and returns n. A write that the system
-    // refuses fails with an FsError.
+    // Send the first `n` bytes of `buf`, all of them, and return `n`. A write that the system
+    // refuses fails with an `FsError`, with `DISK_FULL` when nothing more goes in.
     long write(Buf buf, const ulong n)
-    // flush ensures any buffered writes are committed to the underlying sink.
+    // Send on the bytes that are still held.
     void flush()
-    // close writes what is still buffered and releases what the writer itself holds.
-    // The File it writes stays open: its owner deletes it.
+    // Send on the bytes that are still held, and release what the writer itself holds. The `File`
+    // it writes stays open.
     void close()
 }
 
-// FileReader — a File as a Reader; see fileReader().
+// A `File` as a `Reader`; `fileReader` makes it.
 public class FileReader : Reader {
 
     File file
@@ -53,15 +106,17 @@ public class FileReader : Reader {
         this.file = file
     }
 
+    // Read up to `n` bytes of the file into `buf`, as `File.read` does.
     public long read(Buf buf, const ulong n) {
         return this.file.read(buf, n)
     }
 
+    // Do nothing: the file stays open until it is deleted.
     public void close() {
     }
 }
 
-// FileWriter — a File as a Writer; see fileWriter(). flush() waits for the disk.
+// A `File` as a `Writer`; `fileWriter` makes it.
 public class FileWriter : Writer {
 
     File file
@@ -70,14 +125,18 @@ public class FileWriter : Writer {
         this.file = file
     }
 
+    // Write the first `n` bytes of `buf` to the file, as `File.write` does.
     public long write(Buf buf, const ulong n) {
         return this.file.write(buf, n)
     }
 
+    // Wait until what was written is on the disk, as `File.sync` does: on Windows it does
+    // nothing.
     public void flush() {
         this.file.sync()
     }
 
+    // Do nothing: the file stays open until it is deleted.
     public void close() {
     }
 }
@@ -128,25 +187,45 @@ class StdWriter : Writer {
     }
 }
 
-// BufReader wraps an inner Reader with a fixed-size read-ahead buffer, so a
-// caller doing many small reads hits the OS once per bufferful.
+// BufReader and BufWriter are made by readerNew() and writerNew() rather than by a
+// constructor, like fileReader()/fileWriter(): callers in other namespaces then need no
+// qualified `new`.
 //
-// Constructed through readerNew() below rather than a constructor, matching
-// fileReader()/fileWriter(): callers in other namespaces then need no qualified
-// `new`.
+// ABI CONSTRAINT, as noted when they were written: from outside fly.os.io a direct call of
+// a NON-INTERFACE method of a header-declared class read the wrong state across the .fly.h
+// boundary (`br.available()` gave garbage where `io.bufAvailable(br)`, which runs inside the
+// archive, was right). The free functions keep every such call inside the archive. With the
+// compiler of 2026-12-16, on Windows, the direct calls answer right, with and without -O2.
+
+// A `Reader` that reads another one a bufferful at a time, so that many small reads ask the
+// system once per bufferful. `readerNew` makes it, and the functions of the module use it:
+// `bufRead`, `bufReadLine`, `peek`, `fill`, `bufAvailable`, `bufClose`.
 //
-// ABI CONSTRAINT — call the FREE FUNCTIONS (readerNew, fill, peek, bufRead,
-// bufAvailable, bufReadLine, bufClose), NOT these methods, from outside
-// fly.os.io. Invoking a NON-INTERFACE method of a header-declared class across
-// the .fly.h boundary reads the wrong state: `io.readerNew(...)` then
-// `br.available()` yields garbage, while the identical call made through
-// `io.bufAvailable(br)` — which runs inside the archive — is correct. Handles and
-// field reads survive the boundary intact, and so does INTERFACE dispatch (the
-// Reader.read/close pair, the same path FileReader relies on); it is specifically
-// the direct non-virtual method call that breaks. This is the "classes with
-// interface bases across the header boundary" fragility, and it is why the
-// shipped std must stay the stage-1 (reference-ABI) build. The wrappers below
-// keep every such call inside the archive, so the API is usable today.
+// `close` or `bufClose` releases the buffer and closes the reader inside. `delete` without them
+// releases the buffer and leaves the reader inside open; it never deletes it.
+//
+// ```fly
+// import fly.os.fs
+// import fly.os.fs.File
+// import fly.os.io
+// import fly.os.io.BufReader
+// import fly.os.io.Reader
+//
+// File f = fs.open("notes.txt")
+// Reader r = io.fileReader(f)
+// BufReader b = io.readerNew(r, 0)
+// bool more = false
+// string line = ""
+// more, line = io.bufReadLine(b)
+// while more {
+//     io.printLn(line)
+//     more, line = io.bufReadLine(b)
+// }
+// io.bufClose(b)
+// delete b
+// delete r
+// delete f
+// ```
 public class BufReader : Reader {
     // Raw pointer to the internal read-ahead buffer.
     pointer buf_ptr
@@ -159,9 +238,8 @@ public class BufReader : Reader {
     // The wrapped stream every refill pulls from.
     Reader inner
 
-    // refill — pull one bufferful from the inner Reader, replacing whatever is
-    // left (only called once the cursor reached buf_fill). Returns the byte count
-    // now buffered; 0 means EOF.
+    // Read one bufferful from the reader inside, in place of what is left: call it when
+    // `available` is 0. Returns how many bytes there are now; 0 is the end of the data.
     public long refill() {
         if this.buf_ptr == 0 {
             return 0
@@ -183,19 +261,20 @@ public class BufReader : Reader {
         return got
     }
 
-    // available — buffered bytes not yet handed to the caller.
+    // How many bytes are in the buffer and not yet taken.
     public pointer available() {
         return this.buf_fill - this.pos
     }
 
-    // bufAt — address of the next unread byte. Lets peek() hand back a Buf that
-    // BORROWS the internal storage instead of copying it.
+    // The address of the next byte not yet taken, inside the buffer. It is valid until the next
+    // read, `refill` or `close`.
     public pointer bufAt() {
+        // Lets peek() hand back a Buf that BORROWS the internal storage instead of copying it.
         return this.buf_ptr + this.pos
     }
 
-    // takeByte — consume exactly one buffered byte. The caller must have checked
-    // available() (or refilled) first; on an empty buffer it yields 0.
+    // Take one byte from the buffer and put it in the variable `b`; 0 when the buffer is empty.
+    // It does not refill: check `available` first.
     public void takeByte(byte b) {
         if this.pos >= this.buf_fill {
             b = 0
@@ -205,8 +284,15 @@ public class BufReader : Reader {
         this.pos = this.pos + 1
     }
 
-    // read — serve up to n bytes from the internal buffer, refilling once if it is
-    // exhausted. A short read is normal: callers loop until 0 (EOF).
+    // Take `n` bytes from the buffer without reading them: the bytes at `bufAt` that the caller
+    // has already used. `n` is at most `available`.
+    public void skip(const pointer n) {
+        this.pos = this.pos + n
+    }
+
+    // Take up to `n` bytes into `buf`. Returns how many, 0 at the end of the data. What is in the
+    // buffer is given first, and the reader inside is read only when there is nothing: fewer than
+    // `n` are normal.
     public long read(Buf buf, const ulong n) {
         if this.buf_ptr == 0 {
             return 0
@@ -244,7 +330,7 @@ public class BufReader : Reader {
         return r
     }
 
-    // close — release the internal buffer, then close the inner Reader.
+    // Release the buffer, then close the reader inside. A read after it gives 0.
     public void close() {
         if this.buf_ptr != 0 {
             runtime.mem_free(this.buf_ptr, this.buf_cap)
@@ -255,10 +341,43 @@ public class BufReader : Reader {
         }
         this.inner.close()
     }
+
+    // delete() — the buffer goes with a BufReader that nobody closed. The reader
+    // inside is not touched: it is the caller's, and may be gone already.
+    delete() {
+        if this.buf_ptr != 0 {
+            runtime.mem_free(this.buf_ptr, this.buf_cap)
+            this.buf_ptr = 0
+        }
+    }
 }
 
-// BufWriter wraps an inner Writer with a fixed-size write buffer. Built by
-// writerNew() below; see the note on BufReader.
+// A `Writer` that gathers what it is given and sends it to another one a bufferful at a time.
+// `writerNew` makes it; `bufWrite`, `bufFlush` and `bufWriterClose` use it, and so do the
+// functions that take a `Writer`.
+//
+// One that is deleted, or released at the end of `main`, while it holds bytes sends them and
+// closes itself: nothing is lost in silence. Delete it before the writer inside, which is not
+// deleted.
+//
+// ```fly
+// import fly.os.fs
+// import fly.os.fs.File
+// import fly.os.io
+// import fly.os.io.BufWriter
+// import fly.os.io.Writer
+//
+// File f = fs.create("out.txt")
+// Writer w = io.fileWriter(f)
+// BufWriter b = io.writerNew(w, 0)
+// for i in 1..1000 {
+//     io.writeString(b, "{i}\n")
+// }
+// io.bufWriterClose(b)
+// delete b
+// delete w
+// delete f
+// ```
 public class BufWriter : Writer {
     // Raw pointer to the internal write buffer.
     pointer buf_ptr
@@ -269,9 +388,9 @@ public class BufWriter : Writer {
     // The wrapped stream every flush drains into.
     Writer inner
 
-    // write — append n bytes, draining to the inner Writer whenever the buffer
-    // fills. A payload larger than the buffer is chunked rather than truncated, so
-    // the caller never has to know the buffer size.
+    // Add the first `n` bytes of `buf`, and send the buffer to the writer inside each time it is
+    // full: they may be more than the buffer holds. Returns `n`; after `close` it writes nothing
+    // and returns 0.
     public long write(Buf buf, const ulong n) {
         if this.buf_ptr == 0 {
             return 0
@@ -307,7 +426,7 @@ public class BufWriter : Writer {
         return r
     }
 
-    // flush — drain the buffer into the inner Writer, then flush that too.
+    // Send the bytes held to the writer inside, then flush that too.
     public void flush() {
         if this.buf_ptr == 0 {
             return
@@ -324,10 +443,9 @@ public class BufWriter : Writer {
         this.inner.flush()
     }
 
-    // close — flush whatever is pending, release the buffer, close the inner
-    // Writer. Dropping buffered bytes on close would be the classic footgun.
-    // When the pending bytes cannot be written it fails, with the buffer released
-    // and the inner Writer closed all the same.
+    // Send the bytes held to the writer inside, release the buffer, and close the writer inside.
+    // When the bytes cannot be written it fails, with the buffer released and the writer inside
+    // closed all the same.
     public void close() {
         if this.buf_ptr == 0 {
             this.inner.close()
@@ -416,8 +534,9 @@ private long writeFd(const int fd, const pointer p, const ulong n) {
     return r
 }
 
-// bufFree releases a Buf's memory and empties it, so a second call is harmless.
-// Every Buf returned by readAll, readExact, peek or fs.read owns its bytes.
+// Release the bytes of a `Buf` and empty it, so a second call is harmless. It is for one that
+// `readAll`, `readExact` or `fs.read` returned, never for one that `peek` did: that borrows the
+// bytes of its reader.
 public void bufFree(const Buf b) {
     if b.ptr != 0 {
         runtime.mem_free(b.ptr, b.cap)
@@ -429,32 +548,40 @@ public void bufFree(const Buf b) {
 
 // ── Constructor helpers ───────────────────────────────────────────────────────
 
-// fileReader — a Reader of `file`, from where the file is. The caller deletes both:
-// deleting the reader leaves the file open.
+// A `Reader` of `file`, from where the file is. The caller deletes both: closing or deleting
+// the reader leaves the file open.
 public Reader fileReader(const File file) {
     return new FileReader(file)
 }
 
-// fileWriter — a Writer to `file`, from where the file is. The caller deletes both:
-// deleting the writer leaves the file open.
+// A `Writer` to `file`, from where the file is. The caller deletes both: closing or deleting
+// the writer leaves the file open.
 public Writer fileWriter(const File file) {
     return new FileWriter(file)
 }
 
-// stdin, stdout, stderr — the three standard streams of the program. Their bytes go
-// through as they are: on Windows the system would otherwise turn line endings, for
-// reads and writes alike. After stdout() or stderr() this holds for print and
-// printErr too. The caller deletes the result; the stream itself stays open.
+// The standard input of the program. The caller deletes the result; the stream stays open.
+//
+// The bytes of `stdin`, `stdout` and `stderr` go through as they are. On Windows the system
+// would otherwise read `\r\n` as `\n`, stop at a `0x1A` byte and write `\n` as `\r\n`, which
+// destroys an exact protocol such as one framed by `Content-Length:`. Each fails with
+// `FsError.OTHER` when the system refuses, as when the program has no such stream.
 public Reader stdin() {
     binaryMode(0)
     return new StdReader()
 }
 
+// The standard output of the program. The caller deletes the result; the stream stays open.
+// Every write goes to the system at once. After it `print` and `printLn` convert no line
+// endings either.
 public Writer stdout() {
     binaryMode(1)
     return new StdWriter(1)
 }
 
+// The standard error of the program. The caller deletes the result; the stream stays open.
+// Every write goes to the system at once. After it `printErr` and `printErrLn` convert no line
+// endings either.
 public Writer stderr() {
     binaryMode(2)
     return new StdWriter(2)
@@ -462,9 +589,8 @@ public Writer stderr() {
 
 // ── IO primitive functions ────────────────────────────────────────────────────
 
-// readAll reads from r until EOF and returns all data in a freshly allocated Buf.
-// Grows the buffer exponentially to amortise allocations. A read that fails fails
-// readAll, with nothing left to free.
+// Everything left in `r`, up to the end of the data, in a new `Buf` that the caller releases
+// with `bufFree`. A read that fails fails `readAll`, with nothing left to free.
 public Buf readAll(const Reader r) {
     Buf res
     // byte counts are ulong end to end (Buf.size/cap and read()'s n are ulong)
@@ -512,15 +638,12 @@ public Buf readAll(const Reader r) {
     return res
 }
 
-// readExact reads EXACTLY n bytes from r, looping over short reads, and returns
-// them in a freshly allocated Buf.
+// Exactly `n` bytes of `r`, in a new `Buf` that the caller releases with `bufFree`. It is the one
+// for a message of known length on a stream that does not end: `readAll` waits for the end, and
+// a plain read may give fewer bytes than asked for.
 //
-// Neither readAll nor a bare read() can frame a length-delimited message on a
-// stream that never ends: readAll waits for EOF, and read() is allowed to return
-// fewer bytes than asked for. The returned Buf's `size` is the only sentinel — a
-// size < n means EOF arrived first, and a size of 0 with n > 0 means the stream
-// was already finished. A read that fails fails readExact, with nothing left to
-// free.
+// A `size` below `n` means that the data ended first; 0, with `n` above 0, that it had ended
+// already. A read that fails fails `readExact`, with nothing left to free.
 public Buf readExact(const Reader r, const ulong n) {
     Buf res = new Buf()
     ulong cap = n
@@ -586,9 +709,23 @@ private void binaryMode(const int fd) {
     }
 }
 
-// readLine reads bytes from r one at a time until '\n' or the end of the data:
-// true and the line (without the trailing newline), or false when there is no
-// more line. A read that fails fails readLine.
+// The next line of `r`, without its `\n`: `true` and the line, or `false` and `""` when there is
+// no more. An empty line is `true` and `""`; a last line without `\n` is `true` and its text. A
+// `\r` before the `\n` stays in the line. A read that fails fails `readLine`.
+//
+// It reads one byte at a time: for a long file put a buffer in front with `readerNew`, and use
+// `bufReadLine`.
+//
+// ```fly
+// import fly.os.io
+// import fly.os.io.Reader
+//
+// Reader r = io.stdin()
+// bool more = false
+// string line = ""
+// more, line = io.readLine(r)
+// delete r
+// ```
 public bool, string readLine(const Reader r) {
     string res = ""
     int cap = 256
@@ -647,9 +784,8 @@ public bool, string readLine(const Reader r) {
     return true, res
 }
 
-// readLines — every line left in r, without its newline, until the end of the data.
-// The caller deletes the list. A read that fails fails readLines, with nothing left
-// to delete.
+// Every line left in `r`, each as `readLine` gives it. The caller deletes the list. A read that
+// fails fails `readLines`, with nothing left to delete.
 public List<string> readLines(const Reader r) {
     List<string> res = new List<string>()
     bool more = true
@@ -669,14 +805,12 @@ public List<string> readLines(const Reader r) {
     return res
 }
 
-// writeAll writes all bytes of buf to w in a single call. A write that fails
-// fails writeAll.
+// Write the `buf.size` bytes of `buf` to `w`. A write that fails fails `writeAll`.
 public void writeAll(const Writer w, Buf buf) {
     w.write(buf, buf.size)
 }
 
-// writeString writes the bytes of Fly string s to Writer w. A write that fails
-// fails writeString.
+// Write the bytes of `s` to `w`. A write that fails fails `writeString`.
 public void writeString(const Writer w, const string s) {
     pointer ptr = 0
     int size = 0
@@ -690,8 +824,8 @@ public void writeString(const Writer w, const string s) {
     w.write(buf, size_u)
 }
 
-// readerNew wraps inner in a BufReader with an internal buffer of cap bytes
-// (cap 0 → a 4 KiB default).
+// A `BufReader` that reads `inner` through a buffer of `cap` bytes; a `cap` of 0 is 4 KiB. The
+// caller closes and deletes it, then deletes `inner`.
 public BufReader readerNew(const Reader inner, const ulong cap) {
     pointer want = cap
     if want == 0 {
@@ -708,10 +842,12 @@ public BufReader readerNew(const Reader inner, const ulong cap) {
     return r
 }
 
-// peek returns up to n bytes from the BufReader WITHOUT consuming them. The
-// returned Buf BORROWS the reader's internal storage: it is valid only until the
-// next read/fill/close and must not be freed by the caller. A short result (or
-// size 0 at EOF) is normal — peek never spans more than one bufferful.
+// The next bytes of `r`, up to `n`, **without taking them**: the next read gives them again. A
+// short result is normal, since only what is in the buffer is given, and it is refilled only
+// when it is empty; a `size` of 0 is the end of the data.
+//
+// The `Buf` borrows the bytes of the reader: it is valid until the next read, `fill` or close,
+// and must not be freed.
 public Buf peek(const BufReader r, const ulong n) {
     Buf res = new Buf()
     if r.available() == 0 {
@@ -729,23 +865,22 @@ public Buf peek(const BufReader r, const ulong n) {
     return res
 }
 
-// fill refills the BufReader's internal buffer from its inner Reader once the
-// buffered bytes have all been consumed. A no-op while data is still pending.
+// Read a bufferful from the reader inside when every byte of the buffer has been taken. It does
+// nothing while some are left.
 public void fill(const BufReader r) {
     if r.available() == 0 {
         r.refill()
     }
 }
 
-// bufReadLine reads one newline-terminated line from a BufReader: true and the
-// line WITHOUT the trailing LF (a trailing CR is dropped too, so CRLF input
-// works), or false when there is no more line. Spans refills, so a line may
-// exceed the buffer size. A read that fails fails bufReadLine.
+// The next line of `r`, without its `\n`, nor a `\r` before it: `true` and the line, or `false`
+// and `""` when there is no more. An empty line is `true` and `""`. A line may be longer than
+// the buffer. A read that fails fails `bufReadLine`.
 public bool, string bufReadLine(const BufReader r) {
     string res = ""
-    pointer cap = 128
+    // The line is looked for in the bytes the reader holds and copied once (fly-lang/fly#562);
+    // `acc` grows only for a line that goes past the end of the reader's buffer.
     pointer acc = 0
-    runtime.str_alloc(cap, acc)
     pointer len = 0
     bool ended = false
     bool done = false
@@ -756,7 +891,9 @@ public bool, string bufReadLine(const BufReader r) {
                 got = r.refill()
             }
             if error {
-                runtime.str_free(acc)
+                if acc != 0 {
+                    runtime.str_free(acc)
+                }
                 fail error
             }
             if got == 0 {
@@ -765,19 +902,35 @@ public bool, string bufReadLine(const BufReader r) {
             }
         }
         if done == false {
-            byte b = 0
-            r.takeByte(b)
-            if b == 10 {
+            pointer at = r.bufAt()
+            pointer n = r.available()
+            // the C library looks for the end of the line several bytes at a time
+            // (fly-lang/fly#567)
+            ulong size = n
+            pointer hit = 0
+            runtime.memchr(at, 10, size, hit)
+            pointer k = n
+            bool found = false
+            if hit != 0 {
+                k = hit - at
+                found = true
+            }
+            if k > 0 {
+                if acc == 0 {
+                    runtime.str_alloc(k, acc)
+                } else {
+                    pointer bigger = 0
+                    runtime.str_realloc(acc, len + k, bigger)
+                    acc = bigger
+                }
+                llvm.memcpy(acc + len, at, k)
+                len = len + k
+            }
+            if found {
+                r.skip(k + 1)
                 done = true
             } else {
-                if len == cap {
-                    pointer bigger = 0
-                    runtime.str_realloc(acc, cap * 2, bigger)
-                    acc = bigger
-                    cap = cap * 2
-                }
-                llvm.ptrPokeByte(acc, len, b)
-                len = len + 1
+                r.skip(k)
             }
         }
     }
@@ -790,19 +943,18 @@ public bool, string bufReadLine(const BufReader r) {
         }
     }
     if len == 0 {
-        runtime.str_free(acc)
+        if acc != 0 {
+            runtime.str_free(acc)
+        }
         return ended == false, res
     }
-    if len < cap {
-        runtime.str_realloc(acc, len, acc)
-    }
-    int n = (int)len
-    llvm.strMake(acc, n, res)
+    int size = (int)len
+    llvm.strMake(acc, size, res)
     return true, res
 }
 
-// writerNew wraps inner in a BufWriter with an internal buffer of cap bytes
-// (cap 0 → a 4 KiB default).
+// A `BufWriter` that writes to `inner` through a buffer of `cap` bytes; a `cap` of 0 is 4 KiB.
+// The caller closes and deletes it, then deletes `inner`.
 public BufWriter writerNew(const Writer inner, const ulong cap) {
     pointer want = cap
     if want == 0 {
@@ -818,42 +970,44 @@ public BufWriter writerNew(const Writer inner, const ulong cap) {
     return w
 }
 
-// bufWrite writes the valid bytes of buf into the BufWriter, flushing to the
-// inner Writer as the internal buffer fills.
+// Add the `buf.size` bytes of `buf` to `w`, which sends them to the writer inside each time its
+// buffer is full. Fails when the writer inside does.
 public void bufWrite(const BufWriter w, Buf buf) {
     w.write(buf, buf.size)
 }
 
-// bufFlush drains the BufWriter's internal buffer into its inner Writer.
+// Send the bytes that `w` holds to the writer inside, then flush that too: over a `File`, it
+// waits for the disk. Fails when the writer inside does.
 public void bufFlush(const BufWriter w) {
     w.flush()
 }
 
-// bufRead — read up to n bytes from a BufReader into buf. Free-function form of
-// BufReader.read; see the ABI note on BufReader for why callers outside this
-// namespace must use these wrappers rather than the methods.
+// Take up to `n` bytes of `r` into `buf`. Returns how many, 0 at the end of the data; fewer than
+// `n` are normal. Fails when the reader inside does.
 public long bufRead(const BufReader r, Buf buf, const ulong n) {
     return r.read(buf, n)
 }
 
-// bufAvailable — bytes currently buffered and not yet consumed.
+// How many bytes are in the buffer of `r` and not yet taken.
 public ulong bufAvailable(const BufReader r) {
     return (ulong)r.available()
 }
 
-// bufClose — release the read-ahead buffer and close the inner Reader.
+// Release the buffer of `r` and close the reader inside. `r` itself goes with `delete`.
 public void bufClose(const BufReader r) {
     r.close()
 }
 
-// bufWriterClose — flush anything pending, release the buffer, close the inner
-// Writer. Always prefer this over dropping the writer: buffered bytes would be lost.
+// Send the bytes that `w` holds to the writer inside, release the buffer and close the writer
+// inside. When the bytes cannot be written it fails, with the buffer released and the writer
+// inside closed all the same. `w` itself goes with `delete`.
 public void bufWriterClose(const BufWriter w) {
     w.close()
 }
 
-// copy copies all bytes from Reader src to Writer dst using an 8 KiB chunk buffer.
-// Returns the total byte count. A read or a write that fails fails copy.
+// Copy everything left in `src` to `dst`, and return how many bytes that was. It closes neither,
+// and does not flush `dst`. A read or a write that fails fails `copy`; what was written before it
+// stays written.
 public long copy(const Reader src, const Writer dst) {
     int chunk_sz = 8192
     pointer tmp = 0
@@ -889,9 +1043,8 @@ public long copy(const Reader src, const Writer dst) {
     return total
 }
 
-// copyN copies at most n bytes from src to dst using an 8 KiB chunk buffer.
-// Stops at n bytes or EOF, whichever comes first, and returns the count. A read or
-// a write that fails fails copyN.
+// Copy at most `n` bytes from `src` to `dst`, and return how many that was: fewer than `n` when
+// the data ended first. Fails as `copy` does.
 public long copyN(const Reader src, const Writer dst, const ulong n) {
     int chunk_sz = 8192
     pointer tmp = 0
@@ -936,13 +1089,12 @@ public long copyN(const Reader src, const Writer dst, const ulong n) {
     return total
 }
 
-// pipe copies all bytes from pipe_r to pipe_w until EOF.
-// Returns the total number of bytes copied (same as copy).
+// The same as `copy`.
 public long pipe(const Reader pipe_r, const Writer pipe_w) {
     return copy(pipe_r, pipe_w)
 }
 
-// writeNL writes a single newline byte (0x0A) to w.
+// Write a newline, the byte `0x0A`, to `w`. A write that fails fails `writeNL`.
 public void writeNL(const Writer w) {
     pointer buf = 0
     runtime.mem_alloc(1, buf)
@@ -981,22 +1133,24 @@ private void printTo(const int fd, const string s, const bool nl) {
     runtime.mem_free(line, total)
 }
 
-// printErr writes s to stderr (fd=2) without a trailing newline.
+// Write `s` to the standard error. It never fails, as `print`.
 public void printErr(const string s) {
     printTo(2, s, false)
 }
 
-// printErrLn writes s to stderr (fd=2) followed by a newline.
+// Write `s` and a newline to the standard error. It never fails, as `print`.
 public void printErrLn(const string s) {
     printTo(2, s, true)
 }
 
-// print writes s to stdout (fd=1) without a trailing newline.
+// Write `s` to the standard output. It never fails: an output that is closed or full is
+// ignored. On Windows `\n` is written as `\r\n`, unless `stdout` was called before.
 public void print(const string s) {
     printTo(1, s, false)
 }
 
-// printLn writes s to stdout (fd=1) followed by a newline.
+// Write `s` and a newline to the standard output, in one write, so the lines of two threads do
+// not mix. It never fails, as `print`.
 public void printLn(const string s) {
     printTo(1, s, true)
 }

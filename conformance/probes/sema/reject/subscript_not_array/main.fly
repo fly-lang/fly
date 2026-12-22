@@ -1,0 +1,6 @@
+// Only an array is indexed with '[]'.
+
+void main() {
+    int n = 3
+    int m = n[0]
+}

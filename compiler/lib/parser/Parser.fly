@@ -101,23 +101,25 @@ public ASTBinaryKind binKindFor(const string p) {
 // punctDiag — the diagnostic id for a missing/expected punctuator spelling.
 public DiagID punctDiag(const string p) {
     if p == "\{" {
-        return DiagID.err_parser_expected_lbrace
+        return DiagID.expected_left_brace
     }
     if p == ">" {
-        return DiagID.err_parser_expected_greater
+        return DiagID.expected_greater
     }
     if p == ")" {
-        return DiagID.err_parser_right_paren
+        return DiagID.unclosed_paren
     }
     if p == "]" {
-        return DiagID.err_parser_unclosed_bracket
+        return DiagID.unclosed_block
     }
     if p == "\}" {
-        return DiagID.err_parser_unclosed_bracket
+        return DiagID.unclosed_block
     }
-    return DiagID.err_parser_syntax_error
+    return DiagID.unexpected_token
 }
 
+// The parser of one source text. It stops at the first syntax error, which is in `getSink()`: the
+// methods below then return what they have, null included, and every loop ends on `hadErr`.
 public class Parser {
     bool header         // the text is a header: it starts with `// fly-abi` (HeaderGen)
     Lexer lx
@@ -173,7 +175,12 @@ public class Parser {
     int exprOps
     bool rangeOk             // the expression about to be parsed may be followed by `..`:
                              // the first bound of a for-in range (fly-lang/fly#396)
+    bool inHeader            // a control header is being parsed: a `{` after an
+                             // expression there opens the body (fly-lang/fly#530)
+    string untypedName       // untypedLambdaAhead: the first parameter's name
 
+    // Reads the first two tokens, and makes the pool of the file the active one until `parseModule`
+    // ends.
     public Parser(const string src) {
         // what the parser builds joins the pool of the file (fly-lang/fly#238)
         this.pool = new Pool()
@@ -247,13 +254,14 @@ public class Parser {
     // past the limit, where the level is not opened.
     public bool enterNest() {
         if this.nest >= this.nestLimit() {
-            this.reportErrAt(this.curLoc(), DiagID.err_parser_nesting_too_deep, "{this.nestLimit()}")
+            this.reportErrAt(this.curLoc(), DiagID.nesting_too_deep, "{this.nestLimit()}")
             return false
         }
         this.nest = this.nest + 1
         return true
     }
 
+    // Only after an `enterNest` that returned true.
     public void leaveNest() {
         this.nest = this.nest - 1
     }
@@ -276,11 +284,13 @@ public class Parser {
     public void countOp(const SourceLocation loc) {
         this.exprOps = this.exprOps + 1
         if this.exprOps > this.exprOpLimit() {
-            this.reportErrAt(loc, DiagID.err_parser_expr_too_long, "{this.exprOpLimit()}")
+            this.reportErrAt(loc, DiagID.expression_too_long, "{this.exprOpLimit()}")
         }
     }
 
     // ── token cursor ──────────────────────────────────────────────────────────
+    // Moves to the next token: `cur` becomes the old `nxt`. Tokens a probe gave back are read again
+    // before the lexer is asked for more.
     public void bump() {
         this.prevLine = this.curLine()
         this.cur = this.nxt
@@ -606,6 +616,59 @@ public class Parser {
         return isLambda
     }
 
+    // untypedLambdaAhead — cur is '(' where a value is read: `(a, b) {`, names
+    // only, is a lambda whose parameters have no type (fly-lang/fly#530), not an
+    // expression in parentheses followed by a block. Never in a control header,
+    // where `if x == (y) {` is a condition and its body. The first name is kept
+    // in untypedName.
+    public bool untypedLambdaAhead() {
+        if this.inHeader {
+            return false
+        }
+        this.probeFirst = true
+        Token t = this.lambdaTok()
+        bool isLambda = false
+        bool go = true
+        bool first = true
+        while go {
+            while t.kind == TokenKind.KEYWORD && this.lx.tokenText(t) == "const" {
+                t = this.lambdaTok()
+            }
+            if t.kind != TokenKind.IDENT {
+                go = false
+            } else {
+                if first {
+                    this.untypedName = this.lx.tokenText(t)
+                    first = false
+                }
+                t = this.lambdaTok()
+                if this.tokIs(t, ",") {
+                    t = this.lambdaTok()
+                } else {
+                    if this.tokIs(t, ")") {
+                        t = this.lambdaTok()
+                        isLambda = this.tokIs(t, "\{")
+                    }
+                    go = false
+                }
+            }
+        }
+        this.probeRestore()
+        return isLambda
+    }
+
+    // nxtLoc — where the token after the current one begins.
+    public SourceLocation nxtLoc() {
+        return slGetFileLocIn(this.nxt.offset(), this.sm)
+    }
+
+    // beginHeader — a control header begins: a `(` that wraps it all is an
+    // error, and a `{` after an expression in it opens the body.
+    public void beginHeader() {
+        this.inHeader = true
+        this.reportWrappedCond()
+    }
+
     // lambdaTok — the next token of the lambdaAhead probe: nxt first, then the
     // probed ones.
     public Token lambdaTok() {
@@ -730,6 +793,7 @@ public class Parser {
         this.bodyLocals = new List<string>()
         return l
     }
+    // Deletes the lists of the lambda and puts back the ones taken before it.
     public void restoreBody(const List<ASTReturnStmt> returns, const List<string> locals) {
         delete this.bodyReturns
         delete this.bodyLocals
@@ -850,7 +914,7 @@ public class Parser {
     // paren-less-condition error. Called at each control-structure condition site.
     public void reportWrappedCond() {
         if this.curIsPunct("(") && this.parenCondIsWrapped() {
-            this.reportErr(DiagID.err_parser_paren_wrapped_cond)
+            this.reportErr(DiagID.parenthesized_condition)
         }
     }
     public bool curIsEof() {
@@ -892,12 +956,12 @@ public class Parser {
             if c == 92 {
                 i = stringscan.scanEscapeEnd(p, s1, i)
             } elsif c == 125 {
-                this.reportErrAt(slGetFileLocIn(i, this.sm), DiagID.err_parser_interp_lone_brace, "")
+                this.reportErrAt(slGetFileLocIn(i, this.sm), DiagID.lone_closing_brace, "")
                 bad = true
             } elsif c == 123 {
                 int e = stringscan.scanInterp(p, s1, i + 1)
                 if e < 0 {
-                    this.reportErrAt(slGetFileLocIn(i, this.sm), DiagID.err_parser_interp_unclosed, "")
+                    this.reportErrAt(slGetFileLocIn(i, this.sm), DiagID.unclosed_interpolation, "")
                     bad = true
                 } else {
                     texts.add(this.decodeEscapes(this.lx.spanText(seg, i)))
@@ -948,7 +1012,7 @@ public class Parser {
             k = k + 1
         }
         if k == close {
-            this.reportErrAt(slGetFileLocIn(open, this.sm), DiagID.err_parser_interp_empty, "")
+            this.reportErrAt(slGetFileLocIn(open, this.sm), DiagID.empty_interpolation, "")
             return null
         }
         Token savedCur = this.cur
@@ -972,10 +1036,10 @@ public class Parser {
                     string text = this.lx.spanText(this.cur.end, close)
                     format = ASTFormat.parse(text)
                     if format == null {
-                        this.reportErrAt(this.curLoc(), DiagID.err_parser_interp_format, text)
+                        this.reportErrAt(this.curLoc(), DiagID.bad_format, text)
                     }
                 } else {
-                    this.reportErr(DiagID.err_parser_interp_trailing)
+                    this.reportErr(DiagID.interpolation_trailing)
                 }
             }
         }
@@ -1044,7 +1108,7 @@ public class Parser {
                     if xe > n {
                         xe = n
                     }
-                    this.reportErrStr(DiagID.err_parser_bad_escape, str.substring(text, i, xe))
+                    this.reportErrStr(DiagID.bad_escape, str.substring(text, i, xe))
                     fly.runtime.str_free(buf)
                     return text
                 }
@@ -1075,7 +1139,7 @@ public class Parser {
                     if ue > n {
                         ue = n
                     }
-                    this.reportErrStr(DiagID.err_parser_bad_escape, str.substring(text, i, ue))
+                    this.reportErrStr(DiagID.bad_escape, str.substring(text, i, ue))
                     fly.runtime.str_free(buf)
                     return text
                 }
@@ -1083,7 +1147,7 @@ public class Parser {
                 i = j + 1
                 continue
             } else {
-                this.reportErrStr(DiagID.err_parser_bad_escape, str.substring(text, i, i + 2))
+                this.reportErrStr(DiagID.bad_escape, str.substring(text, i, i + 2))
                 fly.runtime.str_free(buf)
                 return text
             }
@@ -1097,17 +1161,16 @@ public class Parser {
     }    public string curText() {
         return this.lx.tokenText(this.cur)
     }
+    // A new location at each call, in the pool of the file.
     public SourceLocation curLoc() {
         return slGetFileLocIn(this.cur.offset(), this.sm)
     }
     public int curLine() {
         return this.sm.getLineNumber(this.cur.getLoc())
     }
+    // The line of the last token consumed, 0 at the start of the file.
     public int prevTokenLine() {
         return this.prevLine
-    }
-    public int curCol() {
-        return this.sm.getColumnNumber(this.cur.getLoc())
     }
 
     // curKind / curIs — bridge the pragmatic Lexer's coarse token to the fine-grained
@@ -1181,6 +1244,8 @@ public class Parser {
         delete this.bodyLocals
         this.bodyLocals = new List<string>()
     }
+    // Gives `f` what was collected since `beginBody`, and starts the lists again. With a null `f`
+    // nothing happens, and the lists stay.
     public void endBody(const ASTFunction f) {
         if f == null {
             return
@@ -1222,6 +1287,7 @@ public class Parser {
         return this.diags.hasErrorOccurred()
     }
 
+    // Before `parseModule`: what is parsed while it is off is not recorded.
     public void setRecordBlocks(const bool on) {
         this.recordBlocks = on
     }
@@ -1257,6 +1323,7 @@ public class Parser {
         return this.paramGroupId
     }
 
+    // A parameter of the list `group` starts at the current token.
     public void noteParam(const int group) {
         if this.recordBlocks {
             this.paramStarts.add(this.curLoc().getOffset())
@@ -1324,12 +1391,12 @@ public class Parser {
     // would make the program unreadable and the word unusable as a statement.
     public void checkDeclName() {
         if this.cur.kind == TokenKind.KEYWORD {
-            this.reportErrStr(DiagID.err_parser_reserved_name, this.curText())
+            this.reportErrStr(DiagID.reserved_word, this.curText())
         }
         // `_` discards a value in a multi-assignment: it names nothing
         // (fly-lang/fly#391)
         if str.equals(this.curText(), "_") {
-            this.reportErr(DiagID.err_parser_discard_name)
+            this.reportErr(DiagID.discard_declared)
         }
     }
     // noteMix — record an ambiguous operator mix (ParserExpr.checkMix). It is a rule
@@ -1362,13 +1429,15 @@ public class Parser {
     }
 
     // noteDecl — a declaration rule broken at `loc` (fly-lang/fly#340): `kind` "t"
-    // something declared twice (`arg` the whole message), "e" an enum with no
-    // constant (`arg` its name), "g" an empty type parameter list. Reported with
-    // the mixes, so the parse goes on and reports nothing else for it. `arg`
-    // holds no ';'.
-    public void noteDecl(const SourceLocation loc, const string kind, const string arg) {
+    // a modifier written twice, "v" a second visibility modifier (`arg` the
+    // modifier), "k" a constant declared twice in an enum (`arg` the constant,
+    // `arg2` the enum), "p" a parameter declared twice (`arg` its name), "b" a second
+    // constraint, "e" an enum with no constant (`arg` its name), "g" an empty type
+    // parameter list. Reported with the mixes, so the parse goes on and reports
+    // nothing else for it. `arg` and `arg2` hold no ';'.
+    public void noteDecl(const SourceLocation loc, const string kind, const string arg, const string arg2 = "") {
         this.mixLocs.add(loc)
-        this.mixArgs.add("{kind};{arg};")
+        this.mixArgs.add("{kind};{arg};{arg2}")
     }
 
     // noteNumber — a number literal `text` at `loc` that is not one (fly-lang/fly#332):
@@ -1396,28 +1465,36 @@ public class Parser {
             string rest = str.substring(e, s1 + 1, str.len(e))
             int s2 = 0
             _, s2 = str.find(rest, ";")
-            DiagID id = DiagID.err_parser_mixed_operators
+            DiagID id = DiagID.mixed_operators
             if str.startsWith(e, "c") {
-                id = DiagID.err_parser_comparison_operand
+                id = DiagID.comparison_precedence
             } elsif str.startsWith(e, "r") {
-                id = DiagID.err_parser_removed_alloc
+                id = DiagID.removed_allocation
             } elsif str.startsWith(e, "d") {
-                id = DiagID.err_parser_enum_destructor
+                id = DiagID.enum_destructor
             } elsif str.startsWith(e, "t") {
-                id = DiagID.err_parser_declared_twice
+                id = DiagID.modifier_twice
+            } elsif str.startsWith(e, "v") {
+                id = DiagID.visibility_twice
+            } elsif str.startsWith(e, "k") {
+                id = DiagID.duplicate_enum_constant
+            } elsif str.startsWith(e, "p") {
+                id = DiagID.duplicate_parameter
+            } elsif str.startsWith(e, "b") {
+                id = DiagID.constraint_twice
             } elsif str.startsWith(e, "e") {
-                id = DiagID.err_parser_empty_enum
+                id = DiagID.empty_enum
             } elsif str.startsWith(e, "g") {
-                id = DiagID.err_parser_empty_type_params
+                id = DiagID.empty_type_parameters
             } elsif str.startsWith(e, "n") {
-                id = DiagID.err_parser_bad_number
+                id = DiagID.bad_number
             } elsif str.startsWith(e, "o") {
-                id = DiagID.err_parser_number_range
+                id = DiagID.number_range
             }
             DiagnosticBuilder b = this.diags.report(this.mixLocs.get(i), id)
             b.addStr(str.substring(rest, 0, s2))
-            bool twoArgs = id == DiagID.err_parser_mixed_operators || id == DiagID.err_parser_comparison_operand
-            if twoArgs || id == DiagID.err_parser_number_range {
+            bool twoArgs = id == DiagID.mixed_operators || id == DiagID.comparison_precedence
+            if twoArgs || id == DiagID.number_range || id == DiagID.duplicate_enum_constant {
                 b.addStr(str.substring(rest, s2 + 1, str.len(rest)))
             }
             b.emit()
@@ -1436,6 +1513,8 @@ public class Parser {
         this.lastBinOp = op
     }
 
+    // An error at the current token with one argument for its message; the first-error rule of
+    // `reportErr` holds.
     public void reportErrStr(const DiagID id, const string arg) {
         this.reportErrAt(this.curLoc(), id, arg)
     }
@@ -1452,6 +1531,7 @@ public class Parser {
         return false
     }
 
+    // Consumes `p`; anything else is an error, and the token stays.
     public void expectPunct(const string p) {
         if this.curIsPunct(p) {
             this.bump()
@@ -1498,15 +1578,19 @@ public class Parser {
         }
         this.reportErr(punctDiag(">"))
     }
+    // Consumes the keyword `w`; anything else is an error, and the token stays.
     public void expectKw(const string w) {
         if this.curIsKw(w) {
             this.bump()
         } else {
-            this.reportErr(DiagID.err_parser_syntax_error)
+            this.reportErr(DiagID.unexpected_token)
         }
     }
 
     // ── ParseModule ───────────────────────────────────────────────────────────
+    // The whole file, up to its end or to the first error. Never null: with an error (`isSuccess`)
+    // the module holds what came before it. The tree goes with the parser unless `takeTree` is
+    // called.
     public ASTModule parseModule(const string name) {
         // `name` is the caller's identity for this buffer (the source path in the
         // Frontend): adopt it so parse diagnostics carry the real file instead of
@@ -1515,13 +1599,17 @@ public class Parser {
         ASTModule m = ASTBuilder.CreateModule(this.curLoc(), name)
         this.module = m
         bool namespaceSeen = false
+        bool declSeen = false       // an import or a declaration: a namespace after it is an error
         bool go = true
         while go {
             if this.curIsEof() {
                 go = false
             } elsif this.curIsKw("namespace") {
                 if namespaceSeen {
-                    this.reportErr(DiagID.err_parser_multiple_namespace)
+                    this.reportErr(DiagID.namespace_twice)
+                    go = false
+                } elsif declSeen {
+                    this.reportErr(DiagID.namespace_not_first)
                     go = false
                 } else {
                     ASTNameSpace _ns = this.parseNameSpace()
@@ -1529,6 +1617,7 @@ public class Parser {
                 }
             } else {
                 this.parseNode(m)
+                declSeen = true
                 if this.hadErr() {
                     go = false
                 }
@@ -1587,6 +1676,7 @@ public class Parser {
     }
 
     // ── ParseNameSpace / ParseNames ───────────────────────────────────────────
+    // `namespace a.b.c`. The node joins the module by itself.
     public ASTNameSpace parseNameSpace() {
         SourceLocation loc = this.curLoc()
         this.expectKw("namespace")
@@ -1615,7 +1705,7 @@ public class Parser {
                     go = false
                 }
             } else {
-                this.reportErr(DiagID.err_parser_identifier_expected)
+                this.reportErr(DiagID.expected_name)
                 go = false
             }
         }
@@ -1623,6 +1713,8 @@ public class Parser {
     }
 
     // ── ParseImport ───────────────────────────────────────────────────────────
+    // `import a.b`, `import a.b.*`, `import a.b as c`. The node joins the module by itself; the
+    // parser accepts an alias after `.*` too.
     public ASTImport parseImport() {
         SourceLocation loc = this.curLoc()
         this.expectKw("import")
@@ -1635,15 +1727,18 @@ public class Parser {
             this.bump()
             wildcard = true
         }
-        // alias: 'as' name
+        // alias: 'as' name, never with a wildcard
         if this.curIsKw("as") {
+            if wildcard {
+                this.reportErrAt(loc, DiagID.alias_with_wildcard, "")
+            }
             this.bump()
             if this.curIsNamePart() {
                 ASTName a = ASTBuilder.CreateName(this.curText(), this.curLoc())
                 alias.add(a)
                 this.bump()
             } else {
-                this.reportErr(DiagID.err_parser_identifier_expected)
+                this.reportErr(DiagID.expected_name)
             }
         }
         return ASTBuilder.CreateImport(this.module, loc, names, alias, wildcard)
@@ -1716,14 +1811,11 @@ public class Parser {
             ASTModifier m = mods.get(i)
             ASTModifierKind mk = m.getModifierKind()
             if mk == k {
-                this.noteDecl(this.curLoc(), "t",
-                    str.concat(str.concat("modifier '", this.curText()), "' is written twice"))
+                this.noteDecl(this.curLoc(), "t", this.curText())
                 return
             }
             if vis && this.isVisibility(mk) {
-                this.noteDecl(this.curLoc(), "t",
-                    str.concat(str.concat("modifier '", this.curText()),
-                        "': a declaration has at most one of 'public', 'private' and 'protected'"))
+                this.noteDecl(this.curLoc(), "v", this.curText())
                 return
             }
             i = i + 1
@@ -1736,6 +1828,8 @@ public class Parser {
     }
 
     // ── ParseNode (top-level declaration dispatch) ───────────────────────────
+    // One import or one declaration at the top level of the file, modifiers first. What cannot
+    // begin a declaration is an error, and its token is not consumed.
     public void parseNode(const ASTModule m) {
         // Nodes self-register into `this.module` via ASTBuilder.Create*.
         if this.curIsKw("import") {
@@ -1755,7 +1849,7 @@ public class Parser {
         // cannot begin a type does not begin one: say what the file holds there.
         if this.curIsBuiltinType() == false && this.cur.kind != TokenKind.IDENT && this.curIsEof() == false &&
                 this.curIsPunct("(") == false {
-            this.reportErrStr(DiagID.err_parser_unexpected_top_level_token, this.curText())
+            this.reportErrStr(DiagID.unexpected_top_level, this.curText())
             delete mods
             return
         }
@@ -1767,6 +1861,7 @@ public class Parser {
     }
 
     // ── ParseType ─────────────────────────────────────────────────────────────
+    // `void` and `error` count as types here. The words are those of `isBuiltinTypeWord`.
     public bool curIsBuiltinType() {
         return this.curIsKw("void") || this.curIsKw("bool") || this.curIsKw("byte")
            || this.curIsKw("short") || this.curIsKw("ushort") || this.curIsKw("int")
@@ -1776,6 +1871,8 @@ public class Parser {
            || this.curIsKw("string") || this.curIsKw("error")
     }
 
+    // One type keyword, consumed. Only after `curIsBuiltinType`: any other token is taken for
+    // `error`.
     public ASTType parseBuiltinType() {
         SourceLocation loc = this.curLoc()
         if this.curIsKw("void") {
@@ -1838,6 +1935,8 @@ public class Parser {
         return ASTBuilder.CreateErrorType(loc)
     }
 
+    // A type: builtin, function type or qualified name, with its type arguments and its array
+    // dimensions. null, with an error, when the current token begins none.
     public ASTType parseType() {
         SourceLocation loc = this.curLoc()
         ASTType t = null
@@ -1867,7 +1966,7 @@ public class Parser {
             }
             t = nt
         } else {
-            this.reportErr(DiagID.err_parser_invalid_type)
+            this.reportErr(DiagID.expected_type)
             return null
         }
         // Array suffix: T[ size? ], once per dimension. The dimensions read in
@@ -1960,9 +2059,6 @@ public class Parser {
         return new ASTFunctionType(loc, sig)
     }
 
-    // ── ParseParams ───────────────────────────────────────────────────────────
-    // ── ParseTypeParams ───────────────────────────────────────────────────────
-    // Generic type parameter declarations: `<T, U : Bound>`. The bound is parsed
     // ── ParseTypeParams / ParseParams ─────────────────────────────────────────
     // Delegated to the ParserFunction companion (ParserFunction.fly).
     public List<ASTType> parseTypeParams() {
@@ -2049,14 +2145,33 @@ public class Parser {
         return nextDecl == false
     }
 
+    // bridgeHeader — is this the header of fly.llvm or fly.runtime, whose functions are
+    // written without a return type?
+    bool bridgeHeader() {
+        ASTNameSpace ns = this.module.getNameSpace()
+        if ns == null {
+            return false
+        }
+        List<ASTName> nn = ns.getNames()
+        if nn.size() != 2 || nn.get(0).getName() != "fly" {
+            return false
+        }
+        string last = nn.get(1).getName()
+        return last == "llvm" || last == "runtime"
+    }
+
     // ── ParseFunction ─────────────────────────────────────────────────────────
+    // A function at the top level, its modifiers already read: `T name(…)`, `T, U name(…)` or
+    // `name(…)`, which returns nothing. The body may be missing, as in a header. null, with an
+    // error, when the name is missing or no parameter list follows it.
     public ASTFunction parseFunction(const List<ASTModifier> mods) {
         SourceLocation loc = this.curLoc()
         // bridge-header style (llvm.fly.h / runtime.fly.h): `public name(params)`
         // or `public name<T>(params)` — a bare IDENT whose declaration reaches
         // `(` with no name in between declares a VOID function with the return
         // type omitted. Without this the whole header module fails to parse and
-        // is silently dropped (fly.llvm was never registered, V4).
+        // is silently dropped (fly.llvm was never registered, V4). Anywhere else
+        // the return type is missing, an error (Reference 5.1).
         if this.cur.kind == TokenKind.IDENT {
             bool headerFn = this.nxtIsPunct("(")
             if headerFn == false {
@@ -2070,6 +2185,9 @@ public class Parser {
             if headerFn {
                 string hn = this.curText()
                 SourceLocation hnloc = this.curLoc()   // the NAME token
+                if this.bridgeHeader() == false {
+                    this.reportErrAt(hnloc, DiagID.missing_return_type, hn)
+                }
                 this.bump()
                 List<ASTType> htp = new List<ASTType>()
                 if this.curIsPunct("<") {
@@ -2118,13 +2236,13 @@ public class Parser {
             nm = this.curText()
             this.bump()
         } else {
-            this.reportErr(DiagID.err_parser_identifier_expected)
+            this.reportErr(DiagID.expected_name)
             delete retTypes
             return null
         }
         // `int calls = 0` at top level: a type and a name, then no parameters
         if this.curIsPunct("(") == false && this.curIsPunct("<") == false {
-            this.reportErrAt(nloc, DiagID.err_parser_top_level_variable, "")
+            this.reportErrAt(nloc, DiagID.top_level_variable, "")
             delete retTypes
             return null
         }
@@ -2172,11 +2290,6 @@ public class Parser {
         return ParserClass.parse(this, mods)
     }
 
-    // parseClassMember — a constructor, method, or attribute.
-    public void parseClassMember(const ASTClass c, const string className) {
-        ParserClass.parseMember(this, c, className)
-    }
-
     // ── ParseEnum ─────────────────────────────────────────────────────────────
     // parseEnum — delegated to the ParserEnum companion (ParserEnum.fly).
     public ASTEnum parseEnum(const List<ASTModifier> mods) {
@@ -2184,6 +2297,8 @@ public class Parser {
     }
 
     // ── ParseBlock / ParseStmt ───────────────────────────────────────────────
+    // `{ … }`, both braces consumed. The block is not added to the one around it: that is for the
+    // caller.
     public ASTBlockStmt parseBlock() {
         SourceLocation loc = this.curLoc()
         ASTBlockStmt block = ASTBuilder.CreateBlockStmt(loc)
@@ -2215,6 +2330,8 @@ public class Parser {
         this.leaveNest()
     }
 
+    // The statement itself, told apart by its first tokens and added to `block`. What is neither a
+    // keyword nor a declaration is an expression.
     public void parseStmtIn(const ASTBlockStmt block) {
         this.noteStmt(block)
         if this.curIsKw("return") {
@@ -2290,12 +2407,14 @@ public class Parser {
     }
 
     // ── for: C-style `for init; cond; post { }` or for-in `for x in coll { }` ──
+    // The two forms differ in the variable: for-in names one that the loop declares, the other
+    // takes any declarations. A body of one statement needs no braces, except after for-in.
     public void parseFor(const ASTBlockStmt block) {
         SourceLocation loc = this.curLoc()
         this.expectKw("for")
         // A wrapped header — `for (x in l) {` or `for (init; cond; post) {` — is rejected:
         // Fly for-headers are paren-less, like the other control structures.
-        this.reportWrappedCond()
+        this.beginHeader()
         // for-in: `ident in expr { body }`
         if this.curIsIdent() && this.nxtIsKw("in") {
             this.checkDeclName()
@@ -2311,6 +2430,7 @@ public class Parser {
                 last = this.parseExpr()
             }
             this.rangeOk = false
+            this.inHeader = false
             ASTBlockStmt inBody = this.parseBlock()
             ASTLoopInStmt li = new ASTLoopInStmt(loc, item, lst, inBody)
             li.setRangeEnd(last)
@@ -2357,6 +2477,7 @@ public class Parser {
             }
         }
         this.transferStmts(postBlock, s, false)
+        this.inHeader = false
         ASTBlockStmt body = this.parseBlockOrStmt()
         s.setLoop(body)
         block.addContent(s)
@@ -2379,12 +2500,15 @@ public class Parser {
     }
 
     // ── switch: `switch e { case v: stmts break  default: stmts }` ────────────
+    // A `case` with several values becomes one case for each, all but the last with an empty body
+    // and marked shared. A `break` stays in the body as a statement.
     public void parseSwitch(const ASTBlockStmt block) {
         SourceLocation loc = this.curLoc()
         this.expectKw("switch")
         ASTSwitchStmt s = new ASTSwitchStmt(loc)
-        this.reportWrappedCond()
+        this.beginHeader()
         ASTExpr disc = this.parseExpr()
+        this.inHeader = false
         s.setExpr(disc)
         // the layout record of the switch's braces (see caseBodies): not in the tree
         ASTBlockStmt layout = null
@@ -2421,7 +2545,7 @@ public class Parser {
                 s.addCase(c)
             } elsif this.curIsKw("default") {
                 if sawDefault {
-                    this.reportErr(DiagID.err_parser_syntax_default_error)
+                    this.reportErr(DiagID.duplicate_default)
                 }
                 sawDefault = true
                 SourceLocation dloc = this.curLoc()
@@ -2486,12 +2610,15 @@ public class Parser {
         }
     }
 
-    // ── fail: `fail [code [, msg]]`, a third operand for Sema to refuse ─────────────────────────────────
+    // ── fail: `fail [code [, msg]]`, a third operand is an error ─────────────────────────────────────────
+    // The operands may begin on the next line: whatever can begin an expression after `fail` is
+    // read as its first one.
     public void parseFail(const ASTBlockStmt block) {
         SourceLocation loc = this.curLoc()
+        int kwLine = this.curLine()
         this.expectKw("fail")
         ASTFailStmt s = ASTBuilder.CreateFailStmt(block, loc)
-        if this.startsExpr() {
+        if this.curLine() == kwLine && this.startsExpr() {
             ASTExpr e1 = this.parseExpr()
             s.setFirstExpr(e1)
             if this.curIsPunct(",") {
@@ -2499,12 +2626,7 @@ public class Parser {
                 ASTExpr e2 = this.parseExpr()
                 s.setSecondExpr(e2)
                 if this.curIsPunct(",") {
-                    this.bump()
-                    ASTExpr e3 = this.parseExpr()
-                    s.setThirdExpr(e3)
-                    if this.curIsPunct(",") {
-                        this.reportErr(DiagID.err_parser_fail_too_many_expr)
-                    }
+                    this.reportErr(DiagID.fail_too_many_values)
                 }
             }
         }
@@ -2522,6 +2644,7 @@ public class Parser {
     }
 
     // ── handle: `handle { body }` ─────────────────────────────────────────────
+    // The `{` is required: a single statement is not a body here.
     public void parseHandle(const ASTBlockStmt block) {
         SourceLocation loc = this.curLoc()
         this.expectKw("handle")
@@ -2530,6 +2653,7 @@ public class Parser {
     }
 
     // ── test: `test { body }` ─────────────────────────────────────────────────
+    // As `handle`, with the braces required.
     public void parseTest(const ASTBlockStmt block) {
         SourceLocation loc = this.curLoc()
         this.expectKw("test")
@@ -2549,7 +2673,7 @@ public class Parser {
         this.expectKw("case")
 
         if this.curIsStringLit() == false {
-            this.reportErr(DiagID.err_parser_syntax_error)
+            this.reportErr(DiagID.unexpected_token)
             return
         }
         // Record the label's text (curText of the STRING token, cooked) before the
@@ -2584,25 +2708,25 @@ public class Parser {
         int line = this.curLine()
         this.bump()                                     // expect
         if this.curLine() != line {
-            this.reportErr(DiagID.err_parser_case_expect)
+            this.reportErr(DiagID.bad_case_expect)
             return
         }
         if this.curIsIdent() && str.equals(this.curText(), "crash") {
             this.bump()
             if this.curLine() == line && this.curIsPunct(",") {
-                this.reportErr(DiagID.err_parser_case_expect_crash_message)
+                this.reportErr(DiagID.case_expect_crash_message)
                 return
             }
             c.setExpect(2, 0, "")
             return
         }
         if this.curIsKw("fail") == false {
-            this.reportErr(DiagID.err_parser_case_expect)
+            this.reportErr(DiagID.bad_case_expect)
             return
         }
         this.bump()                                     // fail
         if this.curLine() != line || this.curIsNumber() == false {
-            this.reportErr(DiagID.err_parser_case_expect_code)
+            this.reportErr(DiagID.case_expect_code)
             return
         }
         int code = 0
@@ -2610,7 +2734,7 @@ public class Parser {
             code = str.toInt(this.curText())
         }
         if error || code <= 0 {
-            this.reportErr(DiagID.err_parser_case_expect_code)
+            this.reportErr(DiagID.case_expect_code)
             return
         }
         this.bump()
@@ -2618,7 +2742,7 @@ public class Parser {
         if this.curLine() == line && this.curIsPunct(",") {
             this.bump()
             if this.curLine() != line || this.curIsStringLit() == false {
-                this.reportErr(DiagID.err_parser_case_expect)
+                this.reportErr(DiagID.bad_case_expect)
                 return
             }
             message = this.curStringValue()
@@ -2636,7 +2760,7 @@ public class Parser {
         int kwLine = this.curLine()
         this.expectKw("delete")
         if this.curLine() != kwLine {
-            this.reportErr(DiagID.err_parser_syntax_error)
+            this.reportErr(DiagID.unexpected_token)
             return
         }
         ASTExpr target = this.parseExpr()
@@ -2672,12 +2796,15 @@ public class Parser {
         }
     }
 
+    // `if c … elsif c … else …`, each body a block or one statement. An `else` belongs to the
+    // nearest `if`.
     public void parseIf(const ASTBlockStmt block) {
         SourceLocation loc = this.curLoc()
         this.expectKw("if")
         ASTIfStmt s = new ASTIfStmt(loc)
-        this.reportWrappedCond()
+        this.beginHeader()
         ASTExpr cond = this.parseExpr()
+        this.inHeader = false
         s.setExpr(cond)
         ASTBlockStmt body = this.parseBlockOrStmt()
         s.setStmt(body)
@@ -2688,8 +2815,9 @@ public class Parser {
                 SourceLocation eloc = this.curLoc()
                 this.bump()
                 ASTRuleStmt er = new ASTRuleStmt(eloc, ASTStmtKind.STMT_IF)
-                this.reportWrappedCond()
+                this.beginHeader()
                 ASTExpr ec = this.parseExpr()
+                this.inHeader = false
                 er.setExpr(ec)
                 ASTBlockStmt eb = this.parseBlockOrStmt()
                 er.setStmt(eb)
@@ -2706,17 +2834,20 @@ public class Parser {
         block.addContent(s)
     }
 
+    // `while c …`, the body a block or one statement. The node is the one of a `for` with no init
+    // and no post.
     public void parseWhile(const ASTBlockStmt block) {
         SourceLocation loc = this.curLoc()
         this.expectKw("while")
         ASTLoopStmt s = new ASTLoopStmt(loc)
-        this.reportWrappedCond()
+        this.beginHeader()
         // `while true` never falls through: record it here, where the literal is
         // still in hand, for the every-path-returns rule.
         if this.curIsKw("true") {
             s.setEndlessCond(true)
         }
         ASTExpr cond = this.parseExpr()
+        this.inHeader = false
         s.setExpr(cond)
         ASTBlockStmt body = this.parseBlockOrStmt()
         s.setLoop(body)
@@ -2760,6 +2891,8 @@ public class Parser {
         return false
     }
 
+    // `[const] T name [= value]`. The name joins the locals of the body. When it is missing, an
+    // error, and nothing is added to `block`.
     public void parseDecl(const ASTBlockStmt block) {
         SourceLocation loc = this.curLoc()
         // `const T name` local (B022): harvest the modifier before the type —
@@ -2772,7 +2905,7 @@ public class Parser {
         // `error x` is not a declaration: a handle never binds a named variable, so
         // `error e2 handle { }` (a stray error-typed local + a bare handle) is rejected.
         if this.curIsKw("error") {
-            this.reportErr(DiagID.err_parser_error_type_not_declarable)
+            this.reportErr(DiagID.error_type_declared)
         }
         ASTType ty = this.parseType()
         string nm = ""
@@ -2782,7 +2915,7 @@ public class Parser {
             nm = this.curText()
             this.bump()
         } else {
-            this.reportErr(DiagID.err_parser_identifier_expected)
+            this.reportErr(DiagID.expected_name)
             return
         }
         ASTLocalVar lv = ASTBuilder.CreateLocalVar(loc, ty, nm, mods)
@@ -2815,7 +2948,7 @@ public class Parser {
                 names.add(this.curText())
                 this.bump()
             } else {
-                this.reportErr(DiagID.err_parser_identifier_expected)
+                this.reportErr(DiagID.expected_name)
                 delete names
                 return
             }
@@ -2825,7 +2958,7 @@ public class Parser {
         // RHS: `name(args)` or a `a.b.name(args)` member chain — mirror of
         // ParserExpr.parsePostfix, but the trailing segment MUST be a call.
         if this.curIsNamePart() == false {
-            this.reportErr(DiagID.err_parser_multi_assign_call)
+            this.reportErr(DiagID.multi_assign_not_call)
             delete names
             return
         }
@@ -2842,7 +2975,7 @@ public class Parser {
                 this.bump()
                 SourceLocation mloc = this.curLoc()
                 if this.curIsNamePart() == false {
-                    this.reportErr(DiagID.err_parser_identifier_expected)
+                    this.reportErr(DiagID.expected_name)
                     delete names
                     return
                 }
@@ -2858,7 +2991,7 @@ public class Parser {
             }
         }
         if call == null {
-            this.reportErr(DiagID.err_parser_multi_assign_call)
+            this.reportErr(DiagID.multi_assign_not_call)
             delete names
             return
         }
@@ -2880,6 +3013,7 @@ public class Parser {
         delete names
     }
 
+    // An expression standing as a statement; whether it may (a call, an assignment) is for Sema.
     public void parseExprStmt(const ASTBlockStmt block) {
         SourceLocation loc = this.curLoc()
         ASTExpr e = this.parseExpr()
@@ -2899,15 +3033,10 @@ public class Parser {
         // a `..` after an expression that is not a bound of a for-in: reported
         // once, then the rest of the range is read and dropped
         if rangeHere == false && this.curIsPunct("..") {
-            this.reportErr(DiagID.err_parser_range_outside_for)
+            this.reportErr(DiagID.range_outside_for)
             this.bump()
             ASTExpr _dropped = ParserExpr.parse(this)
         }
         return e
     }
-}
-
-// newParser — convenience factory.
-public Parser newParser(const string src) {
-    return new Parser(src)
 }

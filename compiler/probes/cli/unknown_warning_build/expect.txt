@@ -1,0 +1,2 @@
+error[unknown-warning]
+'bogus'

@@ -6,12 +6,15 @@ import fly.compiler.frontend.*
 import fly.compiler.basic.*
 import fly.compiler.parser.*
 import fly.compiler.target.*
+import fly.compiler.target.host
 import fly.compiler.sema.FileTags
 import fly.compiler.basic.strlist
 import fly.compiler.parser.declscan
 import fly.driver.commands
+import fly.driver.doc
 import fly.driver.format
 import fly.driver.installation
+import fly.driver.platform
 import fly.os.env
 import fly.os.fs
 import fly.os.fs.DirEntry
@@ -39,12 +42,18 @@ void main() {
     env.exit(code)
 }
 
+// The exit code of the command line of this process. The `Driver` is gone when it returns.
 int runDriver() {
     List<string> args = env.argsGet()
     Driver d = new Driver()
     int result = d.run(args)
     delete d
     delete args
+    // an error printed is a failed command, also one an option made of a warning
+    // (--warnings-as-errors) or one after which the command went on (fly-lang/fly#564)
+    if result == 0 && DiagReport.errorCount() > 0 {
+        result = 1
+    }
     return result
 }
 
@@ -124,6 +133,8 @@ public bool declSuiteSelMatches(const string entry, const string sel) {
     return false
 }
 
+// One run of `fly`, from its arguments to its exit code. It holds what the steps of the run pass to
+// each other.
 public class Driver {
 
     // Output stem chosen by input discovery (the suite name, or the source-root
@@ -175,6 +186,10 @@ public class Driver {
         return this.discFailed
     }
 
+    // Does what the command line asks and returns the exit code of the process, with the errors
+    // already printed. `args` starts with the name of the program. A package command goes to
+    // `runPackage`; the rest is a compile: options, conflicts, inputs, the front end, then the link
+    // and, with `--suite`, the run of the suite, whose code is returned.
     public int run(const List<string> args) {
         string input = ""
         string outPath = ""
@@ -185,6 +200,7 @@ public class Driver {
         string stdLibDir = ""           // auto-discovered <install>/lib: stdlib .fly source
         string toolchainLibDirs = ";"   // -L, repeatable (";a;b;"): package dirs, in the order given
         string mingwSysrootDir = ""     // --mingw-sysroot: mingw/UCRT sysroot (Windows link)
+        string sysroot = ""             // --sysroot: the C library of the target machine (Linux link)
         string llvmLibDir = ""          // --llvm-lib-dir: dir holding LLVM-22.lib (Windows LLVM-C link)
         string linkLibs = ";"           // ";-lfoo;" native [link] deps
         string packageName = ""         // --package-name (fly build, fly-lang/fly#416)
@@ -204,7 +220,6 @@ public class Driver {
         int emitFormat = 1              // 0=.ll 1=.o 2=.s
         string formatFlag = ""          // the format option given ("" = none): a second one is an error
         bool compileOnly = false        // -c: emit the artifact, stop before linking
-        bool isStatic = false
         bool isShared = false           // --lib-dyn: dynamic library (also sets PIC)
         bool isPie = true               // PIE is the default (fly-lang/fly#320); -pie stays accepted
         bool noOutput = false
@@ -237,10 +252,14 @@ public class Driver {
         bool debugSymbols = false       // --debug-symbols / --debug
         string debugPrefixMap = ";"     // --debug-prefix-map=OLD=NEW pairs, ";OLD=NEW;"
         bool traceCalls = false         // --trace-calls: fly.log enter/exit instrumentation
+        bool coverage = false           // --coverage: the code marks what it runs
+        string coverDirs = ";"          // --coverage=<dir>, repeatable: the sources to report
+        string coverData = ""           // --coverage-data: the directory of the marks
+        bool fuzz = false               // --fuzz: the code feeds the fuzzer of `fly test --fuzz`
         bool enableTls = false          // --tls: link the real TLS backend + -lssl
-        bool cfGuard = true             // --no-guard-cf turns Control Flow Guard off
+        bool cfProtection = true        // --no-cf-protection turns CFG / CET / BTI+PAC off
         bool gcSections = true          // --no-gc-sections keeps the code nothing reaches
-        bool cet = true                 // --no-cet turns Intel CET off (x86-64 Linux)
+        bool lto = false                // --lto: optimized together with its libraries
         bool errorTrace = true          // --no-error-trace: failures without trace
         bool wipeCheck = true           // --no-wipe-check turns the wipe escape check off
         bool createLibrary = false      // --lib
@@ -250,6 +269,7 @@ public class Driver {
         bool noWarn = false             // -w / --no-warning
         bool warnErrors = false         // --warnings-as-errors
         string offWarnings = ";"        // --no-warn=<name>, ";a;b;"
+        bool workingDir = false         // --working-dir: taken, then reported as not implemented
 
         int n = (int)args.size()
         int i = 1                       // skip argv[0] (program name)
@@ -302,7 +322,7 @@ public class Driver {
                     fmtName = "--emit-as"
                 }
                 if str.isEmpty(formatFlag) == false && str.equals(formatFlag, fmtName) == false {
-                    io.printErrLn("error: cannot specify both {formatFlag} and {fmtName}")
+                    diagReport(DiagID.conflicting_formats, formatFlag, fmtName)
                     return 1
                 }
                 formatFlag = fmtName
@@ -352,7 +372,7 @@ public class Driver {
                 logFormat = args.get(i)
                 // only txt and json are log formats
                 if this.validLogFormat(logFormat) == false {
-                    io.printErrLn("error: invalid --log-format '{logFormat}' (expected txt or json)")
+                    diagReport(DiagID.bad_option_value, logFormat, "--log-format", "'txt' or 'json'")
                     return 1
                 }
             } elsif str.equals(a, "--src-dir") {
@@ -393,7 +413,7 @@ public class Driver {
                 if i >= n {
                     return this.missingValue(a)
                 }
-                io.printErrLn("warning: --working-dir is accepted but not implemented; paths resolve against the current directory")
+                workingDir = true
             } elsif str.equals(a, "--debug") {
                 verbose = true
                 debugSymbols = true
@@ -408,13 +428,29 @@ public class Driver {
                 int dpmEq = 0
                 _, dpmEq = str.find(dpmPair, "=")
                 if dpmEq == 0 {
-                    io.printErrLn(str.concat("error: --debug-prefix-map expects OLD=NEW, got: ", dpmPair))
+                    diagReport(DiagID.bad_prefix_map, dpmPair)
                     return 1
                 }
                 string dpmNew = "{debugPrefixMap}{dpmPair};"
                 debugPrefixMap = dpmNew
             } elsif str.equals(a, "--trace-calls") {
                 traceCalls = true
+            } elsif str.equals(a, "--coverage") {
+                coverage = true
+            } elsif str.startsWith(a, "--coverage=") {
+                if path.isDir(this.eqValue(a)) == false {
+                    return this.noSuchDir("--coverage", this.eqValue(a))
+                }
+                coverage = true
+                coverDirs = strlist.segAppend(coverDirs, this.eqValue(a))
+            } elsif str.equals(a, "--fuzz") {
+                fuzz = true
+            } elsif str.equals(a, "--coverage-data") {
+                i = i + 1
+                if i >= n {
+                    return this.missingValue(a)
+                }
+                coverData = args.get(i)
             } elsif str.equals(a, "--tls") {
                 // Link the real TLS backend (fly_tls_lib + -lssl -lcrypto) instead
                 // of the no-op stub. Opt-in on purpose: `-lssl` needs the
@@ -423,16 +459,19 @@ public class Driver {
                 // On Windows the backend is the system's and is always linked.
                 // fly.net.tls.available() reports which one was linked.
                 enableTls = true
-            } elsif str.equals(a, "--no-guard-cf") {
-                // Control Flow Guard (fly-lang/fly#357) is on by default on Windows.
-                cfGuard = false
-            } elsif str.equals(a, "--no-cet") {
-                // Intel CET (fly-lang/fly#358) is on by default on x86-64 Linux.
-                cet = false
+            } elsif str.equals(a, "--no-cf-protection") {
+                // The control-flow protection of the platform is on by default
+                // (fly-lang/fly#538): Control Flow Guard on Windows, Intel CET on
+                // x86-64 Linux, BTI and PAC on AArch64 Linux.
+                cfProtection = false
             } elsif str.equals(a, "--no-gc-sections") {
                 // the linker drops what nothing reaches (fly-lang/fly#476): on by
                 // default. For a C library whose parts register themselves.
                 gcSections = false
+            } elsif str.equals(a, "--lto") {
+                // the program is optimized together with the runtime, the standard
+                // library and the libraries that have the form for it (fly-lang/fly#547)
+                lto = true
             } elsif str.equals(a, "--no-error-trace") {
                 // where a failure comes from (fly-lang/fly#446): on by default
                 errorTrace = false
@@ -470,6 +509,13 @@ public class Driver {
                 i = i + 1
                 if i < n {
                     runtimeLibDir = args.get(i)
+                } else {
+                    return this.missingValue(a)
+                }
+            } elsif str.equals(a, "--sysroot") {
+                i = i + 1
+                if i < n {
+                    sysroot = args.get(i)
                 } else {
                     return this.missingValue(a)
                 }
@@ -560,9 +606,10 @@ public class Driver {
                 // a dynamic library.
                 isShared = true
                 createHeader = true
-            } elsif str.equals(a, "-static") || str.equals(a, "--static") {
-                // normalizeArg turns `-static` into `--static`; both spellings stay valid
-                isStatic = true
+            } elsif str.equals(a, "--static") || str.equals(a, "--static-pie") {
+                // removed (fly-lang/fly#542); normalizeArg turns `-static` into `--static`
+                diagReport(DiagID.removed_static_option, args.get(i))
+                return 1
             } elsif str.equals(a, "-pie") || str.equals(a, "--pie") {
                 isPie = true
             } elsif str.equals(a, "--keep-object") {
@@ -598,7 +645,7 @@ public class Driver {
             } elsif str.startsWith(a, "--no-warn=") {
                 string offName = this.eqValue(a)
                 if isWarningName(offName) == false {
-                    io.printErrLn(str.concat("error: --no-warn: unknown warning: ", offName))
+                    diagReport(DiagID.unknown_warning, offName)
                     return 1
                 }
                 offWarnings += "{offName};"
@@ -617,8 +664,7 @@ public class Driver {
             } elsif str.startsWith(a, "-") {
                 // An unknown option is a hard ERROR, not a warning — a typo
                 // must not be silently ignored.
-                io.printErrLn(str.concat("error: unknown option: ", a))
-                io.printErrLn("Use 'fly --help' for a complete list of options.")
+                diagReport(DiagID.unknown_option, a)
                 return 1
             } else {
                 // `fly version` is an alias of `fly --version` (same output).
@@ -657,7 +703,7 @@ public class Driver {
                 if str.equals(a, "why") {
                     firstIsPkg = true
                 }
-                if str.equals(a, "fmt") {
+                if str.equals(a, "fmt") || str.equals(a, "doc") {
                     firstIsPkg = true
                 }
                 if this.isInstallCommand(a) {
@@ -667,18 +713,20 @@ public class Driver {
                     // A subcommand is the first argument: an option before it
                     // (`fly -v build`) used to be taken as the command.
                     if i != 1 {
-                        io.printErrLn("error: '{a}' is a subcommand: it comes first (fly {a} [options])")
+                        diagReport(DiagID.subcommand_not_first, a)
                         return 1
                     }
                     return this.runPackage(args)
                 }
                 // No positional inputs exist: fly compiles a source DIRECTORY
                 // (--src-dir, default: current directory), never named files.
-                io.printErrLn(str.concat(str.concat("error: unexpected argument '", a), "': fly compiles a source directory, use --src-dir <dir> (default: current directory)"))
+                diagReport(DiagID.unexpected_argument, a)
                 return 1
             }
             i = i + 1
         }
+        // the warnings the driver itself reports follow -w, --no-warn and --warnings-as-errors
+        DiagReport.configure(noWarn, warnErrors, offWarnings)
 
         // ── Axis conflicts: diagnosed, never resolved by precedence ───────────
         // The rules live in axisError()/linkStepFor() so DriverCliSuite can test
@@ -702,6 +750,12 @@ public class Driver {
             return 1
         }
 
+        int ltoErr = this.ltoError(lto, optLevel, linkStep, createLibrary)
+        if ltoErr != 0 {
+            io.printErrLn(this.axisErrorText(ltoErr))
+            return 1
+        }
+
         // ── Input discovery (directory mode) ──────────────────────────────────
         // The inputs are discovered from the source root (--src-dir, default cwd):
         //   --lib/--lib-dyn        → every source (the directory IS the library)
@@ -719,7 +773,7 @@ public class Driver {
         string discovered = ""
         if str.isEmpty(entryFile) == false {
             if fs.exists(entryFile) == false {
-                io.printErrLn("error: --entry file '{entryFile}' does not exist")
+                diagReport(DiagID.entry_not_found, entryFile)
                 return 1
             }
             // stem, not basename: the fallback artifact name for
@@ -766,7 +820,7 @@ public class Driver {
         // nothing read from a file that is not empty: it could not be read (an
         // empty file is a module without declarations, like one of blank lines)
         if str.isEmpty(src) && quiet.size(input) != 0 {
-            io.printErrLn(str.concat("error: cannot read input file: ", input))
+            diagReport(DiagID.unreadable_file, input)
             return 1
         }
 
@@ -795,26 +849,46 @@ public class Driver {
         // macOS: Apple Silicon or Intel per the host, with the minimum OS version
         // in the triple (13.0, the same floor the release is built for) so every
         // object agrees with the link's -platform_version.
+        string hostTriple = ""
+        string hostOs = env.osname()
+        if str.equals(hostOs, "windows") {
+            hostTriple = "x86_64-w64-windows-gnu"
+        } elsif str.equals(hostOs, "macos") {
+            if str.equals(env.arch(), "x86_64") {
+                hostTriple = "x86_64-apple-macosx13.0.0"
+            } else {
+                hostTriple = "arm64-apple-macosx13.0.0"
+            }
+        } else {
+            hostTriple = platform.linuxTriple(env.arch())
+        }
         string effTriple = targetTriple
         if str.isEmpty(effTriple) {
-            string hostOs = env.osname()
-            if str.equals(hostOs, "windows") {
-                effTriple = "x86_64-w64-windows-gnu"
-            } elsif str.equals(hostOs, "macos") {
-                if str.equals(env.arch(), "x86_64") {
-                    effTriple = "x86_64-apple-macosx13.0.0"
-                } else {
-                    effTriple = "arm64-apple-macosx13.0.0"
-                }
-            } else {
-                effTriple = "x86_64-unknown-linux-gnu"
+            effTriple = hostTriple
+        }
+        // --suite runs what it built: a program for another machine is built, never run here,
+        // as for `fly run` and `fly test` with --platform (fly-lang/fly#564)
+        if suiteRun && platform.runsHere(effTriple) == false {
+            diagReport(DiagID.platform_run, "--suite")
+            return 1
+        }
+        // --target-cpu native: the processor of the machine fly runs on, its name and its features
+        // as clang -march=native takes them; meaningless for code built for another machine
+        // (fly-lang/fly#548).
+        string targetFeatures = ""
+        if str.equals(targetCpu, "native") {
+            if str.equals(effTriple, hostTriple) == false {
+                diagReport(DiagID.native_cpu_cross, effTriple)
+                return 1
             }
+            targetCpu = host.cpuName()
+            targetFeatures = host.cpuFeatures()
         }
         // --mcmodel: a name LLVM knows, and a model the target's backend builds
         // (LLVM stops the process on one it does not support).
         string cmErr = codeModelError(codeModel, effTriple)
         if str.isEmpty(cmErr) == false {
-            io.printErrLn(str.concat("error: ", cmErr))
+            io.printErrLn(cmErr)
             return 1
         }
 
@@ -830,20 +904,27 @@ public class Driver {
             ldi = ldi + 1
         }
         cgo.setMingwSysrootDir(mingwSysrootDir)
+        cgo.setSysroot(sysroot)
         cgo.setLlvmLibDir(llvmLibDir)
         cgo.setTestMode(testMode)
         cgo.setSuiteName(suiteName)
         cgo.setTestFilter(testFilter)
-        cgo.setStatic(isStatic)
         cgo.setShared(isShared)
         cgo.setPie(isPie)
         cgo.setDebugSymbols(debugSymbols)
         cgo.setDebugPrefixMap(debugPrefixMap)
         cgo.setTraceCalls(traceCalls)
+        if str.isEmpty(coverData) {
+            coverData = this.applyOutDir(outDir, "coverage")
+        }
+        if coverage {
+            cgo.setCoverage(coverData)
+        }
+        cgo.setFuzz(fuzz)
         cgo.setEnableTls(enableTls)
-        cgo.setCfGuard(cfGuard)
-        cgo.setCet(cet)
+        cgo.setCfProtection(cfProtection)
         cgo.setGcSections(gcSections)
+        cgo.setLto(lto)
         cgo.setErrorTrace(errorTrace)
         cgo.setWipeCheck(wipeCheck)
         cgo.setLibrary(createLibrary || isShared)
@@ -856,13 +937,14 @@ public class Driver {
         // silently ignored is indistinguishable from one that worked, which is
         // exactly what "an unknown option is an error" exists to prevent. Each of
         // these is a real gap in the self-host back end; -w silences the notes.
-        if noWarn == false {
-            if showTimers {
-                io.printErrLn("warning: --ftime-report has no effect yet: phase timers are not implemented (use --print-stats)")
-            }
-            if str.isEmpty(threadModel) == false {
-                io.printErrLn("warning: --mthread-model is validated but has no effect yet: the back end does not apply it")
-            }
+        if workingDir {
+            diagReport(DiagID.working_dir_ignored)
+        }
+        if showTimers {
+            diagReport(DiagID.time_report_ignored)
+        }
+        if str.isEmpty(threadModel) == false {
+            diagReport(DiagID.thread_model_ignored)
         }
         // Thread model: default posix; an invalid value warns AND falls back to
         // posix (it used to be applied anyway, with an unprefixed message). NOTE: the
@@ -873,7 +955,7 @@ public class Driver {
             effThread = "posix"
         }
         if str.equals(effThread, "posix") == false && str.equals(effThread, "single") == false {
-            io.printErrLn("warning: invalid thread model '{effThread}', falling back to posix")
+            diagReport(DiagID.bad_thread_model, effThread)
             effThread = "posix"
         }
         cgo.setThreadModel(effThread)
@@ -897,6 +979,7 @@ public class Driver {
         if str.isEmpty(targetCpu) == false {
             topts.setCPU(targetCpu)
         }
+        topts.setFeatures(targetFeatures)
         if str.isEmpty(codeModel) == false {
             topts.setCodeModel(codeModel)
         }
@@ -975,7 +1058,7 @@ public class Driver {
             fo.addSrcDir(".")
         }
 
-        CompilerInstance ci = new CompilerInstance(null, fo, cgo, topts)
+        CompilerInstance ci = new CompilerInstance(fo, cgo, topts)
         ci.createFileManager()
         // The SourceManager name is what every diagnostic reports as its file, so
         // it must be the SOURCE PATH, not the module stem: stripping `.fly` here
@@ -1052,7 +1135,11 @@ public class Driver {
                     delete fo
                     delete topts
                     delete cgo
-                    return this.runSuiteBinary(finalPath)
+                    int suiteCode = this.runSuiteBinary(finalPath)
+                    if coverage && this.reportCoverage(coverDirs, srcDirs, coverData) == false && suiteCode == 0 {
+                        suiteCode = 1
+                    }
+                    return suiteCode
                 }
             }
             delete fe
@@ -1086,7 +1173,7 @@ public class Driver {
             return ""
         }
         if strlist.segCount(sorted) <= 0 {
-            io.printErrLn("error: no .fly source files found in source directory '{root}'")
+            diagReport(DiagID.no_sources, root)
             return ""
         }
 
@@ -1140,7 +1227,7 @@ public class Driver {
         if wantTest && wantLink {
             if str.isEmpty(suiteSel) == false {
                 if strlist.segCount(chosen) <= 0 {
-                    io.printErrLn("error: no suite or namespace matches '{suiteSel}' in source directory '{root}'")
+                    diagReport(DiagID.no_matching_suite, suiteSel, root)
                     return ""
                 }
                 this.discStem = suiteSel
@@ -1163,7 +1250,7 @@ public class Driver {
         int mc = strlist.segCount(mains)
         if mc > 1 {
             string list = this.segJoin(mains)
-            io.printErrLn("error: multiple main() functions found in source directory '{root}': {list}")
+            diagReport(DiagID.several_mains, root, list)
             return ""
         }
         if mc == 1 {
@@ -1175,19 +1262,16 @@ public class Driver {
             this.discStem = this.rootStem(root)
             return sorted
         }
-        io.printErrLn("error: no main() function found in source directory '{root}'")
+        diagReport(DiagID.no_main, root)
         return ""
     }
 
     // collectFlySources — walk `root` and return every `*.fly` under it (never
     // `*.fly.h`) as a ";"-list, in the filesystem's per-directory order (breadth
     // first). ITERATIVE on purpose, with a ";"-list worklist of pending dirs and
-    // only segAppend/segAt string ops:
-    //   - a string-returning RECURSION hands back the caller's own buffer when a
-    //     subtree adds nothing, and `acc = f(acc)` then self-aliases (the
-    //     documented `x = concat(x, …)` gotcha, generalized);
-    //   - a List<string> accumulator drops entries past its growth boundary
-    //     (fly.data.List stores long — see the strlist.fly note).
+    // only segAppend/segAt string ops: a string-returning RECURSION hands back the
+    // caller's own buffer when a subtree adds nothing, and `acc = f(acc)` then
+    // self-aliases (the documented `x = concat(x, …)` gotcha, generalized).
     // The per-entry work lives in scanOneDirAt, called with a SCALAR index only:
     // every string argument at a call site inside this loop would cost a dynamic
     // call-site alloca under the pinned seed's codegen, and a repo-sized walk
@@ -1215,7 +1299,7 @@ public class Driver {
         }
         List<DirEntry> de = quiet.dirRead(dir)
         if de == null {
-            io.printErrLn("error: cannot read directory '{dir}'")
+            diagReport(DiagID.unreadable_directory, dir)
             this.discFailed = true
             return
         }
@@ -1227,7 +1311,7 @@ public class Driver {
             // walk never enters.
             if e.stat.mode == 0 {
                 if discoverySkipsDir(entry) == false {
-                    io.printErrLn("error: cannot read '{full}'")
+                    diagReport(DiagID.unreadable_file, full)
                     this.discFailed = true
                 }
             } elsif path.isDir(full) {
@@ -1461,7 +1545,7 @@ public class Driver {
             exe = windowsArtifactPath(base, false)
         }
         if fs.exists(exe) == false {
-            io.printErrLn(str.concat("error: cannot run suite binary: ", exe))
+            diagReport(DiagID.suite_program_missing, exe)
             return 1
         }
         // A bare name (no directory component) must be anchored to the cwd:
@@ -1482,6 +1566,35 @@ public class Driver {
             exe = str.concat("./", exe)
         }
         return quiet.run(exe)
+    }
+
+    // reportCoverage — what `--suite --coverage` shows after the run: the sources below the
+    // directories `dirs` of `--coverage=<dir>`, or below the source directories, with the marks of
+    // every file of `data`, also those of the programs and libraries built before into the same
+    // directory. False, with the error printed, when it cannot be made.
+    bool reportCoverage(const string dirs, const string srcDirs, const string data) {
+        CoverageReport r = new CoverageReport()
+        string from = dirs
+        if strlist.segCount(from) == 0 {
+            from = srcDirs
+        }
+        int i = 0
+        while i < strlist.segCount(from) {
+            r.addDir(strlist.segAt(from, i))
+            i = i + 1
+        }
+        handle {
+            r.add(data)
+            r.publish(path.join(data, "lcov.info"))
+        }
+        bool failed = error
+        string why = error.message
+        delete r
+        if failed {
+            diagReport(DiagID.no_coverage_report, why)
+            return false
+        }
+        return true
     }
 
     // linkExecutable — construct a ToolChain from the CompilerInstance and link
@@ -1507,7 +1620,7 @@ public class Driver {
             lcgo.addDynLib(strlist.segAt(dynLibs, di))
             di = di + 1
         }
-        ToolChain tc = new ToolChain(null, tr, lcgo)
+        ToolChain tc = new ToolChain(tr, lcgo)
         tc.setVersionInfo(this.versionInfo)
         // Link inputs = the emitted object, followed by any .a/.lib positionals the user
         // passed (e.g. the compiler archive when building the driver). BuildOutput links
@@ -1607,7 +1720,7 @@ public class Driver {
 
     // missingValue — report a value-taking option used without its value.
     public int missingValue(const string opt) {
-        io.printErrLn("error: option '{opt}' requires a value")
+        diagReport(DiagID.missing_option_value, opt)
         return 1
     }
 
@@ -1657,19 +1770,19 @@ public class Driver {
 
     // invalidValue — report a value an option does not take; returns 1.
     public int invalidValue(const string opt, const string value, const string expected) {
-        io.printErrLn("error: invalid value '{value}' for {opt} (expected {expected})")
+        diagReport(DiagID.bad_option_value, value, opt, expected)
         return 1
     }
 
     // noSuchDir — report a directory option naming no directory; returns 1.
     public int noSuchDir(const string opt, const string dir) {
-        io.printErrLn("error: {opt}: no directory '{dir}'")
+        diagReport(DiagID.option_no_directory, opt, dir)
         return 1
     }
 
     // aloneError — --help/--version (and `fly version`) take no other argument.
     public int aloneError(const string opt) {
-        io.printErrLn("error: '{opt}' takes no other argument")
+        diagReport(DiagID.option_alone, opt)
         return 1
     }
 
@@ -1730,25 +1843,48 @@ public class Driver {
         return 0
     }
 
+    // ltoError — 0 when --lto can do what it says, otherwise:
+    //   8 --lto without optimization           9 --lto with nothing to link or archive
+    // Without optimization the link would take longer and fuse nothing: an error,
+    // not an option that is quietly ignored (fly-lang/fly#547).
+    public int ltoError(const bool lto, const int optLevel, const bool linkStep, const bool createLibrary) {
+        if lto == false {
+            return 0
+        }
+        if optLevel == 0 {
+            return 8
+        }
+        if linkStep == false && createLibrary == false {
+            return 9
+        }
+        return 0
+    }
+
+    // The message for a code of `axisError`, `entryError`, `suiteError` or `ltoError`, "" for 0.
     public string axisErrorText(const int code) {
         if code == 1 {
-            return "error: cannot specify both --lib and --lib-dyn"
+            return diagMessage(DiagID.lib_and_lib_dyn)
         }
         if code == 2 {
-            return "error: cannot specify --lib/--lib-dyn with --emit-ll/--emit-bc/--emit-as"
+            return diagMessage(DiagID.lib_with_emit)
         }
         if code == 3 {
-            return "error: cannot specify --lib/--lib-dyn with -c or --no-output"
+            return diagMessage(DiagID.lib_without_link)
         }
         if code == 4 {
-            return "error: cannot specify -o with --no-output"
+            return diagMessage(DiagID.output_without_output)
         }
         if code == 5 {
-            return "error: cannot specify --entry with --lib/--lib-dyn"
+            return diagMessage(DiagID.entry_with_lib)
         }
         if code == 7 {
-            return str.concat("error: cannot specify --suite with --no-output, -c, --emit-ll/--emit-bc/--emit-as ",
-                    "or --lib/--lib-dyn (the suite would not run)")
+            return diagMessage(DiagID.suite_not_run)
+        }
+        if code == 8 {
+            return diagMessage(DiagID.lto_without_optimization)
+        }
+        if code == 9 {
+            return diagMessage(DiagID.lto_without_link)
         }
         return ""
     }
@@ -1783,6 +1919,8 @@ public class Driver {
         io.printErrLn("  (these three axes are independent; combining them incompatibly is an error)")
         io.printErrLn("  --runtime-lib-dir <dir>  dir holding fly_std_lib.a / fly_runtime_lib.a")
         io.printErrLn("  --mingw-sysroot <dir>  mingw/UCRT sysroot for Windows linking (default: <exe>/mingw)")
+        io.printErrLn("  --sysroot <dir>      the C library of the target machine, for a Linux link for another")
+        io.printErrLn("                       platform (default: /usr/<target>, the layout of the cross packages)")
         io.printErrLn("  --llvm-lib-dir <dir>   dir holding LLVM-22.lib for LLVM-C programs (default: <exe>/llvm/lib)")
         io.printErrLn("  -L <dir>             package dir: .fly.h headers resolve imports, its .a/.lib and its dynamic")
         io.printErrLn("                       libraries are linked; an archive wins over a dynamic library of")
@@ -1796,14 +1934,14 @@ public class Driver {
         io.printErrLn("  --rpath <dir>        run-time library search path of the executable (ELF, Mach-O);")
         io.printErrLn("                       $ORIGIN is the executable's directory (@loader_path on macOS), and is")
         io.printErrLn("                       searched without asking when a dynamic library is linked")
-        io.printErrLn("  -static / -pie       link mode flags (ELF/Linux targets; ignored by the Windows linker);")
-        io.printErrLn("                       a program is PIE by default, -static links it at a fixed address")
+        io.printErrLn("  -pie                 a position-independent program (ELF/Linux targets): the default")
         io.printErrLn("  -O<n>                optimisation level 0..3")
         io.printErrLn("  -j, --jobs <n>       LLVM parallelism (0 = auto)")
         io.printErrLn("  --mcmodel <m>        code model: tiny, small, kernel, medium, large (default: the target's)")
         io.printErrLn("  --mthread-model <m>  thread model posix|single (validated only; not applied by the backend)")
         io.printErrLn("  --target <triple>    target triple (default: the host; Windows → x86_64-w64-windows-gnu)")
-        io.printErrLn("  --target-cpu <cpu>   target CPU, e.g. x86-64-v3 (default: generic);")
+        io.printErrLn("  --target-cpu <cpu>   target CPU, e.g. x86-64-v3 (default: generic); native = the processor")
+        io.printErrLn("                       of this machine, not with --target of another machine;")
         io.printErrLn("                       LLVM warns on a name it does not know and builds for a generic CPU")
         io.printErrLn("  --no-output     type-check only, produce no output")
         io.printErrLn("  --test[=Method] compile in test mode (test \{\} blocks + suites); with a value, run only that test-method")
@@ -1813,10 +1951,20 @@ public class Driver {
         io.printErrLn("  --debug         verbose logging (+ --debug-symbols)")
         io.printErrLn("  --debug-symbols emit DWARF: source lines, parameters and local variables")
         io.printErrLn("  --debug-prefix-map=OLD=NEW  write NEW for the directory prefix OLD (DWARF, trap positions)")
+        io.printErrLn("  --coverage[=<dir>]  mark the lines and functions that run; with --suite, report them")
+        io.printErrLn("                  (the sources below <dir>, repeatable) and write lcov.info with the marks")
+        io.printErrLn("  --coverage-data <dir>  the directory of the marks (default: coverage, in --out-dir)")
+        io.printErrLn("  --fuzz          count the blocks that run and the values compared, for the fuzzer;")
+        io.printErrLn("                  with --suite, fuzz the suites' *Fuzz methods")
+        io.printErrLn("                  (FLY_FUZZ_TIME seconds each, default 60)")
         io.printErrLn("  --trace-calls   log every call, its values and what it returns via fly.log (at FLY_LOG_LEVEL=trace)")
-        io.printErrLn("  --no-guard-cf   build without Control Flow Guard (Windows; on by default)")
-        io.printErrLn("  --no-cet        build without Intel CET: IBT and shadow stack (x86-64 Linux; on by default)")
+        io.printErrLn("  --no-cf-protection  build without the protection of the control flow (on by default):")
+        io.printErrLn("                  Control Flow Guard on Windows, Intel CET (IBT, shadow stack) on x86-64 Linux,")
+        io.printErrLn("                  BTI and PAC on AArch64 Linux")
         io.printErrLn("  --no-gc-sections  keep the functions and the data nothing in the program reaches (left out by default)")
+        io.printErrLn("  --lto           optimize the program together with the runtime, the standard library and")
+        io.printErrLn("                  the libraries built with --lto (needs -O1 or higher; a slower link);")
+        io.printErrLn("                  with --lib, the library holds also the form that needs")
         io.printErrLn("  --no-error-trace  build without the trace of failures: no origin, no calls, no names (on by default)")
         io.printErrLn("  --no-wipe-check build without the check that no object outlives its wipe call (on by default)")
         io.printErrLn("  --print-stats   print compilation statistics to stderr")
@@ -1827,10 +1975,35 @@ public class Driver {
         io.printErrLn("  -v, --verbose   log each compilation phase")
         io.printErrLn("  -w, --no-warning  report no warning")
         io.printErrLn("  --warnings-as-errors  a warning fails the build like an error")
-        io.printErrLn("  --no-warn=NAME  switch off a warning: unused-variable, unused-import, shadow,")
-        io.printErrLn("                  lossy-conversion, header-private, missing-const")
+        io.printErrLn("  --no-warn=NAME  switch off a warning, one of:")
+        this.printWrapped(warningNames(), "                  ", 80)
         io.printErrLn("  --version       print version")
         io.printErrLn("  --help          display this help")
+    }
+
+    // printWrapped — `list`, a list joined by ", ", on as many lines as it takes to keep each one
+    // within `width` columns, every line starting with `indent`.
+    public void printWrapped(const string list, const string indent, const int width) {
+        List<string> words = str.split(list, ", ")
+        string line = indent
+        int i = 0
+        while i < words.size() {
+            string w = words.get(i)
+            if i + 1 < words.size() {
+                w += ","
+            }
+            if str.len(line) > str.len(indent) && str.len(line) + 1 + str.len(w) > width {
+                io.printErrLn(line)
+                line = indent
+            }
+            if str.len(line) > str.len(indent) {
+                line += " "
+            }
+            line += w
+            i = i + 1
+        }
+        io.printErrLn(line)
+        delete words
     }
 
     // printVersion — the --version text. The version number lives in ONE place:
@@ -1874,8 +2047,7 @@ public class Driver {
 
     // ── Package mode (Manifest.fly) ───────────────────────────────────────────────
     // runPackage is invoked from run() when argv[1] is a project subcommand; it
-    // dispatches to the cmd* functions of commands.fly (a subcommand with no
-    // implementation goes to cmdNotPorted, which prints a notice).
+    // dispatches to the cmd* functions of commands.fly.
 
     // packageUsage — the options a subcommand takes, printed with an error and
     // by `fly <cmd> --help`; "" for a subcommand without a parser here.
@@ -1884,15 +2056,16 @@ public class Driver {
             return "fly init [--name <name>] [--version <version>]"
         }
         if str.equals(cmd, "build") {
-            return str.concat("fly build [--release | --profile <name>] [--target <key>] [--force] [--out-dir <dir>]",
-                    " [--keep-objects] [-j <n> | --jobs <n>] [--refresh] [--update]")
+            string head = "fly build [--release | --profile <name>] [--target <key>] [--force] [--out-dir <dir>]"
+            string mid = " [--keep-objects] [--coverage] [--lto] [-j <n> | --jobs <n>] [--refresh] [--update]"
+            return "{head}{mid} [--platform <platform> [--platform-dir <dir>] [--sysroot <dir>]]"
         }
         if str.equals(cmd, "run") {
-            return "fly run [--release | --profile <name>] [--bin <key>] [--force] [--refresh] [--update]"
+            return "fly run [--release | --profile <name>] [--bin <key>] [--force] [--lto] [--refresh] [--update]"
         }
         if str.equals(cmd, "test") {
             return str.concat("fly test [--release | --profile <name>] [--target <key>] [--force] [--out-dir <dir>]",
-                    " [--refresh] [--update]")
+                    " [--coverage] [--fuzz [--fuzz-time <seconds>]] [--lto] [--refresh] [--update]")
         }
         if str.equals(cmd, "clean") {
             return "fly clean [--release | --profile <name>]"
@@ -1914,6 +2087,9 @@ public class Driver {
         if str.equals(cmd, "fmt") {
             return "fly fmt [--check] [<file-or-dir>...]"
         }
+        if str.equals(cmd, "doc") {
+            return "fly doc [--out-dir <dir>] [<file-or-dir>...]"
+        }
         if str.equals(cmd, "upgrade") {
             return "fly upgrade"
         }
@@ -1929,9 +2105,9 @@ public class Driver {
         return ""
     }
 
-    // packageError — print `msg` and the subcommand's usage; returns 1.
-    public int packageError(const string cmd, const string msg) {
-        io.printErrLn(str.concat("error: ", msg))
+    // packageError — report `id` with its arguments, then the subcommand's usage; returns 1.
+    public int packageError(const string cmd, const DiagID id, const string a0 = "", const string a1 = "") {
+        diagReport(id, a0, a1)
         io.printErrLn(str.concat("usage: ", this.packageUsage(cmd)))
         return 1
     }
@@ -1950,6 +2126,10 @@ public class Driver {
         this.pkgValues = ";"
         this.pkgFlags = ";"
         this.pkgPos = ";"
+        // the warning options of every subcommand, for the diagnostics it reports
+        bool noWarn = false
+        bool warnErrors = false
+        string offWarnings = ";"
         int i = 2
         while i < n {
             string a = args.get(i)
@@ -1957,7 +2137,17 @@ public class Driver {
                 io.printLn(str.concat("usage: ", this.packageUsage(cmd)))
                 return 0 - 1
             }
-            if str.startsWith(a, "-") && str.len(a) > 1 {
+            if str.equals(a, "-w") || str.equals(a, "--no-warning") {
+                noWarn = true
+            } elsif str.equals(a, "--warnings-as-errors") {
+                warnErrors = true
+            } elsif str.startsWith(a, "--no-warn=") {
+                string offName = this.eqValue(a)
+                if isWarningName(offName) == false {
+                    return this.packageError(cmd, DiagID.unknown_warning, offName)
+                }
+                offWarnings += "{offName};"
+            } elsif str.startsWith(a, "-") && str.len(a) > 1 {
                 string name = a
                 string value = ""
                 bool hasEq = false
@@ -1972,34 +2162,34 @@ public class Driver {
                     if hasEq == false {
                         i = i + 1
                         if i >= n {
-                            return this.packageError(cmd, "option '{name}' requires a value")
+                            return this.packageError(cmd, DiagID.missing_option_value, name)
                         }
                         value = args.get(i)
                     }
                     if str.isEmpty(value) {
-                        return this.packageError(cmd, "option '{name}' requires a value")
+                        return this.packageError(cmd, DiagID.missing_option_value, name)
                     }
                     if this.segFind(this.pkgNames, name) >= 0 {
-                        return this.packageError(cmd, "option '{name}' given twice")
+                        return this.packageError(cmd, DiagID.option_twice, name)
                     }
                     this.pkgNames = strlist.segAppend(this.pkgNames, name)
                     this.pkgValues = strlist.segAppend(this.pkgValues, value)
                 } elsif hasEq == false && this.segFind(flagOpts, name) >= 0 {
                     this.pkgFlags = strlist.segAppend(this.pkgFlags, name)
                 } else {
-                    string what = "unknown option '{a}' for fly "
-                    return this.packageError(cmd, str.concat(what, cmd))
+                    return this.packageError(cmd, DiagID.unknown_command_option, a, cmd)
                 }
             } else {
                 if maxPos >= 0 && strlist.segCount(this.pkgPos) >= maxPos {
-                    return this.packageError(cmd, "unexpected argument '{a}'")
+                    return this.packageError(cmd, DiagID.unexpected_command_argument, a, cmd)
                 }
                 this.pkgPos = strlist.segAppend(this.pkgPos, a)
             }
             i = i + 1
         }
+        DiagReport.configure(noWarn, warnErrors, offWarnings)
         if this.pkgFlag("--release") && this.segFind(this.pkgNames, "--profile") >= 0 {
-            return this.packageError(cmd, "cannot specify both --release and --profile")
+            return this.packageError(cmd, DiagID.release_and_profile)
         }
         return 0
     }
@@ -2048,7 +2238,7 @@ public class Driver {
         string opt = "--jobs"
         if this.segFind(this.pkgNames, "-j") >= 0 {
             if str.isEmpty(v) == false {
-                this.packageError("build", "cannot specify both -j and --jobs")
+                this.packageError("build", DiagID.jobs_twice)
                 return 0 - 1
             }
             v = this.pkgValue("-j")
@@ -2059,8 +2249,7 @@ public class Driver {
         }
         int n = this.parseUInt(v, 0)
         if n < 1 {
-            string what = "option '{opt}' needs a number of 1 or more, not '"
-            this.packageError("build", "{what}{v}'")
+            this.packageError("build", DiagID.bad_jobs, opt, v)
             return 0 - 1
         }
         return n
@@ -2110,10 +2299,10 @@ public class Driver {
         string version = this.pkgArg(0)
         bool all = this.pkgFlag("--all")
         if all && str.isEmpty(version) == false {
-            return this.packageError(cmd, "cannot specify both a version and --all")
+            return this.packageError(cmd, DiagID.version_and_all)
         }
         if all == false && str.isEmpty(version) {
-            return this.packageError(cmd, "a version is needed, such as {flyVersion()}")
+            return this.packageError(cmd, DiagID.version_needed, flyVersion())
         }
         if uninstall {
             commands.stopRegistryFirst()
@@ -2131,13 +2320,13 @@ public class Driver {
         string what = this.pkgArg(0)
         if str.equals(what, "stop") {
             if str.isEmpty(this.pkgArg(1)) == false {
-                return this.packageError("registry", "'fly registry stop' takes no argument")
+                return this.packageError("registry", DiagID.registry_stop_argument)
             }
             return commands.cmdRegistryStop()
         }
         if str.equals(what, "start") || str.equals(what, "list") {
             if str.isEmpty(this.pkgArg(2)) == false {
-                return this.packageError("registry", "'fly registry {what}' takes one argument at most")
+                return this.packageError("registry", DiagID.registry_command_arguments, what)
             }
             if str.equals(what, "start") {
                 return commands.cmdRegistryStart(this.pkgArg(1))
@@ -2146,14 +2335,14 @@ public class Driver {
         }
         if str.equals(what, "clean") == false {
             if str.isEmpty(what) {
-                return this.packageError("registry", "'fly registry' needs a command")
+                return this.packageError("registry", DiagID.registry_command_needed)
             }
-            return this.packageError("registry", "'{what}' is not a command of 'fly registry'")
+            return this.packageError("registry", DiagID.unknown_registry_command, what)
         }
         string name = this.pkgArg(1)
         string version = this.pkgArg(2)
         if str.isEmpty(name) != str.isEmpty(version) {
-            return this.packageError("registry", "a package is named by its name and its version")
+            return this.packageError("registry", DiagID.package_name_version)
         }
         return commands.cmdRegistryClean(name, version)
     }
@@ -2164,7 +2353,7 @@ public class Driver {
     public int runPackage(const List<string> args) {
         int n = (int)args.size()
         if n < 2 {
-            string cmds = "version|init|build|run|test|clean|why|verify|release|registry|fmt"
+            string cmds = "version|init|build|run|test|clean|why|verify|release|registry|fmt|doc"
             cmds = str.concat(cmds, "|upgrade|versions|use|uninstall")
             io.printLn("usage: fly <{cmds}> [options]")
             return 1
@@ -2177,17 +2366,30 @@ public class Driver {
             return commands.cmdRemoved(cmd)
         }
         string profOpts = ";--profile;"
+        // a program for another platform is built, never run here (fly-lang/fly#537)
+        if str.equals(cmd, "run") || str.equals(cmd, "test") {
+            int ai = 2
+            while ai < n {
+                if str.equals(args.get(ai), "--platform") {
+                    diagReport(DiagID.platform_run, cmd)
+                    return 1
+                }
+                ai = ai + 1
+            }
+        }
         int pr = 0
         if str.equals(cmd, "init") {
             pr = this.parsePackageArgs(args, n, cmd, ";--name;--version;", ";", 0)
         } elsif str.equals(cmd, "build") {
-            string buildFlags = ";--release;--force;--keep-objects;--refresh;--update;"
-            pr = this.parsePackageArgs(args, n, cmd, ";--profile;--target;--out-dir;--jobs;-j;", buildFlags, 0)
+            string buildFlags = ";--release;--force;--keep-objects;--coverage;--refresh;--update;--lto;"
+            string buildOpts = ";--profile;--target;--out-dir;--jobs;-j;--platform;--platform-dir;--sysroot;"
+            pr = this.parsePackageArgs(args, n, cmd, buildOpts, buildFlags, 0)
         } elsif str.equals(cmd, "run") {
-            pr = this.parsePackageArgs(args, n, cmd, ";--profile;--bin;", ";--release;--force;--refresh;--update;", 0)
+            string runFlags = ";--release;--force;--refresh;--update;--lto;"
+            pr = this.parsePackageArgs(args, n, cmd, ";--profile;--bin;", runFlags, 0)
         } elsif str.equals(cmd, "test") {
-            string testFlags = ";--release;--force;--refresh;--update;"
-            pr = this.parsePackageArgs(args, n, cmd, ";--profile;--target;--out-dir;", testFlags, 0)
+            string testFlags = ";--release;--force;--coverage;--fuzz;--refresh;--update;--lto;"
+            pr = this.parsePackageArgs(args, n, cmd, ";--profile;--target;--out-dir;--fuzz-time;", testFlags, 0)
         } elsif str.equals(cmd, "clean") {
             pr = this.parsePackageArgs(args, n, cmd, profOpts, ";--release;", 0)
         } elsif str.equals(cmd, "registry") {
@@ -2200,8 +2402,12 @@ public class Driver {
             pr = this.parsePackageArgs(args, n, cmd, ";", ";", 1)
         } elsif str.equals(cmd, "fmt") {
             pr = this.parsePackageArgs(args, n, cmd, ";", ";--check;", 0 - 1)
+        } elsif str.equals(cmd, "doc") {
+            pr = this.parsePackageArgs(args, n, cmd, ";--out-dir;", ";", 0 - 1)
         } else {
-            return commands.cmdNotPorted(cmd)
+            // run() hands over the subcommands above only
+            diagReport(DiagID.unexpected_argument, cmd)
+            return 1
         }
         if pr < 0 {
             return 0
@@ -2224,9 +2430,29 @@ public class Driver {
         // what the command line says about the dependencies (fly-lang/fly#494)
         commands.DepOptions.refresh = this.pkgFlag("--refresh")
         commands.DepOptions.update = this.pkgFlag("--update")
+        commands.CoverageOption.on = this.pkgFlag("--coverage")
+        commands.LtoOption.on = this.pkgFlag("--lto")
+        commands.FuzzOption.on = this.pkgFlag("--fuzz")
+        commands.FuzzOption.seconds = 0
+        string fuzzTime = this.pkgValue("--fuzz-time")
+        if str.isEmpty(fuzzTime) == false {
+            int secs = 0
+            handle {
+                secs = str.toInt(fuzzTime)
+            }
+            if error || secs <= 0 || commands.FuzzOption.on == false {
+                diagReport(DiagID.bad_fuzz_time, fuzzTime)
+                return 1
+            }
+            commands.FuzzOption.seconds = secs
+        }
         if str.equals(cmd, "build") {
             int jobs = this.buildJobs()
             if jobs < 0 {
+                return 1
+            }
+            if commands.preparePlatform(this.pkgValue("--platform"), this.pkgValue("--platform-dir"),
+                    this.pkgValue("--sysroot")) != 0 {
                 return 1
             }
             return commands.cmdBuild(this.pkgProfile(), this.pkgValue("--target"), this.pkgFlag("--force"),
@@ -2250,6 +2476,9 @@ public class Driver {
         }
         if str.equals(cmd, "why") {
             return commands.cmdWhy(this.pkgArg(0))
+        }
+        if str.equals(cmd, "doc") {
+            return doc.cmdDoc(this.pkgPos, this.pkgValue("--out-dir"))
         }
         return format.cmdFmt(this.pkgPos, this.pkgFlag("--check"))
     }

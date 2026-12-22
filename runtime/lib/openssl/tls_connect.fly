@@ -73,6 +73,7 @@ public void SSL_get_verify_result(const pointer ssl, long out) {}
 public void CRYPTO_malloc(const ulong size, const pointer file, const int line, pointer out) {}
 public void CRYPTO_free(const pointer ptr, const pointer file, const int line) {}
 
+// Always 1: this is a backend.
 public void tls_available(int out) {
     out = 1
 }
@@ -176,6 +177,7 @@ public void tls_connect(const long sock, const pointer sniHost, const int verify
     out = h
 }
 
+// Bytes written, -1 on error: the code of `SSL_get_error` is then left in the context, for a debugger.
 public void tls_send(const pointer ctx, const pointer buf, const int n, long out) {
     if ctx == 0 {
         out = 0 - 1
@@ -233,6 +235,8 @@ public void tls_recv(const pointer ctx, const pointer buf, const int n, long out
     out = 0 - 1
 }
 
+// Send the close_notify alert, without waiting for the one of the other end. A null context is
+// ignored.
 public void tls_shutdown(const pointer ctx) {
     if ctx == 0 {
         return
@@ -248,6 +252,8 @@ public void tls_shutdown(const pointer ctx) {
     fly.runtime.SSL_shutdown(ssl, rc)
 }
 
+// Release the session and the block of the context itself, which is not valid any more. A null
+// context is ignored. The socket is not closed: it belongs to the caller.
 public void tls_free(const pointer ctx) {
     if ctx == 0 {
         return
@@ -269,12 +275,4 @@ public void tls_free(const pointer ctx) {
     llvm.ptrPokeLong(ctx, 0, 0)
     llvm.ptrPokeLong(ctx, 8, 0)
     fly.runtime.CRYPTO_free(ctx, 0, 0)
-}
-
-public void tls_last_error(const pointer ctx, int out) {
-    if ctx == 0 {
-        out = 0
-        return
-    }
-    llvm.ptrReadInt(ctx, 16, out)
 }

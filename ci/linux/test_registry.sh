@@ -144,7 +144,7 @@ bad_line() {
     FLYLANG_HOME="$CORP" "$REG" "$@" > "$TMP/bad.out" 2>&1; local rc=$?
     check "$([ $rc -eq 1 ] && has "$TMP/bad.out" "$want" && echo 1 || echo 0)" "fly-registry $* stops: $(tail -1 "$TMP/bad.out")"
 }
-bad_line "option '--idle' needs a number" --idle x
+bad_line "error[bad-idle]" --idle x
 bad_line "--port" --port 80
 bad_line "'nowhere' is not an address" nowhere
 bad_line "is not an address" 127.0.0.1:99999
@@ -254,7 +254,7 @@ check "$([ $rc -eq 0 ] && [ "$("$EXE" 2>&1)" = "mypkg 11 gitlib 7 locallib 3" ] 
 fly_in "$APP" "$LOG" registry clean gitlib 1.2.0; rc=$?
 check "$([ $rc -eq 0 ] && has "$LOG" "removed 1 package" && echo 1 || echo 0)" "fly registry clean <name> <version> removes that one ($(tail -1 "$LOG"))"
 fly_in "$APP" "$LOG" build; rc=$?
-check "$([ $rc -ne 0 ] && has "$LOG" "error: 'gitlib' 1.2.0 is not the package Lock.fly holds" && has "$LOG" "--refresh" && echo 1 || echo 0)" "downloaded again, it is not the package Lock.fly holds: the build stops and names --refresh"
+check "$([ $rc -ne 0 ] && has "$LOG" "error[changed-package]: 'gitlib' 1.2.0" && has "$LOG" "--refresh" && echo 1 || echo 0)" "downloaded again, it is not the package Lock.fly holds: the build stops and names --refresh"
 check "$(yes_if has "$APP/Lock.fly" "$HGIT")" "and Lock.fly is as it was"
 fly_in "$APP" "$LOG" build --refresh; rc=$?
 check "$([ $rc -eq 0 ] && has "$LOG" "refreshed gitlib 1.2.0" && ! has "$LOG" "refreshed mypkg" && echo 1 || echo 0)" "--refresh takes it as it is now, with a line for the package that changed"
@@ -267,21 +267,21 @@ HEAD_M='class Manifest : fly.meta.Manifest {
     string version = "0.1.0"'
 TAIL_M='    Target[] targets = { { name = "refused", srcDirs = { "src/main" } } }
 }'
-# try_manifest <body lines> <wanted text> <what>
+# try_manifest <body lines> <wanted text> <what> [<the head of the diagnostic it must give>]
 try_manifest() {
     local dir="$D/refused"
     rm -rf "$dir"; mkdir -p "$dir/src/main"
     printf '%s\n%s\n%s\n' "$HEAD_M" "$1" "$TAIL_M" > "$dir/Manifest.fly"
     printf 'void main() {\n}\n' > "$dir/src/main/main.fly"
     fly_in "$dir" "$LOG" build; local rc=$?
-    check "$([ $rc -ne 0 ] && has "$LOG" "$2" && echo 1 || echo 0)" "$3 ($(grep -m1 error "$LOG"))"
+    check "$([ $rc -ne 0 ] && has "$LOG" "$2" && { [ -z "${4:-}" ] || has "$LOG" "$4"; } && echo 1 || echo 0)" "$3 ($(grep -m1 error "$LOG"))"
 }
-try_manifest "    Dependency[] dependencies = { new Dependency(\"gitlib\", \"main\", \"\", \"$REPO\") }" "'main' is not a tag of" "a git dependency on a branch is an error"
+try_manifest "    Dependency[] dependencies = { new Dependency(\"gitlib\", \"main\", \"\", \"$REPO\") }" "'main' is not a tag of" "a git dependency on a branch is an error" "error[dependency-fetch-failed]"
 try_manifest "    Dependency[] dependencies = { new Dependency(\"gitlib\", \"^1.2\", \"\", \"$REPO\") }" "is not a tag: a git dependency names one tag" "a git dependency takes no operator"
 try_manifest "    Dependency[] dependencies = { new Dependency(\"gitlib\", \"\", \"\", \"$REPO\", \"v1.2.0\") }" "names more than one of" "the tag is the version, not an argument of its own"
 try_manifest "    Registry[] registries = { { name = \"corp\", url = \"$U\" } }
-    Dependency[] dependencies = { new Dependency(\"locallib\", \"^0.3\", \"corp\") }" "has no version of 'locallib'" "a package its registry does not have is never taken from a release of this machine"
-try_manifest "    Dependency[] dependencies = { new Dependency(\"mypkg\", \"^1.0\") }" "the local registry has no version of 'mypkg'" "nor one the local registry does not have from a server"
+    Dependency[] dependencies = { new Dependency(\"locallib\", \"^0.3\", \"corp\") }" "has no version of 'locallib'" "a package its registry does not have is never taken from a release of this machine" "error[no-satisfying-version]"
+try_manifest "    Dependency[] dependencies = { new Dependency(\"mypkg\", \"^1.0\") }" "the local registry has no version of 'mypkg'" "nor one the local registry does not have from a server" "error[no-satisfying-version]"
 try_manifest "    Registry[] registries = { { name = \"local\", url = \"$U\" } }" "registry 'local' is the local registry of the machine" "no manifest defines a registry named local"
 # a Lock.fly an earlier release wrote says where each package comes from, and no format
 cat > "$APP/Lock.fly" << 'EOF'
@@ -319,8 +319,54 @@ git -C "$BARE" init --quiet --initial-branch=main
 git -C "$BARE" -c user.name=fly -c user.email=fly@localhost add -A
 git -C "$BARE" -c user.name=fly -c user.email=fly@localhost commit --quiet -m one
 git -C "$BARE" tag v1.0.0
-try_manifest "    Dependency[] dependencies = { new Dependency(\"nomanifest\", \"v1.0.0\", \"\", \"$BARE\") }" "has no Manifest.fly" "a repository that is no package is an error"
+try_manifest "    Dependency[] dependencies = { new Dependency(\"nomanifest\", \"v1.0.0\", \"\", \"$BARE\") }" "has no Manifest.fly" "a repository that is no package is an error" "error[dependency-fetch-failed]"
 check "$([ ! -e "$HOMEDIR/registry/packages/nomanifest" ] && [ -z "$(ls -A "$HOMEDIR/registry/tmp")" ] && echo 1 || echo 0)" "and nothing of it is left in the registry"
+
+# 9b. a package of the registry whose manifest cannot be used (fly-lang/fly#564): a
+# release made by hand with another Manifest.fly, or none (no text)
+# set_release_manifest <name> <version> [<text of Manifest.fly>]
+set_release_manifest() {
+    local dir="$HOMEDIR/registry/packages/$1/$2"
+    new_release "$HOMEDIR" "$1" "$2" 1
+    if [ $# -lt 3 ]; then rm -f "$dir/files/Manifest.fly"; else printf '%s\n' "$3" > "$dir/files/Manifest.fly"; fi
+    local hash; hash="$(tree_hash "$dir/files")"
+    printf '{"name":"%s","version":"%s","released":true,"hash":"%s"}' "$1" "$2" "$hash" > "$dir/info"
+}
+PKG_HEAD='class Manifest : fly.meta.Manifest {
+    string version = "1.0.0"'
+PKG_TAIL='    Target[] targets = { { name = "pkg", lib = "static", srcDirs = { "src/main" } } }
+}'
+set_release_manifest badfield 1.0.0 "$PKG_HEAD
+    string name = \"badfield\"
+    string nmae = \"x\"
+$PKG_TAIL"
+try_manifest "    Dependency[] dependencies = { new Dependency(\"badfield\", \"^1.0\") }" "'badfield'" "a package whose manifest is not valid is an error" "error[fetched-manifest-not-valid]"
+set_release_manifest noclass 1.0.0 'class Settings {
+}'
+try_manifest "    Dependency[] dependencies = { new Dependency(\"noclass\", \"^1.0\") }" "'noclass'" "a package whose manifest declares no manifest is an error" "error[fetched-manifest-unreadable]"
+set_release_manifest gone 1.0.0
+try_manifest "    Dependency[] dependencies = { new Dependency(\"gone\", \"^1.0\") }" "'gone'" "a package of the registry with no Manifest.fly is an error" "error[fetched-no-manifest]"
+set_release_manifest relgit 1.0.0 "$PKG_HEAD
+    string name = \"relgit\"
+    Dependency[] dependencies = { new Dependency(\"gitlib\", \"v1.2.0\", \"\", \"../gitlib\") }
+$PKG_TAIL"
+try_manifest "    Dependency[] dependencies = { new Dependency(\"relgit\", \"^1.0\") }" "'../gitlib'" "a package that names a git repository by a relative path is an error" "error[relative-git-url]"
+set_release_manifest usescorp 1.0.0 "$PKG_HEAD
+    string name = \"usescorp\"
+    Registry[] registries = { { name = \"corp\", url = \"$U\" } }
+    Dependency[] dependencies = { new Dependency(\"mypkg\", \"^1.0\", \"corp\") }
+$PKG_TAIL"
+try_manifest "    Dependency[] dependencies = { new Dependency(\"usescorp\", \"^1.0\") }" "'corp'" "a package that takes a dependency from a registry the project does not declare is an error" "error[unknown-dependency-registry]"
+REPO2="$D/gitlib2"
+git clone --quiet "$REPO" "$REPO2"
+set_release_manifest usesgit 1.0.0 "$PKG_HEAD
+    string name = \"usesgit\"
+    Dependency[] dependencies = { new Dependency(\"gitlib\", \"v1.2.0\", \"\", \"$REPO2\") }
+$PKG_TAIL"
+try_manifest "    Dependency[] dependencies = {
+        new Dependency(\"gitlib\", \"v1.2.0\", \"\", \"$REPO\"),
+        new Dependency(\"usesgit\", \"^1.0\")
+    }" "'gitlib'" "one package from two repositories is a conflict" "error[version-conflict]"
 
 # 10. two builds at once, with no registry running
 fly_in "$APP" "$LOG" registry stop; rc=$?
@@ -410,11 +456,11 @@ printf 'import fly.os.io\nimport mylib\n\nvoid main() {\n    io.printLn("mylib {
 fly_in "$USERP" "$LOG" build; rc=$?
 check "$([ $rc -eq 0 ] && [ "$("$USERP/.fly/debug/user" 2>&1)" = "mylib 5" ] && echo 1 || echo 0)" "another project of the machine uses it at once"
 fly_in "$LIB" "$LOG" release; rc=$?
-check "$([ $rc -ne 0 ] && has "$LOG" "'mylib' 0.5.0 is already released: 'fly release --override' replaces it" && echo 1 || echo 0)" "a version already released is an error"
+check "$([ $rc -ne 0 ] && has "$LOG" "'mylib' 0.5.0 is already released: 'fly release --override' replaces it" && has "$LOG" "error[registry-refused]" && echo 1 || echo 0)" "a version already released is an error"
 check "$(yes_if has "$RELINFO" "$RELHASH")" "and changes nothing"
 printf 'namespace mylib\n\npublic int more() {\n    return 1\n}\n' > "$LIB/src/main/extra.fly"
 fly_in "$LIB" "$LOG" release --override; rc=$?
-check "$([ $rc -eq 0 ] && has "$LOG" "warning: mylib 0.5.0 was in the local registry: this release replaced it" && echo 1 || echo 0)" "--override replaces it, with a warning"
+check "$([ $rc -eq 0 ] && has "$LOG" "warning[release-replaced]: mylib 0.5.0" && echo 1 || echo 0)" "--override replaces it, with a warning"
 check "$(released 0.5.0 | grep -q 'src/main/extra.fly' && echo 1 || echo 0)" "and the release is the new one"
 # what stops a release: nothing is written
 write_lib 0.6.0 5 '    Dependency[] dependencies = { new Dependency("gitlib", "", "", "", "../gitlib") }'
@@ -436,7 +482,7 @@ fly_in "$LIB" "$LOG" release; rc=$?
 check "$([ $rc -eq 0 ] && ! has "$LOG" "not committed" && echo 1 || echo 0)" "with everything committed in git the release says nothing more"
 printf 'changed\n' > "$LIB/notes.txt"
 fly_in "$LIB" "$LOG" release --override; rc=$?
-check "$([ $rc -eq 0 ] && has "$LOG" "warning: the project has changes that are not committed in git" && echo 1 || echo 0)" "changes that are not committed give a warning, and the release is made"
+check "$([ $rc -eq 0 ] && has "$LOG" "warning[release-uncommitted]" && echo 1 || echo 0)" "changes that are not committed give a warning, and the release is made"
 # the manifest says what a release holds
 write_lib 0.7.0 5 '    string[] release = { "src/main", "notes.txt" }'
 fly_in "$LIB" "$LOG" release; rc=$?
@@ -457,13 +503,13 @@ check "$(grep -q '"idle":0' "$HOMEDIR/registry/server" && echo 1 || echo 0)" "on
 fly_in "$APP" "$LOG" registry start; rc=$?
 check "$([ $rc -eq 0 ] && has "$LOG" "the local registry already runs at $PAGE" && echo 1 || echo 0)" "a second start says it runs already"
 fly_in "$APP" "$LOG" registry start 127.0.0.1:1; rc=$?
-check "$([ $rc -eq 1 ] && has "$LOG" "'fly registry stop' stops it" && echo 1 || echo 0)" "asked for another address while it runs, it says how to stop it"
+check "$([ $rc -eq 1 ] && has "$LOG" "'fly registry stop' stops it" && has "$LOG" "error[registry-runs-elsewhere]" && echo 1 || echo 0)" "asked for another address while it runs, it says how to stop it"
 fly_in "$APP" "$LOG" registry list; rc=$?
 check "$([ $rc -eq 0 ] && grep -qE 'mylib +0\.5\.0 +released here' "$LOG" && grep -qE 'gitlib +1\.2\.0 +downloaded' "$LOG" && grep -qE 'locallib +0\.3\.0 +released here' "$LOG" && echo 1 || echo 0)" "fly registry list tells the releases made here from what was downloaded"
 fly_in "$APP" "$LOG" registry list gitlib; rc=$?
 check "$([ $rc -eq 0 ] && grep -qE 'repository +[^ ]+gitlib \(git\)' "$LOG" && grep -qE 'head +[0-9a-f]{40}' "$LOG" && grep -qE 'hash +sha256:[0-9a-f]{64}' "$LOG" && ! has "$LOG" "mylib" && echo 1 || echo 0)" "fly registry list <name> shows where a package came from, its commit and its checksum"
 fly_in "$APP" "$LOG" registry list nothing; rc=$?
-check "$([ $rc -eq 1 ] && has "$LOG" "no package 'nothing' in the local registry" && echo 1 || echo 0)" "a package that is not there is an error"
+check "$([ $rc -eq 1 ] && has "$LOG" "error[package-not-found]: no package 'nothing' in the local registry" && echo 1 || echo 0)" "a package that is not there is an error"
 get "$PAGE/"
 check "$([ "$STATUS" = 200 ] && has "$TMP/body" "released here" && has "$TMP/body" "downloaded" && has "$TMP/body" "gitlib" && ! has "$TMP/body" "<script" && echo 1 || echo 0)" "the page shows the same, with no token and no script"
 get "$PAGE/" "" POST
@@ -482,15 +528,15 @@ TAMPERED="$HOMEDIR/registry/packages/gitlib/1.2.0/files/src/main/gitlib.fly"
 cp "$TAMPERED" "$TMP/was.fly"
 sed 's/return 8/return 666/' "$TMP/was.fly" > "$TAMPERED"
 fly_in "$APP" "$LOG" verify; rc=$?
-check "$([ $rc -eq 1 ] && grep -qE 'CHANGED +gitlib 1\.2\.0' "$LOG" && grep -qE 'ok +mypkg 1\.1\.0' "$LOG" && has "$LOG" "1 package is not what Lock.fly holds" && echo 1 || echo 0)" "a file of a package changed on the disk fails fly verify, which names the package"
+check "$([ $rc -eq 1 ] && grep -qE 'CHANGED +gitlib 1\.2\.0' "$LOG" && grep -qE 'ok +mypkg 1\.1\.0' "$LOG" && has "$LOG" "error[packages-changed]: 1 package is not what Lock.fly holds" && echo 1 || echo 0)" "a file of a package changed on the disk fails fly verify, which names the package"
 fly_in "$APP" "$LOG" build; rc=$?
-check "$([ $rc -ne 0 ] && has "$LOG" "error: 'gitlib' 1.2.0 is not the package Lock.fly holds" && echo 1 || echo 0)" "and fails the build"
+check "$([ $rc -ne 0 ] && has "$LOG" "error[changed-package]: 'gitlib' 1.2.0" && echo 1 || echo 0)" "and fails the build"
 fly_in "$APP" "$LOG" build --refresh; rc=$?
 fly_in "$APP" "$TMP/verify.log" verify; vrc=$?
 check "$([ $rc -eq 0 ] && ! has "$LOG" "refreshed" && [ $vrc -eq 0 ] && cmp -s "$TAMPERED" "$TMP/was.fly" && echo 1 || echo 0)" "--refresh downloads it again as it was: Lock.fly has nothing to change"
 fly_in "$APP" "$LOG" registry clean gitlib 1.2.0
 fly_in "$APP" "$LOG" verify; rc=$?
-check "$([ $rc -eq 1 ] && grep -qE 'missing +gitlib 1\.2\.0' "$LOG" && echo 1 || echo 0)" "a package that is not in the registry is told, and nothing is downloaded for it"
+check "$([ $rc -eq 1 ] && grep -qE 'missing +gitlib 1\.2\.0' "$LOG" && has "$LOG" "error[packages-changed]" && echo 1 || echo 0)" "a package that is not in the registry is told, and nothing is downloaded for it"
 check "$([ ! -e "$HOMEDIR/registry/packages/gitlib" ] && echo 1 || echo 0)" "fly verify writes nothing"
 fly_in "$APP" "$LOG" registry stop
 

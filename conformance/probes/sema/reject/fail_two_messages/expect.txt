@@ -1,0 +1,2 @@
+main.fly:4:15: error[fail-twice]
+string message

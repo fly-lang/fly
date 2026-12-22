@@ -1,0 +1,2 @@
+main.fly:11:15: error[no-matching-function]
+'only'

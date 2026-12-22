@@ -1,0 +1,1 @@
+main.fly:8:11: error[struct-literal-without-type]

@@ -1,6 +1,7 @@
 namespace fly.driver
 
 import fly.compiler.basic.quiet
+import fly.compiler.basic.*
 import fly.compiler.manifest.*
 import fly.str
 import fly.os.env
@@ -12,6 +13,8 @@ import fly.data.List
 import fly.compiler.frontend.installDir
 import fly.compiler.basic.strlist
 import fly.driver.shell
+import fly.driver.platform
+import fly.driver.platform.PlatformOption
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Builder — invoke the fly compiler to build a manifest's targets: one target
@@ -28,11 +31,11 @@ import fly.driver.shell
 // directories (setDeps, filled by DepBuilder in DepBuilder.fly).
 // ─────────────────────────────────────────────────────────────────────────────
 
+// The builder of one package, with one profile and one output directory.
 public class Builder {
     Manifest manifest
     string profile
     bool isTest
-    string targetTriple
     string flyBinary
     bool force
     string outRoot          // --out-dir: the output directory instead of .fly/<profile>
@@ -42,17 +45,22 @@ public class Builder {
     string importPkg        // the package's name for --package-name, "" when no rule applies
     List<string> indirectNs // `<ns>=<package>` of the packages it does not depend on (fly-lang/fly#416)
     BuildProfile fallback   // the built-in profile activeProfile hands out, when the manifest has none
+    BuildProfile project    // a dependency: the profile of the project that builds it (fly-lang/fly#566)
     string wsRoot           // the workspace the package belongs to (absolute), "" when none
     Target suiteTarget      // the target whose settings the suites of `fly test` are compiled with
     BuildJob job            // the job being prepared or finished (BuildQueue), null when building alone
+    bool coverage           // --coverage: every compile marks what runs (fly-lang/fly#223)
+    bool fuzz               // fly test --fuzz: the suites are built for the fuzzer (fly-lang/fly#533)
+    bool ltoAsked           // --lto on the command line (fly-lang/fly#547)
+    bool ltoDep             // a dependency of a build with lto: its library is written in both forms
     bool ownsManifest       // delete deletes the manifest too
 
     public Builder(const Manifest m, const string prof, const bool testMode) {
         this.fallback = null
+        this.project = null
         this.manifest = m
         this.profile = prof
         this.isTest = testMode
-        this.targetTriple = ""
         this.flyBinary = ""
         this.force = false
         this.outRoot = ""
@@ -64,6 +72,10 @@ public class Builder {
         this.wsRoot = ""
         this.suiteTarget = null
         this.job = null
+        this.coverage = false
+        this.fuzz = false
+        this.ltoAsked = false
+        this.ltoDep = false
         this.ownsManifest = false
     }
 
@@ -168,10 +180,6 @@ public class Builder {
         return dirs
     }
 
-    public void setTargetTriple(const string t) {
-        this.targetTriple = t
-    }
-
     public void setForce(const bool f) {
         this.force = f
     }
@@ -184,6 +192,44 @@ public class Builder {
     // (workspace.fly): its builds write into the workspace's output directory.
     public void setWorkspace(const string dir) {
         this.wsRoot = dir
+    }
+
+    // setCoverage — build with `--coverage`, in directories of its own: what a plain
+    // build wrote is never replaced.
+    public void setCoverage(const bool c) {
+        this.coverage = c
+    }
+
+    // setFuzz — build the suites with `--fuzz`, in directories of their own (.fly/fuzz-build).
+    public void setFuzz(const bool f) {
+        this.fuzz = f
+    }
+
+    // coverageRoot — ABSOLUTE: where the builds with --coverage write, .fly/coverage of the
+    // package or of its workspace, or <out-dir>/coverage.
+    public string coverageRoot() {
+        if str.isEmpty(this.outRoot) == false {
+            return path.join(path.absolute(this.outRoot), "coverage")
+        }
+        string rel = path.join(".fly", "coverage")
+        if str.isEmpty(this.wsRoot) == false {
+            return path.absolute(path.join(this.wsRoot, rel))
+        }
+        return path.absolute(rel)
+    }
+
+    // coverageData — the directory of the files the code marks.
+    public string coverageData() {
+        return path.join(this.coverageRoot(), "data")
+    }
+
+    // coverageReport — the file the report of `fly test --coverage` is written to: one for each
+    // package, also in a workspace.
+    public string coverageReport() {
+        if str.isEmpty(this.outRoot) == false {
+            return path.join(this.outDir(), "lcov.info")
+        }
+        return path.join(path.join(".fly", "coverage"), "lcov.info")
     }
 
     public void setKeepObjects(const bool k) {
@@ -219,7 +265,7 @@ public class Builder {
         return "fly"
     }
 
-    // outDir — ABSOLUTE .fly/<profile>[/<triple>] or .fly/test, unless --out-dir
+    // outDir — ABSOLUTE .fly/<profile> or .fly/test, unless --out-dir
     // names another directory. Everything Fly writes for a project goes below
     // `.fly/` (fly-lang/fly#285): one directory to ignore, which the source walk
     // skips like every dot directory. Lock.fly alone stays next to Manifest.fly.
@@ -234,20 +280,33 @@ public class Builder {
         if str.isEmpty(this.outRoot) == false {
             return path.join(path.join(path.absolute(this.outRoot), "test"), this.manifest.getName())
         }
-        return path.absolute(path.join(".fly", "test"))
+        string rel = ".fly"
+        if this.coverage {
+            rel = path.join(rel, "coverage")
+        }
+        if this.fuzz {
+            rel = path.join(".fly", "fuzz-build")
+        }
+        return path.absolute(path.join(rel, "test"))
     }
 
     // buildOut — ABSOLUTE: the output directory of the package's builds, which
-    // `@out` names: --out-dir, else .fly/<profile>[/<triple>] of the package, or
-    // of its workspace (fly-lang/fly#297).
+    // `@out` names: --out-dir, else .fly/<profile> of the package, or
+    // of its workspace (fly-lang/fly#297); .fly/<platform>/<profile> for another
+    // platform (fly-lang/fly#227).
     public string buildOut() {
         if str.isEmpty(this.outRoot) == false {
             return path.absolute(this.outRoot)
         }
-        string rel = path.join(".fly", this.profile)
-        if str.isEmpty(this.targetTriple) == false {
-            rel = path.join(rel, this.targetTriple)
+        string rel = ".fly"
+        if this.coverage {
+            rel = path.join(rel, "coverage")
         }
+        // a build for another platform keeps out of the one for this machine
+        if platform.crossBuild() {
+            rel = path.join(rel, PlatformOption.name)
+        }
+        rel = path.join(rel, this.profile)
         if str.isEmpty(this.wsRoot) == false {
             return path.absolute(path.join(this.wsRoot, rel))
         }
@@ -258,7 +317,12 @@ public class Builder {
     // manifest wins; otherwise the BUILT-IN defaults (defaultProfile) apply, so
     // `fly build --release` gives -O3/no-debug even when the manifest declares
     // no [profiles] at all (it used to fall back to the debug defaults).
+    // A dependency is built with the profile of the project that builds it,
+    // whatever its own manifest declares (setProjectProfile).
     public BuildProfile activeProfile() {
+        if this.project != null {
+            return this.project
+        }
         if this.manifest.hasProfile(this.profile) {
             return this.manifest.getProfile(this.profile)
         }
@@ -266,6 +330,21 @@ public class Builder {
             this.fallback = fly.compiler.manifest.defaultProfile(this.profile)
         }
         return this.fallback
+    }
+
+    // setProjectProfile — the package is a dependency: it is built with `p`, the
+    // active profile of the project, which stays the project's (fly-lang/fly#566).
+    // The project decides how everything it builds is built; the profiles of a
+    // dependency's manifest count only when that package is built on its own.
+    public void setProjectProfile(const BuildProfile p) {
+        this.project = p
+    }
+
+    // warningsAsErrors — warnings stop the build: what the profile says, for the
+    // code of the project alone. In a dependency a warning stays a warning: the
+    // project cannot correct that code.
+    public bool warningsAsErrors() {
+        return this.project == null && this.activeProfile().getWarningsAsErrors()
     }
 
     // delete() — the built-in profile is the builder's own (fly-lang/fly#238).
@@ -280,6 +359,45 @@ public class Builder {
         }
     }
 
+    // ── lto (fly-lang/fly#547) ───────────────────────────────────────────────
+    //
+    // A build with lto optimizes each program together with the runtime, the
+    // standard library and the libraries of the project: the profile says so
+    // (`lto = true`), or --lto on the command line. Every compile is then given
+    // --lto: a program is linked that way, a library is written in both forms.
+
+    // setLtoAsked — --lto was given on the command line.
+    public void setLtoAsked(const bool on) {
+        this.ltoAsked = on
+    }
+
+    // setLtoDep — the package is a dependency of a build with lto.
+    public void setLtoDep(const bool on) {
+        this.ltoDep = on
+    }
+
+    // lto — the build is one with lto. A dependency follows the project that
+    // builds it; without optimization its library stays as it is.
+    public bool lto() {
+        BuildProfile bp = this.activeProfile()
+        if this.ltoDep {
+            return bp.getOptLevel() > 0
+        }
+        return this.ltoAsked || bp.getLto()
+    }
+
+    // ltoError — "" when the build can be one with lto or is not one, else the
+    // error: without optimization lto would only make the build slower.
+    public string ltoError() {
+        if this.ltoDep || this.lto() == false || this.activeProfile().getOptLevel() > 0 {
+            return ""
+        }
+        if this.activeProfile().getLto() {
+            return diagMessage(DiagID.lto_profile_unoptimized, this.profile)
+        }
+        return diagMessage(DiagID.lto_on_unoptimized_profile, this.profile)
+    }
+
     // profileFlags — "-O<n> [--debug-symbols]" from the active profile.
     public string profileFlags() {
         BuildProfile bp = this.activeProfile()
@@ -287,7 +405,7 @@ public class Builder {
         if bp.getDebugInfo() {
             f = str.concat(f, " --debug-symbols")
         }
-        if bp.getWarningsAsErrors() {
+        if this.warningsAsErrors() {
             f = str.concat(f, " --warnings-as-errors")
         }
         if bp.getErrorTrace() == false {
@@ -296,8 +414,20 @@ public class Builder {
         if bp.getTraceCalls() {
             f = str.concat(f, " --trace-calls")
         }
+        if this.coverage {
+            f = str.concat(f, " --coverage")
+        }
+        if this.fuzz {
+            f = str.concat(f, " --fuzz")
+        }
+        if this.lto() {
+            f = str.concat(f, " --lto")
+        }
         if str.isEmpty(bp.getDebugPrefixMap()) == false {
             f += " --debug-prefix-map={bp.getDebugPrefixMap()}"
+        }
+        if platform.crossBuild() {
+            f += " --platform {PlatformOption.name}"
         }
         return f
     }
@@ -386,7 +516,7 @@ public class Builder {
         if str.isEmpty(key) {
             return true
         }
-        io.printErrLn("error: no target '{key}' in Manifest.fly")
+        diagReport(DiagID.unknown_target_name, key)
         return false
     }
 
@@ -414,7 +544,7 @@ public class Builder {
         if bp.getDebugInfo() {
             h.add("--debug-symbols")
         }
-        if bp.getWarningsAsErrors() {
+        if this.warningsAsErrors() {
             h.add("--warnings-as-errors")
         }
         if bp.getErrorTrace() == false {
@@ -422,6 +552,17 @@ public class Builder {
         }
         if bp.getTraceCalls() {
             h.add("--trace-calls")
+        }
+        if this.coverage {
+            h.add("--coverage")
+            h.add("--coverage-data")
+            h.add(this.coverageData())
+        }
+        if this.fuzz {
+            h.add("--fuzz")
+        }
+        if this.lto() {
+            h.add("--lto")
         }
         List<string> pairs = this.prefixMapPairs(bp.getDebugPrefixMap())
         int pk = 0
@@ -443,8 +584,25 @@ public class Builder {
             h.add("--runtime-lib-dir")
             h.add(libDir)
         }
-        if str.isEmpty(this.targetTriple) == false {
-            h.add(str.concat("--target=", this.targetTriple))
+        // another platform (fly build --platform, fly-lang/fly#227): its triple, the
+        // archives of its release, and the root of its C library. A target's own
+        // --runtime-lib-dir comes later and wins (the builds of Fly link the runtime
+        // they just built).
+        if platform.crossBuild() {
+            h.add("--target")
+            h.add(platform.platformTriple(PlatformOption.name))
+            h.add("--runtime-lib-dir")
+            h.add(path.join(PlatformOption.dir, "lib"))
+            if str.isEmpty(PlatformOption.sysroot) == false {
+                h.add("--sysroot")
+                h.add(PlatformOption.sysroot)
+            }
+            // Windows: the mingw/UCRT files of its release (fly-lang/fly#537)
+            string mingw = path.join(PlatformOption.dir, "mingw")
+            if str.equals(platform.platformOs(PlatformOption.name), "windows") && fs.isDir(mingw) {
+                h.add("--mingw-sysroot")
+                h.add(mingw)
+            }
         }
         if str.isEmpty(extra) == false {
             h.add(extra)
@@ -616,25 +774,23 @@ public class Builder {
         return ""
     }
 
-    // pathError — what is wrong with the `path` of a positional target, "" when
-    // nothing is: it names a source file, which exists, inside the project. An
+    // pathError — what is wrong with the `path` of a positional target, as the
+    // diagnostic is printed, "" when nothing is: it names a source file, which exists, inside the project. An
     // empty path used to root the build in the directory ABOVE the project
     // (the directory of the absolute "") (fly-lang/fly#347).
     public string pathError(const Target t) {
-        string what = "target '{t.getKey()}': "
         string p = t.getPath()
         if str.isEmpty(p) {
-            return str.concat(what, "no path (the source file to build)")
+            return diagMessage(DiagID.target_without_path, t.getKey())
         }
-        string quoted = "path '{p}'"
         if this.insideProject(p) == false {
-            return "{what}{quoted} is outside the project"
+            return diagMessage(DiagID.target_outside, t.getKey(), p)
         }
         if fs.exists(p) == false {
-            return "{what}{quoted} does not exist"
+            return diagMessage(DiagID.target_path_missing, t.getKey(), p)
         }
         if path.isFile(p) == false || str.endsWith(p, ".fly") == false {
-            return "{what}{quoted} is not a .fly source file"
+            return diagMessage(DiagID.target_not_source, t.getKey(), p)
         }
         return ""
     }
@@ -652,7 +808,7 @@ public class Builder {
             }
             string a = rel
             string r = root
-            if str.equals(this.hostOs(), "windows") {
+            if str.equals(env.osname(), "windows") {
                 a = str.toLower(rel)
                 r = str.toLower(root)
             }
@@ -689,9 +845,11 @@ public class Builder {
 
     // ── named-form targets (0.15.2) ──────────────────────────────────────────
 
-    // hostOs — "linux" | "windows" | "macos", what a target's `os` is matched with.
+    // hostOs — "linux" | "windows" | "macos", what a target's `os` is matched with:
+    // the system this run builds for, the one of --platform (fly-lang/fly#537), else
+    // the machine's own.
     public string hostOs() {
-        return env.osname()
+        return platform.targetOs()
     }
 
     // skipsHost — a target restricted to another OS is not built here.
@@ -920,10 +1078,11 @@ public class Builder {
     // name (a symbolic link is followed: the copy has the link's name and the
     // target's bytes), a directory as a whole tree, or `dir/prefix*suffix` for
     // the files of dir that match (possibly none: a pattern is how an optional
-    // file is listed). False, with a message, when a plain entry names nothing.
+    // file is listed, and the target dir is made only when one matches: the
+    // compiler-rt of the other processor leaves no empty directory). False, with
+    // a message, when a plain entry names nothing.
     public bool copyFiles(const Target t) {
         string od = this.targetOut(t)
-        fs.dirCreateAll(od, 493)
         List<string> cl = t.getCopy()
         int i = 0
         while i < cl.size() {
@@ -932,11 +1091,13 @@ public class Builder {
             if str.contains(base, "*") {
                 this.copyMatching(path.dirname(src), base, od)
             } elsif path.isDir(src) {
+                fs.dirCreateAll(od, 493)
                 this.copyTree(src, path.join(od, base))
             } elsif fs.exists(src) {
+                fs.dirCreateAll(od, 493)
                 this.copyOne(src, path.join(od, base))
             } else {
-                this.sayErr(str.concat("error: copy: not found: ", cl.get(i)))
+                this.sayErr(diagMessage(DiagID.copy_not_found, cl.get(i)))
                 return false
             }
             i = i + 1
@@ -955,7 +1116,7 @@ public class Builder {
             }
         }
         fs.copy(src, dst)
-        if str.equals(this.hostOs(), "windows") == false {
+        if str.equals(env.osname(), "windows") == false {
             uint perm = ss.mode & (uint)4095
             fs.chmod(dst, (int)perm)
         }
@@ -980,7 +1141,7 @@ public class Builder {
     }
 
     // copyMatching — the files of `dir` matching `pattern` (one `*`) into
-    // `dst`; returns how many.
+    // `dst`, made at the first one; returns how many.
     public int copyMatching(const string dir, const string pattern, const string dst) {
         int star = 0
         _, star = str.find(pattern, "*")
@@ -995,6 +1156,7 @@ public class Builder {
             if fits && str.startsWith(nm, pre) && str.endsWith(nm, post) {
                 string from = path.join(dir, nm)
                 if path.isDir(from) == false {
+                    fs.dirCreateAll(dst, 493)
                     this.copyOne(from, path.join(dst, nm))
                     count = count + 1
                 }
@@ -1066,11 +1228,7 @@ public class Builder {
         h = str.concat(h, "compiler ")
         h = str.concat(h, fly.driver.fpCompilerId(this.getFlyBinary()))
         h = str.concat(h, "\n")
-        string tr = this.targetTriple
-        if str.isEmpty(tr) {
-            tr = "-"
-        }
-        h += "triple {tr}"
+        h += "triple -"
         h = str.concat(h, "\n")
         h += "profile {this.profileFlags()}"
         h = str.concat(h, "\n")
@@ -1128,6 +1286,8 @@ public class Builder {
         return l
     }
 
+    // `label` and the values of `xs`, separated by commas. The label is there even for an empty
+    // list, so adding the first value changes the fingerprint.
     public string listLine(const string label, const List<string> xs) {
         string l = label
         int i = 0
@@ -1469,7 +1629,7 @@ public class Builder {
     public bool buildTarget(const string key) {
         Target t = this.findTarget(key)
         if t == null {
-            io.printErrLn("error: no target named '{key}' in the manifest")
+            diagReport(DiagID.unknown_target_name, key)
             return false
         }
         return this.beginTarget(t) == 0
@@ -1496,7 +1656,7 @@ public class Builder {
         if this.isNamed(t) == false {
             string pe = this.pathError(t)
             if str.isEmpty(pe) == false {
-                this.sayErr(str.concat("error: ", pe))
+                this.sayErr(pe)
                 return 1
             }
         }

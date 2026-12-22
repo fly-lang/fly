@@ -21,7 +21,7 @@
 #   7. the command line is strict: an unknown option, a missing or invalid value
 #      and an argument too many are errors, in every subcommand too, and
 #      --target-cpu / --mcmodel reach LLVM.
-#   8. fly init, the target paths of fly build, --entry, fly test and fly fmt
+#   8. fly init, the target paths of fly build, --entry, fly test, fly fmt and fly doc
 #      do what they say (fly-lang/fly#347), and a workspace (Workspace.fly)
 #      builds, tests and cleans its packages with its own (fly-lang/fly#297).
 #   9. fly build runs independent targets at the same time, -j 1 one by one;
@@ -249,7 +249,7 @@ try {
     $bl = & $FLY build 2>&1 | Out-String
     $brc = $LASTEXITCODE
 } finally { Pop-Location }
-if ($brc -eq 0 -or -not $bl.Contains("Manifest.fly:7:28: error: unknown field 'srcDir' in a target")) {
+if ($brc -eq 0 -or -not $bl.Contains("Manifest.fly:7:28: error[manifest-unknown-field]: unknown field 'srcDir'")) {
     Write-Host "  FAIL  a manifest with a field the schema does not have (exit $brc):"; Write-Host $bl; exit 1
 }
 if (Test-Path "$B/target") { Write-Host '  FAIL  a manifest that is not valid built something'; exit 1 }
@@ -332,7 +332,7 @@ Write-Host '  ok    with nothing changed, everything is up to date'
 # a dependency with no library is told so
 $greetManifest.Replace('lib = "static", ', '') | Set-Content "$P/greet/Manifest.fly" -Encoding UTF8
 $nrc = Invoke-AppBuild "$P/build4.log"
-if ($nrc -eq 0 -or -not (Get-Content "$P/build4.log" -Raw).Contains("error: dependency 'greet' has no library target")) {
+if ($nrc -eq 0 -or -not (Get-Content "$P/build4.log" -Raw).Contains("error[dependency-no-library]: dependency 'greet'")) {
     Write-Host "  FAIL  a dependency with no library target (exit $nrc):"; Get-Content "$P/build4.log"; exit 1
 }
 Write-Host '  ok    a dependency with no library target stops the build, and says so'
@@ -356,13 +356,13 @@ $appManifest = Get-Content "$P/app/Manifest.fly" -Raw
 $appManifest.Replace('new Dependency("greet", "", "", "", "../greet")', $twoDeps) | Set-Content "$P/app/Manifest.fly" -Encoding UTF8
 $nrc = Invoke-AppBuild "$P/build5.log"
 $nlog = Get-Content "$P/build5.log" -Raw
-if ($nrc -eq 0 -or -not $nlog.Contains("error: namespace 'greet' is declared by package 'greet' and by package 'hello'") -or $nlog.Contains('  fly greet')) {
+if ($nrc -eq 0 -or -not $nlog.Contains("error[namespace-two-packages]: namespace 'greet'") -or $nlog.Contains('  fly greet')) {
     Write-Host "  FAIL  two packages declaring one namespace (exit $nrc):"; Get-Content "$P/build5.log"; exit 1
 }
 Write-Host '  ok    two packages declaring one namespace stop the build before it compiles, naming both'
 $helloSource.Replace('namespace greet', 'namespace fly.str') | Set-Content "$P/hello/src/hello.fly" -Encoding UTF8
 $nrc = Invoke-AppBuild "$P/build6.log"
-if ($nrc -eq 0 -or -not (Get-Content "$P/build6.log" -Raw).Contains("error: package 'hello' declares namespace 'fly.str': 'fly.*' belongs to the Fly toolchain")) {
+if ($nrc -eq 0 -or -not (Get-Content "$P/build6.log" -Raw).Contains("error[reserved-namespace-dependency]: package 'hello'")) {
     Write-Host "  FAIL  a dependency declaring fly.str (exit $nrc):"; Get-Content "$P/build6.log"; exit 1
 }
 Write-Host '  ok    a dependency declaring a namespace of fly.* stops the build'
@@ -537,7 +537,7 @@ Push-Location $S
 try {
     $el = & $FLY --src-dir . -o missing/dir/app --out-dir prog 2>&1 | Out-String
 } finally { Pop-Location }
-if ($el -notmatch [regex]::Escape("object emission failed: cannot write 'prog/missing/dir/app.o'")) {
+if ($el -notmatch [regex]::Escape("error[output-not-written]: cannot write the output file 'prog/missing/dir/app.o'")) {
     Write-Host "  FAIL  an unwritable object is not named: $el"; exit 1
 }
 Write-Host '  ok    a failed emission names the path it could not write'
@@ -592,7 +592,7 @@ public int fromA() {
     icacls $locked /deny "${env:USERNAME}:(RD)" | Out-Null
     $dl = & $FLY --src-dir "$L\deny\src" -o deny --out-dir "$L\deny\out" 2>&1 | Out-String
     $drc = $LASTEXITCODE
-    if ($drc -eq 0 -or $dl -notmatch "error: cannot read directory '[^']*locked'") {
+    if ($drc -eq 0 -or $dl -notmatch "error\[unreadable-directory\]: cannot read the directory '[^']*locked'") {
         Write-Host "  FAIL  a source directory that cannot be read (exit $drc):"; Write-Host $dl; exit 1
     }
     Write-Host '  ok    a source directory that cannot be read stops the build with its path'
@@ -711,43 +711,44 @@ function Expect-CliError([string[]]$FlyArgs, [string]$Text) {
     }
 }
 $cliErrors = @(
-    @(@('-O4', '--no-output'), "invalid value '4' for -O (expected 0, 1, 2 or 3)"),
-    @(@('-Ox', '--no-output'), "invalid value 'x' for -O"),
-    @(@('-O', '--emit-ll', '-o', 'x.ll'), "invalid value '--emit-ll' for -O"),
-    @(@('-O99999999999', '--no-output'), "invalid value '99999999999' for -O"),
-    @(@('-j', 'abc', '--no-output'), "invalid value 'abc' for -j (expected a number)"),
-    @(@('-j', '99999999999', '--no-output'), "invalid value '99999999999' for -j"),
-    @(@('--emit-ll', '--emit-bc'), 'cannot specify both --emit-ll and --emit-bc'),
-    @(@('-S', '--emit-ll'), 'cannot specify both --emit-as and --emit-ll'),
-    @(@('--suite', '--no-output'), 'cannot specify --suite with --no-output'),
-    @(@('--suite', '-c'), 'cannot specify --suite with'),
-    @(@('--suite', '--emit-ll'), 'cannot specify --suite with'),
-    @(@('--suite', '--lib-dyn'), 'cannot specify --suite with'),
-    @(@('--suite='), "option '--suite=' requires a value"),
-    @(@('--test='), "option '--test=' requires a value"),
-    @(@('--target='), "option '--target' requires a value"),
-    @(@('--version', 'extra'), "'--version' takes no other argument"),
-    @(@('version', 'extra'), "'version' takes no other argument"),
-    @(@('-L', 'nothere', '--no-output'), "-L: no directory 'nothere'"),
-    @(@('--src-dir', 'nothere', '--no-output'), "--src-dir: no directory 'nothere'"),
-    @(@('-v', 'build'), "'build' is a subcommand: it comes first"),
-    @(@('--mcmodel', 'banana', '-c'), "invalid --mcmodel 'banana'"),
-    @(@('--mcmodel', 'tiny', '-c'), '--mcmodel tiny is not supported for target'),
-    @(@('build', '--relase'), "unknown option '--relase' for fly build"),
-    @(@('build', '--profile'), "option '--profile' requires a value"),
-    @(@('build', '--target'), "option '--target' requires a value"),
-    @(@('build', '--release', '--profile', 'debug'), 'cannot specify both --release and --profile'),
-    @(@('build', '--profile', 'a', '--profile', 'b'), "option '--profile' given twice"),
-    @(@('build', '--target', 'nope'), "no target named 'nope' in the manifest"),
-    @(@('build', 'extra'), "unexpected argument 'extra'"),
-    @(@('build', '-j', '0'), "option '-j' needs a number of 1 or more, not '0'"),
-    @(@('build', '--jobs', 'x'), "option '--jobs' needs a number of 1 or more, not 'x'"),
-    @(@('build', '-j', '2', '--jobs', '2'), 'cannot specify both -j and --jobs'),
-    @(@('test', '--bogus'), "unknown option '--bogus' for fly test"),
-    @(@('clean', '--bogus'), "unknown option '--bogus' for fly clean"),
-    @(@('run', 'a', 'b'), "unexpected argument 'a'"),
-    @(@('fmt', '--bogus', 'main.fly'), "unknown option '--bogus' for fly fmt"),
-    @(@('init', '--name'), "option '--name' requires a value")
+    @(@('-O4', '--no-output'), "error[bad-option-value]: invalid value '4' for '-O'"),
+    @(@('-Ox', '--no-output'), "error[bad-option-value]: invalid value 'x' for '-O'"),
+    @(@('-O', '--emit-ll', '-o', 'x.ll'), "error[bad-option-value]: invalid value '--emit-ll' for '-O'"),
+    @(@('-O99999999999', '--no-output'), "error[bad-option-value]: invalid value '99999999999' for '-O'"),
+    @(@('-j', 'abc', '--no-output'), "error[bad-option-value]: invalid value 'abc' for '-j'"),
+    @(@('-j', '99999999999', '--no-output'), "error[bad-option-value]: invalid value '99999999999' for '-j'"),
+    @(@('--emit-ll', '--emit-bc'), "error[conflicting-formats]: cannot use both '--emit-ll' and '--emit-bc'"),
+    @(@('-S', '--emit-ll'), "error[conflicting-formats]: cannot use both '--emit-as' and '--emit-ll'"),
+    @(@('--suite', '--no-output'), 'error[suite-not-run]'),
+    @(@('--suite', '-c'), 'error[suite-not-run]'),
+    @(@('--suite', '--emit-ll'), 'error[suite-not-run]'),
+    @(@('--suite', '--lib-dyn'), 'error[suite-not-run]'),
+    @(@('--suite='), "error[missing-option-value]: option '--suite='"),
+    @(@('--test='), "error[missing-option-value]: option '--test='"),
+    @(@('--target='), "error[missing-option-value]: option '--target'"),
+    @(@('--version', 'extra'), "error[option-alone]: '--version'"),
+    @(@('version', 'extra'), "error[option-alone]: 'version'"),
+    @(@('-L', 'nothere', '--no-output'), "error[option-no-directory]: '-L' names no directory: 'nothere'"),
+    @(@('--src-dir', 'nothere', '--no-output'), "error[option-no-directory]: '--src-dir' names no directory: 'nothere'"),
+    @(@('-v', 'build'), "error[subcommand-not-first]: 'build'"),
+    @(@('--mcmodel', 'banana', '-c'), "error[bad-option-value]: invalid value 'banana' for '--mcmodel'"),
+    @(@('--mcmodel', 'tiny', '-c'), "error[code-model-unsupported]: '--mcmodel tiny' is not supported"),
+    @(@('build', '--relase'), "error[unknown-command-option]: unknown option '--relase' for 'fly build'"),
+    @(@('build', '--profile'), "error[missing-option-value]: option '--profile'"),
+    @(@('build', '--target'), "error[missing-option-value]: option '--target'"),
+    @(@('build', '--release', '--profile', 'debug'), 'error[release-and-profile]'),
+    @(@('build', '--profile', 'a', '--profile', 'b'), "error[option-twice]: option '--profile'"),
+    @(@('build', '--target', 'nope'), "error[unknown-target-name]: no target 'nope'"),
+    @(@('build', 'extra'), "error[unexpected-command-argument]: unexpected argument 'extra'"),
+    @(@('build', '-j', '0'), "error[bad-jobs]: option '-j' takes a number of 1 or more, not '0'"),
+    @(@('build', '--jobs', 'x'), "error[bad-jobs]: option '--jobs' takes a number of 1 or more, not 'x'"),
+    @(@('build', '-j', '2', '--jobs', '2'), 'error[jobs-twice]'),
+    @(@('test', '--bogus'), "error[unknown-command-option]: unknown option '--bogus' for 'fly test'"),
+    @(@('clean', '--bogus'), "error[unknown-command-option]: unknown option '--bogus' for 'fly clean'"),
+    @(@('run', 'a', 'b'), "error[unexpected-command-argument]: unexpected argument 'a'"),
+    @(@('fmt', '--bogus', 'main.fly'), "error[unknown-command-option]: unknown option '--bogus' for 'fly fmt'"),
+    @(@('doc', '--bogus', 'main.fly'), "error[unknown-command-option]: unknown option '--bogus' for 'fly doc'"),
+    @(@('init', '--name'), "error[missing-option-value]: option '--name'")
 )
 foreach ($ce in $cliErrors) { Expect-CliError $ce[0] $ce[1] }
 Write-Host "  ok    $($cliErrors.Count) unknown options, invalid values and extra arguments are errors (exit 1)"
@@ -771,6 +772,10 @@ try {
     $cpuBad = & $FLY --target-cpu banana -S -o bad.s 2>&1 | Out-String
     $cpuOk = & $FLY --target-cpu x86-64-v3 -S -o v3.s 2>&1 | Out-String
     $cpuOkRc = $LASTEXITCODE
+    $cpuNative = & $FLY --target-cpu native -S -o native.s 2>&1 | Out-String
+    $cpuNativeRc = $LASTEXITCODE
+    $cpuCross = & $FLY --target-cpu native --target aarch64-unknown-linux-gnu -S -o cross.s 2>&1 | Out-String
+    $cpuCrossRc = $LASTEXITCODE
     $null = & $FLY -S -o small.s 2>&1
     $cm = & $FLY --mcmodel large -S -o large.s 2>&1 | Out-String
     $cmRc = $LASTEXITCODE
@@ -781,12 +786,21 @@ if (-not $cpuBad.Contains("'banana' is not a recognized processor")) {
 if ($cpuOkRc -ne 0 -or $cpuOk.Contains('not a recognized processor')) {
     Write-Host "  FAIL  --target-cpu x86-64-v3 (exit $cpuOkRc):"; Write-Host $cpuOk; exit 1
 }
+# native is this machine's processor (fly-lang/fly#548): LLVM knows its name, and it is
+# refused for code built for another machine.
+if ($cpuNativeRc -ne 0 -or $cpuNative.Contains('not a recognized processor')) {
+    Write-Host "  FAIL  --target-cpu native (exit $cpuNativeRc):"; Write-Host $cpuNative; exit 1
+}
+if ($cpuCrossRc -eq 0 -or -not $cpuCross.Contains('error[native-cpu-cross]')) {
+    Write-Host "  FAIL  --target-cpu native --target aarch64-unknown-linux-gnu is not refused (exit $cpuCrossRc):"
+    Write-Host $cpuCross; exit 1
+}
 # movabsq $name is an address; movabsq $123 is a number too long for another form
 $address = 'movabsq?\s+\$[^0-9-]'
 if ($cmRc -ne 0 -or (Get-Content "$C/large.s" -Raw) -notmatch $address -or (Get-Content "$C/small.s" -Raw) -match $address) {
     Write-Host "  FAIL  --mcmodel large does not change the code (exit $cmRc):"; Write-Host $cm; exit 1
 }
-Write-Host '  ok    --target-cpu and --mcmodel reach the target machine'
+Write-Host '  ok    --target-cpu (native included) and --mcmodel reach the target machine'
 
 # -- 8. the project commands keep their word (fly-lang/fly#347) ----------------------
 # Run in .fly\bootstrap\test, each project a directory of its own.
@@ -812,14 +826,14 @@ function Invoke-In([string]$Dir) {
 $I = (New-Item -ItemType Directory -Force "$C/init/src").Parent.FullName
 '// my own program' | Set-Content "$I/src/main.fly" -Encoding UTF8
 $io = Invoke-In $I init --name mine
-if ($io -notmatch 'rc=3' -or $io -notmatch 'error: src/main.fly already exists' -or
+if ($io -notmatch 'rc=3' -or -not $io.Contains("error[file-exists]: 'src/main.fly'") -or
         (Get-Content "$I/src/main.fly" -Raw) -notmatch 'my own program' -or (Test-Path "$I/Manifest.fly")) {
     Write-Host '  FAIL  fly init over an existing src/main.fly:'; Write-Host $io; exit 1
 }
 Remove-Item "$I/src" -Recurse -Force
 foreach ($bad in @(@('--name', 'Bad Name'), @('--version', '1 0'))) {
     $io = Invoke-In $I init @bad
-    if ($io -notmatch 'rc=3' -or $io -notmatch 'error: no project created' -or (Test-Path "$I/Manifest.fly") -or
+    if ($io -notmatch 'rc=3' -or -not $io.Contains('error[no-project-created]') -or (Test-Path "$I/Manifest.fly") -or
             (Test-Path "$I/src")) {
         Write-Host "  FAIL  fly init $bad wrote a project no command can read:"; Write-Host $io; exit 1
     }
@@ -850,9 +864,9 @@ $ta = (& "$T/.fly/debug/a.exe" 2>&1 | Out-String).Trim()
 $tb = (& "$T/.fly/debug/b.exe" 2>&1 | Out-String).Trim()
 if ($ta -ne 'program a' -or $tb -ne 'program b') { Write-Host "  FAIL  the two programs printed '$ta' and '$tb'"; exit 1 }
 $cases = @(
-    @('new Target("x", "src/nothere.fly", "")', "error: target 'x': path 'src/nothere.fly' does not exist"),
-    @('new Target("x", "", "")', "error: target 'x': no path (the source file to build)"),
-    @('new Target("x", "../a.fly", "")', "error: target 'x': path '../a.fly' is outside the project"))
+    @('new Target("x", "src/nothere.fly", "")', "error[target-path-missing]: target 'x'"),
+    @('new Target("x", "", "")', "error[target-without-path]: target 'x'"),
+    @('new Target("x", "../a.fly", "")', "error[target-outside]: target 'x'"))
 foreach ($tc in $cases) {
     Set-Targets $tc[0]
     $to = Invoke-In $T build
@@ -863,7 +877,7 @@ Write-Host '  ok    a positional target builds the file its path names; a path m
 # a manifest that does not parse says where
 Set-Targets 'new Target("a", "src/a.fly" "")'
 $to = Invoke-In $T build
-if ($to -notmatch 'rc=210' -or $to -notmatch "Manifest.fly:4:\d+: error: ") {
+if ($to -notmatch 'rc=210' -or $to -notmatch "Manifest.fly:4:\d+: error\[") {
     Write-Host '  FAIL  a manifest syntax error without its place:'; Write-Host $to; exit 1
 }
 Write-Host '  ok    a manifest syntax error names its line and column'
@@ -917,13 +931,13 @@ $F = (New-Item -ItemType Directory -Force "$C/fmt/.fly/gen").Parent.Parent.FullN
 'x' | Set-Content "$F/notes.txt" -Encoding UTF8
 $oneLine = "void g() { return }`n"
 [IO.File]::WriteAllText("$F/.fly/gen/g.fly", $oneLine)
-foreach ($fc in @(@('nothere', "fmt: no such file or directory: 'nothere'"), @('notes.txt', "fmt: not a Fly source file: 'notes.txt'"))) {
+foreach ($fc in @(@('nothere', "error[no-such-path]: no such file or directory: 'nothere'"), @('notes.txt', "error[not-fly-source]: 'notes.txt'"))) {
     $fo = Invoke-In $F fmt $fc[0]
     if ($fo -notmatch 'rc=2' -or -not $fo.Contains($fc[1])) { Write-Host "  FAIL  fly fmt $($fc[0]):"; Write-Host $fo; exit 1 }
 }
 [IO.File]::WriteAllText("$F/bad.fly", "void main( {`n}`n")
 $fo = Invoke-In $F fmt bad.fly
-if ($fo -notmatch 'rc=2' -or $fo -notmatch '(?m)^bad\.fly:1:\d+: error: ') { Write-Host '  FAIL  a parse error of fly fmt:'; Write-Host $fo; exit 1 }
+if ($fo -notmatch 'rc=2' -or $fo -notmatch '(?m)^bad\.fly:1:\d+: error\[[a-z0-9-]+\]: ') { Write-Host '  FAIL  a parse error of fly fmt:'; Write-Host $fo; exit 1 }
 Remove-Item "$F/bad.fly"
 $before = @'
 void f(const int x) {
@@ -977,6 +991,38 @@ if ([IO.File]::ReadAllText("$F/.fly/gen/g.fly") -ne $oneLine) { Write-Host '  FA
 $fo = Invoke-In $F fmt --check .
 if ($fo -notmatch 'rc=0') { Write-Host '  FAIL  fly fmt is not stable on its own output:'; Write-Host $fo; exit 1 }
 Write-Host '  ok    fly fmt: errors for what it cannot format, no dot-directories, switch layout, comments in place, stable'
+
+# fly doc (fly-lang/fly#222): the pages of a project and of the paths named, a
+# missing comment is a warning and no error, what cannot be read is one (exit 2)
+$D = (New-Item -ItemType Directory -Force "$C/doc/src").Parent.FullName
+[IO.File]::WriteAllText("$D/Manifest.fly", @'
+import fly.meta.*
+
+class Manifest : fly.meta.Manifest {
+    string name = "shop"
+    string version = "0.1.0"
+    Target[] targets = { { name = "shop", srcDirs = { "src" }, lib = "static" } }
+}
+'@)
+[IO.File]::WriteAllText("$D/src/shop.fly", "// Sells things.`nnamespace shop`n`n// The price.`npublic int price() {`n    return 1`n}`n`npublic void bare() { }`n")
+[IO.File]::WriteAllText("$D/notes.txt", 'x')
+[IO.File]::WriteAllText("$D/bad.fly", "namespace bad`n`npublic void f( {`n")
+$page = "## shop`n`nSells things.`n`n### ``price```n`n``````fly`npublic int price()`n```````n`nThe price.`n`n" +
+        "### ``bare```n`n``````fly`npublic void bare()`n```````n"
+foreach ($dc in @(@('doc'), @('doc', '--out-dir', 'pages', 'src'))) {
+    $do = Invoke-In $D @dc
+    $file = if ($dc.Count -eq 1) { "$D/.fly/doc/shop.md" } else { "$D/pages/shop.md" }
+    if ($do -notmatch 'rc=0' -or $do -notmatch "shop\.fly:9:13: warning\[undocumented\]: 'bare'" -or
+            -not (Test-Path $file) -or [IO.File]::ReadAllText($file) -cne $page) {
+        Write-Host "  FAIL  fly $($dc -join ' '):"; Write-Host $do; exit 1
+    }
+}
+foreach ($dc in @(@('nothere', "error[no-such-path]: no such file or directory: 'nothere'"), @('notes.txt', "error[not-fly-source]: 'notes.txt'"),
+        @('bad.fly', "error[doc-parse-failed]: 'bad.fly'"))) {
+    $do = Invoke-In $D doc $dc[0]
+    if ($do -notmatch 'rc=2' -or -not $do.Contains($dc[1])) { Write-Host "  FAIL  fly doc $($dc[0]):"; Write-Host $do; exit 1 }
+}
+Write-Host '  ok    fly doc: the pages of a project and of a path, a warning for a missing comment, errors for what it cannot read'
 
 # A workspace (fly-lang/fly#297): Workspace.fly lists the packages built with
 # the root's. One `fly build` at the root builds the root's library, then the
@@ -1083,12 +1129,12 @@ if ($wo -notmatch 'rc=0' -or (Test-Path "$W/.fly") -or (Test-Path "$W/apps/hello
 Write-Host "  ok    a package of a workspace builds into the workspace's output alone; fly test and fly clean go through it"
 "class Workspace : fly.meta.Workspace {`n    string[] packages = { `"../out`" }`n}" | Set-Content "$W/Workspace.fly" -Encoding UTF8
 $wo = Invoke-In $W build
-if ($wo -match 'rc=0' -or -not $wo.Contains("Workspace.fly:2:27: error: package '../out' is not a directory below the workspace")) {
+if ($wo -match 'rc=0' -or -not $wo.Contains("Workspace.fly:2:27: error[workspace-package-outside]: package '../out'")) {
     Write-Host '  FAIL  a package above the workspace:'; Write-Host $wo; exit 1
 }
 "class Workspace : fly.meta.Workspace {`n    string[] packages = { `"none`" }`n}" | Set-Content "$W/Workspace.fly" -Encoding UTF8
 $wo = Invoke-In $W build
-if ($wo -match 'rc=0' -or -not $wo.Contains("error: package 'none' of Workspace.fly has no Manifest.fly")) {
+if ($wo -match 'rc=0' -or -not $wo.Contains("error[workspace-package-no-manifest]: package 'none'")) {
     Write-Host '  FAIL  a package with no manifest:'; Write-Host $wo; exit 1
 }
 Write-Host '  ok    a workspace names directories below it, each with its Manifest.fly'
@@ -1171,7 +1217,7 @@ Write-Host '  ok    fly build runs two targets that read nothing of each other a
 # lib/ that `a` writes) is skipped; the error of `a` comes right after its line.
 "namespace pa`n`npublic int one() {`n    retrn 1`n}" | Set-Content "$P/proj/a/pa.fly" -Encoding UTF8
 $po = Invoke-In "$P/proj" build
-$want = '(?s)^  fly a\s+[^\n]*pa\.fly:4:5: error: [^\n]*\n.*  fly b\s+  skipped app \(needs a\)\s+rc=1\s*$'
+$want = '(?s)^  fly a\s+[^\n]*pa\.fly:4:5: error\[[a-z0-9-]+\]: [^\n]*\n.*  fly b\s+  skipped app \(needs a\)\s+rc=1\s*$'
 if ($po -notmatch $want -or -not (Test-Path "$P/proj/.fly/debug/lib/b.lib") -or (Test-Path "$P/proj/.fly/debug/bin/app.exe")) {
     Write-Host '  FAIL  a failed target, the one beside it and the one reading its output:'; Write-Host $po; exit 1
 }
@@ -1182,6 +1228,33 @@ if ($po -notmatch 'rc=0' -or $po -notmatch '(?s)  fly a\s+  up-to-date b\s+  fly
     Write-Host '  FAIL  the build after the fix:'; Write-Host $po; exit 1
 }
 Write-Host '  ok    a failed target skips the one that reads its output, builds the one beside it; lines in the manifest order'
+
+# A fly whose installation is not whole (fly-lang/fly#564): the program and the
+# libraries it loads, and nothing else - no linker, no fly-registry, no lib\ with the
+# installer's script. Each missing piece is named when a command needs it.
+$X = Join-Path (Resolve-Path $OUT).Path 'partial'
+Remove-Item $X -Recurse -Force -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force "$X/fly", "$X/p", "$X/home" | Out-Null
+foreach ($f in 'fly.exe', 'fly_compiler.dll', 'fly_runtime.dll', 'LLVM-C.dll') {
+    New-Item -ItemType HardLink -Path "$X/fly/$f" -Target (Join-Path (Resolve-Path ".fly/bootstrap/stage$STAGE").Path $f) | Out-Null
+}
+"void main() {`n}" | Set-Content "$X/p/main.fly" -Encoding UTF8
+$xfly = "$X/fly/fly.exe"
+$lib = (Resolve-Path ".fly/bootstrap/stage$STAGE/lib").Path
+$mingw = (Resolve-Path ".fly/bootstrap/stage$STAGE/mingw").Path
+$po = Invoke-Bare "& '$xfly' --src-dir '$X/p' --runtime-lib-dir '$lib' --mingw-sysroot '$mingw' -o '$X/p/a.exe'"
+if ($po -notmatch 'error\[linker-not-found\]') { Write-Host '  FAIL  a fly with no linker next to it and none on PATH:'; Write-Host $po; exit 1 }
+$env:FLYLANG_HOME = "$X/home"
+try {
+    $po = (& $xfly registry list 2>&1 | Out-String)
+    if ($po -notmatch 'error\[registry-program-missing\]') { Write-Host '  FAIL  a fly with no fly-registry next to it:'; Write-Host $po; exit 1 }
+    Push-Location "$X/p"
+    try { $po = (& $xfly build --platform linux-x86_64 2>&1 | Out-String) } finally { Pop-Location }
+    if ($po -notmatch 'error\[no-install-script\]') { Write-Host '  FAIL  a fly with no installer script in its lib\:'; Write-Host $po; exit 1 }
+} finally {
+    Remove-Item Env:FLYLANG_HOME -ErrorAction SilentlyContinue
+}
+Write-Host '  ok    a fly with no linker, no fly-registry or no installer script names the piece that is missing'
 
 Write-Host 'test_fly_build: all checks passed'
 exit 0

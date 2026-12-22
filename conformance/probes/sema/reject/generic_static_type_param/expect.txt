@@ -1,0 +1,7 @@
+main.fly:5:14: error[generic-static-field]
+'last'
+'T'
+main.fly:6:16: error[generic-static-field]
+'all'
+'T'
+!'count'

@@ -349,6 +349,28 @@ suite RuntimeWindowsSuite {
 
     // ── environment: env_osname/get/set/delete/getcwd/args/host/arch/exe ──────
     void envTest() {
+        case "env_all_fill leaves the slots past the last variable as they are (fly-lang/fly#525)": {
+            int n = 0
+            runtime.env_all_count(n)
+            pointer arr = mem.alloc((n + 2) * 16)
+            mem.zero(arr, (n + 2) * 16)
+            runtime.env_all_fill(arr, n + 2)
+            pointer last = 0
+            runtime.str_slot_ptr(arr, n - 1, last)
+            pointer past = 0
+            runtime.str_slot_ptr(arr, n, past)
+            pointer end = 0
+            runtime.str_slot_ptr(arr, n + 1, end)
+            for i in 0..n - 1 {
+                pointer text = 0
+                runtime.str_slot_ptr(arr, i, text)
+                runtime.mem_free(text, 0)
+            }
+            mem.free(arr, (n + 2) * 16)
+            assert.assertFalse(mem.isNull(last), 950)
+            assert.assertTrue(mem.isNull(past), 951)
+            assert.assertTrue(mem.isNull(end), 952)
+        }
         case "osname is windows": {
             assert.assertStr(env.osname(), "windows", 81)
         }

@@ -1,0 +1,2 @@
+main.fly:9:33: error[type-parameter-operator]
+'T'

@@ -5,6 +5,8 @@ import fly.compiler.ast.ASTBase
 import fly.compiler.ast.ASTKind
 import fly.compiler.ast.ASTVisitor
 
+// The base of every node a visitor can meet. `ASTArg`, `ASTModifier` and `ASTName` are only
+// `ASTBase`.
 public class ASTNode : ASTBase {
 
     // Which RESOLVE RUN last visited this node; 0 = never visited. A stamp
@@ -14,6 +16,11 @@ public class ASTNode : ASTBase {
     // and skip the whole module. Comparing against the current run id makes a
     // new run start unvisited everywhere, with no traversal to reset it.
     int visitedRun
+
+    // The mark `--coverage` gives a statement or a function (CoverageMap.fly), counted
+    // from 1; 0 for a node with none, -1 for a lambda, which has no mark of its own but
+    // whose statements do.
+    int coverMark
 
     // Where the declared NAME sits, as opposed to where the declaration starts.
     // A Fly declaration reads `Type name`, so getLoc() — captured before the
@@ -36,6 +43,7 @@ public class ASTNode : ASTBase {
     public ASTNode(const ASTKind kind, const SourceLocation loc) {
         super(kind, loc)
         this.visitedRun = 0
+        this.coverMark = 0
         this.nameLoc = loc
         this.endLoc = loc
     }
@@ -45,6 +53,13 @@ public class ASTNode : ASTBase {
     }
     public void setVisited(const int run) {
         this.visitedRun = run
+    }
+
+    public int getCoverMark() {
+        return this.coverMark
+    }
+    public void setCoverMark(const int mark) {
+        this.coverMark = mark
     }
 
     public SourceLocation getNameLoc() {

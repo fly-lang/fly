@@ -1,0 +1,2 @@
+main.fly:10:21: error[unknown-member]
+'missing'

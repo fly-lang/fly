@@ -1,0 +1,3 @@
+run
+--platform
+win-x64

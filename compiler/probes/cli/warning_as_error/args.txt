@@ -1,0 +1,4 @@
+--warnings-as-errors
+--working-dir
+x
+--no-output

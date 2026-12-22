@@ -14,15 +14,17 @@ import fly.os.path
 import fly.os.proc.Output
 import fly.compiler.basic.*
 import fly.compiler.basic.strlist
+import fly.compiler.codegen.CoverageMap
 import fly.compiler.parser.declscan
 import fly.driver.workspace
+import fly.driver.installation
+import fly.driver.platform
+import fly.driver.platform.PlatformOption
 
 // ─────────────────────────────────────────────────────────────────────────────
 // commands — the implementations of the project subcommands: init, version,
 // build, run, test, clean, and the dependency ones (resolveDeps, over the local
-// registry, Lockfile and the resolver; why, registry clean). The remaining
-// subcommands (update/deploy/…) are not implemented: cmdNotPorted prints a
-// notice for them.
+// registry, Lockfile and the resolver; why, registry clean).
 // ─────────────────────────────────────────────────────────────────────────────
 
 // manifestPath — the project manifest in the current directory, `Manifest.fly`;
@@ -47,7 +49,7 @@ public bool misnamedManifest(const string dir) {
     if str.isEmpty(dir) == false {
         file = path.join(dir, file)
     }
-    io.printErrLn("error: '{file}' is not a project manifest: a manifest is named 'Manifest.fly', rename it")
+    diagReport(DiagID.lowercase_manifest, file)
     return true
 }
 
@@ -85,9 +87,7 @@ public Manifest readManifestFile(const string path, int errOut) {
     int i = 0
     while i < r.issueCount() {
         ManifestIssue mi = r.issueAt(i)
-        string at = "{path}:{mi.getLine()}"
-        at += ":{mi.getCol()}"
-        io.printErrLn("{at}: error: {mi.getMessage()}")
+        io.printErrLn(diagHead(path, mi.getLine(), mi.getCol(), DiagLevel.Error, mi.getName(), mi.getMessage()))
         i = i + 1
     }
     errOut = e
@@ -129,11 +129,10 @@ public void manifestError(const int e) {
         return      // the workspace's manifest: already said
     }
     if e == 212 {
-        io.printErrLn("error: Manifest.fly is not valid")
+        diagReport(DiagID.manifest_not_valid, "Manifest.fly")
         return
     }
-    string where = "no valid Manifest.fly in the current directory"
-    io.printErrLn("error: {where} (a class extending fly.meta.Manifest)")
+    diagReport(DiagID.no_manifest)
 }
 
 // buildDeps — build the dependencies of the project and give their libraries
@@ -142,10 +141,18 @@ public void manifestError(const int e) {
 // dev-dependencies (`fly test`). False with the error printed.
 public bool buildDeps(const Manifest m, const Builder b, const string prof, const bool withDev, const bool force) {
     // the versions, locks and fetch results built on the way go with this call
+    b.setLtoAsked(LtoOption.on)
+    string ltoErr = b.ltoError()
+    if str.isEmpty(ltoErr) == false {
+        io.printErrLn(ltoErr)
+        return false
+    }
     Pool scope = new Pool()
     scope.activate()
     DepBuilder db = new DepBuilder(m, prof, withDev)
     db.setForce(force)
+    db.setLto(b.lto())
+    db.setProjectProfile(b.activeProfile())
     db.setOutBase(path.join(b.outDir(), "deps"))
     if db.prepare() != 0 {
         delete db
@@ -161,13 +168,6 @@ public bool buildDeps(const Manifest m, const Builder b, const string prof, cons
     return true
 }
 
-public int cmdVersion() {
-    // Same single source of truth as `fly --version` (the root Manifest.fly, via the
-    // fly.meta.package module `fly build` generates).
-    io.printLn(str.concat("fly ", flyVersion()))
-    return 0
-}
-
 // cmdInit — scaffold Manifest.fly + src/main.fly in the given dir (cwd if name empty).
 public int cmdInit(const string nameArg, const string versionArg) {
     string name = nameArg
@@ -180,14 +180,14 @@ public int cmdInit(const string nameArg, const string versionArg) {
     }
 
     if str.isEmpty(manifestPath()) == false {
-        io.printErrLn("error: {manifestPath()} already exists")
+        diagReport(DiagID.file_exists, manifestPath())
         return 3
     }
     // Nothing is written over: a project's own main.fly used to be replaced by
     // the template (fly-lang/fly#347).
     string mainFile = "src/main.fly"
     if fs.exists(mainFile) {
-        io.printErrLn("error: {mainFile} already exists")
+        diagReport(DiagID.file_exists, mainFile)
         return 3
     }
 
@@ -237,11 +237,11 @@ public bool initManifestOk(const string man, const string name, const string ver
     if ok == false {
         int i = 0
         while i < r.issueCount() {
-            io.printErrLn(str.concat("error: ", r.issueAt(i).getMessage()))
+            ManifestIssue mi = r.issueAt(i)
+            io.printErrLn("error[{mi.getName()}]: {mi.getMessage()}")
             i = i + 1
         }
-        string what = str.concat("error: no project created for --name '", name)
-        io.printErrLn("{what}' --version '{ver}'")
+        diagReport(DiagID.no_project_created, name, ver)
     }
     if m != null {
         delete m
@@ -335,6 +335,7 @@ int queuePackage(const BuildQueue q, const string profile, const bool force, con
     b.setWorkspace(workspace.enclosing())
     b.setOutRoot(outDir)
     b.setKeepObjects(keepObjects)
+    b.setCoverage(CoverageOption.on)
     if buildDeps(m, b, prof, false, force) == false {
         return 1
     }
@@ -372,6 +373,7 @@ public int buildPackage(const string profile, const string targetKey, const bool
     b.setWorkspace(workspace.enclosing())
     b.setOutRoot(outDir)
     b.setKeepObjects(keepObjects)
+    b.setCoverage(CoverageOption.on)
     if buildDeps(m, b, prof, false, force) == false {
         delete b
         delete mh
@@ -417,6 +419,140 @@ public int cmdRun(const string profile, const string binKey, const bool force) {
     delete b
     delete mh
     return result
+}
+
+// preparePlatform — the platform `fly build` builds for (fly-lang/fly#227,
+// fly-lang/fly#537), from --platform, --platform-dir and --sysroot, into
+// PlatformOption: the release of that platform is the one in --platform-dir, else
+// the one of this fly's version in platforms/ of the Fly directory, downloaded the
+// first time with the system files of a Linux platform (its sysroot/). The C
+// library of a Linux platform is --sysroot, else that sysroot/, else on a Linux
+// machine the system's cross packages. The platform of this machine is a plain
+// build. 0, or 1 with the error printed.
+public int preparePlatform(const string name, const string dir, const string sysroot) {
+    PlatformOption.name = ""
+    PlatformOption.dir = ""
+    PlatformOption.sysroot = ""
+    if str.isEmpty(name) {
+        if str.isEmpty(dir) == false || str.isEmpty(sysroot) == false {
+            diagReport(DiagID.platform_options_alone)
+            return 1
+        }
+        return 0
+    }
+    string here = platform.hostPlatform()
+    if str.isEmpty(platform.platformTriple(name)) {
+        diagReport(DiagID.unknown_platform, name, platform.platformNames(here))
+        return 1
+    }
+    if str.equals(name, here) && str.isEmpty(dir) && str.isEmpty(sysroot) {
+        return 0
+    }
+    if platform.buildsFor(here, name) == false {
+        diagReport(DiagID.macos_on_mac_only, name)
+        return 1
+    }
+    bool linux = str.startsWith(name, "linux-")
+    if str.isEmpty(sysroot) == false && linux == false {
+        diagReport(DiagID.sysroot_not_linux, name)
+        return 1
+    }
+    string release = dir
+    if str.isEmpty(release) {
+        string home = installation.home()
+        if str.isEmpty(home) {
+            diagReport(DiagID.home_not_set, name)
+            return 1
+        }
+        string version = flyVersion()
+        release = path.join(platform.platformsHome(home, version), name)
+        bool fetch = runtimeIn(path.join(release, "lib")) == false
+        if linux && str.isEmpty(sysroot) && fs.isDir(path.join(release, "sysroot")) == false {
+            fetch = true
+        }
+        if fetch {
+            if installation.fetchPlatform(name, version) != 0 {
+                diagReport(DiagID.no_platform_release, version, name)
+                return 1
+            }
+        }
+    } elsif fs.isDir(release) == false {
+        diagReport(DiagID.option_no_directory, "--platform-dir", release)
+        return 1
+    }
+    string libc = sysroot
+    if linux && str.isEmpty(libc) {
+        string own = path.join(release, "sysroot")
+        if fs.isDir(own) {
+            libc = own
+        } elsif str.startsWith(here, "linux-") == false {
+            diagReport(DiagID.no_sysroot, release, name)
+            return 1
+        }
+    }
+    PlatformOption.name = name
+    PlatformOption.dir = path.absolute(release)
+    if str.isEmpty(libc) == false {
+        PlatformOption.sysroot = path.absolute(libc)
+    }
+    return 0
+}
+
+// runtimeIn — does the lib/ of a release hold the runtime of Fly, as the archives of
+// Linux and macOS (.a) or of Windows (.lib) name it?
+bool runtimeIn(const string lib) {
+    return fs.isFile(path.join(lib, "fly_runtime_lib.a")) || fs.isFile(path.join(lib, "fly_runtime_lib.lib"))
+}
+
+// FuzzOption — whether this run of `fly test` was given --fuzz, and the seconds of
+// --fuzz-time (0: the fuzzer's own default) (fly-lang/fly#533).
+public class FuzzOption {
+    public static bool on = false
+    public static int seconds = 0
+}
+
+// LtoOption — whether this run of `fly build`, `fly run` or `fly test` was given --lto
+// (fly-lang/fly#547).
+public class LtoOption {
+    public static bool on = false
+}
+
+// CoverageOption — whether this run of `fly build` or `fly test` was given --coverage
+// (fly-lang/fly#223).
+public class CoverageOption {
+    public static bool on = false
+}
+
+// coverageSources — what the report of `fly test --coverage` is about: the sources of the
+// targets of `m`, also those no suite reaches. A project with no target reports every source
+// its suites are built with.
+void coverageSources(const Manifest m, const CoverageReport r) {
+    DepBuilder db = new DepBuilder(m, "debug", false)
+    List<string> all = db.packageSources(m, ".", false)
+    for f in all {
+        r.addSource(f)
+    }
+    delete all
+    delete db
+}
+
+// reportCoverage — the report of the suites of the package just run, printed and written as
+// lcov.info. False, with the error printed, when it cannot be made.
+bool reportCoverage(const Manifest m, const Builder b) {
+    CoverageReport r = new CoverageReport()
+    handle {
+        coverageSources(m, r)
+        r.add(b.coverageData())
+        r.publish(b.coverageReport())
+    }
+    bool failed = error
+    string why = error.message
+    delete r
+    if failed {
+        diagReport(DiagID.no_coverage_report, why)
+        return false
+    }
+    return true
 }
 
 // cmdTest — compile each *Suite.fly found under the project with --test and run it.
@@ -494,6 +630,8 @@ public int testPackage(const string profile, const bool force, const string targ
     }
     Builder b = new Builder(m, prof, true)
     b.setForce(force)
+    b.setCoverage(CoverageOption.on)
+    b.setFuzz(FuzzOption.on)
     b.setWorkspace(workspace.enclosing())
     b.setOutRoot(outDir)
     if b.chooseSuiteTarget(targetKey) == false {
@@ -532,7 +670,9 @@ public int testPackage(const string profile, const bool force, const string targ
     int wn = strlist.segCount(all)
     while wi < wn {
         string cand = strlist.segAt(all, wi)
-        if str.endsWith(cand, "Suite.fly") && workspace.insidePackages(cand, skip) == false {
+        // with --fuzz, only the suites that have a fuzz method (a method `…Fuzz(`)
+        if str.endsWith(cand, "Suite.fly") && workspace.insidePackages(cand, skip) == false
+                && (FuzzOption.on == false || hasFuzzMethod(cand)) {
             string acc = str.concat(list, str.concat(cand, nl))
             list = acc
         }
@@ -544,6 +684,23 @@ public int testPackage(const string profile, const bool force, const string targ
         delete b
         delete mh
         return 0
+    }
+    // the seconds each fuzz method is fuzzed, for the suites run below
+    if FuzzOption.on && FuzzOption.seconds > 0 {
+        env.set("FLY_FUZZ_TIME", "{FuzzOption.seconds}")
+    }
+    // the marks of the runs before this one go away
+    if CoverageOption.on {
+        handle {
+            CoverageReport.reset(b.coverageData())
+        }
+        if error {
+            diagReport(DiagID.coverage_not_cleared, error.message)
+            delete walker
+            delete b
+            delete mh
+            return 1
+        }
     }
     int failures = 0
     int start = 0
@@ -582,6 +739,9 @@ public int testPackage(const string profile, const bool force, const string targ
                 bool fresh = false
                 if force == false {
                     fresh = b.isUpToDate(fpFile, computed) && exeThere
+                    if CoverageOption.on && fs.exists(CoverageMap.fileIn(b.coverageData(), outp)) == false {
+                        fresh = false
+                    }
                 }
                 bool compiled = true
                 if fresh {
@@ -610,6 +770,9 @@ public int testPackage(const string profile, const bool force, const string targ
             start = i + 1
         }
     }
+    if CoverageOption.on && reportCoverage(m, b) == false {
+        failures = failures + 1
+    }
     if failures == 0 {
         delete walker
         delete b
@@ -621,6 +784,13 @@ public int testPackage(const string profile, const bool force, const string targ
         delete mh
         return 1
     }
+}
+
+// hasFuzzMethod — the source file `file` names a method `…Fuzz(`: a suite with something
+// for `fly test --fuzz` (fly-lang/fly#533). A file that cannot be read is left to the compile.
+public bool hasFuzzMethod(const string file) {
+    string src = quiet.readStr(file)
+    return str.isEmpty(src) || str.contains(src, "Fuzz(")
 }
 
 // declaresNoSuite — the source file reads, and declares no `suite` at top level
@@ -747,6 +917,8 @@ public class RealFetcher : ManifestFetcher {
         this.errors.add(what)
     }
 
+    // What the last fetch of the package `name` gave: its version and where its files are. null
+    // when it was never fetched, or no fetch of it succeeded.
     public FetchResult resultFor(const string name) {
         int i = 0
         while i < this.resNames.size() {
@@ -807,7 +979,7 @@ public class RealFetcher : ManifestFetcher {
         }
         List<string> found = this.client.versions(pkg, "fly-registry", url)
         if str.isEmpty(this.client.getProblem()) == false {
-            this.fault("dependency '{name}': {this.client.getProblem()}")
+            this.fault(diagMessage(DiagID.dependency_fetch_failed, name, this.client.getProblem()))
         }
         return found
     }
@@ -865,6 +1037,9 @@ public class RealFetcher : ManifestFetcher {
         return true
     }
 
+    // The manifest of the package `dep` names, its files brought to this machine first. null, with
+    // the error recorded, when it cannot be had. The relative paths of its own dependencies come
+    // out below the directory of the package. The fetcher keeps the manifest.
     public Manifest fetch(const string name, const GitDep dep) {
         FetchResult fr = null
         if dep.isPathDep() {
@@ -872,8 +1047,7 @@ public class RealFetcher : ManifestFetcher {
             // be cloned as a git repository with no address)
             string dir = dep.getPath()
             if manifestState(dir) != 0 {
-                string what = "dependency '{name}': no Manifest.fly in '"
-                this.fault("{what}{dir}'")
+                this.fault(diagMessage(DiagID.dependency_no_manifest, name, dir))
                 return null
             }
             fr = new FetchResult()
@@ -894,8 +1068,7 @@ public class RealFetcher : ManifestFetcher {
                 type = "fly-registry"
                 url = this.root.getRepo(reg)
                 if str.isEmpty(url) {
-                    string what = "dependency '{name}': registry '"
-                    this.fault("{what}{reg}' is not one of the project's 'registries'")
+                    this.fault(diagMessage(DiagID.unknown_dependency_registry, name, reg))
                     return null
                 }
             }
@@ -903,11 +1076,11 @@ public class RealFetcher : ManifestFetcher {
             string version = this.versionOf(name, dep)
             if str.isEmpty(version) {
                 if this.errors.size() == before {
-                    string where = "registry '{reg}'"
+                    string where = "the registry '{reg}'"
                     if str.equals(reg, "local") {
                         where = "the local registry"
                     }
-                    this.fault("{where} has no version of '{pkg}' that satisfies {dep.getVersionReq()}")
+                    this.fault(diagMessage(DiagID.no_satisfying_version, where, pkg, dep.getVersionReq()))
                 }
                 return null
             }
@@ -921,7 +1094,7 @@ public class RealFetcher : ManifestFetcher {
             fr = this.client.ensure(name, version, "git", url, tag, this.again(name, version))
         }
         if fr.getOk() == false {
-            this.fault("dependency '{name}': {fr.getErrMsg()}")
+            this.fault(diagMessage(DiagID.dependency_fetch_failed, name, fr.getErrMsg()))
             return null
         }
         // the last fetch of a package is the version the resolver settles on
@@ -943,13 +1116,11 @@ public class RealFetcher : ManifestFetcher {
         Manifest m = this.readManifest(fr.getLocalPath(), e)
         if e != 0 {
             if e == 212 {
-                string bad = "the Manifest.fly of fetched package '{name}' is not valid: "
-                this.fault(str.concat(bad, this.manifestIssue))
+                this.fault(diagMessage(DiagID.fetched_manifest_not_valid, name, this.manifestIssue))
             } elsif e == 1 {
-                this.fault("no Manifest.fly in fetched package '{name}'")
+                this.fault(diagMessage(DiagID.fetched_no_manifest, name))
             } else {
-                string what = "' does not parse, or holds no class extending fly.meta.Manifest"
-                this.fault("the Manifest.fly of fetched package '{name}{what}")
+                this.fault(diagMessage(DiagID.fetched_manifest_unreadable, name))
             }
             if m != null {
                 delete m
@@ -971,10 +1142,7 @@ public class RealFetcher : ManifestFetcher {
                 pd.setPath(path.join(fr.getLocalPath(), pd.getPath()))
             } elsif pd.isGitDep() && isRelativeGitPath(pd.getGitUrl()) {
                 if dep.isPathDep() == false {
-                    string what = "dependency '{m.depAt(pi).getName()}' of '"
-                    what += "{name}': the git address '"
-                    what += "{pd.getGitUrl()}' is a relative path in a fetched package"
-                    this.fault(what)
+                    this.fault(diagMessage(DiagID.relative_git_url, m.depAt(pi).getName(), name, pd.getGitUrl()))
                     return null
                 }
                 pd.setGitUrl(path.join(fr.getLocalPath(), pd.getGitUrl()))
@@ -1032,8 +1200,7 @@ public int resolveDeps(const Manifest root, const List<string> names, const List
     int le = 0
     Lockfile old = readLock("Lock.fly", le)
     if there && old.isCurrent() == false && DepOptions.update == false {
-        io.printErrLn("error: Lock.fly was written by an earlier release of Fly")
-        io.printErrLn("  'fly build --update' writes it again, with the versions it chooses now")
+        diagReport(DiagID.old_lock)
         delete scope
         return 1
     }
@@ -1054,15 +1221,15 @@ public int resolveDeps(const Manifest root, const List<string> names, const List
         while i < resolver.errorCount() {
             ResolveError re = resolver.errorAt(i)
             if str.isEmpty(re.getMessage()) {
-                io.printErrLn(str.concat("error: version conflict for ", re.getPackage()))
+                diagReport(DiagID.version_conflict, re.getPackage())
             } else {
-                io.printErrLn(str.concat("error: ", re.getMessage()))
+                io.printErrLn(re.getMessage())
             }
             i = i + 1
         }
         int j = 0
         while j < fetcher.errorCount() {
-            io.printErrLn(str.concat("error: ", fetcher.errorAt(j)))
+            io.printErrLn(fetcher.errorAt(j))
             j = j + 1
         }
         rc = 1
@@ -1073,20 +1240,17 @@ public int resolveDeps(const Manifest root, const List<string> names, const List
     int k = 0
     while rc == 0 && k < resolved.size() {
         ResolvedPackage rp = resolved.get(k)
+        // every package resolved was fetched: a fetch that fails records its error,
+        // and then nothing is resolved
         FetchResult fr = fetcher.resultFor(rp.getName())
-        if fr == null {
-            io.printErrLn("error: dependency '{rp.getName()}' was not fetched")
-            rc = 1
-        } else {
-            LockedPackage p = new LockedPackage()
-            p.setName(rp.getName())
-            p.setVersion(fr.getVersion())
-            p.setChecksum(fr.getChecksum())
-            lf.addPackage(p)
-            names.add(rp.getName())
-            versions.add(fr.getVersion())
-            dirs.add(path.absolute(fr.getLocalPath()))
-        }
+        LockedPackage p = new LockedPackage()
+        p.setName(rp.getName())
+        p.setVersion(fr.getVersion())
+        p.setChecksum(fr.getChecksum())
+        lf.addPackage(p)
+        names.add(rp.getName())
+        versions.add(fr.getVersion())
+        dirs.add(path.absolute(fr.getLocalPath()))
         k = k + 1
     }
     if rc == 0 {
@@ -1126,10 +1290,7 @@ int lockChanges(const Lockfile old, const Lockfile now, const bool kept) {
             if DepOptions.refresh || kept == false {
                 io.printLn("  refreshed {label}")
             } else {
-                io.printErrLn("error: '{p.getName()}' {p.getVersion()} is not the package Lock.fly holds:")
-                io.printErrLn("    Lock.fly  {was.getChecksum()}")
-                io.printErrLn("    registry  {p.getChecksum()}")
-                io.printErrLn("  'fly build --refresh' downloads it again and takes it as it is now")
+                diagReport(DiagID.changed_package, p.getName(), p.getVersion(), was.getChecksum(), p.getChecksum())
                 rc = 1
             }
         }
@@ -1153,7 +1314,7 @@ public int cmdRegistryClean(const string name, const string version) {
     RegistryClient client = new RegistryClient()
     int removed = client.clean(name, version)
     if removed < 0 {
-        io.printErrLn("error: {client.getProblem()}")
+        io.printErrLn(client.getProblemLine())
         delete client
         return 1
     }
@@ -1189,26 +1350,26 @@ public int cmdRelease(const bool override) {
     List<string> paths = new List<string>()
     int rc = releaseChecks(m, paths)
     if rc == 0 && cmdBuild("", "", false, "", false, 0) != 0 {
-        io.printErrLn("error: the project does not build: no release was made")
+        diagReport(DiagID.release_not_built)
         rc = 1
     }
     if rc == 0 && cmdTest("", false, "", "") != 0 {
-        io.printErrLn("error: the tests of the project do not pass: no release was made")
+        diagReport(DiagID.release_tests_fail)
         rc = 1
     }
     if rc == 0 {
         if uncommitted() {
-            io.printErrLn("warning: the project has changes that are not committed in git")
+            diagReport(DiagID.release_uncommitted)
         }
         RegistryClient client = new RegistryClient()
         int made = client.release(m.getName(), m.getVersion(), env.cwdGet(), paths, override, m.getDescription())
         string label = "{m.getName()} {m.getVersion()}"
         if made < 0 {
-            io.printErrLn("error: {client.getProblem()}")
+            io.printErrLn(client.getProblemLine())
             rc = 1
         } else {
             if made == 1 {
-                io.printErrLn("warning: {label} was in the local registry: this release replaced it")
+                diagReport(DiagID.release_replaced, label)
             }
             io.printLn("released {label} in the local registry")
         }
@@ -1226,7 +1387,7 @@ public int cmdRelease(const bool override) {
 int releaseChecks(const Manifest m, const List<string> paths) {
     int rc = 0
     if str.isEmpty(m.getName()) || str.isEmpty(m.getVersion()) {
-        io.printErrLn("error: a release needs the 'name' and the 'version' of the project in Manifest.fly")
+        diagReport(DiagID.release_needs_name)
         rc = 1
     }
     int d = 0
@@ -1238,8 +1399,7 @@ int releaseChecks(const Manifest m, const List<string> paths) {
             entry = m.devDepAt(d - m.depCount())
         }
         if entry.getDep().isPathDep() {
-            string what = "error: dependency '{entry.getName()}' is a directory of this machine ('"
-            io.printErrLn("{what}{entry.getDep().getPath()}'): a release cannot depend on it")
+            diagReport(DiagID.release_path_dependency, entry.getName(), entry.getDep().getPath())
             rc = 1
         }
         d = d + 1
@@ -1256,17 +1416,13 @@ int releaseChecks(const Manifest m, const List<string> paths) {
             inside = false
         }
         if inside == false {
-            string what = "error: 'release' of Manifest.fly names '{m.releaseAt(i)}'"
-            io.printErrLn("{what}, which is not inside the project")
+            diagReport(DiagID.release_outside, m.releaseAt(i))
             rc = 1
         } elsif fs.exists(p) == false {
             if m.isReleaseWritten() {
-                string what = "error: 'release' of Manifest.fly names '{m.releaseAt(i)}'"
-                io.printErrLn("{what}, which the project does not have")
+                diagReport(DiagID.release_missing, m.releaseAt(i))
             } else {
-                string what = "error: the project has no 'src', which is what a release holds"
-                string how = "write in Manifest.fly what it holds instead"
-                io.printErrLn("{what}: {how}, as 'string[] release = \{ \"lib\" \}'")
+                diagReport(DiagID.release_no_src)
             }
             rc = 1
         } else {
@@ -1316,14 +1472,13 @@ public int cmdVerify() {
     Lockfile lf = readLock("Lock.fly", le)
     if fs.exists("Lock.fly") == false {
         if mh.get().depCount() + mh.get().devDepCount() > 0 {
-            io.printErrLn("error: the project has no Lock.fly: 'fly build' writes it")
+            diagReport(DiagID.no_lock)
             rc = 1
         } else {
             io.printLn("the project has no dependencies")
         }
     } elsif lf.isCurrent() == false {
-        io.printErrLn("error: Lock.fly was written by an earlier release of Fly")
-        io.printErrLn("  'fly build --update' writes it again, with the versions it chooses now")
+        diagReport(DiagID.old_lock)
         rc = 1
     }
     RegistryClient client = new RegistryClient()
@@ -1337,7 +1492,7 @@ public int cmdVerify() {
         } else {
             string now = client.check(p.getName(), p.getVersion())
             if str.isEmpty(client.getProblem()) == false {
-                io.printErrLn("error: {client.getProblem()}")
+                io.printErrLn(client.getProblemLine())
                 rc = 1
             } elsif str.isEmpty(now) {
                 io.printLn("  missing    {label}: it is not in the local registry ('fly build' downloads it)")
@@ -1359,7 +1514,7 @@ public int cmdVerify() {
         if bad > 1 {
             what = "{bad} packages are"
         }
-        io.printErrLn("error: {what} not what Lock.fly holds ('fly build --refresh' downloads them again)")
+        diagReport(DiagID.packages_changed, what)
         rc = 1
     }
     delete mh
@@ -1375,7 +1530,7 @@ public int cmdRegistryStart(const string listen) {
     RegistryClient client = new RegistryClient()
     int started = client.startAt(listen)
     if started < 0 {
-        io.printErrLn("error: {client.getProblem()}")
+        io.printErrLn(client.getProblemLine())
         delete client
         return 1
     }
@@ -1399,7 +1554,7 @@ public int cmdRegistryList(const string name) {
     RegistryClient client = new RegistryClient()
     string answer = client.list()
     if str.isEmpty(answer) {
-        io.printErrLn("error: {client.getProblem()}")
+        io.printErrLn(client.getProblemLine())
         delete client
         return 1
     }
@@ -1409,7 +1564,7 @@ public int cmdRegistryList(const string name) {
         all = json.parse(answer)
     }
     if error || all.isArray() == false {
-        io.printErrLn("error: the local registry gave an answer that cannot be read")
+        diagReport(DiagID.registry_answer_unreadable)
         return 1
     }
     int width = 0
@@ -1430,7 +1585,7 @@ public int cmdRegistryList(const string name) {
         if str.isEmpty(name) {
             io.printLn("the local registry is empty")
         } else {
-            io.printErrLn("error: no package '{name}' in the local registry")
+            diagReport(DiagID.package_not_found, name)
             rc = 1
         }
     }
@@ -1480,7 +1635,7 @@ public int cmdRegistryStop() {
     RegistryClient client = new RegistryClient()
     int stopped = client.stop()
     if stopped < 0 {
-        io.printErrLn("error: {client.getProblem()}")
+        io.printErrLn(client.getProblemLine())
         delete client
         return 1
     }
@@ -1499,15 +1654,12 @@ public int cmdRegistryStop() {
 // wrote Lock.fly: `fly build` does (fly-lang/fly#494). Says so and returns 1.
 public int cmdRemoved(const string cmd) {
     if str.equals(cmd, "lock") {
-        string how = "'fly build' writes Lock.fly, and 'fly build --update' takes the new versions"
-        io.printErrLn("error: 'fly lock' was removed: {how}")
-        return 1
+        diagReport(DiagID.removed_lock_command)
+    } elsif str.equals(cmd, "remove") {
+        diagReport(DiagID.removed_remove_command)
+    } else {
+        diagReport(DiagID.removed_add_command)
     }
-    string how = "write the dependency in Manifest.fly"
-    if str.equals(cmd, "remove") {
-        how = "delete the dependency from Manifest.fly"
-    }
-    io.printErrLn("error: 'fly {cmd}' was removed: {how}, then run 'fly build'")
     return 1
 }
 
@@ -1539,9 +1691,3 @@ public int cmdWhy(const string name) {
     return 0
 }
 
-// cmdNotPorted — placeholder for the commands not implemented (update/upgrade/
-// deploy/vendor/search/publish/workspace/doctor).
-public int cmdNotPorted(const string name) {
-    io.printErrLn(str.concat(name, ": not yet ported to fly"))
-    return 2
-}

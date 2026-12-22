@@ -1,0 +1,42 @@
+// fly-lang/fly#526: `null` is compared with an object, a function or a pointer, and
+// computes nothing: next to any other value it stopped in the backend, or compiled.
+enum Color {
+    RED,
+    GREEN
+}
+
+void main() {
+    int i = 1
+    double d = 1.5
+    bool t = true
+    string s = "a"
+    Color c = Color.RED
+    int[] xs = {1}
+    pointer p = 0
+    bool a0 = i == null
+    bool a1 = null != d
+    bool a2 = s == null
+    bool a3 = t == null
+    bool a4 = c == null
+    bool a5 = xs == null
+    int b0 = i + null
+    int b1 = null - i
+    pointer b2 = p + null
+    int b3 = i & null
+    int b4 = i << null
+    string b5 = s + null
+    bool c0 = null && t
+    bool c1 = i && null
+    bool c2 = t || null
+    i += null
+    i <<= null
+    bool d0 = !null
+    int d1 = -null
+    if null {
+        i = 2
+    }
+    switch i {
+        case null:
+            i = 3
+    }
+}

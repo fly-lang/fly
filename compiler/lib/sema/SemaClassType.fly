@@ -6,7 +6,6 @@ import fly.compiler.sema.SemaNode
 import fly.compiler.sema.SemaClassMethod
 import fly.compiler.sema.SemaClassAttribute
 import fly.compiler.sema.SemaClassInstance
-import fly.compiler.sema.SemaComment
 import fly.compiler.sema.SemaTypeParam
 import fly.compiler.sema.SemaModule
 import fly.compiler.sema.SemaVisibilityKind
@@ -57,12 +56,11 @@ public class SemaClassType : SemaType {
     Map<string, SemaClassMethod> constructors
     SemaClassMethod defaultConstructor
     SemaClassMethod destructor    // `delete()` (fly-lang/fly#322), the first one declared; null if none
-    SemaComment comment
     List<SemaTypeParam> typeParams
     Map<string, SemaClassType> specializations
     List<SemaClassType> specializationList   // ordered specializations (Map has no iteration; for codegen)
     SemaClassType genericTemplate
-    List<SemaType> typeArgs      // a specialization's type arguments (empty otherwise)
+    List<SemaType> typeArgs      // a specialization's type arguments (null otherwise)
     string mangledName
     pointer llvmStructType   // CodeGen back-pointer: the LLVM struct type (null until codegen'd)
     pointer llvmVTable       // CodeGen back-pointer: the LLVM vtable global (null until codegen'd)
@@ -74,6 +72,9 @@ public class SemaClassType : SemaType {
     List<SemaClassType> pendingDeps       // specializations its fields need, used along with it
     Registry pendingReg                   // where the waiting bodies go
 
+    // The type without members, bases and modifiers: `SemaBuilder.CreateClass` or
+    // `CreateSpecialization` adds the modifiers, the resolver the rest. `symbols` is the
+    // class's own scope.
     public SemaClassType(const ASTClass classAst, const SemaModule module, const SymbolTable symbols) {
         super(SemaKind.TYPE_CLASS, classAst.getName())
         this.classAst = classAst
@@ -128,12 +129,6 @@ public class SemaClassType : SemaType {
     }
     public SymbolTable getSymbols() {
         return this.symbols
-    }
-    public SemaComment getComment() {
-        return this.comment
-    }
-    public void setComment(const SemaComment comment) {
-        this.comment = comment
     }
     public List<SemaNode> getNodes() {
         return this.nodes
@@ -271,6 +266,7 @@ public class SemaClassType : SemaType {
     public void addTypeParam(const SemaTypeParam tp) {
         this.typeParams.add(tp)
     }
+    // Only the class as written: a specialization has type arguments and no type parameters.
     public bool isGeneric() {
         return this.typeParams.size() > 0
     }
@@ -302,9 +298,11 @@ public class SemaClassType : SemaType {
     public List<SemaClassType> getSpecializationList() {
         return this.specializationList
     }
+    // Only to the ordered list: `SemaBuilder.CreateSpecialization` enters it in the table by key.
     public void addSpecialization(const SemaClassType spec) {
         this.specializationList.add(spec)
     }
+    // `Box<int>` for a specialization, "" for any other class.
     public string getMangledName() {
         return this.mangledName
     }
@@ -333,9 +331,6 @@ public class SemaClassType : SemaType {
         }
         return this.classKind == SemaClassKind.CLASS || this.classKind == SemaClassKind.INTERFACE
     }
-    public bool isUsed() {
-        return this.usedFlag
-    }
     // needsCode — does codegen emit this class? Everything but an unused lazy spec.
     public bool needsCode() {
         if this.isLazySpec() == false {
@@ -350,10 +345,12 @@ public class SemaClassType : SemaType {
         }
         return this.usedFlag == false
     }
+    // Holds back the body of `m` until the class is used. `reg` is where `markUsed` then queues it.
     public void deferBody(const SemaClassMethod m, const Registry reg) {
         this.pendingBodies.add(m)
         this.pendingReg = reg
     }
+    // `d` is used when this class is: a specialization its fields need.
     public void addPendingDep(const SemaClassType d) {
         this.pendingDeps.add(d)
     }
@@ -362,6 +359,11 @@ public class SemaClassType : SemaType {
     // methods) and the specializations of its fields. Safe on any class.
     public void markUsed() {
         if this.usedFlag {
+            return
+        }
+        // only the body a header ships needs it: not a use (Registry.setShipping)
+        if this.pendingReg != null && this.pendingReg.isShipping() {
+            this.pendingReg.noteShippedUse()
             return
         }
         // an instance named in a template's body on its abstract T (`new
@@ -414,6 +416,8 @@ public class SemaClassType : SemaType {
     public void addGenericMethod(const SemaClassMethod method) {
         this.genericMethods.add(method)
     }
+    // Methods, constructors and destructor are all in the ordered lists, but each goes in its
+    // own table. A second destructor, an error, does not replace the first.
     public void addMethod(const SemaClassMethod method) {
         this.nodes.add(method)
         this.methodList.add(method)
@@ -455,6 +459,7 @@ public class SemaClassType : SemaType {
         return r
     }
 
+    // By name only: of several overloads it gives the last one declared. Null when there is none.
     public SemaClassMethod LookupMethod(const string name) {
         bool here = false
         SemaClassMethod r = null
@@ -467,12 +472,6 @@ public class SemaClassType : SemaType {
                 i = i + 1
             }
         }
-        return r
-    }
-
-    public SemaClassMethod LookupConstructor(const string name) {
-        SemaClassMethod r = null
-        _, r = this.constructors.find(name)
         return r
     }
 
@@ -492,6 +491,8 @@ public class SemaClassType : SemaType {
         return r
     }
 
+    // Whether this class has `base` among its bases, at any level. Unlike `isDerivedOrEquals`,
+    // false for the class itself.
     public bool isDerived(const SemaClassType base) {
         bool r = false
         int i = 0
@@ -503,22 +504,8 @@ public class SemaClassType : SemaType {
         return r
     }
 
-    public bool isBaseOrEquals(const SemaClassType derived) {
-        bool r = false
-        if this.isEquals(derived) {
-            r = true
-        } else {
-            List<SemaClassType> db = derived.getBaseClasses()
-            int i = 0
-            while i < db.size() && r == false {
-                SemaClassType b = db.get(i)
-                r = this.isBaseOrEquals(b)
-                i = i + 1
-            }
-        }
-        return r
-    }
-
+    // Whether this class is a direct base of `derived`. It does not climb further: for the
+    // whole hierarchy use `derived.isDerived`.
     public bool isBase(const SemaClassType derived) {
         bool r = false
         List<SemaClassType> db = derived.getBaseClasses()

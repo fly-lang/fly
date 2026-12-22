@@ -92,10 +92,12 @@ private void ecdsaErrDone(const pointer slot, int sys) {
     fly.runtime.mem_free(slot, 8)
 }
 
+// Always 1: this is a backend.
 public void ecdsa_available(int out) {
     out = 1
 }
 
+// Release a key handle; 0 is ignored.
 public void ecdsa_free(const pointer h) {
     if h == 0 {
         return
@@ -103,6 +105,8 @@ public void ecdsa_free(const pointer h) {
     fly.runtime.CFRelease(h)
 }
 
+// A new random key, written at `secret` (97 bytes), which is how the framework gives it. The
+// framework's own copy of the bytes is cleared.
 public void ecdsa_generate(const pointer secret, int rc) {
     rc = 2
     pointer bits = 0
@@ -145,6 +149,8 @@ public void ecdsa_generate(const pointer secret, int rc) {
     fly.runtime.CFRelease(size)
 }
 
+// A handle for the key at `bytes`: a secret one (97 bytes) when `isSecret` is not 0, else a public
+// one (65 bytes); 0 when the framework refuses it.
 public void ecdsa_load(const pointer bytes, const int isSecret, pointer h) {
     long n = 65
     pointer side = 0
@@ -172,6 +178,8 @@ public void ecdsa_load(const pointer bytes, const int isSecret, pointer h) {
     fly.runtime.CFRelease(options)
 }
 
+// The signature of `digest` with a secret key, written at `sig`: the framework gives it in DER,
+// `ecdsa_der_read` turns it into the 64 bytes of `r` and `s`.
 public void ecdsa_sign(const pointer h, const pointer digest, const pointer sig, int rc) {
     rc = 2
     pointer algorithm = 0
@@ -202,6 +210,8 @@ public void ecdsa_sign(const pointer h, const pointer digest, const pointer sig,
     fly.runtime.CFRelease(data)
 }
 
+// `rc` is 0 when `sig` is the signature of `digest` by this key, 1 when it is not. An error of the
+// framework reads as 1 too.
 public void ecdsa_verify(const pointer h, const pointer digest, const pointer sig, int rc) {
     pointer algorithm = 0
     ecdsaConst("kSecKeyAlgorithmECDSASignatureDigestX962SHA256", algorithm)

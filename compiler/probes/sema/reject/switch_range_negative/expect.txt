@@ -1,1 +1,0 @@
-the case label -1 does not fit 'uint', the type of the switch value

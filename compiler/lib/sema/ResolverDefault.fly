@@ -10,7 +10,7 @@ import fly.str
 // ─────────────────────────────────────────────────────────────────────────────
 // ResolverDefault — the default values of parameters (fly-lang/fly#486).
 //
-// A default value is a constant (SemaConstFold, the rule of a `case` label),
+// A default value is a constant (SemaConstFold, the rule of a `case` label) or `{}`,
 // checked where it is written, whether or not a call leaves the argument out,
 // and every parameter after one with a default value has one too. What a call
 // passes, and what a library's header writes, is the value itself and not the
@@ -21,6 +21,7 @@ import fly.str
 // caller could not see was an error in the caller.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// Static functions only, like the other Resolver companions.
 public class ResolverDefault {
 
     public ResolverDefault() { }
@@ -54,6 +55,7 @@ public class ResolverDefault {
         }
     }
 
+    // Checks each method of `ms`, declared in the class `cls`.
     public static void checkMethods(const Resolver r, const SemaClassType cls, const List<SemaClassMethod> ms) {
         int i = 0
         while i < ms.size() {
@@ -85,8 +87,7 @@ public class ResolverDefault {
                 SemaParam sp = sps.get(i)
                 ResolverDefault.checkValue(r, fb, cls, mod, p, sp.getType())
             } elsif str.isEmpty(before) == false {
-                r.diagStr2(p.getNameLoc(), DiagID.err_sema_declaration, p.getName(),
-                    "a parameter after one with a default value ('{before}') needs a default value too")
+                r.diagStr2(p.getNameLoc(), DiagID.default_value_missing, p.getName(), before)
             }
             i = i + 1
         }
@@ -117,6 +118,7 @@ public class ResolverDefault {
         r.setExpectedType(null)
         SemaExpr e = r.getCurrentExpr()
         if e != null {
+            checkNullValue(r, de.getLoc(), t, e)
             checkAssignTypes(r, de.getLoc(), t, e.getType())
             checkNarrowing(r, de.getLoc(), t, e)
         }
@@ -131,22 +133,24 @@ public class ResolverDefault {
             p.setBadDefault(true)
             return
         }
+        // `{}`, the empty array, which is written again at each call (fly-lang/fly#526)
+        ASTArrayValue av = de.asArrayValue()
+        if av != null && av.getValues().size() == 0 {
+            p.setDefaultValue(de, "\{\}")
+            return
+        }
         SemaConstFold fold = new SemaConstFold()
         fold.setRunTimeShifts(true)
         SemaConstValue v = fold.fold(e)
-        bool over = fold.isOverflowed()
         delete fold
         if v != null {
             p.setDefaultValue(ResolverDefault.literal(v, t, de.getLoc()), ResolverDefault.text(v, t))
             return
         }
+        // a constant out of range was reported as the value was resolved (constant-overflow,
+        // constant-shift-range, constant-division-by-zero): what is left is not a constant
         p.setBadDefault(true)
-        string allowed = "a literal, 'null', an enum constant, a 'static const' field or an operation on them"
-        string why = "its default value is not a constant ({allowed})"
-        if over {
-            why = "its default value is out of range"
-        }
-        r.diagStr2(de.getLoc(), DiagID.err_sema_declaration, p.getName(), why)
+        r.diagStr(de.getLoc(), DiagID.default_value_not_constant, p.getName())
     }
 
     // literal — the value `v` as an expression written at `loc`. An enum constant

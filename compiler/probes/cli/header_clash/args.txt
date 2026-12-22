@@ -1,0 +1,7 @@
+--lib
+--src-dir
+L
+-o
+mylib
+--out-dir
+out

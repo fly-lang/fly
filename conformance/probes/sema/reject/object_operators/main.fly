@@ -1,0 +1,63 @@
+// fly-lang/fly#519: no arithmetic, bitwise or logical operator takes an object:
+// each stopped in the backend, or computed with its address.
+class Node {
+    long at = 0
+}
+
+void main() {
+    Node a = new Node()
+    Node b = new Node()
+    long n = 2
+    long a0 = a + b
+    long b0 = a + n
+    long c0 = n + b
+    long a1 = a - b
+    long b1 = a - n
+    long c1 = n - b
+    long a2 = a * b
+    long b2 = a * n
+    long c2 = n * b
+    long a3 = a / b
+    long b3 = a / n
+    long c3 = n / b
+    long a4 = a % b
+    long b4 = a % n
+    long c4 = n % b
+    long a5 = a & b
+    long b5 = a & n
+    long c5 = n & b
+    long a6 = a | b
+    long b6 = a | n
+    long c6 = n | b
+    long a7 = a ^ b
+    long b7 = a ^ n
+    long c7 = n ^ b
+    long a8 = a << b
+    long b8 = a << n
+    long c8 = n << b
+    long a9 = a >> b
+    long b9 = a >> n
+    long c9 = n >> b
+    bool a10 = a && b
+    bool b10 = a && n
+    bool c10 = n && b
+    bool a11 = a || b
+    bool b11 = a || n
+    bool c11 = n || b
+    long d0 = a + null
+    long e0 = null + b
+    a += 1
+    a -= 1
+    a *= 1
+    a /= 1
+    a %= 1
+    a &= 1
+    a |= 1
+    a ^= 1
+    a <<= 1
+    a >>= 1
+    bool u0 = -a
+    bool u1 = !a
+    a++
+    a--
+}

@@ -19,6 +19,7 @@ import fly.compiler.sema.SemaArrayType
 // CodeGen state needs caching.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// Compare the types it gives with `isEquals` or by kind, never with `==`.
 public class SemaBuiltin {
 
     public SemaBuiltin() { }
@@ -69,6 +70,8 @@ public class SemaBuiltin {
         return new SemaErrorType()
     }
 
+    // `size` is the number of elements when it is known here, as for a literal. A written type
+    // `T[N]` has 0, and its size in `getSizeExpr()`.
     public static SemaArrayType CreateArrayType(const SemaType elementType, const long size) {
         return new SemaArrayType(elementType, size)
     }

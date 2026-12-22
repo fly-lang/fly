@@ -1,0 +1,126 @@
+namespace fly.driver.doc
+
+import fly.compiler.basic.*
+import fly.compiler.basic.strlist
+import fly.compiler.manifest.*
+import fly.data.List
+import fly.driver.*
+import fly.driver.commands
+import fly.driver.format
+import fly.driver.workspace
+import fly.os.fs
+import fly.os.io
+import fly.os.path
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// doc — `fly doc`: the public declarations of Fly sources and the comments above
+// them, as Markdown files, one for each namespace (fly-lang/fly#222). The pages
+// are DocWriter's.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// cmdDoc — documents the files and the directories of `pathsSemi` (";"-separated),
+// or, with none, the sources of the project in the current directory and of the
+// packages of its workspace. The pages go to `outDir`, `.fly/doc` when it is "".
+// Returns 2 when a file or a directory cannot be read or does not parse; a
+// declaration with no comment is a warning and changes nothing.
+public int cmdDoc(const string pathsSemi, const string outDir) {
+    string out = outDir
+    if str.isEmpty(out) {
+        out = ".fly/doc"
+    }
+    DocWriter w = new DocWriter()
+    int bad = 0
+    if strlist.segCount(pathsSemi) == 0 {
+        bad = addProject(w)
+    } else {
+        bad = addPaths(w, pathsSemi)
+    }
+    if bad == 1 {
+        delete w
+        return 1
+    }
+    w.write(out)
+    io.printLn("doc: {w.pageCount()} file(s) written to {out}, {w.missingCount()} declaration(s) without a comment")
+    if w.brokenCount() > 0 {
+        bad = 2
+    }
+    delete w
+    return bad
+}
+
+// addPaths — reads the files named on the command line and those below the
+// directories named there. 0, or 2 when one of them names nothing to document.
+int addPaths(const DocWriter w, const string pathsSemi) {
+    int bad = 0
+    List<string> files = new List<string>()
+    int i = 0
+    while i < strlist.segCount(pathsSemi) {
+        string arg = strlist.segAt(pathsSemi, i)
+        if fs.exists(arg) == false {
+            diagReport(DiagID.no_such_path, arg)
+            bad = 2
+        } elsif path.isDir(arg) == false && str.endsWith(arg, ".fly") == false {
+            diagReport(DiagID.not_fly_source, arg)
+            bad = 2
+        } else {
+            format.collectFlyFiles(arg, files)
+        }
+        i = i + 1
+    }
+    for f in files {
+        w.addFile(f)
+    }
+    delete files
+    return bad
+}
+
+// addProject — reads the sources of the targets of the project in the current
+// directory, then those of each package of its workspace, from its own directory.
+// 0, or 1 when there is no project or its manifest is wrong.
+int addProject(const DocWriter w) {
+    bool ws = str.isEmpty(workspace.fileIn(".")) == false
+    if ws == false || str.isEmpty(commands.manifestPath()) == false {
+        if addPackage(w) == false {
+            return 1
+        }
+    }
+    if ws == false {
+        return 0
+    }
+    int e = 0
+    List<string> pkgs = workspace.packages(e)
+    bool ok = e == 0
+    int i = 0
+    while ok && i < pkgs.size() {
+        string back = workspace.enterPackage(pkgs.get(i))
+        ok = addPackage(w)
+        workspace.leavePackage(back)
+        i = i + 1
+    }
+    delete pkgs
+    if ok {
+        return 0
+    }
+    return 1
+}
+
+// addPackage — reads the sources of the package in the current directory.
+bool addPackage(const DocWriter w) {
+    int e = 0
+    Manifest m = commands.loadManifest(e)
+    if e != 0 {
+        commands.manifestError(e)
+        delete m
+        return false
+    }
+    DepBuilder db = new DepBuilder(m, "debug", false)
+    List<string> files = db.packageSources(m, ".", false)
+    for f in files {
+        w.addFile(f)
+    }
+    delete files
+    delete db
+    delete m
+    return true
+}

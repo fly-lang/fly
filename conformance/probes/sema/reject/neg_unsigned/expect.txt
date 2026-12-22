@@ -1,0 +1,4 @@
+main.fly:5:14: error[narrowing]
+'int'
+'uint'
+uint

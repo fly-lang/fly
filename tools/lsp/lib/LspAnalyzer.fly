@@ -37,9 +37,9 @@ import fly.compiler.target.host
 // <exe>/../lib exactly as a real compile) → resolveSourceDeps (so imports of
 // sibling sources under the file's own directory resolve too) → Resolve.
 //
-// PARSE diagnostics are recovered from the Parser's built-in sink via
-// parseRendered (the Parser hardwires its consumer). SEMA diagnostics flow into
-// our own LspDiagnosticConsumer, structured from the start.
+// PARSE diagnostics are read field by field from the Parser's own sink (the
+// Parser hardwires its consumer). SEMA diagnostics flow into our own
+// LspDiagnosticConsumer, structured from the start.
 //
 // After a successful parse the compile state STAYS ALIVE (AST module, Sema
 // modules, registry, SourceManager) — that state is what every navigation query
@@ -140,16 +140,17 @@ public class LspDiagnosticConsumer : DiagnosticConsumer {
         this.diags = new List<LspDiag>()
     }
 
+    // Keep a diagnostic, with its level as LSP numbers it: 1 error, 2 warning, 3 anything else.
     public void handleDiagnostic(const Diagnostic diag) {
         int sev = 3
         DiagLevel level = diag.getLevel()
-        if level == DiagLevel.Error || level == DiagLevel.Fatal {
+        if level == DiagLevel.Error || level == DiagLevel.Internal {
             sev = 1
         } elsif level == DiagLevel.Warning {
             sev = 2
         }
         this.diags.add(new LspDiag(diag.getLine(), diag.getColumn(), sev,
-                                   diag.getMessage(), diag.getFilename()))
+                                   diag.getMessage(), diag.getFilename(), diag.getName()))
     }
 
     public List<LspDiag> getDiags() {
@@ -178,6 +179,8 @@ public class LspRun {
     TargetOptions topts
     CompilerInstance ci
 
+    // Everything a compile needs, with no output and the target of this machine. The run owns
+    // `entry` from here on; `ctx` is set later by the analysis.
     public LspRun(const ASTModule entry, const string file, const string src) {
         this.entry = entry
         this.ctx = null
@@ -188,7 +191,7 @@ public class LspRun {
         this.fo = new FrontendOptions("")
         this.cgo = new CodeGenOptions()
         this.topts = new TargetOptions(host.tripleStr())
-        this.ci = new CompilerInstance(this.diags, this.fo, this.cgo, this.topts)
+        this.ci = new CompilerInstance(this.fo, this.cgo, this.topts)
     }
 
     // delete() — the Sema context first (its nodes refer to the trees), then the
@@ -414,6 +417,7 @@ public void dropDiags(List<LspDiag> xs) {
     delete xs
 }
 
+// See `dropDiags`.
 public void dropSyms(List<LspSym> xs) {
     int i = (int)xs.size() - 1
     while i >= 0 {
@@ -424,6 +428,7 @@ public void dropSyms(List<LspSym> xs) {
     delete xs
 }
 
+// See `dropDiags`.
 public void dropUses(List<LspUse> xs) {
     int i = (int)xs.size() - 1
     while i >= 0 {
@@ -434,6 +439,7 @@ public void dropUses(List<LspUse> xs) {
     delete xs
 }
 
+// See `dropDiags`.
 public void dropLocs(List<LspLoc> xs) {
     int i = (int)xs.size() - 1
     while i >= 0 {
@@ -444,6 +450,7 @@ public void dropLocs(List<LspLoc> xs) {
     delete xs
 }
 
+// See `dropDiags`.
 public void dropFolds(List<LspFold> xs) {
     int i = (int)xs.size() - 1
     while i >= 0 {
@@ -454,6 +461,7 @@ public void dropFolds(List<LspFold> xs) {
     delete xs
 }
 
+// See `dropDiags`.
 public void dropLinks(List<LspLink> xs) {
     int i = (int)xs.size() - 1
     while i >= 0 {
@@ -475,6 +483,9 @@ void dropModule(const ASTModule m) {
     }
 }
 
+// Holds the analysis of one file at a time, the last one compiled. Every query is about that file
+// and answers nothing when its compile stopped before Sema. What a query returns belongs to the
+// caller, who releases lists with the drop* functions.
 public class LspAnalyzer {
     string stdLibDir
     string projectRoot             // workspace root from `initialize`; "" = none
@@ -496,6 +507,7 @@ public class LspAnalyzer {
     // cache keys on content, so a changed file is never served stale.
     ASTModuleCache modCache
 
+    // No project yet: the server tells the root when the editor does.
     public LspAnalyzer() {
         // Auto-discover the lib/ of the installation the running fly-lsp belongs
         // to, the same walk Driver.fly does for fly itself: <exe>/lib (Windows),
@@ -972,7 +984,7 @@ public class LspAnalyzer {
         if str.isEmpty(src) {
             this.forget()
             if fs.exists(file) == false {
-                result.add(new LspDiag(1, 1, 1, "cannot read file", file))
+                result.add(new LspDiag(1, 1, 1, diagText(DiagID.unreadable_file, file), file, diagName(DiagID.unreadable_file)))
             }
             return result
         }
@@ -992,16 +1004,20 @@ public class LspAnalyzer {
             int i = 0
             int n = sink.count()
             while i < n {
-                LspDiag d = fly.lsp.parseRendered(sink.getMessage(i), file)
-                if d != null {
-                    result.add(d)
+                int sev = 3
+                if str.equals(sink.getLevelName(i), "error") {
+                    sev = 1
+                } elsif str.equals(sink.getLevelName(i), "warning") {
+                    sev = 2
                 }
+                result.add(new LspDiag(sink.getLineNumber(i), sink.getColNumber(i), sev, sink.getText(i), file,
+                                       sink.getName(i)))
                 i = i + 1
             }
             // A parse failure that somehow rendered nothing still must not
             // report a clean file.
             if result.size() == 0 {
-                result.add(new LspDiag(1, 1, 1, "parse failed", file))
+                result.add(new LspDiag(1, 1, 1, diagText(DiagID.parse_failed), file, diagName(DiagID.parse_failed)))
             }
             dropModule(m)
             delete p
@@ -1027,7 +1043,7 @@ public class LspAnalyzer {
                 int mi = 0
                 while mi < mr.issueCount() {
                     ManifestIssue it = mr.issueAt(mi)
-                    result.add(new LspDiag(it.getLine(), it.getCol(), 1, it.getMessage(), file))
+                    result.add(new LspDiag(it.getLine(), it.getCol(), 1, it.getMessage(), file, it.getName()))
                     mi = mi + 1
                 }
                 delete mm
@@ -1283,8 +1299,6 @@ public class LspAnalyzer {
 
         t.name = v.foundName
         t.useLine = v.foundLine
-        t.useCol = v.foundCol
-        t.useLen = str.len(v.foundName)
 
         // 2) resolve. A hit WITH a receiver chain (p.getX(), p.x, this.x) is a
         //    MEMBER access: the receiver's static class type decides, through
@@ -1296,6 +1310,25 @@ public class LspAnalyzer {
         // scope so the name still resolves (and so nothing downstream sees null).
         if scope == null {
             scope = this.moduleScope()
+        }
+        // The name of a field in a struct value, `{x = 1}`, is of the struct the
+        // value is of: never a variable of the scope with the same name.
+        if v.foundKind == 4 {
+            SemaClassType sc = this.classOfAst(v.foundStruct)
+            delete v
+            if sc == null {
+                return t
+            }
+            SemaClassAttribute sa = sc.LookupAttribute(t.name)
+            if sa != null {
+                t.kind = 2
+                t.attr = sa
+                SemaType st = sa.getType()
+                if st != null {
+                    t.varTypeName = st.getName()
+                }
+            }
+            return t
         }
         if v.foundExpr != null {
             ASTExpr recv = v.foundExpr.getParent()
@@ -1402,6 +1435,30 @@ public class LspAnalyzer {
         }
         delete v
         return t
+    }
+
+    // classOfAst — the resolved type `decl` declares, in whatever file it is; null when there is none.
+    SemaClassType classOfAst(const ASTClass decl) {
+        if decl == null || this.navSema == null {
+            return null
+        }
+        for mod in this.navSema {
+            SymbolTable syms = mod.getSymbols()
+            if syms == null {
+                continue
+            }
+            for s in syms.getAllSymbols() {
+                SemaType ty = s.getTypeRef()
+                if ty == null {
+                    continue
+                }
+                SemaClassType ct = ty.asClass()
+                if ct != null && ct.getAST() == decl {
+                    return ct
+                }
+            }
+        }
+        return null
     }
 
     // scopeOfAstFn — the SymbolTable Sema built for the function whose AST is
@@ -1860,12 +1917,15 @@ public class LspAnalyzer {
             v.mode = navModeCollect()
             v.wantName = t.name
             v.visit(fn)
-            if v.uses.size() > 0 {
-                LspUse first = v.uses.get(0)
-                loc.ok = true
-                loc.file = this.navPath
-                loc.line = first.line
-                loc.col = first.col
+            for u in v.uses {
+                // a field of the same name may come before: `p.x`, `{x = 1}`
+                if u.isField == false {
+                    loc.ok = true
+                    loc.file = this.navPath
+                    loc.line = u.line
+                    loc.col = u.col
+                    break
+                }
             }
             delete v
             return loc
@@ -1923,6 +1983,8 @@ public class LspAnalyzer {
 
     // ── hover ────────────────────────────────────────────────────────────────
 
+    // The Markdown an editor shows for `t`: its declaration in a block of Fly code, "" when there
+    // is nothing under the cursor.
     public string hoverOf(const LspTarget t) {
         if t.kind == 0 {
             return ""
@@ -2034,6 +2096,8 @@ public class LspAnalyzer {
 
     // ── document symbols and folding (pure AST walks of the open file) ───────
 
+    // The functions, classes and enums of the open file, each class followed by its methods, as one
+    // flat list. Fields are not listed.
     public List<LspSym> documentSymbols() {
         List<LspSym> result = new List<LspSym>()
         if this.navValid == false {
@@ -2177,6 +2241,9 @@ public class LspAnalyzer {
         return ""
     }
 
+    // One range for each function with a body and for each class. The tree does not keep the line
+    // of a closing brace: a range ends where the last statement starts, for a class the one of its
+    // last method.
     public List<LspFold> foldingRanges() {
         List<LspFold> result = new List<LspFold>()
         if this.navValid == false {
@@ -2289,6 +2356,8 @@ public class LspAnalyzer {
 
     // ── signature help ───────────────────────────────────────────────────────
 
+    // The signature of the call the cursor is in, and the argument it is at; `ok` is false when
+    // there is no call there, or its function is not known.
     public LspSignature signatureAt(const int line, const int col) {
         LspSignature sig = new LspSignature()
         if this.navValid == false {
@@ -2606,6 +2675,7 @@ public class LspAnalyzer {
         }
     }
 
+    // Whether `v` is already in `xs`.
     bool listHasName(const List<string> xs, const string v) {
         int i = 0
         while i < xs.size() {
@@ -2619,6 +2689,8 @@ public class LspAnalyzer {
 
     // ── workspace symbols ────────────────────────────────────────────────────
 
+    // The functions and classes of every module of the last analysis whose name contains `query`,
+    // in any case; all of them for "". At most 100.
     public List<LspSym> workspaceSymbols(const string query) {
         List<LspSym> result = new List<LspSym>()
         if this.navValid == false {
@@ -2761,6 +2833,8 @@ public class LspAnalyzer {
         return result
     }
 
+    // Add to `result` a hint `name:` for each argument in the body of `fn` that starts between the
+    // two lines. Calls whose function is not known have none.
     void hintsOfFn(const ASTFunction fn, const int startLine, const int endLine,
                    List<LspSym> result) {
         LspNavVisitor v = new LspNavVisitor(this.navSm)
@@ -3023,6 +3097,8 @@ public class LspAnalyzer {
         return mask
     }
 
+    // Add to `result` one token for each name in `fn` the scope of the function knows, with its
+    // type and its modifiers. The others keep the colour the editor gives them.
     void tokensOfFn(const ASTFunction fn, List<LspSym> result) {
         LspNavVisitor v = new LspNavVisitor(this.navSm)
         v.mode = navModeCollect()

@@ -32,14 +32,14 @@ public class LspUse {
     public int line
     public int col
     public int len
-    public bool isCall
+    public bool isField       // after a dot, or the name of a field in a struct value
 
-    public LspUse(const string name, const int line, const int col, const int len, const bool isCall) {
+    public LspUse(const string name, const int line, const int col, const int len) {
         this.name = name
         this.line = line
         this.col = col
         this.len = len
-        this.isCall = isCall
+        this.isField = false
     }
 }
 
@@ -50,8 +50,6 @@ public class LspTarget {
     public int kind
     public string name
     public int useLine        // where the cursor hit (the USE site)
-    public int useCol
-    public int useLen
     public SemaFunctionBase fn        // kind 1 (free function OR method)
     public SemaClassType cls          // kind 3
     public string varTypeName         // kind 2: the declared type, for hover
@@ -62,8 +60,6 @@ public class LspTarget {
         this.kind = 0
         this.name = ""
         this.useLine = 0
-        this.useCol = 0
-        this.useLen = 0
         this.fn = null
         this.cls = null
         this.varTypeName = ""
@@ -88,6 +84,7 @@ public class LspCallInfo {
         this.node = null
     }
 
+    // The places of the arguments go with the call; `node` is of the tree and stays.
     delete() {
         int i = (int)this.args.size() - 1
         while i >= 0 {
@@ -123,6 +120,8 @@ public ASTExpr argExpr(const ASTArg a) {
     return n.asExpr()
 }
 
+// One walk: set `mode` and what it looks for, visit a function, read the results of that mode. A
+// visitor is not used twice. It deletes the uses and the calls it found, never the nodes.
 public class LspNavVisitor : ASTVisitor {
     public SourceManager sm
     public int mode
@@ -131,13 +130,13 @@ public class LspNavVisitor : ASTVisitor {
     public string wantName
 
     // find results
-    public int foundKind          // 0 none, 1 identifier, 2 call, 3 member
+    public int foundKind          // 0 none, 1 identifier, 2 call, 3 member, 4 field of a struct value
     public string foundName
     public int foundLine
-    public int foundCol
     public ASTExpr foundExpr      // the hit node itself — its getParent() is the
                                   // RECEIVER chain, which is what method
                                   // resolution types
+    public ASTClass foundStruct   // kind 4: the struct the field is of, or null
 
     // collect results
     public List<LspUse> uses
@@ -158,8 +157,8 @@ public class LspNavVisitor : ASTVisitor {
         this.foundKind = 0
         this.foundName = ""
         this.foundLine = 0
-        this.foundCol = 0
         this.foundExpr = null
+        this.foundStruct = null
         this.uses = new List<LspUse>()
         this.callAt = null
         this.callActiveParam = 0
@@ -210,6 +209,7 @@ public class LspNavVisitor : ASTVisitor {
 
     // ── expressions ──────────────────────────────────────────────────────────
 
+    // A variable, or the first name of a path. The first hit of a walk is the one that stays.
     public void visit(const ASTIdentifier node) {
         int before = this.foundKind
         this.nameUse(node.getLoc(), node.getName(), 1)
@@ -220,6 +220,7 @@ public class LspNavVisitor : ASTVisitor {
         }
     }
 
+    // The name after the dot, then what is before it.
     public void visit(const ASTMember node) {
         int before = this.foundKind
         this.nameUse(node.getLoc(), node.getName(), 3)
@@ -236,6 +237,8 @@ public class LspNavVisitor : ASTVisitor {
         }
     }
 
+    // The name, then, by mode: the call the cursor is in and which of its arguments (3), or one
+    // entry with the place of each argument (4). The receiver and the arguments are visited last.
     public void visit(const ASTCall node) {
         int beforeCall = this.foundKind
         // NameLoc, not loc: for `new Point()` the loc is the `new` keyword, so the
@@ -318,7 +321,7 @@ public class LspNavVisitor : ASTVisitor {
                                 if al.isValid() {
                                     info.args.add(new LspUse("",
                                         this.sm.getLineNumber(al),
-                                        this.sm.getColumnNumber(al), 0, false))
+                                        this.sm.getColumnNumber(al), 0))
                                 }
                             }
                         }
@@ -344,6 +347,7 @@ public class LspNavVisitor : ASTVisitor {
         }
     }
 
+    // Its operand.
     public void visit(const ASTUnary node) {
         ASTExpr e = node.getExpr()
         if e != null {
@@ -351,6 +355,7 @@ public class LspNavVisitor : ASTVisitor {
         }
     }
 
+    // Its two operands.
     public void visit(const ASTBinary node) {
         ASTExpr l = node.getLeftExpr()
         if l != null {
@@ -362,6 +367,7 @@ public class LspNavVisitor : ASTVisitor {
         }
     }
 
+    // The condition, then the two values.
     public void visit(const ASTTernary node) {
         ASTExpr c = node.getConditionExpr()
         if c != null {
@@ -377,6 +383,7 @@ public class LspNavVisitor : ASTVisitor {
         }
     }
 
+    // The value only: the type of a cast is not a use.
     public void visit(const ASTCast node) {
         ASTExpr e = node.getExpr()
         if e != null {
@@ -384,8 +391,15 @@ public class LspNavVisitor : ASTVisitor {
         }
     }
 
+    // An element of an array: the array and the index.
+    public void visit(const ASTArrayAccess node) {
+        node.getBase().accept(this)
+        node.getIndex().accept(this)
+    }
+
     // ── statements ───────────────────────────────────────────────────────────
 
+    // Each statement, in order.
     public void visit(const ASTBlockStmt node) {
         List<ASTStmt> content = node.getContent()
         int i = 0
@@ -398,6 +412,7 @@ public class LspNavVisitor : ASTVisitor {
         }
     }
 
+    // Its expression.
     public void visit(const ASTExprStmt node) {
         ASTExpr e = node.getExpr()
         if e != null {
@@ -405,6 +420,7 @@ public class LspNavVisitor : ASTVisitor {
         }
     }
 
+    // The type, the name and the first value of a local variable.
     public void visit(const ASTDeclStmt node) {
         // Both halves of `Point p = …` are clickable: the TYPE reaches the
         // class, the NAME is the variable's own declaration site. The name
@@ -422,99 +438,6 @@ public class LspNavVisitor : ASTVisitor {
         }
     }
 
-    // nameColAfter — the 1-based column of the first occurrence of `name` on
-    // `line` at or after `fromCol`; falls back to fromCol when not found.
-    int nameColAfter(const int line, const int fromCol, const string name) {
-        string src = this.sm.getBufferData()
-        int n = str.len(src)
-        // find the byte offset of the line start
-        int cur = 1
-        int i = 0
-        while cur < line {
-            if i >= n {
-                return fromCol
-            }
-            byte b = str.byteAt(src, i)
-            int c = b
-            c = c & 255
-            if c == 10 {
-                cur = cur + 1
-            }
-            i = i + 1
-        }
-        // slice to the end of the line
-        int lineStart = i
-        int j = i
-        bool go = true
-        while go {
-            if j >= n {
-                go = false
-            } else {
-                byte b2 = str.byteAt(src, j)
-                int c2 = b2
-                c2 = c2 & 255
-                if c2 == 10 {
-                    go = false
-                } else {
-                    j = j + 1
-                }
-            }
-        }
-        string lineText = str.substring(src, lineStart, j)
-        if fromCol < 1 || fromCol > str.len(lineText) {
-            return fromCol
-        }
-        string tail = str.substring(lineText, fromCol - 1, str.len(lineText))
-        // Word-boundary search: `int in = 1` must not match the "in" inside
-        // "int". Advance past non-boundary hits.
-        int nameLen = str.len(name)
-        int tailLen = str.len(tail)
-        int from = 0
-        while from < tailLen {
-            string rest = str.substring(tail, from, tailLen)
-            bool hasRel = false
-            int rel = 0
-            hasRel, rel = str.find(rest, name)
-            if hasRel == false {
-                return fromCol
-            }
-            int at = from + rel
-            bool leftOk = at == 0
-            if leftOk == false {
-                leftOk = this.isBoundary(tail, at - 1)
-            }
-            bool rightOk = at + nameLen >= tailLen
-            if rightOk == false {
-                rightOk = this.isBoundary(tail, at + nameLen)
-            }
-            if leftOk {
-                if rightOk {
-                    return fromCol + at
-                }
-            }
-            from = at + 1
-        }
-        return fromCol
-    }
-
-    // isBoundary — is the byte at i NOT an identifier character?
-    bool isBoundary(const string s, const int i) {
-        byte b = str.byteAt(s, i)
-        int c = b
-        c = c & 255
-        bool ident = c >= 97 && c <= 122
-        if ident == false {
-            ident = c >= 65 && c <= 90
-        }
-        if ident == false {
-            ident = c >= 48 && c <= 57
-        }
-        if ident == false {
-            ident = c == 95
-        }
-        return ident == false
-    }
-
     // namedUseAt — nameUse with an explicit position (already decoded).
     void namedUseAt(const int line, const int col, const string name, const int kindTag) {
         int len = str.len(name)
@@ -524,7 +447,6 @@ public class LspNavVisitor : ASTVisitor {
                     this.foundKind = kindTag
                     this.foundName = name
                     this.foundLine = line
-                    this.foundCol = col
                 }
             }
         } elsif this.mode == 2 {
@@ -533,11 +455,14 @@ public class LspNavVisitor : ASTVisitor {
                 take = str.equals(name, this.wantName)
             }
             if take {
-                this.uses.add(new LspUse(name, line, col, len, kindTag == 2))
+                LspUse u = new LspUse(name, line, col, len)
+                u.isField = kindTag == 3 || kindTag == 4
+                this.uses.add(u)
             }
         }
     }
 
+    // An `elsif`: its condition and its body.
     public void visit(const ASTRuleStmt node) {
         ASTExpr e = node.getExpr()
         if e != null {
@@ -549,6 +474,7 @@ public class LspNavVisitor : ASTVisitor {
         }
     }
 
+    // The condition and the body, each `elsif`, then the `else`.
     public void visit(const ASTIfStmt node) {
         ASTExpr e = node.getExpr()
         if e != null {
@@ -573,6 +499,7 @@ public class LspNavVisitor : ASTVisitor {
         }
     }
 
+    // The value, each `case`, then the `default`.
     public void visit(const ASTSwitchStmt node) {
         ASTExpr e = node.getExpr()
         if e != null {
@@ -593,6 +520,7 @@ public class LspNavVisitor : ASTVisitor {
         }
     }
 
+    // The label and the body.
     public void visit(const ASTCaseStmt node) {
         ASTExpr e = node.getExpr()
         if e != null {
@@ -604,6 +532,7 @@ public class LspNavVisitor : ASTVisitor {
         }
     }
 
+    // A `for` or a `while`: what comes before, the condition, the body, then the step.
     public void visit(const ASTLoopStmt node) {
         List<ASTStmt> init = node.getInit()
         int i = 0
@@ -633,6 +562,7 @@ public class LspNavVisitor : ASTVisitor {
         }
     }
 
+    // The variable, the list or the two ends of a range, then the body.
     public void visit(const ASTLoopInStmt node) {
         ASTExpr item = node.getItem()
         if item != null {
@@ -652,6 +582,7 @@ public class LspNavVisitor : ASTVisitor {
         }
     }
 
+    // Its block.
     public void visit(const ASTHandleStmt node) {
         ASTBlockStmt b = node.getHandle()
         if b != null {
@@ -659,6 +590,7 @@ public class LspNavVisitor : ASTVisitor {
         }
     }
 
+    // Up to three expressions: the code, the message and what may follow.
     public void visit(const ASTFailStmt node) {
         ASTExpr e1 = node.getFirstExpr()
         if e1 != null {
@@ -668,12 +600,9 @@ public class LspNavVisitor : ASTVisitor {
         if e2 != null {
             e2.accept(this)
         }
-        ASTExpr e3 = node.getThirdExpr()
-        if e3 != null {
-            e3.accept(this)
-        }
     }
 
+    // Its body.
     public void visit(const ASTTestStmt node) {
         ASTBlockStmt b = node.getBody()
         if b != null {
@@ -741,6 +670,7 @@ public class LspNavVisitor : ASTVisitor {
         }
     }
 
+    // Where every walk starts, for a method too: the signature, then the body.
     public void visit(const ASTFunction node) {
         // The signature is part of the file too: its return type and parameter
         // types are type references a user expects to be able to click.
@@ -760,6 +690,8 @@ public class LspNavVisitor : ASTVisitor {
     }
     public void visit(const ASTClass node) { }
     public void visit(const ASTAttribute node) { }
+
+    // The body alone, without the signature.
     public void visit(const ASTMethod node) {
         ASTBlockStmt b = node.getBody()
         if b != null {
@@ -774,7 +706,6 @@ public class LspNavVisitor : ASTVisitor {
     }
     public void visit(const ASTLocalVar node) { }
     public void visit(const ASTParam node) { }
-    public void visit(const ASTComment node) { }
     public void visit(const ASTBuiltinType node) { }
     public void visit(const ASTNamedType node) { }
     public void visit(const ASTArrayType node) { }
@@ -798,9 +729,33 @@ public class LspNavVisitor : ASTVisitor {
     public void visit(const ASTBoolValue node) { }
     public void visit(const ASTNumberValue node) { }
     public void visit(const ASTStringValue node) { }
-    public void visit(const ASTArrayValue node) { }
-    public void visit(const ASTStructValue node) { }
+
+    // Each element, in order.
+    public void visit(const ASTArrayValue node) {
+        for e in node.getValues() {
+            e.accept(this)
+        }
+    }
+
+    // Each field: its name, then its value.
+    public void visit(const ASTStructValue node) {
+        List<string> names = node.getNames()
+        List<SourceLocation> locs = node.getNameLocs()
+        List<ASTExpr> exprs = node.getExprs()
+        int i = 0
+        while i < names.size() {
+            int before = this.foundKind
+            this.nameUse(locs.get(i), names.get(i), 4)
+            if before == 0 && this.foundKind != 0 {
+                this.foundStruct = node.getDecl()
+            }
+            exprs.get(i).accept(this)
+            i = i + 1
+        }
+    }
     public void visit(const ASTNullValue node) { }
+
+    // The value written after `=`, if there is one.
     public void visit(const ASTEnumEntry node) {
         ASTExpr v = node.getValueExpr()
         if v != null {

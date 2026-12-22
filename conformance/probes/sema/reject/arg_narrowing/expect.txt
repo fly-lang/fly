@@ -1,0 +1,4 @@
+main.fly:8:10: error[narrowing]
+'long'
+'int'
+int

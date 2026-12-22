@@ -1,0 +1,3 @@
+warning[log-file-unwritable]
+blocker/log.txt
+!FsError

@@ -1,1 +1,0 @@
-'inc' can fail: the parameter expects a nofail function

@@ -1,0 +1,106 @@
+namespace probe.prog
+
+// Interfaces with one name from several namespaces are several interfaces (fly-lang/fly#520): a
+// class has a method table for each. Here of the library, of the program, and inherited from a base
+// class of one or of the other.
+import probe.left
+import probe.right
+import probe.pair
+
+public interface I {
+    int four()
+}
+
+// the two interfaces of the library, and the program's own
+class Own : probe.left.I, probe.right.I, I {
+
+    public Own() {
+    }
+
+    public int one() {
+        return 11
+    }
+
+    public int two() {
+        return 12
+    }
+
+    public int three() {
+        return 13
+    }
+
+    public int four() {
+        return 14
+    }
+}
+
+// inherited from a class of the program
+class OwnSub : Own {
+
+    public OwnSub() {
+    }
+
+    public int two() {
+        return 22
+    }
+}
+
+// inherited from a class of the library, with one more of the same name
+class PairSub : probe.pair.Pair, I {
+
+    public PairSub() {
+    }
+
+    public int one() {
+        return 31
+    }
+
+    public int four() {
+        return 34
+    }
+}
+
+int asLeft(const probe.left.I x) {
+    return x.one()
+}
+
+int asRight(const probe.right.I x) {
+    return x.two() * 10 + x.three()
+}
+
+int asOwn(const I x) {
+    return x.four()
+}
+
+void main() {
+    probe.pair.Pair p = new probe.pair.Pair()
+    int a = asLeft(p) * 1000 + asRight(p)
+    int b = probe.pair.viaLeft(p) * 1000 + probe.pair.viaRight(p)
+    delete p
+    if a != 1023 || b != 1023 {
+        fail 1, "the library's class: {a} {b}"
+    }
+
+    Own o = new Own()
+    a = asLeft(o) * 1000000 + asRight(o) * 1000 + asOwn(o)
+    b = probe.pair.viaLeft(o) * 1000 + probe.pair.viaRight(o)
+    delete o
+    if a != 11133014 || b != 11133 {
+        fail 2, "the program's class: {a} {b}"
+    }
+
+    OwnSub s = new OwnSub()
+    a = asLeft(s) * 1000000 + asRight(s) * 1000 + asOwn(s)
+    delete s
+    if a != 11233014 {
+        fail 3, "inherited in the program: {a}"
+    }
+
+    PairSub q = new PairSub()
+    a = asLeft(q) * 1000000 + asRight(q) * 1000 + asOwn(q)
+    b = probe.pair.viaLeft(q) * 1000 + probe.pair.viaRight(q)
+    delete q
+    if a != 31023034 || b != 31023 {
+        fail 4, "inherited from the library: {a} {b}"
+    }
+}

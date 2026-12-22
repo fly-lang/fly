@@ -1,0 +1,8 @@
+class T {
+    static (string)(const string) hello = (s) {
+        return "hello " + s
+    }
+}
+
+void main() {
+}

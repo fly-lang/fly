@@ -1,1 +1,0 @@
-'get' is protected in 'Base'

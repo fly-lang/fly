@@ -1,5 +1,6 @@
 namespace fly.compiler.codegen
 
+import fly.compiler.basic.*
 import fly.compiler.sema.*
 import fly.compiler.codegen.CodeGenModule
 import fly.compiler.codegen.CodeGenLLVM
@@ -9,7 +10,6 @@ import fly.compiler.codegen.CodeGenClass
 import llvm.api.*
 import fly.data.List
 import fly.str
-import fly.os.io
 
 // ─────────────────────────────────────────────────────────────────────────────
 // CodeGenBridge — compile-time interception of the fly.bridge.c.CLang FFI
@@ -29,6 +29,8 @@ import fly.os.io
 // bool → i32 + trunc, float/double by kind; 2-arg variant → void.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// The calls to C functions made with `CLang`: recognizing them, the linker flag of their library,
+// and their code. It has no state.
 public class CodeGenBridge {
 
     public CodeGenBridge() { }
@@ -131,18 +133,14 @@ public class CodeGenBridge {
         cgm.getEffects().touch(cge.getFailNode())
 
         if args.size() < 2 {
-            io.printErrLn("error: CLang.call needs (sym, args[, out])")
+            diagReport(DiagID.bridge_call_arguments)
             node.setLlvmValue(0)
             return
         }
 
-        // 0) the C symbol must be a compile-time string literal
+        // 0) the C symbol: a string literal, as ResolverCall.checkBridge requires
+        // (bridge-function-literal)
         SemaExpr symE = args.get(0)
-        if symE.getKind() != SemaKind.VALUE {
-            io.printErrLn("error: CLang.call symbol must be a string literal")
-            node.setLlvmValue(0)
-            return
-        }
         pointer _symV = cge.gen(symE)             // records the text in lastStrLit
         string sym = cge.getLastStrLit()
 
@@ -152,7 +150,7 @@ public class CodeGenBridge {
         SemaType at = argsE.getType()
         SemaClassType acls = at.asClass()
         if acls == null {
-            io.printErrLn("error: CLang.call args must be an Args struct")
+            diagReport(DiagID.bridge_call_args_type)
             node.setLlvmValue(0)
             return
         }

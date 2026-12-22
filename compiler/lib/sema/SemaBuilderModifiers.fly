@@ -12,6 +12,7 @@ import fly.data.List
 // keywords by suffixing Flag.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// Without a visibility modifier the level is `DEFAULT`, the namespace.
 public class SemaBuilderModifiers : Pooled {
 
     SemaVisibilityKind visibility
@@ -29,6 +30,8 @@ public class SemaBuilderModifiers : Pooled {
         this.finalFlag = false
     }
 
+    // The flags of a modifier list. It checks nothing: a repeated modifier is harmless, and of
+    // two visibilities the last one counts.
     public static SemaBuilderModifiers Build(const List<ASTModifier> modifiers) {
         SemaBuilderModifiers m = new SemaBuilderModifiers()
         int i = 0

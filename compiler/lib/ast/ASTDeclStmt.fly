@@ -7,6 +7,8 @@ import fly.compiler.ast.ASTStmt
 import fly.compiler.ast.ASTStmtKind
 import fly.compiler.ast.ASTVisitor
 
+// The declaration of a local variable. The initializer is here, `getExpr()`, null without one,
+// and not in the variable's own `getExpr()`.
 public class ASTDeclStmt : ASTStmt {
 
     ASTLocalVar localVar

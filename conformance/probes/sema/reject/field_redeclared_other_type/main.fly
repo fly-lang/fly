@@ -1,0 +1,16 @@
+// An object has one field of a name: a subclass does not declare again a field of its
+// base, with another type (the program crashed, fly-lang/fly#561) ...
+class A {
+    int k = 1
+
+    public int getK() {
+        return this.k
+    }
+}
+
+class B : A {
+    string k = "s"
+}
+
+void main() {
+}

@@ -1,5 +1,6 @@
 namespace fly.compiler.codegen
 
+import fly.compiler.basic.*
 import fly.compiler.sema.*
 import fly.compiler.codegen.CodeGenExpr
 import fly.compiler.codegen.CodeGenModule
@@ -10,7 +11,6 @@ import fly.compiler.codegen.CodeGenHold
 import llvm.api.*
 import fly.data.List
 import fly.str
-import fly.os.io
 
 // ─────────────────────────────────────────────────────────────────────────────
 // CodeGenIntrinsics — `fly.llvm.*` calls in USER programs lower to inline IR
@@ -22,6 +22,8 @@ import fly.os.io
 // reports an honest per-name error instead of a cryptic undefined symbol.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// The code that replaces the calls to `fly.llvm` and `fly.runtime`, and the order, equality and
+// hash of a value. It has no state.
 public class CodeGenIntrinsics {
 
     public CodeGenIntrinsics() { }
@@ -387,40 +389,46 @@ public class CodeGenIntrinsics {
             return
         }
 
-        // ── Math intrinsics → `llvm.<name>.f64` (double math) / `llvm.<name>.i64`
-        //    (integer bit ops). N double inputs, result stored through the trailing
-        //    `out` param. The name is the LLVM intrinsic's, except fmin→minnum and
-        //    fmax→maxnum. ────────────────────────────────────────────────────────────
+        // ── Math intrinsics → `llvm.<name>.f64` (double math), `llvm.<name>.f32` (the
+        //    float forms, named with a trailing `f`) / `llvm.<name>.i64` (integer bit
+        //    ops). N inputs, result stored through the trailing `out` param. The name is
+        //    the LLVM intrinsic's, except fmin→minnum and fmax→maxnum. ─────────────────
         if CodeGenIntrinsics.nameIn(bn, ";fabs;ceil;cos;exp;exp2;floor;log;log10;log2;round;sin;sqrt;tan;trunc;") {
-            CodeGenIntrinsics.floatMath(cge, node, bn, 1)
+            CodeGenIntrinsics.floatMath(cge, node, bn, 1, false)
+            return
+        }
+        if CodeGenIntrinsics.nameIn(bn, ";fabsf;ceilf;floorf;sqrtf;") {
+            CodeGenIntrinsics.floatMath(cge, node, str.substring(bn, 0, str.len(bn) - 1), 1, true)
             return
         }
         if str.equals(bn, "fmin") {
-            CodeGenIntrinsics.floatMath(cge, node, "minnum", 2)
+            CodeGenIntrinsics.floatMath(cge, node, "minnum", 2, false)
             return
         }
         if str.equals(bn, "fmax") {
-            CodeGenIntrinsics.floatMath(cge, node, "maxnum", 2)
+            CodeGenIntrinsics.floatMath(cge, node, "maxnum", 2, false)
             return
         }
         if CodeGenIntrinsics.nameIn(bn, ";pow;copysign;") {
-            CodeGenIntrinsics.floatMath(cge, node, bn, 2)
+            CodeGenIntrinsics.floatMath(cge, node, bn, 2, false)
             return
         }
         if str.equals(bn, "fma") {
-            CodeGenIntrinsics.floatMath(cge, node, "fma", 3)
+            CodeGenIntrinsics.floatMath(cge, node, "fma", 3, false)
             return
         }
         if CodeGenIntrinsics.nameIn(bn, ";ctlz;cttz;") {
             CodeGenIntrinsics.intCount(cge, node, bn, true)
             return
         }
-        if str.equals(bn, "ctpop") {
-            CodeGenIntrinsics.intCount(cge, node, "ctpop", false)
+        if CodeGenIntrinsics.nameIn(bn, ";ctpop;bswap;bitreverse;") {
+            CodeGenIntrinsics.intCount(cge, node, bn, false)
             return
         }
 
-        io.printErrLn("error: fly.llvm.{bn} is not yet supported by the self-host compiler")
+        // every function llvm.fly.h declares is lowered above: a name that reaches here
+        // is a defect of the compiler (fly-lang/fly#568)
+        diagReport(DiagID.unlowered_intrinsic, bn)
     }
 
     // nameIn — membership in a ";a;b;c;" list.
@@ -428,16 +436,24 @@ public class CodeGenIntrinsics {
         return str.contains(list, ";{name};")
     }
 
-    // floatMath — `fly.llvm.<name>(a[, b[, c]], out)` → `out = llvm.<llvmName>.f64(a…)`.
-    // `argc` double inputs precede the trailing out param (index argc).
-    public static void floatMath(const CodeGenExpr cge, const SemaCall node, const string llvmName, const int argc) {
+    // floatMath — `fly.llvm.<name>(a[, b[, c]], out)` → `out = llvm.<llvmName>.f64(a…)`,
+    // or `.f32` when `single` (the float forms). `argc` inputs precede the trailing out
+    // param (index argc).
+    public static void floatMath(const CodeGenExpr cge, const SemaCall node, const string llvmName, const int argc,
+                                 const bool single) {
         LLVM llvm = cge.getLLVM()
         pointer b = cge.getBuilder()
         CodeGenModule cgm = cge.getCgm()
         CodeGenLLVM cg = cgm.getCg()
         List<SemaExpr> args = node.getArgs()
         pointer dbl
-        llvm.doubleTypeInContext(cgm.getCtx(), dbl)
+        string suffix = "f64"
+        if single {
+            llvm.floatTypeInContext(cgm.getCtx(), dbl)
+            suffix = "f32"
+        } else {
+            llvm.doubleTypeInContext(cgm.getCtx(), dbl)
+        }
         List<pointer> inArgs = new List<pointer>()
         List<pointer> ptys = new List<pointer>()
         int i = 0
@@ -446,7 +462,7 @@ public class CodeGenIntrinsics {
             ptys.add(dbl)
             i = i + 1
         }
-        string iname = "llvm.{llvmName}.f64"
+        string iname = "llvm.{llvmName}.{suffix}"
         pointer fty
         cg.functionTypeN(dbl, ptys, false, fty)
         pointer fn
@@ -463,8 +479,9 @@ public class CodeGenIntrinsics {
     }
 
     // intCount — `fly.llvm.<name>(n, out)` → `out = llvm.<name>.i64(n[, false])`. ctlz/
-    // cttz take an extra i1 is_zero_undef (always false); ctpop does not. `n` is widened
-    // to i64; the i64 result is stored (width-adjusted) into the int out param.
+    // cttz take an extra i1 is_zero_undef (always false); ctpop, bswap and bitreverse do
+    // not. `n` is widened to i64; the i64 result is stored (width-adjusted) into the out
+    // param: an int for the counts, a long for bswap and bitreverse.
     public static void intCount(const CodeGenExpr cge, const SemaCall node, const string name, const bool zeroUndef) {
         LLVM llvm = cge.getLLVM()
         pointer b = cge.getBuilder()
@@ -727,7 +744,7 @@ public class CodeGenIntrinsics {
         return true
     }
 
-    // genThreadBuiltin — three runtime functions only generated code can answer
+    // genThreadBuiltin — four runtime functions only generated code can answer
     // (fly-lang/fly#414), which fly.sync calls; their bodies in the runtime
     // only give the calls something to resolve to. Returns false for any other
     // function.
@@ -736,6 +753,17 @@ public class CodeGenIntrinsics {
     //                         and no check after it; out = true
     //   thread_entry(out)     the address of this module's thread entry
     //                         (CodeGenModule.threadEntryFn)
+    //   arr_heap(out)         out = true: this compiler gives an array back with
+    //                         arr_free (fly-lang/fly#534)
+    //   hash_seeded(out)      in a method of a generic class: out = true when the
+    //                         hash() of its first type argument is the built-in
+    //                         one, which holds the key of the process already
+    //                         (fly-lang/fly#545); false for a class or an
+    //                         interface, whose hash() is the program's
+    //   tls_peek(key, out, done)  the calling thread's word `key`, one of its first
+    //                         64, read where the system keeps it, with no call
+    //                         (fly-lang/fly#567): Windows on x86-64, done = true.
+    //                         On every other target nothing is read, done = false.
     //   err_raise(src, out)   the failure in the slot `src` joins the failure
     //                         slot of the function being generated (err_attach);
     //                         out = true. The caller returns right after, and
@@ -746,7 +774,11 @@ public class CodeGenIntrinsics {
         bool isEntry = str.equals(fname, "thread_entry")
         bool isRaise = str.equals(fname, "err_raise")
         bool isRun = str.equals(fname, "fn_run")
-        bool known = isEntry || isRaise
+        bool isHeap = str.equals(fname, "arr_heap")
+        bool isSeeded = str.equals(fname, "hash_seeded")
+        bool isPeek = str.equals(fname, "tls_peek")
+        bool isBlock = str.equals(fname, "tls_block")
+        bool known = isEntry || isRaise || isHeap || isSeeded || isPeek || isBlock
         if isRun {
             known = true
         }
@@ -767,6 +799,95 @@ public class CodeGenIntrinsics {
             llvm.buildPtrToInt(b, entry, i64t, "thread.entry", ev)
             pointer outA = cge.genAddr(args.get(0))
             llvm.buildStore(b, ev, outA)
+            return true
+        }
+        if isHeap {
+            pointer i1h
+            llvm.int1TypeInContext(cgm.getCtx(), i1h)
+            pointer here
+            llvm.constInt(i1h, 1, false, here)
+            SemaParam hereP = params.get(0)
+            pointer hereA = cge.genAddr(args.get(0))
+            llvm.buildStore(b, cge.coerce(here, SemaBuiltin.getBoolType(), hereP.getType()), hereA)
+            return true
+        }
+        if isSeeded {
+            int seeded = 0
+            SemaClassMethod inMethod = cge.getFunction().asClassMethod()
+            if inMethod != null {
+                List<SemaType> targs = inMethod.getClass().getTypeArgs()
+                if targs != null && targs.size() > 0 {
+                    SemaClassType keyClass = targs.get(0).asClass()
+                    seeded = 1
+                    if keyClass != null && keyClass.getClassKind() != SemaClassKind.STRUCT {
+                        seeded = 0
+                    }
+                }
+            }
+            pointer i1s
+            llvm.int1TypeInContext(cgm.getCtx(), i1s)
+            pointer answer
+            llvm.constInt(i1s, seeded, false, answer)
+            SemaParam seededP = params.get(0)
+            pointer seededA = cge.genAddr(args.get(0))
+            llvm.buildStore(b, cge.coerce(answer, SemaBuiltin.getBoolType(), seededP.getType()), seededA)
+            return true
+        }
+        if isBlock {
+            // tls_block(out, done): the address of the thread's own 32 words
+            // (CodeGenModule.threadBlock), done = true; nothing and false where
+            // the target has none
+            int have = 0
+            pointer blockG = cgm.threadBlock()
+            if blockG != 0 {
+                have = 1
+                pointer i64b
+                llvm.int64TypeInContext(cgm.getCtx(), i64b)
+                pointer blockV
+                llvm.buildPtrToInt(b, blockG, i64b, "tls.block", blockV)
+                pointer blockA = cge.genAddr(args.get(0))
+                llvm.buildStore(b, blockV, blockA)
+            }
+            pointer i1b
+            llvm.int1TypeInContext(cgm.getCtx(), i1b)
+            pointer haveV
+            llvm.constInt(i1b, have, false, haveV)
+            SemaParam haveP = params.get(1)
+            pointer haveA = cge.genAddr(args.get(1))
+            llvm.buildStore(b, cge.coerce(haveV, SemaBuiltin.getBoolType(), haveP.getType()), haveA)
+            return true
+        }
+        if isPeek {
+            int read = 0
+            if cgm.threadWordsInGs() {
+                read = 1
+                pointer i64w
+                llvm.int64TypeInContext(cgm.getCtx(), i64w)
+                pointer keyV = cge.gen(args.get(0))
+                pointer eight
+                llvm.constInt(i64w, 8, false, eight)
+                pointer scaled
+                llvm.buildMul(b, keyV, eight, "tls.scaled", scaled)
+                pointer first
+                llvm.constInt(i64w, 5248, false, first)             // 0x1480: TlsSlots
+                pointer off
+                llvm.buildAdd(b, scaled, first, "tls.off", off)
+                pointer gsTy
+                llvm.pointerType(i64w, 256, gsTy)                   // address space 256 is GS
+                pointer at
+                llvm.buildIntToPtr(b, off, gsTy, "tls.at", at)
+                pointer word
+                llvm.buildLoad2(b, i64w, at, "tls.word", word)
+                pointer wordA = cge.genAddr(args.get(1))
+                llvm.buildStore(b, word, wordA)
+            }
+            pointer i1p
+            llvm.int1TypeInContext(cgm.getCtx(), i1p)
+            pointer done
+            llvm.constInt(i1p, read, false, done)
+            SemaParam doneP = params.get(2)
+            pointer doneA = cge.genAddr(args.get(2))
+            llvm.buildStore(b, cge.coerce(done, SemaBuiltin.getBoolType(), doneP.getType()), doneA)
             return true
         }
         if isRun {
@@ -826,7 +947,7 @@ public class CodeGenIntrinsics {
         List<pointer> cargs = new List<pointer>()
         cargs.add(cge.getErrPtr())
         cargs.add(src)
-        cgm.callVoidRt("err_attach", tys, cargs)
+        cgm.callColdRt("err_attach", tys, cargs)
         delete cargs
         delete tys
         pointer i1t
@@ -1043,11 +1164,7 @@ public class CodeGenIntrinsics {
         pointer i64t
         llvm.int64TypeInContext(cgm.getCtx(), i64t)
 
-        List<pointer> noTys = new List<pointer>()
-        List<pointer> noArgs = new List<pointer>()
-        pointer seed = cgm.callRt("hash_seed", i64t, noTys, noArgs)
-        delete noArgs
-        delete noTys
+        pointer seed = cgm.hashSeed()
         // The two keys; constants from wyhash's secrets (decimal: Fly has no hex).
         pointer c0
         llvm.constInt(i64t, 3257665815644502181, false, c0)
@@ -1578,105 +1695,6 @@ public class CodeGenIntrinsics {
         delete as2
         delete ps
         return cv
-    }
-
-    // valueEq — i1 equality of two values of type `t`: strings by size + bytes
-    // (loop, alloca-based), everything else by icmp eq.
-    public static pointer valueEq(const CodeGenExpr cge, const pointer a, const pointer b2, const SemaType t) {
-        LLVM llvm = cge.getLLVM()
-        pointer b = cge.getBuilder()
-        CodeGenModule cgm = cge.getCgm()
-        pointer i1res
-
-        bool isStr = false
-        if t != null {
-            isStr = t.isString()
-        }
-        if isStr == false {
-            llvm.buildICmp(b, 32, a, b2, "veq", i1res)   // EQ
-            return i1res
-        }
-
-        pointer i64t
-        llvm.int64TypeInContext(cgm.getCtx(), i64t)
-        pointer i8t
-        llvm.int8TypeInContext(cgm.getCtx(), i8t)
-        pointer i1t
-        llvm.int1TypeInContext(cgm.getCtx(), i1t)
-        CodeGenLLVM cg = cgm.getCg()
-
-        pointer ap
-        llvm.buildExtractValue(b, a, 0, "vap", ap)
-        pointer asz
-        llvm.buildExtractValue(b, a, 1, "vas", asz)
-        pointer bp
-        llvm.buildExtractValue(b, b2, 0, "vbp", bp)
-        pointer bsz
-        llvm.buildExtractValue(b, b2, 1, "vbs", bsz)
-        pointer aszW
-        llvm.buildZExt(b, asz, i64t, "vasw", aszW)
-
-        pointer resSlot
-        llvm.buildAlloca(b, i1t, "veqs", resSlot)
-        pointer szEq
-        llvm.buildICmp(b, 32, asz, bsz, "vsz", szEq)
-        llvm.buildStore(b, szEq, resSlot)
-        pointer iSlot
-        llvm.buildAlloca(b, i64t, "vidx", iSlot)
-        pointer z64
-        llvm.constInt(i64t, 0, false, z64)
-        llvm.buildStore(b, z64, iSlot)
-
-        pointer condBB = cge.newBlock("veq.cond")
-        pointer bodyBB = cge.newBlock("veq.body")
-        pointer exitBB = cge.newBlock("veq.exit")
-        cge.br(condBB)
-
-        // continue while: result still true AND i < size
-        cge.position(condBB)
-        pointer r0
-        llvm.buildLoad2(b, i1t, resSlot, "vr0", r0)
-        pointer iv
-        llvm.buildLoad2(b, i64t, iSlot, "vi", iv)
-        pointer ltv
-        llvm.buildICmp(b, 36, iv, aszW, "vlt", ltv)   // ULT
-        pointer go
-        llvm.buildAnd(b, r0, ltv, "vgo", go)
-        pointer cbr
-        llvm.buildCondBr(b, go, bodyBB, exitBB, cbr)
-        cge.setTerminated(true)
-
-        cge.position(bodyBB)
-        pointer iv2
-        llvm.buildLoad2(b, i64t, iSlot, "vi2", iv2)
-        List<pointer> ga = new List<pointer>()
-        ga.add(iv2)
-        pointer pa
-        cg.buildGEP2N(b, i8t, ap, ga, "vpa", pa)
-        pointer va
-        llvm.buildLoad2(b, i8t, pa, "vva", va)
-        List<pointer> gb = new List<pointer>()
-        gb.add(iv2)
-        pointer pb
-        cg.buildGEP2N(b, i8t, bp, gb, "vpb", pb)
-        pointer vb
-        llvm.buildLoad2(b, i8t, pb, "vvb", vb)
-        pointer beq
-        llvm.buildICmp(b, 32, va, vb, "vbe", beq)
-        llvm.buildStore(b, beq, resSlot)
-        pointer one
-        llvm.constInt(i64t, 1, false, one)
-        pointer nx
-        llvm.buildAdd(b, iv2, one, "vnx", nx)
-        llvm.buildStore(b, nx, iSlot)
-        cge.br(condBB)
-
-        cge.position(exitBB)
-        pointer rf
-        llvm.buildLoad2(b, i1t, resSlot, "vrf", rf)
-        delete gb
-        delete ga
-        return rf
     }
 
     // cloneIfStruct — copy a STRUCT value into fresh stack storage so the

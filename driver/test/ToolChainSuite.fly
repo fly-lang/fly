@@ -2,11 +2,13 @@ namespace fly.driver.test
 
 import fly.compiler.basic.quiet
 import fly.driver.*
+import fly.driver.platform
 
 import fly.compiler.basic.*
 import fly.compiler.target.*
 import fly.compiler.basic.strlist
 import fly.assert
+import fly.data.List
 import fly.os.env
 import fly.os.fs
 import fly.os.path
@@ -31,7 +33,7 @@ class TestChain {
     public TestChain(const string triple) {
         this.t = tripleParse(triple)
         this.o = new CodeGenOptions()
-        this.tc = new ToolChain(null, this.t, this.o)
+        this.tc = new ToolChain(this.t, this.o)
     }
 
     delete() {
@@ -115,21 +117,20 @@ suite ToolChainSuite {
     }
 
     void pieTest() {
-        case "getPIE truth table (PIE unless Shared/Static)": {
+        case "getPIE truth table (PIE unless Shared)": {
             CodeGenOptions o1 = new CodeGenOptions()
             Triple tr1 = tripleParse("x86_64-unknown-linux-gnu")
-            ToolChain a = new ToolChain(null, tr1, o1)
+            ToolChain a = new ToolChain(tr1, o1)
             assert.assertTrue(a.getPIE(), 20)                  // default: PIE (fly-lang/fly#320)
             o1.setPie(false)
             assert.assertFalse(a.getPIE(), 21)                 // PIE turned off
             o1.setPie(true)
-            o1.setStatic(true)
-            assert.assertFalse(a.getPIE(), 22)                 // static cancels PIE
+            assert.assertTrue(a.getPIE(), 22)                  // PIE back on
             CodeGenOptions o2 = new CodeGenOptions()
             o2.setPie(true)
             o2.setShared(true)
             Triple tr2 = tripleParse("x86_64-unknown-linux-gnu")
-            ToolChain b = new ToolChain(null, tr2, o2)
+            ToolChain b = new ToolChain(tr2, o2)
             assert.assertFalse(b.getPIE(), 23)                 // shared cancels PIE
             delete tr2
             delete tr1
@@ -154,13 +155,33 @@ suite ToolChainSuite {
             CodeGenOptions o = new CodeGenOptions()
             o.setRuntimeLibDir("/nonexistent-fly-libdir")
             Triple tr3 = tripleParse("x86_64-unknown-linux-gnu")
-            ToolChain tc = new ToolChain(null, tr3, o)
+            ToolChain tc = new ToolChain(tr3, o)
             assert.assertFalse(tc.requireFlyArchives(), 40)
             assert.assertStr(tc.GetStdLibPath(), "", 41)
             assert.assertStr(tc.GetRuntimeLibPath(), "", 42)
             delete tr3
             delete tc
             delete o
+        }
+    }
+
+    void startFilesTest() {
+        case "a missing start-up file stops the link (fly-lang/fly#525)": {
+            TestChain tcChain = new TestChain("x86_64-unknown-linux-gnu")
+            ToolChain tc = tcChain.tc
+            string dir = path.join(scratchDir(), "fly_tc_start_files")
+            fs.dirCreateAll(dir, 493)
+            fs.writeStr(path.join(dir, "crti.o"), "x", 420)
+            List<string> h = new List<string>()
+            string dirs = strlist.segAppend(";", dir)
+            assert.assertFalse(tc.addStartFile(h, "crt1.o", dirs), 43)
+            assert.assertEqI((int)h.size(), 0, 44)         // no empty argument for the linker
+            assert.assertTrue(tc.addStartFile(h, "crti.o", dirs), 45)
+            assert.assertEqI((int)h.size(), 1, 46)
+            assert.assertTrue(str.endsWith(h.get(0), "crti.o"), 47)
+            fs.dirDeleteAll(dir)
+            delete h
+            delete tcChain
         }
     }
 
@@ -343,6 +364,61 @@ suite ToolChainSuite {
             c.tc.linkingRt = true
             assert.assertEqI(strlist.segCount(c.tc.linkerOptions()), 0, 122)
             delete c
+        }
+    }
+
+    void crossTest() {
+        case "the platforms of fly build --platform": {
+            // fly-lang/fly#227: the names of the release archives
+            assert.assertStr(platform.platformTriple("linux-x86_64"), "x86_64-unknown-linux-gnu", 123)
+            assert.assertStr(platform.platformTriple("linux-aarch64"), "aarch64-unknown-linux-gnu", 124)
+            assert.assertStr(platform.platformTriple("linux-arm64"), "", 125)
+            assert.assertStr(platform.platformTriple("win-x64"), "x86_64-w64-windows-gnu", 126)
+            assert.assertStr(platform.platformOf("linux", "aarch64"), "linux-aarch64", 127)
+            assert.assertStr(platform.platformOf("linux", "x86_64"), "linux-x86_64", 128)
+            assert.assertStr(platform.platformOf("macos", "arm64"), "macos-arm64", 129)
+            assert.assertStr(platform.platformOf("windows", "x86_64"), "win-x64", 130)
+            assert.assertStr(platform.linuxTriple("aarch64"), "aarch64-unknown-linux-gnu", 131)
+            assert.assertStr(platform.linuxTriple("x86_64"), "x86_64-unknown-linux-gnu", 132)
+        }
+        case "every host builds for Linux and Windows, macOS on a Mac only": {
+            // fly-lang/fly#537
+            assert.assertStr(platform.platformTriple("macos-arm64"), "arm64-apple-macosx13.0.0", 140)
+            assert.assertStr(platform.platformOs("win-x64"), "windows", 141)
+            assert.assertStr(platform.platformOs("macos-arm64"), "macos", 142)
+            assert.assertStr(platform.platformOs("linux-aarch64"), "linux", 143)
+            assert.assertTrue(platform.buildsFor("win-x64", "linux-aarch64"), 144)
+            assert.assertTrue(platform.buildsFor("linux-x86_64", "win-x64"), 145)
+            assert.assertTrue(platform.buildsFor("macos-arm64", "linux-x86_64"), 146)
+            assert.assertTrue(platform.buildsFor("macos-arm64", "macos-arm64"), 147)
+            assert.assertFalse(platform.buildsFor("linux-x86_64", "macos-arm64"), 148)
+            assert.assertFalse(platform.buildsFor("win-x64", "macos-arm64"), 149)
+            assert.assertFalse(platform.buildsFor("win-x64", "linux-arm64"), 150)
+            assert.assertStr(platform.sysrootArchive("linux-aarch64", "0.24.0"),
+                    "fly-0.24.0-sysroot-linux-aarch64.tar.gz", 151)
+            assert.assertStr(platform.sysrootArchive("win-x64", "0.24.0"), "", 152)
+            assert.assertStr(lldFlavor("ld.lld"), "gnu", 153)
+            assert.assertStr(lldFlavor("ld64.lld"), "darwin", 154)
+            assert.assertStr(lldFlavor("ld"), "", 155)
+        }
+        case "the C library of another processor is looked for under the root": {
+            TestChain a64 = new TestChain("aarch64-unknown-linux-gnu")
+            string l = a64.tc.crossPathList("/r")
+            // the cross package's layout first, then a copied disk's
+            string usr = path.join("/r", "usr")
+            assert.assertStr(strlist.segAt(l, 0), path.join(path.join(usr, "aarch64-linux-gnu"), "lib"), 133)
+            assert.assertStr(strlist.segAt(l, 1), path.join(path.join("/r", "lib"), "aarch64-linux-gnu"), 134)
+            assert.assertStr(strlist.segAt(l, 2), path.join(path.join(usr, "lib"), "aarch64-linux-gnu"), 135)
+            assert.assertStr(a64.tc.gnuTriple(), "aarch64-linux-gnu", 136)
+            // --sysroot makes any link one with the target's C library
+            a64.o.setSysroot("/r")
+            assert.assertStr(a64.tc.sysroot(), "/r", 137)
+            assert.assertTrue(a64.tc.crossLinux(), 138)
+            delete a64
+            TestChain win = new TestChain("x86_64-w64-windows-gnu")
+            win.o.setSysroot("/r")
+            assert.assertFalse(win.tc.crossLinux(), 139)
+            delete win
         }
     }
 }

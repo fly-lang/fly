@@ -1,0 +1,10 @@
+// A generic class takes as many type arguments as it declares type parameters.
+
+class Box<T> {
+    T value
+}
+
+void main() {
+    Box<int, int> b = new Box<int, int>()
+    delete b
+}

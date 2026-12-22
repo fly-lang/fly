@@ -1,0 +1,9 @@
+// A 'void' function leaves with a bare 'return'.
+
+void f() {
+    return 1
+}
+
+void main() {
+    f()
+}

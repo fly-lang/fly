@@ -1,0 +1,6 @@
+main.fly:4:14: error[number-range]
+'99999999999999999999999'
+'ulong'
+main.fly:5:15: error[number-range]
+'18446744073709551616'
+'ulong'

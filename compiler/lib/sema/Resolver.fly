@@ -32,6 +32,8 @@ class ResolverRun {
     public ResolverRun() { }
 }
 
+// One resolver analyses all the modules of a build together: `accept` on each module declares
+// what it holds, then one call of `Resolve` does the rest.
 public class Resolver : ASTVisitor {
 
     Registry reg
@@ -86,7 +88,6 @@ public class Resolver : ASTVisitor {
     int forInCounter
     // the lambdas named so far: `lambda.N` (fly-lang/fly#377)
     int lambdaCounter
-    SemaError currentErrorHandler
     // the handle whose failure `error.code`, `error.message`, `error.trace` and
     // `fail error` read here: the last one, until the next `handle` or the end of
     // the block that holds it; null when there is none (fly-lang/fly#444)
@@ -162,6 +163,7 @@ public class Resolver : ASTVisitor {
     List<List<string> > scratch
     List<List<SemaFunctionBase> > sigLists   // the lists of seenSigs, deleted with the resolver
 
+    // Takes a new run number, so that no node of a tree analysed before looks visited.
     public Resolver(const Registry reg, const bool testMode) {
         this.scratch = new List<List<string> >()
         this.sigLists = new List<List<SemaFunctionBase> >()
@@ -213,6 +215,8 @@ public class Resolver : ASTVisitor {
         }
     }
 
+    // The lists go, with the checks and the name paths in them; the nodes are in the pool of
+    // the analysis.
     delete() {
         int i = (int)this.scratch.size() - 1
         while i >= 0 {
@@ -302,7 +306,7 @@ public class Resolver : ASTVisitor {
         pointer i = 0
         while i < this.thisValues.size() {
             ASTIdentifier id = this.thisValues.get(i)
-            this.diag(id.getLoc(), DiagID.err_sema_this_value_in_ctor)
+            this.diag(id.getLoc(), DiagID.incomplete_this)
             i = i + 1
         }
         this.thisValues.clear()
@@ -363,12 +367,6 @@ public class Resolver : ASTVisitor {
     }
     public void setFailedHandle(const SemaHandleStmt h) {
         this.failedHandle = h
-    }
-    public SemaError getCurrentErrorHandler() {
-        return this.currentErrorHandler
-    }
-    public void setCurrentErrorHandler(const SemaError h) {
-        this.currentErrorHandler = h
     }
 
     // ── accessors for companions ────────────────────────────────────────────
@@ -439,9 +437,6 @@ public class Resolver : ASTVisitor {
     public void setCurrentModule(const SemaModule m) {
         this.currentModule = m
     }
-    public SemaNameSpace getCurrentNameSpace() {
-        return this.currentNameSpace
-    }
     public SemaClassType getCurrentClass() {
         return this.currentClass
     }
@@ -496,8 +491,6 @@ public class Resolver : ASTVisitor {
     public void setExpectedType(const SemaType t) {
         this.currentExpectedType = t
     }
-    // nextLambdaName — the name of the next lambda's function, unique in what
-    // this resolver compiles (fly-lang/fly#377): `.` is no part of a name written.
     // lambdaCount — how many lambdas this resolver has created.
     public int lambdaCount() {
         return this.lambdaCounter
@@ -507,6 +500,8 @@ public class Resolver : ASTVisitor {
     public void unusedLater(const Symbol s) {
         this.unusedPending.add(s)
     }
+    // nextLambdaName — the name of the next lambda's function, unique in what
+    // this resolver compiles (fly-lang/fly#377): `.` is no part of a name written.
     public string nextLambdaName() {
         string n = "lambda.{this.lambdaCounter}"
         this.lambdaCounter = this.lambdaCounter + 1
@@ -584,6 +579,7 @@ public class Resolver : ASTVisitor {
     public void enterScope() {
         this.currentScope = this.currentScope.pushScope()
     }
+    // The scope left is not deleted: it stays a child of its parent, for the editor to look into.
     public void exitScope() {
         this.currentScope = this.currentScope.getParent()
     }
@@ -594,6 +590,8 @@ public class Resolver : ASTVisitor {
         this.currentFunction = null
     }
 
+    // For names the compiler makes: a name already taken is kept, and nothing says so. A
+    // declaration written in the source goes through `declareLocal`.
     public void addSymbol(const Symbol sym) {
         bool _ok = this.currentScope.insert(sym)
     }
@@ -698,8 +696,8 @@ public class Resolver : ASTVisitor {
                 at = pa
                 pa = af
             }
-            this.diagStr2(at.getLoc(), DiagID.err_sema_duplicate_function, fb.getName(), where)
-            this.diagStr(pa.getLoc(), DiagID.note_sema_previous_definition, fb.getName())
+            this.diagStr2(at.getLoc(), DiagID.duplicate_overload, fb.getName(), where)
+            this.diagStr(pa.getLoc(), DiagID.previous_definition, fb.getName())
         }
     }
 
@@ -764,8 +762,8 @@ public class Resolver : ASTVisitor {
                 return
             }
         }
-        this.diagStr2(loc, DiagID.err_sema_duplicate_type, name, where)
-        this.diagStr(prev.getDeclLoc(), DiagID.note_sema_previous_definition, name)
+        this.diagStr2(loc, DiagID.duplicate_type, name, where)
+        this.diagStr(prev.getDeclLoc(), DiagID.previous_definition, name)
     }
 
     // typeNamed — the type symbol `name` defined in `table` by declareType, or null.
@@ -925,7 +923,7 @@ public class Resolver : ASTVisitor {
             SemaModule f1 = files.get(1)
             string both = "'{SemaBuilder.fileBaseName(f0.getName())}' and to '"
             both += "{SemaBuilder.fileBaseName(f1.getName())}'"
-            this.diagStr2(loc, DiagID.err_sema_private_several_files, name, both)
+            this.diagStr2(loc, DiagID.private_ambiguous_file, name, both)
             delete files
             return true
         }
@@ -934,7 +932,7 @@ public class Resolver : ASTVisitor {
             return false
         }
         SemaModule pm = p.getPrivateTo()
-        this.diagStr2(loc, DiagID.err_sema_private_other_file, name, SemaBuilder.sourceFileName(pm.getAST()))
+        this.diagStr2(loc, DiagID.private_other_file, name, SemaBuilder.sourceFileName(pm.getAST()))
         return true
     }
 
@@ -1096,7 +1094,7 @@ public class Resolver : ASTVisitor {
         if hns == this.moduleNameSpace(cur) {
             return
         }
-        this.diagStr2(loc, DiagID.err_sema_not_public_other_namespace, name, this.nsWhere(hns))
+        this.diagStr2(loc, DiagID.not_public, name, this.nsWhere(hns))
     }
 
     // checkTypeAccess — checkNsAccess for the class, struct, interface or enum
@@ -1162,6 +1160,7 @@ public class Resolver : ASTVisitor {
         }
         return d.getNumErrors()
     }
+    // A diagnostic with one argument.
     public void diagStr(const SourceLocation loc, const DiagID id, const string arg) {
         DiagnosticsEngine d = this.reg.getDiags()
         if d != null {
@@ -1171,6 +1170,7 @@ public class Resolver : ASTVisitor {
             delete b
         }
     }
+    // A diagnostic with two arguments, in the order of the message.
     public void diagStr2(const SourceLocation loc, const DiagID id, const string a0, const string a1) {
         DiagnosticsEngine d = this.reg.getDiags()
         if d != null {
@@ -1181,6 +1181,7 @@ public class Resolver : ASTVisitor {
             delete b
         }
     }
+    // A diagnostic with three arguments, in the order of the message.
     public void diagStr3(const SourceLocation loc, const DiagID id, const string a0, const string a1,
             const string a2) {
         DiagnosticsEngine d = this.reg.getDiags()
@@ -1279,7 +1280,19 @@ public class Resolver : ASTVisitor {
         int bi = 0
         while bi < bodies.size() {
             SemaFunctionBase fb = bodies.get(bi)
+            // the body a header ships for a plain function (fly-lang/fly#567)
+            bool shipped = fb.isFromHeader() && fb.asFunction() != null && fb.getAST().getBody() != null
+            if shipped {
+                shipped = fb.getAST().getTypeParams().size() == 0 && fb.asFunction().getGenericTemplate() == null
+            }
+            if shipped {
+                this.reg.setShipping(true)
+            }
             ResolverDecl.resolveBody(this, fb)
+            if shipped {
+                this.reg.setShipping(false)
+                fb.setBodyLeft(this.reg.hadShippedUse())
+            }
             bi = bi + 1
         }
         ResolverStmt.warnUnusedLater(this, this.unusedPending)
@@ -1288,6 +1301,8 @@ public class Resolver : ASTVisitor {
     }
 
     // ── top-level visits ────────────────────────────────────────────────────
+    // Declares what the module holds, in a scope of its own: no signature, member or body is
+    // resolved yet, since it may name something of a module not visited. Once per run.
     public void visit(const ASTModule node) {
         if node.isVisited(this.run) == false {
             node.setVisited(this.run)
@@ -1313,6 +1328,7 @@ public class Resolver : ASTVisitor {
         }
     }
 
+    // Finds or creates the namespace, and makes it the current one and the module's.
     public void visit(const ASTNameSpace node) {
         if node.isVisited(this.run) == false {
             node.setVisited(this.run)
@@ -1325,6 +1341,7 @@ public class Resolver : ASTVisitor {
         }
     }
 
+    // Only recorded: the imports are resolved once every module has been declared.
     public void visit(const ASTImport node) {
         SemaImport imp = new SemaImport(node)
         this.currentModule.addImport(imp)
@@ -1349,6 +1366,8 @@ public class Resolver : ASTVisitor {
                 SemaNameSpace target = this.reg.lookupNameSpaceByNames(imp.getNames())
                 if target != null {
                     this.injectAll(target.getSymbols(), modScope)
+                } else {
+                    this.checkWildcardTarget(imp)
                 }
             } else {
                 // Java-style single-symbol import (`import fly.os.io.FileWriter`,
@@ -1412,6 +1431,41 @@ public class Resolver : ASTVisitor {
         this.injectAll(own.getSymbols(), modScope)
     }
 
+    // checkWildcardTarget — `import fly.data.List.*`: the target of a wildcard is a
+    // namespace (Reference 10.2.3); a class, an enum or a function there is an error.
+    // A target that names nothing is left to the other checks of an import.
+    public void checkWildcardTarget(const SemaImport imp) {
+        List<ASTName> names = imp.getNames()
+        if names == null || names.size() < 2 {
+            return
+        }
+        List<ASTName> head = new List<ASTName>()
+        int k = 0
+        while k < names.size() - 1 {
+            head.add(names.get(k))
+            k++
+        }
+        SemaNameSpace pns = this.reg.lookupNameSpaceByNames(head)
+        delete head
+        if pns == null {
+            return
+        }
+        ASTName lastN = names.get(names.size() - 1)
+        List<Symbol> found = pns.getSymbols().lookupInParents(lastN.getName())
+        if found == null || found.size() == 0 {
+            return
+        }
+        string target = ""
+        for nm in names {
+            if str.isEmpty(target) == false {
+                target = target + "."
+            }
+            target = target + nm.getName()
+        }
+        ASTImport ia = imp.getAST()
+        this.diagStr(ia.getLoc(), DiagID.wildcard_not_namespace, target)
+    }
+
     // checkRemovedBridge — `import fly.bridge.*`, `import fly.bridge.CLang` and
     // `import fly.bridge.Args` name the C bridge of 0.17 and 0.18, whose namespace
     // is now fly.bridge.c (fly-lang/fly#405, removed in fly-lang/fly#409): an
@@ -1443,7 +1497,7 @@ public class Resolver : ASTVisitor {
             return
         }
         ASTImport ia = imp.getAST()
-        this.diagStr2(ia.getLoc(), DiagID.err_sema_bridge_removed, importDisplayName(imp), repl)
+        this.diagStr2(ia.getLoc(), DiagID.removed_bridge, importDisplayName(imp), repl)
     }
 
     // checkIndirectImport — a package imports the standard library and the
@@ -1486,7 +1540,7 @@ public class Resolver : ASTVisitor {
         }
         if str.isEmpty(owner) == false {
             ASTName first = names.get(0)
-            this.diagStr3(first.getLoc(), DiagID.err_sema_import_indirect, ns, owner, this.reg.getPackageName())
+            this.diagStr3(first.getLoc(), DiagID.indirect_import, ns, owner, this.reg.getPackageName())
         }
     }
 
@@ -1550,7 +1604,7 @@ public class Resolver : ASTVisitor {
             i = i + 1
         }
         if checked {
-            this.diagStr(loc, DiagID.warn_sema_module_name, base)
+            this.diagStr(loc, DiagID.module_name, base)
         }
     }
 
@@ -1617,12 +1671,14 @@ public class Resolver : ASTVisitor {
             }
             if used == false {
                 ASTImport ia = imp.getAST()
-                this.diagStr(ia.getLoc(), DiagID.warn_sema_unused_import, importDisplayName(imp))
+                this.diagStr(ia.getLoc(), DiagID.unused_import, importDisplayName(imp))
             }
             i = i + 1
         }
         delete ids
-    }    // injectAll — copy every symbol of `from` into `into` (insert() dedups).
+    }
+
+    // injectAll — copy every symbol of `from` into `into` (insert() dedups).
     public void injectAll(const SymbolTable from, const SymbolTable into) {
         List<Symbol> all = from.getAllSymbols()
         int i = 0
@@ -1653,7 +1709,6 @@ public class Resolver : ASTVisitor {
     public void visit(const ASTArrayAccess node) {
         ResolverExpr.arrayAccess(this, node)
     }
-    public void visit(const ASTComment node) { }
 
     public void visit(const ASTLocalVar node) {
         ResolverDecl.localVar(this, node)
@@ -1758,6 +1813,7 @@ public class Resolver : ASTVisitor {
     public void visit(const ASTBoolValue node) {
         this.currentExpr = SemaBuilder.CreateBoolValue(node)
     }
+    // Also notes the literal, for the checks that need its value.
     public void visit(const ASTNumberValue node) {
         this.currentExpr = SemaBuilder.CreateNumberValue(node)
         this.noteLiteral(this.currentExpr, node.getValue(), false)

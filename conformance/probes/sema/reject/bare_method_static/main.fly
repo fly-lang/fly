@@ -1,0 +1,18 @@
+// a static method has no object: calling a method of the object by its name is an
+// error, not a call with a null 'this' (fly-lang/fly#541)
+class Box {
+
+    int n = 7
+
+    int own() {
+        return this.n
+    }
+
+    static int fromStatic() {
+        return own()
+    }
+}
+
+void main() {
+    int x = Box.fromStatic()
+}

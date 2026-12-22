@@ -1,0 +1,48 @@
+// A static initializer that fails ends the program (fly-lang/fly#529): the failure is
+// reported like one of main, with its exit code; main and the initializers after it
+// do not run, and the objects made so far are released.
+namespace probe.heap
+
+import fly.os.io
+import fly.str
+
+public class Gate {
+
+    string name
+
+    public Gate(const string name) {
+        this.name = name
+    }
+
+    delete() {
+        io.printLn(str.concat("released ", this.name))
+    }
+}
+
+public class Conf {
+
+    public static Gate gate = new Gate("gate")
+    public static string name = Conf.load("name")
+    public static int port = Conf.read()
+    public static string tail = Conf.load("tail")
+
+    public static string load(const string what) {
+        io.printLn(str.concat("load ", what))
+        return what
+    }
+
+    public static int read() {
+        int n = 0
+        handle {
+            fail 3, "handled here"
+        }
+        if error {
+            n = error.code
+        }
+        fail 7, "no port after {n}"
+    }
+}
+
+void main() {
+    io.printLn("not reached")
+}

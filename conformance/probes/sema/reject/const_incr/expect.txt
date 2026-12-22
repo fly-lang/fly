@@ -1,0 +1,2 @@
+main.fly:3:3: error[const-assign]
+'k'

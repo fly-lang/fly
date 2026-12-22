@@ -1,0 +1,255 @@
+namespace fly.runtime
+
+import fly.llvm
+
+// ─────────────────────────────────────────────────────────────────────────────
+// StopState.fly — a stop asked by the system: SIGINT (Ctrl+C) or SIGTERM on Linux
+// and macOS; Ctrl+C, Ctrl+Break, closing the console, logging off or shutting down
+// on Windows (fly-lang/fly#543). Shared by the three runtimes; what is told apart
+// by the system is in each runtime.fly (stop_watch, stop_wait, the waiter).
+//
+// Nothing happens until something asks for it: fly.os.signal.onStop, or a
+// fly.net.http.Server that runs. The first of them calls stop_watch, which starts
+// the system's side: on Linux and macOS the signals are blocked in the calling
+// thread (main) and taken by a thread of the runtime with sigwait; on Windows the
+// console handler is set. Either way the function that does it is the one the
+// compiler puts in the program (`__fly_stop_entry`), handed to stop_init before
+// main runs.
+//
+// The first stop, when something waits for it: the thread of fly.os.signal is
+// woken (it runs the onStop functions, then calls stop_rings), or, without one,
+// the servers are rung at once. A later stop, or one nothing waits for, does what
+// the system would have done: the process ends with that signal.
+//
+// The block at StopState.cell, 128 bytes:
+//   0 a lock word   4 started: 0 no, 1 starting, 2 ready   8 stops seen
+//   12 a thread of fly.os.signal waits   16 the servers were rung
+//   20 the pipe that wakes it: the end it reads, at 24 the end written (POSIX)
+//   32 the event that wakes it (Windows)   40 the socket that rings the servers
+//   48 the signal of the first stop   64 the ports of the servers that run, 16 ints
+// ─────────────────────────────────────────────────────────────────────────────
+
+// Where the stop is kept, one for the program.
+class StopState {
+    static pointer entry = 0        // __fly_stop_entry, from stop_init
+    static pointer cell = 0         // the block described above
+    public StopState() { }
+}
+
+// stop_init — called by the program's main before anything else: the function
+// the system will call. No system call is made here.
+public void stop_init(const pointer entry) {
+    StopState.entry = entry
+    pointer c = 0
+    fly.runtime.malloc(128, c)
+    if c == 0 {
+        fly.runtime.mem_oom()
+    }
+    ulong size = 128
+    llvm.memset(c, 0, size)
+    StopState.cell = c
+}
+
+// stop_lock — the lock of the onStop list and of the ports; held briefly.
+public void stop_lock() {
+    pointer c = StopState.cell
+    if c == 0 {
+        return
+    }
+    int old = 1
+    while old != 0 {
+        fly.runtime.atomic_cas_i32(c, 0, 1, old)
+        if old != 0 {
+            stopYield()
+        }
+    }
+}
+
+public void stop_unlock() {
+    pointer c = StopState.cell
+    if c == 0 {
+        return
+    }
+    fly.runtime.atomic_store_i32(c, 0)
+}
+
+// stop_started — 1 once stop_watch has made the system's side, 0 before or when the
+// program has no stop entry (a library a host that is not Fly loaded).
+public void stop_started(int out) {
+    out = 0
+    pointer c = StopState.cell
+    if c == 0 {
+        return
+    }
+    int s = 0
+    fly.runtime.atomic_load_i32(c + 4, s)
+    if s == 2 {
+        out = 1
+    }
+}
+
+// stop_watch — start the system's side once; `waits` 1: a thread of fly.os.signal
+// will wait in stop_wait. out = 0, or -1 when the program has no stop entry. The
+// first caller does it; the others wait until it is done.
+public void stop_watch(const int waits, int out) {
+    out = 0 - 1
+    pointer c = StopState.cell
+    if c == 0 || StopState.entry == 0 {
+        return
+    }
+    if waits != 0 {
+        fly.runtime.atomic_store_i32(c + 12, 1)
+    }
+    int old = 0
+    fly.runtime.atomic_cas_i32(c + 4, 0, 1, old)
+    if old == 0 {
+        stopStart(c, StopState.entry)
+        fly.runtime.atomic_store_i32(c + 4, 2)
+    } else {
+        int s = old
+        while s != 2 {
+            stopYield()
+            fly.runtime.atomic_load_i32(c + 4, s)
+        }
+    }
+    out = 0
+}
+
+// stop_event — a stop came (`sig` 2 or 15). out = 1 when it was taken: the thread
+// of fly.os.signal is woken, or the servers are rung; 0 when nothing waits for it
+// or it is not the first, and the caller then does what the system would have done.
+public void stop_event(const int sig, int out) {
+    out = 0
+    pointer c = StopState.cell
+    int n = 0
+    fly.runtime.atomic_fetch_add_i32(c + 8, 1, n)
+    if n != 0 {
+        return
+    }
+    int flyWaits = 0
+    fly.runtime.atomic_load_i32(c + 12, flyWaits)
+    if flyWaits != 0 {
+        llvm.ptrPokeInt(c, 48, sig)
+        stopWake(c)
+        out = 1
+        return
+    }
+    int ports = 0
+    stopPorts(c, ports)
+    if ports > 0 {
+        fly.runtime.stop_rings()
+        out = 1
+    }
+}
+
+// stop_rings — ring every server that runs: one datagram to the port of its bell,
+// on this machine. Then stop_rung says 1, which a server checks when it wakes.
+public void stop_rings() {
+    pointer c = StopState.cell
+    if c == 0 {
+        return
+    }
+    fly.runtime.atomic_store_i32(c + 16, 1)
+    long s = 0
+    llvm.ptrReadLong(c, 40, s)
+    if s <= 0 {
+        fly.runtime.net_open(0, 1, s)
+        llvm.ptrPokeLong(c, 40, s)
+    }
+    if s <= 0 {
+        return
+    }
+    pointer rec = 0
+    fly.runtime.malloc(28, rec)
+    if rec == 0 {
+        fly.runtime.mem_oom()
+    }
+    pointer bang = 0
+    fly.runtime.malloc(1, bang)
+    if bang == 0 {
+        fly.runtime.mem_oom()
+    }
+    llvm.ptrPokeByte(bang, 0, 33)
+    ulong recSize = 28
+    fly.runtime.stop_lock()
+    int i = 0
+    while i < 16 {
+        int port = 0
+        llvm.ptrReadInt(c, 64 + i * 4, port)
+        if port > 0 {
+            llvm.memset(rec, 0, recSize)
+            llvm.ptrPokeInt(rec, 0, 4)                 // IPv4, 127.0.0.1
+            llvm.ptrPokeByte(rec, 8, 127)
+            llvm.ptrPokeByte(rec, 11, 1)
+            llvm.ptrPokeInt(rec, 24, port)
+            long sent = 0
+            fly.runtime.net_send_to(s, bang, 1, rec, sent)
+        }
+        i = i + 1
+    }
+    fly.runtime.stop_unlock()
+    fly.runtime.free(bang)
+    fly.runtime.free(rec)
+}
+
+// stop_rung — 1 once the servers were rung: a server that wakes then stops.
+public void stop_rung(int out) {
+    out = 0
+    pointer c = StopState.cell
+    if c == 0 {
+        return
+    }
+    fly.runtime.atomic_load_i32(c + 16, out)
+}
+
+// stop_ring — a server runs with its bell on `port`: ring it at the stop. out is
+// its place, for stop_unring, or -1 when there is no room (16 servers run) or the
+// program has no stop entry: that server is not stopped by a signal.
+public void stop_ring(const int port, int out) {
+    out = 0 - 1
+    int rc = 0
+    fly.runtime.stop_watch(0, rc)
+    if rc != 0 {
+        return
+    }
+    pointer c = StopState.cell
+    fly.runtime.stop_lock()
+    int i = 0
+    while i < 16 && out < 0 {
+        int p = 0
+        llvm.ptrReadInt(c, 64 + i * 4, p)
+        if p == 0 {
+            llvm.ptrPokeInt(c, 64 + i * 4, port)
+            out = i
+        }
+        i = i + 1
+    }
+    fly.runtime.stop_unlock()
+}
+
+// stop_unring — the server at `place` stopped running.
+public void stop_unring(const int place) {
+    pointer c = StopState.cell
+    if c == 0 || place < 0 || place >= 16 {
+        return
+    }
+    fly.runtime.stop_lock()
+    llvm.ptrPokeInt(c, 64 + place * 4, 0)
+    fly.runtime.stop_unlock()
+}
+
+// stopPorts — how many servers run.
+private void stopPorts(const pointer c, int out) {
+    out = 0
+    fly.runtime.stop_lock()
+    int i = 0
+    while i < 16 {
+        int p = 0
+        llvm.ptrReadInt(c, 64 + i * 4, p)
+        if p > 0 {
+            out = out + 1
+        }
+        i = i + 1
+    }
+    fly.runtime.stop_unlock()
+}

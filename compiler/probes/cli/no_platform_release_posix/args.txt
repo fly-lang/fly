@@ -1,0 +1,3 @@
+build
+--platform
+win-x64

@@ -1,0 +1,4 @@
+main.fly:5:18: error[narrowing]
+'int'
+'ulong'
+ulong

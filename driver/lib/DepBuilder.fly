@@ -1,6 +1,7 @@
 namespace fly.driver
 
 import fly.compiler.basic.quiet
+import fly.compiler.basic.*
 import fly.compiler.frontend.sourceNamespace
 import fly.compiler.manifest.*
 import fly.driver.shell
@@ -29,17 +30,22 @@ import fly.os.path
 //      package, and no dependency declares `fly.*` (fly-lang/fly#415).
 //   5. each is built as a library from its own manifest — every library target
 //      of it, none being an error — into <output>/deps/<name>, with the
-//      libraries of the packages before it.
+//      libraries of the packages before it, and with the profile of the
+//      project: its own profiles are not read (fly-lang/fly#566).
 //
 // What comes out is the list of directories the targets of the project are
 // given with -L, and a stamp of their contents for the fingerprints.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// The build of the dependencies of one project. `prepare` does it all; what it found is asked
+// afterwards (`getLibDirs`, `getStamp`, `indirectFor`).
 public class DepBuilder {
     Manifest root
     string profile
     bool includeDev
     bool force
+    bool lto                       // the project is built with lto: so are its dependencies
+    BuildProfile projectProfile    // the profile every dependency is built with: the project's, not owned
     string outBase                 // absolute <output>/deps
     List<string> names             // every package of the build
     List<string> versions
@@ -58,6 +64,8 @@ public class DepBuilder {
         this.profile = profile
         this.includeDev = includeDev
         this.force = false
+        this.lto = false
+        this.projectProfile = null
         this.outBase = ""
         this.names = new List<string>()
         this.versions = new List<string>()
@@ -134,6 +142,15 @@ public class DepBuilder {
     public void setForce(const bool f) {
         this.force = f
     }
+    // setLto — the project is built with lto (fly-lang/fly#547).
+    public void setLto(const bool on) {
+        this.lto = on
+    }
+    // setProjectProfile — the profile of the project, which every dependency
+    // is built with (fly-lang/fly#566).
+    public void setProjectProfile(const BuildProfile p) {
+        this.projectProfile = p
+    }
     public void setOutBase(const string d) {
         this.outBase = d
     }
@@ -162,7 +179,7 @@ public class DepBuilder {
             return 1
         }
         if this.readManifests() == false {
-            io.printErrLn("error: the Manifest.fly of dependency '{this.missing}' cannot be read")
+            diagReport(DiagID.dependency_manifest_unreadable, this.missing)
             return 1
         }
         if this.walkRoot() == false {
@@ -236,21 +253,14 @@ public class DepBuilder {
                 int at = this.nsIndex(nss, ns)
                 if at < 0 {
                     if isDep && (str.equals(ns, "fly") || str.startsWith(ns, "fly.")) {
-                        string a = "error: package '{pkg}' declares namespace '"
-                        string b = str.concat(ns, "': 'fly.*' belongs to the Fly toolchain")
-                        msgs.add(str.concat(a, b))
-                        msgs.add(str.concat("  ", f))
+                        msgs.add(diagMessage(DiagID.reserved_namespace_dependency, pkg, ns, f))
                         ok = false
                     }
                     nss.add(ns)
                     owners.add(pkg)
                     files.add(f)
                 } elsif str.equals(owners.get(at), pkg) == false {
-                    string a = "error: namespace '{ns}' is declared by package '"
-                    string b = "{owners.get(at)}' and by package '{pkg}'"
-                    msgs.add(str.concat(a, b))
-                    msgs.add("  {owners.get(at)}: {files.get(at)}")
-                    msgs.add("  {pkg}: {f}")
+                    msgs.add(diagMessage(DiagID.namespace_two_packages, ns, owners.get(at), files.get(at), pkg, f))
                     // reported once per pair: the namespace is the second one's from now on
                     owners.set(at, pkg)
                     files.set(at, f)
@@ -263,6 +273,7 @@ public class DepBuilder {
         return ok
     }
 
+    // The place of the namespace `s` in `xs`, -1 when it is not there.
     int nsIndex(const List<string> xs, const string s) {
         int i = 0
         while i < xs.size() {
@@ -348,6 +359,8 @@ public class DepBuilder {
         }
     }
 
+    // The place of the package in `names`, and in the lists in step with it; -1 when it is not of
+    // this build.
     int indexOf(const string name) {
         int i = 0
         while i < this.names.size() {
@@ -359,6 +372,7 @@ public class DepBuilder {
         return 0 - 1
     }
 
+    // Whether `s` is one of `xs`, compared by value.
     bool inList(const List<string> xs, const string s) {
         int i = 0
         while i < xs.size() {
@@ -420,12 +434,11 @@ public class DepBuilder {
         }
         int idx = this.indexOf(name)
         if idx < 0 {
-            string what = "error: dependency '{name}' of "
-            io.printErrLn("{what}{from} is not in Lock.fly")
+            diagReport(DiagID.dependency_not_locked, name, from)
             return false
         }
         if this.inList(this.visiting, name) {
-            io.printErrLn("error: dependency '{name}' depends on itself")
+            diagReport(DiagID.dependency_cycle, name)
             return false
         }
         this.visiting.add(name)
@@ -456,6 +469,8 @@ public class DepBuilder {
             Builder b = new Builder(this.manifests.get(idx), this.profile, false)
             b.setOutRoot(path.join(this.outBase, name))
             b.setForce(this.force)
+            b.setLtoDep(this.lto)
+            b.setProjectProfile(this.projectProfile)
             b.setDeps(this.libDirs, this.stampOf(this.libDirs))
             List<string> rules = this.indirectFor(name, this.manifests.get(idx), false)
             b.setImportRules(name, rules)
@@ -464,11 +479,10 @@ public class DepBuilder {
             List<string> made = b.libOutDirs()
             env.cwdSet(back)
             if built < 0 {
-                io.printErrLn("error: dependency '{name}' does not build")
+                diagReport(DiagID.dependency_not_built, name)
                 rc = 1
             } elsif built == 0 {
-                string what = "error: dependency '{name}' has no library target"
-                io.printErrLn(str.concat(what, " (a target with lib = \"static\", \"dynamic\" or \"both\")"))
+                diagReport(DiagID.dependency_no_library, name)
                 rc = 1
             } else {
                 int k = 0

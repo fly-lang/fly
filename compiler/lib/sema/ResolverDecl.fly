@@ -24,6 +24,11 @@ public class ResolverDecl {
         fn.setFromHeader(r.isCurrentModuleHeader())
         fn.setNamespaceName(r.currentNsFlat())   // for mangling → matches fly_std_lib.a
         r.exitScope()
+        // only a header declares a function without a body (Reference 5.1): in a
+        // source, a call to it would have nothing to run
+        if node.getBody() == null && r.isCurrentModuleHeader() == false {
+            r.diagStr(node.getNameLoc(), DiagID.function_without_body, node.getName())
+        }
 
         // Generic TEMPLATE: record its type params (declaration order — needed
         // for inference). A call finds it through its symbol, like any function.
@@ -57,10 +62,6 @@ public class ResolverDecl {
         reg.addBody(fn)
     }
 
-    // resolveSignature — resolve a free function's params + return type + synthetic
-    // 'out' param, then publish the param types on its symbol for overload lookup.
-    // Runs in the signature phase (after every module is visited + imports resolved),
-    // so qualified cross-namespace signature types resolve regardless of visit order.
     // enterOwnerModule — make the module that declares `fb` the current one:
     // currentModule otherwise still points at the LAST visited module (a
     // discovery-pulled one), so expandNsPath would read the wrong module's
@@ -88,6 +89,10 @@ public class ResolverDecl {
         }
     }
 
+    // resolveSignature — resolve a free function's params + return type + synthetic
+    // 'out' param, then publish the param types on its symbol for overload lookup.
+    // Runs in the signature phase (after every module is visited + imports resolved),
+    // so qualified cross-namespace signature types resolve regardless of visit order.
     public static void resolveSignature(const Resolver r, const SemaFunctionBase fb) {
         r.resetCurrents()
         r.setCurrentFunctionBase(fb)
@@ -161,30 +166,26 @@ public class ResolverDecl {
         // (fly-lang/fly#429); `nofail` on `main` would hide its exit code
         if node.isWipe() {
             if str.equals(node.getName(), "main") {
-                r.diagStr2(node.getNameLoc(), DiagID.err_sema_wipe_placement, "main",
-                    "the end of main already frees every object")
+                r.diag(node.getNameLoc(), DiagID.wipe_main)
             } elsif node.getBody() == null {
-                r.diagStr2(node.getNameLoc(), DiagID.err_sema_wipe_placement, node.getName(),
-                    "a function without a body has nothing to free")
+                r.diagStr(node.getNameLoc(), DiagID.wipe_without_body, node.getName())
             }
         }
         // `wait` waits for the threads a body started, and the end of `main`
         // waits for every thread already (fly-lang/fly#433)
         if node.isWait() {
             if str.equals(node.getName(), "main") {
-                r.diagStr2(node.getNameLoc(), DiagID.err_sema_wait_placement, "main",
-                    "the end of main already waits for every thread")
+                r.diag(node.getNameLoc(), DiagID.wait_main)
             } elsif node.getBody() == null {
-                r.diagStr2(node.getNameLoc(), DiagID.err_sema_wait_placement, node.getName(),
-                    "a function without a body starts no thread")
+                r.diagStr(node.getNameLoc(), DiagID.wait_without_body, node.getName())
             }
         }
         if node.isNofail() && str.equals(node.getName(), "main") {
-            r.diag(node.getNameLoc(), DiagID.err_sema_main_nofail)
+            r.diag(node.getNameLoc(), DiagID.main_nofail)
         }
         if str.equals(node.getName(), "main") && params.size() > 0 {
             ASTParam p0 = params.get(0)
-            r.diag(p0.getLoc(), DiagID.err_sema_main_params)
+            r.diag(p0.getLoc(), DiagID.main_parameters)
             i = (int)params.size()
         }
         while i < params.size() {
@@ -223,7 +224,7 @@ public class ResolverDecl {
                 }
             }
             if mainBadRet {
-                r.diag(node.getLoc(), DiagID.err_sema_main_with_return)
+                r.diag(node.getLoc(), DiagID.main_not_void)
                 // Degrade it to `void main()` for everything downstream. Emitting the
                 // diagnostic is not enough on its own: a caller that keeps going after
                 // an error (cgIR, which the test suites use to compile in-process) would
@@ -255,7 +256,7 @@ public class ResolverDecl {
                 }
             }
             if mainMulti {
-                r.diag(node.getLoc(), DiagID.err_sema_main_with_return)
+                r.diag(node.getLoc(), DiagID.main_not_void)
             } else {
                 int ri = 0
                 while ri < rts.size() {
@@ -361,9 +362,6 @@ public class ResolverDecl {
         return name
     }
 
-    // resolveBody — resolve a function/method body against its own scope. The
-    // class context is restored for METHOD bodies (Phase C runs after
-    // resolveClassType cleared it): `super`/`super.x` resolution needs it.
     // restrict — the constraints the method `m` adds to its class's type
     // parameters (fly-lang/fly#386), put on them (`on`) or taken off.
     public static void restrict(const SemaClassMethod m, const bool on) {
@@ -384,6 +382,9 @@ public class ResolverDecl {
         }
     }
 
+    // resolveBody — resolve a function/method body against its own scope. The
+    // class context is restored for METHOD bodies (Phase C runs after
+    // resolveClassType cleared it): `super`/`super.x` resolution needs it.
     public static void resolveBody(const Resolver r, const SemaFunctionBase fb) {
         r.setCurrentFunctionBase(fb)
         r.setCurrentScope(fb.getSymbols())
@@ -436,7 +437,7 @@ public class ResolverDecl {
             if fb.getOutParamCount() > 0 {
                 if body.getContent().size() > 0 {
                     if r.getStmtExits() == false {
-                        r.diagStr(af.getLoc(), DiagID.err_sema_missing_return, af.getName())
+                        r.diagStr(af.getLoc(), DiagID.missing_return, af.getName())
                     }
                 }
             }
@@ -511,7 +512,7 @@ public class ResolverDecl {
                     }
                 }
                 if quiet == false {
-                    r.diagStr(s.getDeclLoc(), DiagID.warn_sema_param_missing_const, s.getName())
+                    r.diagStr(s.getDeclLoc(), DiagID.missing_const, s.getName())
                 }
             }
             i = i + 1

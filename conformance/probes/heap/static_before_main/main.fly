@@ -1,0 +1,33 @@
+// The static fields get their values before `main`, in the order they are written,
+// whether the program uses the class or not (fly-lang/fly#529).
+// The program's arguments are there already.
+namespace probe.heap
+
+import fly.os.env
+import fly.os.io
+import fly.data.List
+
+class Registry {
+
+    static List<string> names = load()
+
+    static List<string> load() {
+        io.printLn("load")
+        return new List<string>()
+    }
+}
+
+class Unused {
+
+    static int n = Unused.run()
+
+    static int run() {
+        io.printLn("unused, arguments {env.argsCount() > 0}")
+        return 1
+    }
+}
+
+void main() {
+    io.printLn("main")
+    io.printLn("{Registry.names.size()}")
+}

@@ -1,0 +1,2 @@
+main.fly:1:1: error[protected-placement]
+a function

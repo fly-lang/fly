@@ -6,6 +6,8 @@ import fly.compiler.ast.ASTStmtKind
 import fly.compiler.ast.ASTVisitor
 import fly.data.List
 
+// A `{ … }` block: its statements, in order. The parser also wraps in one the single statement
+// of `if c f()`, the body of a `case` and the init and post parts of a `for`.
 public class ASTBlockStmt : ASTStmt {
 
     List<ASTStmt> content

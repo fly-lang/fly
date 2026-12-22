@@ -1,0 +1,656 @@
+namespace fly.compiler.codegen
+
+import fly.compiler.sema.*
+import fly.compiler.codegen.CodeGenModule
+import fly.compiler.codegen.CodeGenClass
+import fly.compiler.codegen.CodeGenError
+import fly.compiler.codegen.CodeGenExpr
+import fly.compiler.codegen.CodeGenExprOps
+import llvm.api.*
+import fly.data.List
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// CodeGenStatics — the static fields whose first value is not a constant
+// (fly-lang/fly#529). They get it before `main`, whether the program uses them or
+// not; an access is a plain read or write of the variable.
+//
+// The module gets one START routine, `void (ptr err)`, which does its work once:
+//   1. it calls the start routine of every library the code uses;
+//   2. it stores the values made of constants only (SemaReadyValue): an array with
+//      a size, a struct, a brace literal;
+//   3. it runs the initializers, one routine for each source file, in the order
+//      the fields are written.
+// The routine of a program is internal, and `main` calls it just before the
+// program's own (a test runner does too). The one of a library has a name of its
+// own, written in its headers (`// fly-start`, HeaderGen): the compilation that
+// reads them calls it. A module with nothing to start has none.
+//
+// Order among files: a file comes after those that hold the static fields its
+// initializers use, also through the functions they call. What a call says is
+// followed: the method it names for a virtual one, nothing for a function value
+// or an interface. Files with no link, or that use each other, go in the
+// alphabetical order of their paths.
+//
+// A failing initializer leaves the routine, so nothing after it runs, and `main`
+// ends with it as with a failure of its own.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// One per module. `collect` before the bodies are generated, then `call` and `use` while they are,
+// then `define` once at the end.
+public class CodeGenStatics {
+
+    string startName                // the start routine's symbol; "" for a program's
+    List<SemaClassAttribute> ready  // the fields stored first, from constants
+    // the files with initializers to run: path, routine, and what records its calls
+    List<string> paths
+    List<pointer> routines
+    List<SemaFunctionBase> nodes
+    // the fields to initialize, in the order they are written, and the file of each
+    List<SemaClassAttribute> fields
+    List<int> fieldFiles
+    pointer readyFn
+    // the calls (from, to) between functions and the uses (function, file), by the
+    // number each function gets here (SemaFunctionBase.startNumber)
+    int functions
+    List<int> callFrom
+    List<int> callTo
+    List<int> useFrom
+    List<int> useFile
+    List<string> libraries          // the start routines of the libraries used
+
+    public CodeGenStatics() {
+        this.startName = ""
+        this.ready = new List<SemaClassAttribute>()
+        this.paths = new List<string>()
+        this.routines = new List<pointer>()
+        this.nodes = new List<SemaFunctionBase>()
+        this.fields = new List<SemaClassAttribute>()
+        this.fieldFiles = new List<int>()
+        this.readyFn = 0
+        this.functions = 0
+        this.callFrom = new List<int>()
+        this.callTo = new List<int>()
+        this.useFrom = new List<int>()
+        this.useFile = new List<int>()
+        this.libraries = new List<string>()
+    }
+
+    delete() {
+        delete this.ready
+        delete this.paths
+        delete this.routines
+        delete this.nodes
+        delete this.fields
+        delete this.fieldFiles
+        delete this.callFrom
+        delete this.callTo
+        delete this.useFrom
+        delete this.useFile
+        delete this.libraries
+    }
+
+    // The symbol of the start routine, for a library or an object with a header.
+    public void setStartName(const string name) {
+        this.startName = name
+    }
+
+    // startSymbol — what the headers of this module say: the symbol of its start routine, "" when
+    // there is nothing to start. Known once `noteUsedLibraries` has run.
+    public string startSymbol() {
+        if this.isEmpty() {
+            return ""
+        }
+        return this.startName
+    }
+
+    // Whether the module has nothing to start.
+    public bool isEmpty() {
+        return this.ready.size() == 0 && this.paths.size() == 0 && this.libraries.size() == 0
+    }
+
+    // ── What there is to start ──
+
+    // collect — find the static fields of the classes defined here that start at a value that is
+    // no constant. An instance of a generic class has none: they are the generic's.
+    public void collect(const List<SemaClassType> classes) {
+        for cls in classes {
+            if cls.isFromHeader() || cls.getGenericTemplate() != null {
+                continue
+            }
+            for a in cls.getAttributeList() {
+                if a.isStaticSet() {
+                    this.addField(cls, a)
+                }
+            }
+        }
+    }
+
+    // addField — `a` is stored with the constants, or its initializer joins those of its file.
+    void addField(const SemaClassType cls, const SemaClassAttribute a) {
+        SemaReadyValue rv = new SemaReadyValue()
+        bool isReady = rv.isFieldReady(a)
+        delete rv
+        if isReady {
+            this.ready.add(a)
+            return
+        }
+        string p = CodeGenStatics.pathOf(cls)
+        int f = this.fileIndex(p)
+        if f < 0 {
+            f = (int)this.paths.size()
+            this.paths.add(p)
+            this.routines.add(0)
+            this.nodes.add(new SemaFunctionBase(null, SemaKind.FUNCTION, null))
+        }
+        this.fields.add(a)
+        this.fieldFiles.add(f)
+    }
+
+    // pathOf — the path of the file that declares `cls`, with `/` on every system.
+    static string pathOf(const SemaClassType cls) {
+        SemaModule m = cls.getModule()
+        if m == null {
+            return ""
+        }
+        return str.replace(m.getName(), "\\", "/")
+    }
+
+    // The number of the file `p`, -1 when it has no initializer to run.
+    int fileIndex(const string p) {
+        int i = 0
+        while i < this.paths.size() {
+            if str.equals(this.paths.get(i), p) {
+                return i
+            }
+            i = i + 1
+        }
+        return 0 - 1
+    }
+
+    // ── The routines ──
+
+    // emitFiles — define the routine that stores the constants and the one of each file. Before any
+    // body, so no debug location is current.
+    public void emitFiles(const CodeGenModule cgm) {
+        if this.ready.size() > 0 {
+            SemaFunctionBase none = new SemaFunctionBase(null, SemaKind.FUNCTION, null)
+            this.readyFn = CodeGenStatics.emitRoutine(cgm, "staticinit.constants", this.ready, none)
+        }
+        int f = 0
+        while f < this.paths.size() {
+            List<SemaClassAttribute> own = new List<SemaClassAttribute>()
+            int i = 0
+            while i < this.fields.size() {
+                if this.fieldFiles.get(i) == f {
+                    own.add(this.fields.get(i))
+                }
+                i = i + 1
+            }
+            this.routines.set(f, CodeGenStatics.emitRoutine(cgm, "staticinit.file{f}", own, this.nodes.get(f)))
+            delete own
+            f = f + 1
+        }
+    }
+
+    // emitRoutine — an internal `void name(ptr err)` that gives `fields` their values, each stored
+    // like the assignment `f = init`; a failure returns at once. `node` records what can fail in it.
+    static pointer emitRoutine(const CodeGenModule cgm, const string name, const List<SemaClassAttribute> fields,
+            const SemaFunctionBase node) {
+        LLVM llvm = cgm.getCg().getLLVM()
+        pointer b = cgm.getBuilder()
+        pointer fn
+        llvm.addFunction(cgm.getModule(), name, CodeGenStatics.routineType(cgm), fn)
+        llvm.setLinkage(fn, 8)
+        CodeGenExpr cge = CodeGenStatics.openRoutine(cgm, fn, node)
+        for a in fields {
+            if cge.isTerminated() == false {
+                if a.isBornFull() {
+                    CodeGenClass.emitStaticArray(cge, a)
+                } else {
+                    SemaBinary asg = new SemaBinary(null, a, a.getInitExpr(), a.getType())
+                    CodeGenExprOps.assign(cge, asg)
+                }
+            }
+        }
+        if cge.isTerminated() == false {
+            pointer ret
+            llvm.buildRetVoid(b, ret)
+        }
+        node.setBodyEmitted(true)
+        delete cge
+        return fn
+    }
+
+    // openRoutine — what generates the body of `fn`, at its entry block. The caller deletes it.
+    static CodeGenExpr openRoutine(const CodeGenModule cgm, const pointer fn, const SemaFunctionBase node) {
+        LLVM llvm = cgm.getCg().getLLVM()
+        pointer b = cgm.getBuilder()
+        pointer entry
+        llvm.appendBasicBlockInContext(cgm.getCtx(), fn, "entry", entry)
+        llvm.positionBuilderAtEnd(b, entry)
+        CodeGenExpr cge = new CodeGenExpr(cgm)
+        cge.setFailNode(node)
+        pointer err
+        llvm.getParam(fn, 0, err)
+        cge.setErrPtr(err)
+        pointer i32Ty
+        llvm.int32TypeInContext(cgm.getCtx(), i32Ty)
+        pointer slot
+        llvm.buildAlloca(b, i32Ty, "lasterr", slot)
+        pointer zero
+        llvm.constInt(i32Ty, 0, true, zero)
+        llvm.buildStore(b, zero, slot)
+        cge.setLastErrPtr(slot)
+        return cge
+    }
+
+    // routineType — `void (ptr err)`.
+    static pointer routineType(const CodeGenModule cgm) {
+        CodeGenLLVM cg = cgm.getCg()
+        pointer voidTy
+        cg.getLLVM().voidTypeInContext(cgm.getCtx(), voidTy)
+        List<pointer> ps = new List<pointer>()
+        ps.add(cgm.getTypes().ptrType())
+        pointer fty
+        cg.functionTypeN(voidTy, ps, false, fty)
+        delete ps
+        return fty
+    }
+
+    // routineNamed — the routine `name`, declared here when it is not yet.
+    static pointer routineNamed(const CodeGenModule cgm, const string name) {
+        LLVM llvm = cgm.getCg().getLLVM()
+        pointer fn
+        llvm.getNamedFunction(cgm.getModule(), name, fn)
+        if fn == 0 {
+            llvm.addFunction(cgm.getModule(), name, CodeGenStatics.routineType(cgm), fn)
+        }
+        return fn
+    }
+
+    // emitCall — call the routine `fn` with the error slot `err` at the builder's position.
+    static void emitCall(const CodeGenModule cgm, const pointer fn, const pointer err) {
+        List<pointer> args = new List<pointer>()
+        args.add(err)
+        pointer cv
+        cgm.getCg().buildCallN(cgm.getBuilder(), CodeGenStatics.routineType(cgm), fn, args, "", cv)
+        delete args
+    }
+
+    // emitStart — in the program's entry point: start the module, if it has anything to start.
+    public void emitStart(const CodeGenModule cgm, const pointer err) {
+        if this.isEmpty() == false {
+            CodeGenStatics.emitCall(cgm, CodeGenStatics.routineNamed(cgm, this.symbol()), err)
+        }
+    }
+
+    // The symbol of the start routine, also when no header says it.
+    string symbol() {
+        if str.isEmpty(this.startName) {
+            return "staticinit.program"
+        }
+        return this.startName
+    }
+
+    // define — the start routine, once every body is generated: only then are the order of the files
+    // and the libraries used known.
+    public void define(const CodeGenModule cgm) {
+        if this.isEmpty() {
+            return
+        }
+        LLVM llvm = cgm.getCg().getLLVM()
+        pointer b = cgm.getBuilder()
+        pointer savedLoc = cgm.helperEnter()
+        pointer callerBB = cgm.helperCaller()
+        pointer fn = CodeGenStatics.routineNamed(cgm, this.symbol())
+        if str.isEmpty(this.startName) {
+            llvm.setLinkage(fn, 8)
+        }
+        SemaFunctionBase node = new SemaFunctionBase(null, SemaKind.FUNCTION, null)
+        CodeGenExpr cge = CodeGenStatics.openRoutine(cgm, fn, node)
+        this.emitOnce(cgm, cge)
+
+        for lib in this.libraries {
+            CodeGenStatics.emitCall(cgm, CodeGenStatics.routineNamed(cgm, lib), cge.getErrPtr())
+            CodeGenError.propagate(cge)
+        }
+        if this.readyFn != 0 {
+            CodeGenStatics.emitCall(cgm, this.readyFn, cge.getErrPtr())
+            CodeGenError.propagate(cge)
+        }
+        List<int> order = this.fileOrder()
+        for f in order {
+            CodeGenStatics.emitCall(cgm, this.routines.get(f), cge.getErrPtr())
+            CodeGenError.propagateCall(cge, this.nodes.get(f))
+        }
+        delete order
+        pointer ret
+        llvm.buildRetVoid(b, ret)
+        node.setBodyEmitted(true)
+        delete cge
+        cgm.helperLeave(callerBB, savedLoc)
+    }
+
+    // emitOnce — return at once from the second call on: two libraries may start the same third one.
+    // No lock: only `main` starts anything.
+    void emitOnce(const CodeGenModule cgm, const CodeGenExpr cge) {
+        LLVM llvm = cgm.getCg().getLLVM()
+        pointer b = cgm.getBuilder()
+        pointer i8Ty
+        llvm.int8TypeInContext(cgm.getCtx(), i8Ty)
+        pointer zero
+        llvm.constInt(i8Ty, 0, false, zero)
+        pointer one
+        llvm.constInt(i8Ty, 1, false, one)
+        pointer flag
+        llvm.addGlobal(cgm.getModule(), i8Ty, "staticinit.started", flag)
+        llvm.setInitializer(flag, zero)
+        llvm.setLinkage(flag, 8)
+        pointer v
+        llvm.buildLoad2(b, i8Ty, flag, "started", v)
+        pointer isNew
+        llvm.buildICmp(b, 32, v, zero, "isnew", isNew)      // EQ
+        pointer runBB = cge.newBlock("run")
+        pointer doneBB = cge.newBlock("done")
+        pointer br
+        llvm.buildCondBr(b, isNew, runBB, doneBB, br)
+        cge.position(doneBB)
+        pointer ret
+        llvm.buildRetVoid(b, ret)
+        cge.position(runBB)
+        llvm.buildStore(b, one, flag)
+    }
+
+    // ── The libraries used ──
+
+    // addLibrary — the code uses the library whose start routine is `sym`.
+    public void addLibrary(const string sym) {
+        if str.isEmpty(sym) || str.equals(sym, this.startName) {
+            return
+        }
+        int at = 0
+        while at < this.libraries.size() {
+            int c = str.compare(this.libraries.get(at), sym)
+            if c == 0 {
+                return
+            }
+            if c > 0 {
+                break
+            }
+            at = at + 1
+        }
+        this.libraries.insert(at, sym)      // by name: the order does not depend on the headers read
+    }
+
+    // noteUsedLibraries — the libraries one of whose functions, classes or static fields the code
+    // generated so far names: a qualified name needs no import. Those it imports were added before
+    // (Frontend).
+    public void noteUsedLibraries(const CodeGenModule cgm, const Registry reg) {
+        for fn in reg.getBodies() {
+            SemaFunction f = fn.asFunction()
+            if f != null && fn.isFromHeader() {
+                this.addIfUsed(cgm, f.getModule(), fn.getLlvmFn())
+            }
+        }
+        for cls in reg.getClasses() {
+            if cls.isFromHeader() {
+                this.noteClass(cgm, cls)
+            }
+        }
+    }
+
+    // noteClass — as `noteUsedLibraries`, for one class of a header.
+    void noteClass(const CodeGenModule cgm, const SemaClassType cls) {
+        SemaModule m = cls.getModule()
+        if m == null || str.isEmpty(m.getAST().getStartSymbol()) {
+            return
+        }
+        for a in cls.getAttributeList() {
+            if a.isStatic() {
+                this.addIfUsed(cgm, m, a.getLlvmAlloca())
+            }
+        }
+        for meth in cls.getMethodList() {
+            this.addIfUsed(cgm, m, meth.getLlvmFn())
+        }
+        for ctor in cls.getConstructors() {
+            this.addIfUsed(cgm, m, ctor.value.getLlvmFn())
+        }
+        pointer init
+        cgm.getCg().getLLVM().getNamedFunction(cgm.getModule(), CodeGenClass.initCtorName(cls), init)
+        this.addIfUsed(cgm, m, init)
+    }
+
+    // addIfUsed — the library of header `m` is used when the code refers to `value`, a symbol of it.
+    void addIfUsed(const CodeGenModule cgm, const SemaModule m, const pointer value) {
+        if value == 0 || m == null || str.isEmpty(m.getAST().getStartSymbol()) {
+            return
+        }
+        pointer first
+        cgm.getCg().getLLVM().getFirstUse(value, first)
+        if first != 0 {
+            this.addLibrary(m.getAST().getStartSymbol())
+        }
+    }
+
+    // ── The order of the files ──
+
+    // Whether the calls and the uses matter: one file alone has no order to find.
+    bool isOrdered() {
+        return this.paths.size() > 1
+    }
+
+    // numberOf — the number of `fn` in the lists of calls and uses.
+    int numberOf(const SemaFunctionBase fn) {
+        if fn.getStartNumber() == 0 {
+            this.functions = this.functions + 1
+            fn.setStartNumber(this.functions)
+        }
+        return fn.getStartNumber()
+    }
+
+    // call — the code of `caller` calls `callee`, or makes it a value. Either may be null: unknown.
+    public void call(const SemaFunctionBase caller, const SemaFunctionBase callee) {
+        if this.isOrdered() == false || caller == null || callee == null {
+            return
+        }
+        SemaFunctionBase to = callee
+        SemaClassMethod m = callee.asClassMethod()
+        if m != null {
+            to = ResolverClass.staticMethodOwner(m)
+        }
+        this.callFrom.add(this.numberOf(caller))
+        this.callTo.add(this.numberOf(to))
+    }
+
+    // use — the code of `caller` reads or writes static field `a`.
+    public void use(const SemaFunctionBase caller, const SemaClassAttribute a) {
+        if this.isOrdered() == false || caller == null || a.isStaticSet() == false {
+            return
+        }
+        if a.getClass().isFromHeader() {
+            return
+        }
+        int f = this.fileIndex(CodeGenStatics.pathOf(a.getClass()))
+        if f >= 0 && this.listHasField(a) {
+            this.useFrom.add(this.numberOf(caller))
+            this.useFile.add(f)
+        }
+    }
+
+    // Whether an initializer gives `a` its value: not one stored with the constants.
+    bool listHasField(const SemaClassAttribute a) {
+        for f in this.fields {
+            if f == a {
+                return true
+            }
+        }
+        return false
+    }
+
+    // fileOrder — the numbers of the files in the order their initializers run. The caller deletes
+    // the list.
+    List<int> fileOrder() {
+        int n = (int)this.paths.size()
+        List<int> order = new List<int>()
+        List<bool> needs = new List<bool>()     // needs[i * n + j]: file i uses a field of file j
+        int k = 0
+        while k < n * n {
+            needs.add(false)
+            k = k + 1
+        }
+        if n > 1 {
+            this.findNeeds(needs, n)
+            CodeGenStatics.close(needs, n)
+        }
+        List<bool> placed = new List<bool>()
+        int i = 0
+        while i < n {
+            placed.add(false)
+            i = i + 1
+        }
+        while order.size() < n {
+            // the first by path of those that wait for no file, a cycle aside
+            int best = 0 - 1
+            int c = 0
+            while c < n {
+                if placed.get(c) == false && CodeGenStatics.waits(needs, placed, n, c) == false {
+                    if best < 0 || str.compare(this.paths.get(c), this.paths.get(best)) < 0 {
+                        best = c
+                    }
+                }
+                c = c + 1
+            }
+            placed.set(best, true)
+            order.add(best)
+        }
+        delete placed
+        delete needs
+        return order
+    }
+
+    // waits — does file `c` need one not placed yet that does not need `c` back? Never true of every
+    // file left: `needs` is closed, so going on from a file that waits ends at one that does not.
+    static bool waits(const List<bool> needs, const List<bool> placed, const int n, const int c) {
+        int j = 0
+        while j < n {
+            if j != c && placed.get(j) == false && needs.get(c * n + j) && needs.get(j * n + c) == false {
+                return true
+            }
+            j = j + 1
+        }
+        return false
+    }
+
+    // close — what a file needs through another file it needs too.
+    static void close(const List<bool> needs, const int n) {
+        int k = 0
+        while k < n {
+            int i = 0
+            while i < n {
+                if needs.get(i * n + k) {
+                    int j = 0
+                    while j < n {
+                        if needs.get(k * n + j) {
+                            needs.set(i * n + j, true)
+                        }
+                        j = j + 1
+                    }
+                }
+                i = i + 1
+            }
+            k = k + 1
+        }
+    }
+
+    // findNeeds — from the routine of each file, every function its code reaches, and the files whose
+    // fields those use.
+    void findNeeds(const List<bool> needs, const int n) {
+        // the calls by caller: those of function f are at first[f] .. first[f + 1] of `to`
+        List<int> first = CodeGenStatics.offsets(this.callFrom, this.functions)
+        List<int> to = CodeGenStatics.sorted(this.callFrom, this.callTo, first)
+        List<int> useFirst = CodeGenStatics.offsets(this.useFrom, this.functions)
+        List<int> used = CodeGenStatics.sorted(this.useFrom, this.useFile, useFirst)
+        List<int> seen = new List<int>()        // the last file whose walk met the function, plus 1
+        int s = 0
+        while s <= this.functions {
+            seen.add(0)
+            s = s + 1
+        }
+        List<int> work = new List<int>()
+        int f = 0
+        while f < n {
+            int root = this.nodes.get(f).getStartNumber()
+            if root != 0 {
+                work.add(root)
+                seen.set(root, f + 1)
+            }
+            while work.size() > 0 {
+                int fn = work.get(work.size() - 1)
+                work.remove(work.size() - 1)
+                int u = useFirst.get(fn)
+                while u < useFirst.get(fn + 1) {
+                    needs.set(f * n + used.get(u), true)
+                    u = u + 1
+                }
+                int c = first.get(fn)
+                while c < first.get(fn + 1) {
+                    int g = to.get(c)
+                    if seen.get(g) != f + 1 {
+                        seen.set(g, f + 1)
+                        work.add(g)
+                    }
+                    c = c + 1
+                }
+            }
+            f = f + 1
+        }
+        delete work
+        delete seen
+        delete used
+        delete useFirst
+        delete to
+        delete first
+    }
+
+    // offsets — where the entries of each key 0 .. `top` start once `keys` is sorted, and the end.
+    static List<int> offsets(const List<int> keys, const int top) {
+        List<int> r = new List<int>()
+        int i = 0
+        while i <= top + 1 {
+            r.add(0)
+            i = i + 1
+        }
+        for k in keys {
+            r.set(k + 1, r.get(k + 1) + 1)
+        }
+        i = 1
+        while i <= top + 1 {
+            r.set(i, r.get(i) + r.get(i - 1))
+            i = i + 1
+        }
+        return r
+    }
+
+    // sorted — `values` in the order of their `keys`, whose entries start at `offs`.
+    static List<int> sorted(const List<int> keys, const List<int> values, const List<int> offs) {
+        List<int> r = new List<int>()
+        List<int> next = new List<int>()
+        for v in values {
+            r.add(v)
+        }
+        for o in offs {
+            next.add(o)
+        }
+        int i = 0
+        while i < keys.size() {
+            int k = keys.get(i)
+            r.set(next.get(k), values.get(i))
+            next.set(k, next.get(k) + 1)
+            i = i + 1
+        }
+        delete next
+        return r
+    }
+}

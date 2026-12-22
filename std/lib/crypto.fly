@@ -1,3 +1,36 @@
+// Random bytes for secrets, the comparison of secrets, encryption (`SecretKey`) and signatures
+// (`SigningKey`, `VerifyKey`). The digests and HMAC are in `fly.hash`.
+//
+// ```fly
+// import fly.codec
+// import fly.crypto
+//
+// string token = codec.base64UrlEncode(crypto.randomBytes(32))   // 256 bits
+// long die = crypto.randomLong(1, 6)
+// ```
+//
+// **Where the random bytes come from.** From the operating system's generator, never from a
+// seed the program chose: `getrandom` on Linux, `getentropy` on macOS, `BCryptGenRandom` on
+// Windows. Use them for keys, tokens, salts and nonces. The generator of `fly.math` is fast
+// and reproducible, and therefore predictable.
+//
+// **When the system gives none.** Only a broken system does: Linux waits until its generator
+// is seeded, Windows and macOS do not fail. The program then stops with
+// `fatal error: no random bytes from the system` and exit code 134, like a program out of
+// memory. It is not a failure: `handle` cannot catch it, and a program never goes on with
+// weaker bytes.
+//
+// **Encryption and signatures** are not implemented by Fly: they come from the library of each
+// system.
+//
+// | System | Encryption | Signatures | What the program needs |
+// |---|---|---|---|
+// | Windows | CNG | CNG | nothing |
+// | macOS | CryptoKit | the Security framework | nothing |
+// | Linux | OpenSSL | OpenSSL | to be built with `--tls` |
+//
+// On Linux, in a program built without `--tls`, creating a key fails with
+// `CryptoError.NOT_AVAILABLE`. The random bytes and the comparison need nothing.
 namespace fly.crypto
 
 import fly.hash
@@ -9,23 +42,9 @@ import fly.runtime
 import fly.str
 import fly.error.RuntimeError
 
-// ─────────────────────────────────────────────────────────────────────────────
-// fly.crypto — random bytes for secrets, the comparison of secrets
-// (fly-lang/fly#216), encryption (fly-lang/fly#473) and signatures
-// (fly-lang/fly#472). The digests and HMAC are in fly.hash.
-//
-// RANDOM BYTES come from the operating system's generator, never from a seed the
-// program chose: getrandom on Linux, getentropy on macOS, BCryptGenRandom on
-// Windows (the runtime's rand_fill, also the source of the hash-table key).
-// Use them for keys, tokens, salts, nonces; fly.math's generator is fast and
-// reproducible, and so predictable.
-//
-// FAILURE: the system gives no random bytes only when it is broken (Linux blocks
-// until its generator is seeded; Windows and macOS do not fail). A program that
-// fell back to a weaker source would hand out guessable secrets without knowing
-// it, so it stops instead, like a program out of memory: "fatal error: no random
-// bytes from the system", exit code 134. `handle` cannot catch it.
-// ─────────────────────────────────────────────────────────────────────────────
+// The random bytes are the runtime's rand_fill, also the source of the hash-table key.
+// A program that fell back to a weaker source would hand out guessable secrets without
+// knowing it, so it stops instead (fly-lang/fly#216).
 
 // fillRandom — n bytes of the system's generator at p. rand_fill takes at most
 // 256 bytes a call (getrandom and getentropy); a call that fails is tried again,
@@ -53,8 +72,8 @@ private void fillRandom(const pointer p, const int n) {
     }
 }
 
-// randomBytes — n random bytes from the system's generator, as a string of
-// length n; "" when n is 0. A negative n fails with RuntimeError.INDEX.
+// `n` random bytes, as a string of length `n`; `""` when `n` is 0. Fails with
+// `RuntimeError.INDEX` when `n` is negative.
 public string randomBytes(const int n) {
     string res = ""
     if n < 0 {
@@ -80,10 +99,11 @@ private ulong randomULong() {
     return (ulong)v
 }
 
-// randomLong — a random value in [a, b] (both included), every value equally
-// likely. An empty range (a > b) fails with RuntimeError.INDEX. Draws that would favour the low values (the last partial
-// run of 2^64 mod (b - a + 1)) are thrown away and drawn again.
+// A random number from `a` to `b`, both included, every one equally likely. Any range works,
+// up to every `long`. Fails with `RuntimeError.INDEX` when the range is empty (`a` above `b`).
 public long randomLong(const long a, const long b) {
+    // Draws that would favour the low values (the last partial run of 2^64 mod
+    // (b - a + 1)) are thrown away and drawn again.
     if a > b {
         fail RuntimeError.INDEX, "randomLong: an empty range"
     }
@@ -103,11 +123,11 @@ public long randomLong(const long a, const long b) {
     return (long)math.wrapAddUL((ulong)a, r % n)
 }
 
-// equalsConstantTime — true when a and b hold the same bytes. Its time depends on
-// the length alone, not on where the first difference is: compare a MAC, a token
-// or a password hash with it, never with str.equals, which stops at the first
-// difference and lets an attacker who times it guess one byte at a time. Strings
-// of different lengths are unequal at once: the length is not the secret.
+// Do `a` and `b` hold the same bytes. The time it takes depends on the length alone, not on
+// where the first difference is: use it to compare MACs, tokens and password hashes. `==` and
+// `str.equals` stop at the first difference, and an attacker who times them can guess a secret
+// one byte at a time. Strings of different lengths are unequal at once: the length is not the
+// secret.
 public bool equalsConstantTime(const string a, const string b) {
     int n = str.len(a)
     if n != str.len(b) {
@@ -128,39 +148,17 @@ public bool equalsConstantTime(const string a, const string b) {
     return diff == 0
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// SIGNATURES — a SigningKey signs a message, and whoever holds its public key
-// checks with a VerifyKey that the message is the one that was signed
-// (fly-lang/fly#453, fly-lang/fly#472). ECDSA on the curve P-256, with SHA-256 of
-// the message, from the library of each system: CNG on Windows, the Security
-// framework on macOS, OpenSSL on Linux, where the program is built with --tls.
-// Without it creating a key fails with CryptoError.NOT_AVAILABLE.
-//
-// Keys and signatures are plain bytes, the same on every system:
-//   signature    64 bytes: r, then s
-//   public key   65 bytes: 4, then the x and the y of a point of the curve
-//   secret key   97 bytes: the public key, then the secret number (32 bytes)
-// codec.base64Encode makes them text.
-//
-// THREADS: a key does not change once made. Any number of threads may use one at
-// the same time; delete it when they are all done.
-//
-// SECRETS IN MEMORY: `delete` clears the secret key. The string bytes() returns is
-// an ordinary string: its memory is not cleared when it is released.
-// ─────────────────────────────────────────────────────────────────────────────
-
-// CryptoError — why a key, a signature or a sealed message was refused.
+// The failures of keys, signatures and sealed messages.
 public enum CryptoError {
-    // no library of the system in this program: on Linux it needs --tls
+    // no library to sign or encrypt with: on Linux, a program built without `--tls`
     NOT_AVAILABLE = 1,
     // the bytes of a key have the wrong length, or are not a valid key
     BAD_KEY = 2,
     // the signature is not the one of this message by this key
     BAD_SIGNATURE = 3,
-    // another failure of the system, with its number in the message
+    // another failure of the system, with its number in the message; a message too long to seal
     OTHER = 4,
-    // a sealed message was changed or cut, or the key or the second argument of
-    // open is not the one of seal: the library cannot tell which
+    // `open` of a message that was changed or cut, or with another key or context
     NOT_AUTHENTIC = 5
 }
 
@@ -222,31 +220,51 @@ private bool sameKey(const pointer secret, const pointer key) {
     return rc == 0
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// ENCRYPTION — a SecretKey hides a message and protects it: `seal` encrypts, and
-// `open` gives the message back or fails (fly-lang/fly#453, fly-lang/fly#473).
-// AES-256-GCM from the library of each system: CNG on Windows, CryptoKit on macOS,
-// OpenSSL on Linux, where the program is built with --tls. Without it creating a
-// key fails with CryptoError.NOT_AVAILABLE.
+// A secret key, to encrypt and decrypt with. `seal` hides a message and protects it; `open`
+// gives the message back, or fails when anything in it was changed.
 //
-//   key              32 random bytes, not a password: a password is too easy to guess
-//   sealed message   the nonce (12 bytes), the encrypted text, the tag (16 bytes)
+// ```fly
+// import fly.crypto.SecretKey
 //
-// NONCE: seal draws it, 12 random bytes a message. Two messages with the same key
-// and the same nonce would give the key's protection away, and after 2^32 (about
-// 4 billion) messages that is no longer unlikely enough: change the key before.
+// string text = "what to hide"
+// SecretKey key = new SecretKey()                     // random
+// string box = key.seal(text, "backup-12.box")
+// string back = key.open(box, "backup-12.box")
+// delete key                                          // clears the key in memory
+// ```
 //
-// THREADS and SECRETS IN MEMORY: as for the signing keys above. The plain text is
-// an ordinary string, never cleared.
-// ─────────────────────────────────────────────────────────────────────────────
-
-// SecretKey — a secret key, to encrypt and decrypt with.
+// The algorithm is AES-256-GCM, from the library of the system (see the table at the start of
+// this page).
+//
+// **The context**, the second argument, is protected but not hidden. It is not in the result,
+// and `open` needs the same one: with the name of the file as the context, two sealed files
+// cannot be swapped. Leaving it out is the same as `""`.
+//
+// **The sealed message** is 28 bytes longer than the text: the nonce (12 bytes), the encrypted
+// text, the tag (16 bytes), with nothing of Fly's own. It is the same on every system, and
+// other languages can read it.
+//
+// **What is protected, and what is not:**
+//
+// - `seal` draws a random nonce for each message. One key is good for about 4 billion messages
+//   (2^32); after that the chance of drawing the same nonce twice, which would give the
+//   protection away, is no longer small enough. Make a new key before.
+// - The length of the text is not hidden.
+// - A key is 32 random bytes, not a password: a password is too easy to guess. A plain SHA-256
+//   of it is no better, and is no way to store passwords either.
+// - `delete` clears the key in memory. The text, the result of `open` and the one of `bytes()`
+//   are ordinary strings: their memory is not cleared when they are released.
+// - A message is held in memory whole: there is no encryption in pieces.
+//
+// **Threads.** A key does not change once made: any number of threads may use one at the same
+// time. Delete it when they are all done.
 public class SecretKey {
 
     pointer secret      // the 32 bytes of the key
     pointer key         // the system's key
 
-    // a new random key; fails with CryptoError.NOT_AVAILABLE or OTHER
+    // A new random key, from the operating system's generator. Fails with
+    // `CryptoError.NOT_AVAILABLE`, or `OTHER` when the system makes no key.
     public SecretKey() {
         needCipher()
         this.secret = mem.alloc(32)
@@ -259,7 +277,9 @@ public class SecretKey {
         }
     }
 
-    // the key bytes() gave; fails with CryptoError.BAD_KEY when they are not 32
+    // The key that `bytes()` gave. Fails with `CryptoError.BAD_KEY` when `bytes` is not 32 bytes
+    // long, and as the constructor of a new key does. Any 32 bytes are a key: that they are random
+    // is up to the caller.
     public SecretKey(const string bytes) {
         needCipher()
         if str.len(bytes) != 32 {
@@ -277,24 +297,24 @@ public class SecretKey {
         }
     }
 
-    // bytes — the 32 bytes of the key, to save it. Whoever has them can read every
-    // message sealed with it.
+    // The 32 bytes of the key, to save it. Whoever has them can read every message sealed with it.
     public string bytes() {
         return str.fromBytes(this.secret, 32)
     }
 
-    // seal, open — the same two with no context.
+    // `text` encrypted without a context, the same as `seal(text, "")`.
     public string seal(const string text) {
         return this.seal(text, "")
     }
 
+    // The text of a message sealed without a context, the same as `open(box, "")`.
     public string open(const string box) {
         return this.open(box, "")
     }
 
-    // seal — `text` encrypted, 28 bytes longer. `context` is protected but not
-    // hidden, and not in the result: open needs the same one. Fails with
-    // CryptoError.OTHER.
+    // `text` encrypted, 28 bytes longer. `context` is protected but not hidden, and it is not in
+    // the result: `open` needs the same one. Fails with `CryptoError.OTHER` when the system does
+    // not encrypt, and for a text of more than 2,147,483,600 bytes.
     public string seal(const string text, const string context) {
         int n = str.len(text)
         if n > 2147483600 {
@@ -318,9 +338,11 @@ public class SecretKey {
         return res
     }
 
-    // open — the text seal encrypted with this key and this `context`. Fails with
-    // CryptoError.NOT_AUTHENTIC when anything is different, and gives nothing of the
-    // text then.
+    // The text that `seal` encrypted with this key and this `context`. The whole message is
+    // verified before anything of it is returned: when it was changed or cut, or when the key or
+    // the context is another one, it fails with `CryptoError.NOT_AUTHENTIC` and gives nothing of
+    // the text. The library cannot tell which of them it was. Any other failure of the system is
+    // `CryptoError.OTHER`.
     public string open(const string box, const string context) {
         int n = str.len(box) - 28
         if n < 0 {
@@ -357,13 +379,59 @@ public class SecretKey {
     }
 }
 
-// SigningKey — a secret key, to sign with.
+// A secret key, to sign with. Whoever holds its public key checks with a `VerifyKey` that a
+// message is the one that was signed.
+//
+// ```fly
+// import fly.crypto.CryptoError
+// import fly.crypto.SigningKey
+// import fly.crypto.VerifyKey
+// import fly.os.io
+//
+// string file = "what to sign"
+// SigningKey key = new SigningKey()                   // random
+// string sig = key.sign(file)
+// string pub = key.publicKey()                        // to give to everybody
+// delete key                                          // clears the secret in memory
+//
+// VerifyKey author = new VerifyKey(pub)
+// handle {
+//     author.verify(file, sig)
+// }
+// if error.code == CryptoError.BAD_SIGNATURE {
+//     io.printErrLn("not the file the author signed")
+// } elsif error {
+//     fail error
+// }
+// delete author
+// ```
+//
+// The algorithm is ECDSA on the curve P-256, with SHA-256 of the message, from the library of
+// the system (see the table at the start of this page).
+//
+// Keys and signatures are plain bytes, the same on every system, so what is signed on one
+// verifies on the others. `codec.base64Encode` makes them text.
+//
+// | | Bytes | Contents |
+// |---|---|---|
+// | signature | 64 | `r`, then `s` |
+// | public key | 65 | `4`, then the `x` and the `y` of a point of the curve |
+// | secret key | 97 | the public key, then the secret number (32 bytes) |
+//
+// **Threads.** A key does not change once made: any number of threads may use one at the same
+// time. Delete it when they are all done.
+//
+// **Secrets in memory.** `delete` clears the secret of a `SigningKey`. The string `bytes()`
+// returns is an ordinary string: its memory is not cleared when it is released. A `wipe`
+// function (see the Language Reference) runs the destructors of the objects it made, also when
+// it fails, and so clears their keys.
 public class SigningKey {
 
     pointer secret      // the 97 bytes of the key
     pointer key         // the system's key
 
-    // a new random key; fails with CryptoError.NOT_AVAILABLE or OTHER
+    // A new random key, made by the library of the system. Fails with `CryptoError.NOT_AVAILABLE`,
+    // or `OTHER` when the system makes no key.
     public SigningKey() {
         needBackend()
         this.secret = mem.alloc(97)
@@ -379,7 +447,8 @@ public class SigningKey {
         }
     }
 
-    // the key bytes() gave; fails with CryptoError.BAD_KEY when they are no key
+    // The key that `bytes()` gave. Fails with `CryptoError.BAD_KEY` when `bytes` is not a key, or
+    // when the public key in it is not the one of the secret, and with `NOT_AVAILABLE`.
     public SigningKey(const string bytes) {
         needBackend()
         if str.len(bytes) != 97 {
@@ -402,18 +471,18 @@ public class SigningKey {
         }
     }
 
-    // bytes — the 97 bytes of the key, to save it. Whoever has them can sign.
+    // The 97 bytes of the key, to save it. Whoever has them can sign: keep them secret.
     public string bytes() {
         return str.fromBytes(this.secret, 97)
     }
 
-    // publicKey — the 65 bytes to give to whoever verifies.
+    // The 65 bytes of the public key, to give to whoever verifies.
     public string publicKey() {
         return str.fromBytes(this.secret, 65)
     }
 
-    // sign — the signature of `message`, 64 bytes. Two signatures of one message
-    // differ, and both are valid. Fails with CryptoError.OTHER.
+    // The signature of `message`, 64 bytes. Two signatures of the same message differ, and both
+    // are valid. Fails with `CryptoError.OTHER` when the system does not sign.
     public string sign(const string message) {
         string digest = hash.sha256Bytes(message)
         pointer d = 0
@@ -436,13 +505,14 @@ public class SigningKey {
     }
 }
 
-// VerifyKey — a public key, to check signatures with.
+// A public key, to check the signatures of a `SigningKey` with. Any number of threads may use
+// one at the same time.
 public class VerifyKey {
 
     pointer key         // the system's key
 
-    // the key publicKey() gave; fails with CryptoError.BAD_KEY when it is no key,
-    // NOT_AVAILABLE when the program holds no library
+    // The key that `publicKey()` gave. Fails with `CryptoError.BAD_KEY` when `bytes` is not a
+    // point of the curve, and with `NOT_AVAILABLE`.
     public VerifyKey(const string bytes) {
         needBackend()
         if str.len(bytes) != 65 {
@@ -456,9 +526,10 @@ public class VerifyKey {
         }
     }
 
-    // verify — return when `signature` is the one of `message` by this key; fail
-    // with CryptoError.BAD_SIGNATURE when it is not, OTHER when the system cannot
-    // tell.
+    // Check that `signature` is the one of `message` by this key. It returns when the signature is
+    // valid and **fails** with `CryptoError.BAD_SIGNATURE` when it is not, whatever is wrong with
+    // it: there is no answer to forget to look at. When the system cannot tell it fails with
+    // `CryptoError.OTHER`.
     public void verify(const string message, const string signature) {
         if str.len(signature) != 64 {
             fail CryptoError.BAD_SIGNATURE, "a signature is 64 bytes, not {str.len(signature)}"

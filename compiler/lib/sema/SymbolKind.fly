@@ -5,6 +5,7 @@ namespace fly.compiler.sema
 // VAR/LOCAL_VAR/PARAM/ATTRIBUTE are the "variable" kinds (Symbol.isVarKind).
 // ─────────────────────────────────────────────────────────────────────────────
 
+// `this` is a `VAR`; a type parameter, or the type it is bound to, is a `CLASS`.
 public enum SymbolKind {
     NAMESPACE,
     BUILTIN_TYPE,

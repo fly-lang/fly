@@ -1,0 +1,4 @@
+// A block opened by '{' is closed by '}' before the end of the file.
+
+void main() {
+    int x = 1

@@ -1,1 +1,0 @@
-'has' needs 'Sock' to implement 'Equatable<Sock>'

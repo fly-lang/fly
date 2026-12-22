@@ -1,0 +1,4 @@
+main.fly:2:7: error[inheritance-cycle]
+class 'A'
+A -> B -> A
+!class 'B' inherits

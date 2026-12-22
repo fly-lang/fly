@@ -1,1 +1,0 @@
-modifier 'private' is written twice

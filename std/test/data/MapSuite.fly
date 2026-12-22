@@ -12,7 +12,7 @@ import fly.data.Hashable
 // Every branch is reached:
 //
 //   put()     stride-init; first-alloc (keys == 0 → cap 8); the REHASH block
-//             (count*4 >= cap*3) which re-probes live entries into a fresh table
+//             (used*4 >= cap*3) which re-probes live entries into a fresh table
 //             and drops tombstones; update-in-place of an existing key (old value
 //             freed); insert into a flag-0 slot; insert that REUSES the first
 //             tombstone seen on the probe chain (hasTs); linear probing past
@@ -1179,6 +1179,32 @@ suite MapSuite {
                 d = d + 1
             }
             delete keys
+            delete m
+        }
+        // fly-lang/fly#567: a string key is compared where it is in its bucket
+        case "many string keys through the growth: a longer key and a shorter one are other keys": {
+            Map<string, int> m = new Map<string, int>()
+            for i in 0..2999 {
+                m.put("k{i}", i)
+            }
+            int wrong = 0
+            for i in 0..2999 {
+                bool found = false
+                int v = 0
+                found, v = m.find("k{i}")
+                if found == false || v != i {
+                    wrong++
+                }
+                found, v = m.find("k{i}x")
+                if found {
+                    wrong++
+                }
+            }
+            assert.assertEqI(wrong, 0, 1309)
+            assert.assertFalse(m.has("k"), 1310)
+            assert.assertFalse(m.has(""), 1311)
+            m.put("", 7)
+            assert.assertEqI(m.get(""), 7, 1312)
             delete m
         }
     }

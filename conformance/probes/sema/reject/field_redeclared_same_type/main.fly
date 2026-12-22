@@ -1,0 +1,16 @@
+// ... nor with the same type: the two declarations were silently one field, the
+// subclass's initializer winning (fly-lang/fly#561).
+class A {
+    int k = 1
+
+    public int getK() {
+        return this.k
+    }
+}
+
+class B : A {
+    int k = 5
+}
+
+void main() {
+}

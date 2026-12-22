@@ -1,0 +1,41 @@
+// fly-lang/fly#519: a number is no struct. It was taken for the address of one.
+struct Span {
+    long at = 0
+}
+
+class Holder {
+    Span s
+}
+
+Span made(const long n) {
+    return n
+}
+
+void main() {
+    byte byteN = 1
+    Span byteS = byteN
+    short shortN = 1
+    Span shortS = shortN
+    ushort ushortN = 1
+    Span ushortS = ushortN
+    int intN = 1
+    Span intS = intN
+    uint uintN = 1
+    Span uintS = uintN
+    long longN = 1
+    Span longS = longN
+    ulong ulongN = 1
+    Span ulongS = ulongN
+    pointer pointerN = 4096
+    Span pointerS = pointerN
+    float floatN = 1
+    Span floatS = floatN
+    double doubleN = 1
+    Span doubleS = doubleN
+    Span zero = 0
+    Span s = new Span()
+    s = longN
+    Holder h = new Holder()
+    h.s = longN
+    Span[] xs = {longN}
+}

@@ -1,0 +1,5 @@
+import fly.meta.*
+
+class Manifest : fly.meta.Manifest {
+    string name = "app"
+}

@@ -1,0 +1,4 @@
+main.fly:35:16: error[restricted-not-implemented]
+'max'
+'Sock'
+'Comparable<Sock>'

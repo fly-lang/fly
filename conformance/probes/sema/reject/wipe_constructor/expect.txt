@@ -1,0 +1,2 @@
+main.fly:6:12: error[wipe-constructor]
+'Doc'

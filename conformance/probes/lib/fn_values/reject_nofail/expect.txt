@@ -1,0 +1,2 @@
+error[function-argument-can-fail]
+'square'

@@ -4,7 +4,6 @@ import fly.compiler.sema.SemaKind
 import fly.compiler.sema.SemaFunctionBase
 import fly.compiler.sema.SemaClassType
 import fly.compiler.sema.SemaClassInstance
-import fly.compiler.sema.SemaComment
 import fly.compiler.sema.SemaVisibilityKind
 import fly.compiler.ast.ASTMethod
 import fly.compiler.ast.ASTType
@@ -31,7 +30,6 @@ public class SemaClassMethod : SemaFunctionBase {
     bool staticFlag
     bool finalFlag
     SemaClassMethod overridden
-    SemaComment comment
     // a generic method (fly-lang/fly#385): the TEMPLATE has type parameters and
     // its instances, an INSTANCE the template it was made from
     List<SemaTypeParam> typeParams
@@ -79,6 +77,7 @@ public class SemaClassMethod : SemaFunctionBase {
         this.ownTypeParamAsts = null
     }
 
+    // `instances` goes as a table: the instances themselves are in the pool.
     delete() {
         delete this.typeParams
         delete this.instances
@@ -114,6 +113,7 @@ public class SemaClassMethod : SemaFunctionBase {
     public bool isRefused() {
         return this.refusedFlag
     }
+    // `typeName` is the argument that does not satisfy `bound`: both are for the error at the call.
     public void refuse(const string typeName, const SemaType bound) {
         this.refusedFlag = true
         this.refusedType = typeName
@@ -137,6 +137,7 @@ public class SemaClassMethod : SemaFunctionBase {
     public List<ASTType> getOwnTypeParamAsts() {
         return this.ownTypeParamAsts
     }
+    // The method takes the list as its own, and deletes it.
     public void setOwnTypeParamAsts(const List<ASTType> tps) {
         this.ownTypeParamAsts = tps
     }
@@ -224,19 +225,10 @@ public class SemaClassMethod : SemaFunctionBase {
     public bool isGenericInstance() {
         return this.methodTemplate != null
     }
-    public SemaClassMethod getMethodTemplate() {
-        return this.methodTemplate
-    }
     public void setMethodTemplate(const SemaClassMethod t) {
         this.methodTemplate = t
     }
     public Map<string, SemaClassMethod> getInstances() {
         return this.instances
-    }
-    public SemaComment getComment() {
-        return this.comment
-    }
-    public void setComment(const SemaComment comment) {
-        this.comment = comment
     }
 }

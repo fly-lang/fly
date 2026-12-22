@@ -1,0 +1,32 @@
+namespace probe.pair
+
+// A class of the library with the two interfaces, for the program to use and to derive from.
+import probe.left
+import probe.right
+
+public class Pair : left.I, right.I {
+
+    public Pair() {
+    }
+
+    public int one() {
+        return 1
+    }
+
+    public int two() {
+        return 2
+    }
+
+    public int three() {
+        return 3
+    }
+}
+
+// What the library reaches through each interface, of an object the program made too.
+public int viaLeft(const left.I x) {
+    return x.one()
+}
+
+public int viaRight(const right.I x) {
+    return x.two() * 10 + x.three()
+}

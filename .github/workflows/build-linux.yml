@@ -1,18 +1,19 @@
 name: Build Linux
 
 on:
+  # Called by build.yml (a push to release/*, or by hand with the platforms to build) and
+  # by release.yml: this workflow has no trigger of its own.
   workflow_call:
     inputs:
       debug_symbols:
-        description: '"1" embeds DWARF (crash → source line); "0" builds lean, as a release ships.'
-        required: true
+        description: '"1" embeds DWARF (crash → source line); "0" builds lean, as a release ships; empty: ci/build_flavor.sh decides.'
+        required: false
         type: string
-  push:
-    paths-ignore:
-      - '.github/workflows/**'
-    branches:
-      - release/*
-  workflow_dispatch:
+        default: ''
+    outputs:
+      artifact:
+        description: 'The release artifact of this run: <system>-lean, or <system>-artifact-<branch> with debug symbols.'
+        value: ${{ jobs.build-linux.outputs.artifact }}
 
 # The stage0 seed version is NOT set here. Its single source of truth is the
 # FLY_VERSION default in ci/linux/stage0.sh (and ci/windows/stage0.ps1), which
@@ -20,11 +21,13 @@ on:
 # that default — the script honours the environment — so a copy here silently
 # drifts: this file once pinned 0.13.15 while the scripts had moved to 0.13.18,
 # and CI bootstrapped from a seed that could not parse the tree. To test another
-# seed, set FLY_VERSION on a one-off workflow_dispatch run, never as a default.
+# seed, set FLY_VERSION in a one-off run, never as a default.
 
 jobs:
 
   build-linux:
+    outputs:
+      artifact: ${{ steps.artifact.outputs.artifact_name }}
     runs-on: ubuntu-latest
 
     steps:
@@ -146,6 +149,14 @@ jobs:
           STAGE: "2"
         run: ./ci/linux/test_std.sh
 
+      # The pages of the standard library, from the comments of its sources
+      # (fly-lang/fly#222). A public declaration with no comment is a warning of the
+      # run and does not block; a source `fly doc` cannot read does.
+      - name: Documentation of the standard library
+        env:
+          STAGE: "2"
+        run: ./ci/linux/doc_std.sh
+
       # The fuzz suites of std/test/fuzz (fly-lang/fly#491), which Test std has just
       # run, again under Valgrind memcheck with a part of their rounds: a parser that
       # reads past its bytes does not always crash, memcheck sees it. BLOCKING.
@@ -200,6 +211,20 @@ jobs:
           FLY_BUNDLE_LLVM: "1"
         run: bash ./ci/linux/repro_check.sh
 
+      # The system files a link for this platform reads, for `fly build --platform`
+      # on another machine (fly-lang/fly#537): the sysroot download of the release.
+      - name: The sysroot download
+        run: |
+          sudo apt-get update -qq
+          bash ./ci/linux/sysroot.sh .fly/bootstrap/sysroot "$(bash ./ci/version.sh)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sysroot-linux-x86_64
+          path: .fly/bootstrap/sysroot/*.tar.gz
+          if-no-files-found: error
+          overwrite: true
+
       - name: Set artifact name
         id: artifact
         shell: bash
@@ -227,4 +252,49 @@ jobs:
             .fly/bootstrap/stage2/lib
             !.fly/bootstrap/stage2/lib/compiler
           if-no-files-found: error
+          overwrite: true
+
+  # How much of the standard library and of the compiler the suites run
+  # (fly-lang/fly#223), in the summary of the run and as files (lcov). A job of its
+  # own, so the build above does not wait for it; it needs no stage 2: the compiler of
+  # stage 1 builds the toolchain with --coverage. A low number does not fail it, a
+  # suite that fails does. Not for a release.
+  coverage-linux:
+    if: inputs.debug_symbols == ''       # given only when release.yml calls this workflow
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache fork LLVM (libxml2-off dylib)
+        uses: actions/cache@v4
+        with:
+          path: .fly/bootstrap/llvm
+          key: fly-llvm-22.1.8-linux-x86_64-dylib-v1
+
+      - name: Stage 0 (bootstrap fly + fork LLVM)
+        env:
+          FLY_BUNDLE_LLVM: "1"
+        run: chmod +x ./ci/linux/*.sh && ./ci/linux/stage0.sh
+
+      - name: Stage 1 (bootstrap builds the self-host)
+        env:
+          FLY_BUNDLE_LLVM: "1"
+          FLY_STAGE1_TESTS: "0"
+        run: ./ci/linux/stage1.sh
+
+      - name: Coverage of std and compiler
+        env:
+          STAGE: "1"
+        run: ./ci/linux/test_coverage.sh
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          include-hidden-files: true
+          name: coverage-linux
+          path: |
+            .fly/bootstrap/coverage/test/*.txt
+            .fly/bootstrap/coverage/test/*.info
+          if-no-files-found: warn
           overwrite: true

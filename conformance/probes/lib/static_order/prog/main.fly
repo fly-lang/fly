@@ -1,0 +1,34 @@
+namespace probe.sorder.prog
+
+// The program starts the libraries it uses before its own static fields, each after
+// those it uses itself, and each once (fly-lang/fly#529).
+import probe.sorder.base.Base
+import probe.sorder.cart.Cart
+import probe.sorder.quiet.Mode
+import probe.sorder.top.Top
+import probe.sorder.trace.Trace
+
+class Mine {
+
+    static int at = Trace.add("program;")
+    static string label = "{Cart.label}!"
+}
+
+void main() {
+    if Trace.log != "conf;cart;named;quiet;program;" {
+        fail 1, "the order of the libraries: {Trace.log}"
+    }
+    if Mine.label != "Total in EUR!" {
+        fail 2, "a value that goes through two libraries: {Mine.label}"
+    }
+    if probe.sorder.named.Named.at == 0 {
+        fail 3, "a library named with no import"
+    }
+    if Top.second != 21 || Base.starts != 1 {
+        fail 4, "a dynamic library that uses another: {Top.second}"
+    }
+    Mode m = Mode.OFF
+    if m == Mode.ON {
+        fail 5, "an enum of a library"
+    }
+}

@@ -1,0 +1,19 @@
+// A failure carries a code and a message, no object (fly-lang/fly#445): up to
+// 0.19.0 it could carry one, which no `handle` could read.
+class C {
+}
+
+class D {
+
+    public D() {
+        fail 1, this
+    }
+}
+
+void both() {
+    fail 1, new C()
+}
+
+void main() {
+    fail new C()
+}

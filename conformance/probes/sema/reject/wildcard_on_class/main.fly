@@ -1,0 +1,5 @@
+// A wildcard import names a namespace, never a class.
+import fly.data.List.*
+
+void main() {
+}

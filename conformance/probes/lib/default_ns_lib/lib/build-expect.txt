@@ -1,0 +1,1 @@
+warning[lib-default-namespace]

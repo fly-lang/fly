@@ -1,0 +1,6 @@
+class Manifest : fly.meta.Manifest {
+    string name = "b"
+    string version = "1.0.0"
+    Dependency[] dependencies = { new Dependency("a", "", "", "", "../a") }
+    Target[] targets = { { name = "b", lib = "static", srcDirs = { "src" } } }
+}

@@ -1,0 +1,2 @@
+util.fly:5:18: error[narrowing]
+'long'

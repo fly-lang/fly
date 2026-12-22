@@ -1,0 +1,2 @@
+main.fly:4:10: error[fail-code-type]
+'uint'

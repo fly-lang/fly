@@ -1,2 +1,0 @@
-'pick' must return a value on every path
-!does not handle

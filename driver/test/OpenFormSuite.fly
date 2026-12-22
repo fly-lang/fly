@@ -1,0 +1,270 @@
+namespace fly.driver.test
+
+import fly.driver.*
+import fly.assert
+import fly.mem
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// OpenFormSuite — the form the optimizer of a link reads, taken out of a
+// library built with --lto (fly-lang/fly#547), on object files written here
+// byte by byte: the three formats on every system. ci/linux/test_lto.sh and
+// ci/windows/test_lto.ps1 do it on the files the compiler writes.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// An object file being written, in memory: `size` bytes, all 0 at first.
+class ObjectBytes {
+
+    pointer buf
+    int size
+
+    public ObjectBytes(const int size) {
+        this.size = size
+        this.buf = mem.alloc(size)
+        int i = 0
+        while i < size {
+            mem.writeByte(this.buf, i, (byte)0)
+            i = i + 1
+        }
+    }
+
+    delete() {
+        mem.free(this.buf, this.size)
+    }
+
+    // The little-endian number `v` on `n` bytes at `at`.
+    void put(const int at, const int n, const long v) {
+        int i = 0
+        while i < n {
+            long b = (v >> (long)(8 * i)) & 255
+            mem.writeByte(this.buf, at + i, (byte)b)
+            i = i + 1
+        }
+    }
+
+    // The bytes of `s` at `at`.
+    void text(const int at, const string s) {
+        int i = 0
+        while i < str.len(s) {
+            mem.writeByte(this.buf, at + i, str.byteAt(s, i))
+            i = i + 1
+        }
+    }
+
+    // The file.
+    string bytes() {
+        return str.fromBytes(this.buf, this.size)
+    }
+}
+
+// bitcodeOf — what `OpenForm` finds in `file`.
+string bitcodeOf(const string file) {
+    OpenForm form = new OpenForm(file)
+    string bc = form.bitcode()
+    delete form
+    return bc
+}
+
+// majorOf — the LLVM `OpenForm` says wrote the bitcode of `file`.
+int majorOf(const string file) {
+    OpenForm form = new OpenForm(file)
+    int major = form.llvmMajor()
+    delete form
+    return major
+}
+
+// payload — eleven bytes that start as LLVM bitcode does, and end with `tail`.
+string payload(const string tail) {
+    ObjectBytes o = new ObjectBytes(11)
+    o.put(0, 4, 3737142082)                 // "BC" 0xC0 0xDE
+    o.text(4, tail)
+    string s = o.bytes()
+    delete o
+    return s
+}
+
+// elfWith — an ELF object with a section `name` that holds `data` at 64, its
+// section headers at 200. `many` writes the counts the way an object with more
+// than 65279 sections does.
+string elfWith(const string name, const string data, const bool many) {
+    ObjectBytes o = new ObjectBytes(392)
+    o.put(0, 4, 1179403647)                 // 0x7F "ELF"
+    o.put(4, 1, 2)
+    o.put(5, 1, 1)
+    o.put(40, 8, 200)
+    o.put(58, 2, 64)
+    if many {
+        o.put(62, 2, 65535)
+        o.put(200 + 32, 8, 3)
+        o.put(200 + 40, 4, 2)
+    } else {
+        o.put(60, 2, 3)
+        o.put(62, 2, 2)
+    }
+    o.text(64, data)
+    o.text(101, name)
+    o.text(112, ".shstrtab")
+    o.put(264, 4, 1)                        // section 1: the one with `data`
+    o.put(264 + 24, 8, 64)
+    o.put(264 + 32, 8, str.len(data))
+    o.put(328, 4, 12)                       // section 2: the names
+    o.put(328 + 24, 8, 100)
+    o.put(328 + 32, 8, 22)
+    string s = o.bytes()
+    delete o
+    return s
+}
+
+// coffWith — a COFF object for `machine` whose second section, `name`, holds
+// `data` after the section headers, where the file ends. `big` writes the header
+// of an object with many sections.
+string coffWith(const int machine, const string name, const string data, const bool big) {
+    int at = 20
+    if big {
+        at = 56
+    }
+    int dataAt = at + 80
+    ObjectBytes o = new ObjectBytes(dataAt + str.len(data))
+    if big {
+        o.put(2, 2, 65535)
+        o.put(4, 2, 2)
+        o.put(6, 2, machine)
+        o.put(44, 4, 2)
+    } else {
+        o.put(0, 2, machine)
+        o.put(2, 2, 2)
+    }
+    o.text(at, ".text")
+    o.text(at + 40, name)
+    o.put(at + 40 + 16, 4, str.len(data))
+    o.put(at + 40 + 20, 4, dataAt)
+    o.text(dataAt, data)
+    string s = o.bytes()
+    delete o
+    return s
+}
+
+// machOWith — a Mach-O object with one segment and the section `sect` of the
+// segment `seg`, which holds `data` at 200, where the file ends.
+string machOWith(const string seg, const string sect, const string data) {
+    ObjectBytes o = new ObjectBytes(200 + str.len(data))
+    o.put(0, 4, 4277009103)                 // 0xFEEDFACF
+    o.put(16, 4, 2)
+    o.put(32, 4, 2)                         // a command that is not a segment
+    o.put(36, 4, 16)
+    o.put(48, 4, 25)                        // LC_SEGMENT_64
+    o.put(52, 4, 152)
+    o.put(48 + 64, 4, 1)
+    o.text(120, sect)
+    o.text(136, seg)
+    o.put(120 + 40, 8, str.len(data))
+    o.put(120 + 48, 4, 200)
+    o.text(200, data)
+    string s = o.bytes()
+    delete o
+    return s
+}
+
+suite OpenFormSuite {
+
+    void elfTest() {
+        case "the section .llvm.lto of an ELF object": {
+            string bc = payload("elf-one")
+            assert.assertStr(bitcodeOf(elfWith(".llvm.lto", bc, false)), bc, 1)
+            assert.assertStr(bitcodeOf(elfWith(".llvm.lto", bc, true)), bc, 2)
+        }
+        case "no such section, or one that does not hold bitcode: nothing": {
+            string bc = payload("elf-two")
+            assert.assertStr(bitcodeOf(elfWith(".rodata", bc, false)), "", 3)
+            assert.assertStr(bitcodeOf(elfWith(".llvm.ltox", bc, false)), "", 4)
+            assert.assertStr(bitcodeOf(elfWith(".llvm.lto", "not bitcode", false)), "", 5)
+        }
+        case "a file cut short: nothing, and no failure": {
+            string whole = elfWith(".llvm.lto", payload("elf-cut"), false)
+            int n = 0
+            while n < str.len(whole) {
+                assert.assertStr(bitcodeOf(str.substring(whole, 0, n)), "", 6)
+                n = n + 7
+            }
+        }
+    }
+
+    void coffTest() {
+        case "the section .flylto of a COFF object, in both headers": {
+            string bc = payload("coffone")
+            assert.assertStr(bitcodeOf(coffWith(34404, ".flylto", bc, false)), bc, 10)     // x86-64
+            assert.assertStr(bitcodeOf(coffWith(43620, ".flylto", bc, false)), bc, 11)     // ARM64
+            assert.assertStr(bitcodeOf(coffWith(34404, ".flylto", bc, true)), bc, 12)
+        }
+        case "another machine, or a file cut short: nothing": {
+            string bc = payload("cofftwo")
+            assert.assertStr(bitcodeOf(coffWith(332, ".flylto", bc, false)), "", 13)
+            string whole = coffWith(34404, ".flylto", bc, true)
+            int n = 0
+            while n < str.len(whole) {
+                assert.assertStr(bitcodeOf(str.substring(whole, 0, n)), "", 14)
+                n = n + 7
+            }
+        }
+    }
+
+    void machOTest() {
+        case "the section __LLVM,__bitcode of a Mach-O object": {
+            string bc = payload("macho-1")
+            assert.assertStr(bitcodeOf(machOWith("__LLVM", "__bitcode", bc)), bc, 20)
+        }
+        case "bitcode with the header LLVM writes for macOS": {
+            ObjectBytes o = new ObjectBytes(24)
+            o.put(0, 4, 186106078)              // 0x0B17C0DE
+            o.put(20, 4, 3737142082)
+            string bc = o.bytes()
+            delete o
+            assert.assertStr(bitcodeOf(machOWith("__LLVM", "__bitcode", bc)), bc, 24)
+        }
+        case "another segment or section, or a file cut short: nothing": {
+            string bc = payload("macho-2")
+            assert.assertStr(bitcodeOf(machOWith("__TEXT", "__bitcode", bc)), "", 21)
+            assert.assertStr(bitcodeOf(machOWith("__LLVM", "__cmdline", bc)), "", 22)
+            string whole = machOWith("__LLVM", "__bitcode", bc)
+            int n = 0
+            while n < str.len(whole) {
+                assert.assertStr(bitcodeOf(str.substring(whole, 0, n)), "", 23)
+                n = n + 7
+            }
+        }
+    }
+
+    void llvmMajorTest() {
+        case "the section that says which LLVM wrote the bitcode (fly-lang/fly#565)": {
+            assert.assertEqI(majorOf(elfWith(".flylto.v", "fly-lto-llvm=22", false)), 22, 40)
+            assert.assertEqI(majorOf(coffWith(34404, ".flyltv", "fly-lto-llvm=23", false)), 23, 41)
+            assert.assertEqI(majorOf(coffWith(43620, ".flyltv", "fly-lto-llvm=100", true)), 100, 42)
+            assert.assertEqI(majorOf(machOWith("__LLVM", "__flyltov", "fly-lto-llvm=9")), 9, 43)
+        }
+        case "no such section, or one that is not a number: the file does not say": {
+            assert.assertEqI(majorOf(elfWith(".llvm.lto", payload("no-mark"), false)), 0, 44)
+            assert.assertEqI(majorOf(elfWith(".flylto.v", "fly-lto-llvm=2x", false)), 0, 45)
+            assert.assertEqI(majorOf(elfWith(".flylto.v", "fly-lto-llvm=22222", false)), 0, 46)
+            assert.assertEqI(majorOf(machOWith("__TEXT", "__flyltov", "fly-lto-llvm=22")), 0, 47)
+            assert.assertEqI(majorOf(elfWith(".flylto.v", "22", false)), 0, 48)
+            assert.assertEqI(majorOf(""), 0, 49)
+        }
+    }
+
+    void otherFilesTest() {
+        case "what is not an object file has no open form": {
+            assert.assertStr(bitcodeOf(""), "", 30)
+            assert.assertStr(bitcodeOf("!<arch>\n"), "", 31)
+            string text = "namespace probe\n"
+            for i in 1..20 {
+                text += "// a line of a source file, not of an object\n"
+            }
+            assert.assertStr(bitcodeOf(text), "", 32)
+            ObjectBytes zeros = new ObjectBytes(4096)
+            assert.assertStr(bitcodeOf(zeros.bytes()), "", 33)
+            delete zeros
+            // bitcode alone, as the object of a program built with --lto is
+            assert.assertStr(bitcodeOf(str.concat(payload("alone--"), text)), "", 34)
+        }
+    }
+}

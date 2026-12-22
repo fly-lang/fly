@@ -1,3 +1,40 @@
+// TCP connections and listeners, UDP datagrams, poll sets, addresses and DNS, over IPv6 and
+// IPv4.
+//
+// ```fly
+// import fly.net.Connection
+// import fly.os.io
+//
+// void main() {
+//     Connection c = new Connection("example.org", 80, 5000)
+//     c.sendStr("HEAD / HTTP/1.1\r\nHost: example.org\r\nConnection: close\r\n\r\n")
+//     io.printLn(c.recvAll())
+//     delete c
+// }
+// ```
+//
+// A socket is an object, and `delete` closes it:
+//
+// | Class | |
+// |---|---|
+// | `Connection` | a TCP connection: sends and receives bytes |
+// | `Listener` | waits for TCP connections on a port |
+// | `UdpSocket` | sends and receives datagrams |
+// | `PollSet` | watches many sockets from one thread |
+//
+// `Socket`, the base of the first three, has the options and the port. An `Address` is a
+// struct. `fly.net.tls` gives a `Connection` whose bytes are encrypted.
+//
+// A socket is blocking: an operation waits until it is done, or until the time set with
+// `setRecvTimeout` and `setSendTimeout` runs out. `setNonBlocking` and a `PollSet` are the
+// other way.
+//
+// **An operation that does not succeed fails with a `NetError`**, the same constant on
+// Windows, Linux and macOS. The end of the data is not a failure: a receive returns `0`, or
+// `""`. The message has the operation, the host or address and the port where there is one,
+// and the system's code, `cannot connect to 'example.org' port 80 (os error 111)`; it never
+// holds what was sent. `WOULD_BLOCK` has a fixed message. Any operation on a socket can fail
+// with `NetError.CLOSED` or `NetError.OTHER`; the entries below name the other constants.
 namespace fly.net
 
 import fly.llvm
@@ -7,8 +44,7 @@ import fly.str
 import fly.data.List
 import fly.error.RuntimeError
 
-// NetError — why an operation on a socket could not be done (fly-lang/fly#451),
-// the same on every system.
+// Why an operation on a socket could not be done, the same on every system.
 public enum NetError {
     // no address for the host name
     NO_HOST = 1,
@@ -16,7 +52,7 @@ public enum NetError {
     REFUSED = 2,
     // the port is taken
     ADDRESS_IN_USE = 3,
-    // the time given to the operation ran out
+    // the time given to the operation ran out (`setRecvTimeout`, `setSendTimeout`, `timeoutMs`)
     TIMED_OUT = 4,
     // a non-blocking socket has nothing to give, or no room, right now
     WOULD_BLOCK = 5,
@@ -24,32 +60,15 @@ public enum NetError {
     CLOSED = 6,
     // any other reason: the message has the system's code
     OTHER = 7,
-    // a text that is not an IPv4 or an IPv6 address
+    // `parseAddress` of a text that is not an IPv4 or an IPv6 address
     BAD_ADDRESS = 8,
-    // a socket that is not in the PollSet
+    // a socket that is not in the `PollSet`
     NOT_WATCHED = 9
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// fly.net — TCP connections and listeners, UDP datagrams, poll sets, addresses and
-// DNS, over IPv4 and IPv6 (fly-lang/fly#481).
-//
-// A socket is an object, and `delete` closes it: a Connection sends and receives, a
-// Listener waits for connections, a UdpSocket exchanges datagrams. Their base,
-// Socket, has the options and the port. fly.net.tls gives a Connection whose bytes
-// are encrypted.
-//
-// The mode is blocking; a PollSet watches many sockets from one thread.
-//
-// An operation that does not succeed FAILS with a NetError (fly-lang/fly#451), the
-// same constant on Windows, Linux and macOS. The end of the data is not a failure:
-// a receive returns 0, or "". Messages name the host and the port, never what was
-// sent.
-//
 // Every option, constant and structure that differs between the systems is in the
 // runtime: this file is one source for all of them. Do not call the socket functions
 // of fly.runtime directly (socket, bind, send…): their signatures are the system's.
-// ─────────────────────────────────────────────────────────────────────────────
 
 // Copy a Fly string into a fresh null-terminated C-string buffer. Duplicated
 // from fly.os.fs by the same convention every os module follows.
@@ -115,42 +134,44 @@ private int flag(const bool on) {
 
 // ── Addresses ────────────────────────────────────────────────────────────────
 
-// Address — the address of a machine, IPv4 or IPv6, without a port. It is only data:
-// nothing to delete. parseAddress, resolve, ipv4, loopback and anyAddress make one.
+// The address of a machine, IPv4 or IPv6, without a port. It is only data: nothing to
+// delete, and it is copied like any struct. `parseAddress`, `resolve`, `ipv4`, `loopback`
+// and `anyAddress` make one.
 public struct Address {
-    // is it an IPv6 address?
+    // whether it is an IPv6 address
     bool v6
-    // the interface of a link-local IPv6 address (fe80::1%3), else 0
+    // the interface of a link-local IPv6 address (the 3 of `fe80::1%3`), else 0
     int scope
-    // the 128 bits of an IPv6 address; an IPv4 one is the low 32 bits of `low`
+    // the first 64 bits of an IPv6 address; 0 for an IPv4 one
     ulong high
+    // the last 64 bits of an IPv6 address; an IPv4 one is the low 32 bits
     ulong low
 }
 
-// ipv4 — the address a.b.c.d. Each part is taken modulo 256.
+// The address a.b.c.d: `net.ipv4(192, 168, 1, 7)`. Each part is taken modulo 256.
 public Address ipv4(const int a, const int b, const int c, const int d) {
     Address res = new Address()
     res.low = ((ulong)(a & 255)) * 16777216 + ((ulong)(b & 255)) * 65536 + (ulong)((c & 255) * 256 + (d & 255))
     return res
 }
 
-// loopback — 127.0.0.1, this machine alone. A server listens here unless it must be
-// reachable from the network: there Windows asks the user about its firewall.
+// `127.0.0.1`, this machine alone. A server listens here unless it must be reachable from
+// the network: there Windows asks the user about its firewall.
 public Address loopback() {
     return ipv4(127, 0, 0, 1)
 }
 
-// anyAddress — every address of this machine, for a Listener or a UdpSocket: IPv6
-// and IPv4 both, or IPv4 alone where the system has no IPv6.
+// Every address of this machine, for a `Listener` or a `UdpSocket`: IPv6 and IPv4 both, or
+// IPv4 alone where the system has no IPv6.
 public Address anyAddress() {
     Address res = new Address()
     res.v6 = true
     return res
 }
 
-// formatAddress — the address as text: "192.168.1.7", "2001:db8::1", "fe80::1%3".
-// IPv6 in the form of RFC 5952: lower case, no leading zeros, the longest run of
-// two or more zero groups as "::".
+// The address as text: `192.168.1.7`, `2001:db8::1`, `fe80::1%3`. IPv6 is written in the form
+// of RFC 5952: lower case, no leading zeros, the longest run of two or more zero groups as
+// `::`.
 public string formatAddress(const Address a) {
     if a.v6 == false {
         ulong v = a.low
@@ -202,9 +223,9 @@ private int groupAt(const Address a, const int i) {
     return (int)((half >> shift) & 65535)
 }
 
-// parseAddress — the address written `s`: IPv4 as four decimal numbers, IPv6 as RFC
-// 4291 writes it ("::", groups, an IPv4 tail, "%3" for the interface). Anything
-// else, a host name too, fails with NetError.BAD_ADDRESS.
+// The address written `s`: IPv4 as four decimal numbers, `192.168.1.7`, and the IPv6 forms of
+// RFC 4291, `2001:db8::1`, `::ffff:1.2.3.4`, `fe80::1%3` with the number of the interface.
+// Anything else, a host name too, fails with `NetError.BAD_ADDRESS`.
 public Address parseAddress(const string s) {
     Address a = new Address()
     if readAddress(s, a) == false {
@@ -457,12 +478,13 @@ private void recordFree(const pointer rec) {
 
 // ── Names ────────────────────────────────────────────────────────────────────
 
-// resolve — every address of `host`, IPv6 and IPv4, in the order the system prefers
-// them, at most 32; the caller deletes the list. An address written as text gives
-// itself, with no query. A name with no address fails with NetError.NO_HOST.
+// Every address of `host`, IPv6 and IPv4, in the order the system prefers them, at most 32;
+// the caller deletes the list. An address written as text gives itself, with no query. A name
+// with no address fails with `NetError.NO_HOST`.
 //
-// With glibc the lookup loads the name service modules at run time, so a --static
-// program may fail to resolve a real host name; "localhost" and the hosts file work.
+// On Linux with glibc the lookup loads the name service modules at run time, so a program
+// built with `--static` may fail to resolve a real host name; `localhost` and the hosts file
+// work.
 public List<Address> resolve(const string host) {
     List<Address> res = new List<Address>()
     Address literal = new Address()
@@ -491,8 +513,8 @@ public List<Address> resolve(const string host) {
     return res
 }
 
-// reverseDns — the host name registered for an address, "" when it has none: that is
-// common, and no failure.
+// The host name registered for an address, `""` when it has none: that is common, and no
+// failure.
 public string reverseDns(const Address a) {
     pointer rec = recordOf(a, 0, false)
     pointer buf = 0
@@ -508,96 +530,96 @@ public string reverseDns(const Address a) {
 
 // ── Socket ───────────────────────────────────────────────────────────────────
 
-// Socket — what a Connection, a Listener and a UdpSocket have in common: the local
-// port and the options. `delete` closes it. An option the system refuses fails with
-// a NetError.
+// What a `Connection`, a `Listener` and a `UdpSocket` have in common: the local port and the
+// options. `delete` closes it. An option the system refuses fails with a `NetError`.
 public abstract class Socket {
 
     protected long sock = -1
 
-    // localPort — the port of this end: the one the system chose when 0 was asked.
+    // The port of this end: the one the system chose when 0 was asked.
     public int localPort() {
         int port = 0
         _, port = this.endOf(0)
         return port
     }
 
-    // localAddress — the address of this end.
+    // The address of this end.
     public Address localAddress() {
         Address a = new Address()
         a, _ = this.endOf(0)
         return a
     }
 
-    // setRecvTimeout — a receive that waits more than `ms` milliseconds fails with
-    // NetError.TIMED_OUT; 0 waits for ever.
+    // A receive, or an `accept`, that waits more than `ms` milliseconds fails with
+    // `NetError.TIMED_OUT`; 0 waits for ever.
     public void setRecvTimeout(const int ms) {
         int rc = 0
         runtime.net_set_recv_timeout(this.sock, ms, rc)
         checked(rc, "set a socket option")
     }
 
-    // setSendTimeout — the same for a send whose peer has stopped reading.
+    // The same for a send whose peer has stopped reading.
     public void setSendTimeout(const int ms) {
         int rc = 0
         runtime.net_set_send_timeout(this.sock, ms, rc)
         checked(rc, "set a socket option")
     }
 
-    // setNonBlocking — when on, an operation that would wait fails at once with
-    // NetError.WOULD_BLOCK. For the sockets of a PollSet.
+    // When on, an operation that would wait fails at once with `NetError.WOULD_BLOCK`. For the
+    // sockets of a `PollSet`.
     public void setNonBlocking(const bool on) {
         int rc = 0
         runtime.net_set_nonblocking(this.sock, flag(on), rc)
         checked(rc, "set a socket option")
     }
 
-    // setNoDelay — TCP_NODELAY: a small write goes at once instead of waiting for
-    // more. For a protocol of requests and answers, where waiting only adds delay.
+    // When on, a small write goes at once instead of waiting for more (`TCP_NODELAY`). For a
+    // protocol of requests and answers, where waiting only adds delay.
     public void setNoDelay(const bool on) {
         int rc = 0
         runtime.net_set_nodelay(this.sock, flag(on), rc)
         checked(rc, "set a socket option")
     }
 
-    // setKeepAlive — SO_KEEPALIVE: the system probes an idle connection, so a peer
-    // that vanished is noticed in the end.
+    // When on, the system probes an idle connection, so a peer that vanished is noticed in the
+    // end (`SO_KEEPALIVE`).
     public void setKeepAlive(const bool on) {
         int rc = 0
         runtime.net_set_keepalive(this.sock, flag(on), rc)
         checked(rc, "set a socket option")
     }
 
-    // setBroadcast — SO_BROADCAST: a UdpSocket may send to a broadcast address.
+    // When on, a `UdpSocket` may send to a broadcast address (`SO_BROADCAST`).
     public void setBroadcast(const bool on) {
         int rc = 0
         runtime.net_set_broadcast(this.sock, flag(on), rc)
         checked(rc, "set a socket option")
     }
 
-    // setLinger — SO_LINGER. On: `delete` waits up to `sec` seconds for the data not
-    // yet sent, and with 0 drops it. Off: the system sends it after the close.
+    // What `delete` does with the data not yet sent (`SO_LINGER`). On: it waits up to `sec`
+    // seconds for it to go, and with 0 drops it. Off: the system sends it after the close.
     public void setLinger(const bool on, const int sec) {
         int rc = 0
         runtime.net_set_linger(this.sock, flag(on), sec, rc)
         checked(rc, "set a socket option")
     }
 
-    // setRecvBuf, setSendBuf — the size of the system's buffers, which it may round.
+    // The size of the system's buffer for what is received, which the system may round.
     public void setRecvBuf(const int bytes) {
         int rc = 0
         runtime.net_set_recvbuf(this.sock, bytes, rc)
         checked(rc, "set a socket option")
     }
 
+    // The size of the system's buffer for what is sent, which the system may round.
     public void setSendBuf(const int bytes) {
         int rc = 0
         runtime.net_set_sendbuf(this.sock, bytes, rc)
         checked(rc, "set a socket option")
     }
 
-    // sockError — the socket's pending error, the system's own code, cleared by
-    // reading it; 0 when there is none.
+    // The socket's pending error, the system's own code, cleared by reading it; 0 when there is
+    // none.
     public int sockError() {
         int v = 0
         runtime.net_sock_error(this.sock, v)
@@ -688,32 +710,38 @@ private void closeKeep(const long s) {
 
 // ── Connection ───────────────────────────────────────────────────────────────
 
-// Connection — a TCP connection, made by `new Connection(…)` or given by
-// Listener.accept(). `delete` closes it. fly.net.tls has one whose bytes are
-// encrypted: code that takes a Connection works with both.
+// A TCP connection, made by `new Connection(…)` or given by `Listener.accept()`. `delete`
+// closes it. `fly.net.tls` has one whose bytes are encrypted: code that takes a `Connection`
+// works with both.
+//
+// - `sendStr` and `sendAll` send everything; `send` makes one attempt.
+// - `recvStr` and `recv` make one receive: what has come, up to the size given.
+// - `recvAll` and `recvUpTo` receive until the peer closes.
+// - `recvExact` receives a number of bytes, over as many receives as it takes.
 public class Connection : Socket {
 
-    // To a host by its name, or by its address as text. Every address of the name is
-    // tried, IPv6 and IPv4 in turn: when one has not answered after 250 ms the next
-    // starts too, and the first to connect wins (RFC 8305). It fails with
-    // NetError.NO_HOST for an unknown name, and as the first address failed when
-    // none answers.
+    // Connects to a host by its name, or by its address as text. Every address of the name is
+    // tried, IPv6 and IPv4 in turn: when one has not answered after 250 ms the next starts too,
+    // and the first to connect wins (RFC 8305). It fails with `NetError.NO_HOST` for an unknown
+    // name, and as the first address failed when none answers.
     //
-    // `timeoutMs` bounds the whole attempt, and then each wait of a receive or a
-    // send: NetError.TIMED_OUT. 0, or none, leaves it to the system.
+    // `timeoutMs` bounds the whole attempt, and then each wait of a receive or a send:
+    // `NetError.TIMED_OUT`. 0 leaves it to the system. The lookup of the name is not bounded.
     public Connection(const string host, const int port, const int timeoutMs) {
         this.reach(resolve(host), port, timeoutMs, host)
     }
 
+    // The same with no limit of time but the system's.
     public Connection(const string host, const int port) {
         this.reach(resolve(host), port, 0, host)
     }
 
-    // To an address.
+    // Connects to an address.
     public Connection(const Address address, const int port, const int timeoutMs) {
         this.reach(listOf(address), port, timeoutMs, formatAddress(address))
     }
 
+    // Connects to an address, with no limit of time but the system's.
     public Connection(const Address address, const int port) {
         this.reach(listOf(address), port, 0, formatAddress(address))
     }
@@ -750,21 +778,22 @@ public class Connection : Socket {
         }
     }
 
-    // peerAddress, peerPort — who is at the other end.
+    // The address of the other end.
     public Address peerAddress() {
         Address a = new Address()
         a, _ = this.endOf(1)
         return a
     }
 
+    // The port of the other end.
     public int peerPort() {
         int port = 0
         _, port = this.endOf(1)
         return port
     }
 
-    // send — ONE attempt to send n bytes: how many went, which may be fewer. Prefer
-    // sendAll unless that is what you want.
+    // ONE attempt to send the `n` bytes at `buf`: returns how many went, which may be fewer.
+    // Prefer `sendAll` unless that is what you want.
     public long send(const pointer buf, const int n) {
         long sent = 0
         runtime.net_send(this.sock, buf, n, sent)
@@ -774,9 +803,9 @@ public class Connection : Socket {
         return sent
     }
 
-    // recv — ONE receive of up to n bytes: how many came, 0 when the peer has closed.
-    // It fails with NetError.TIMED_OUT when the time ran out, WOULD_BLOCK on a
-    // non-blocking socket with nothing to read, CLOSED when the connection broke.
+    // ONE receive of up to `n` bytes into `buf`: returns how many came, 0 when the peer has
+    // closed. It fails with `NetError.TIMED_OUT` when the time ran out, `WOULD_BLOCK` on a
+    // non-blocking socket with nothing to read, `CLOSED` when the connection broke.
     public long recv(const pointer buf, const int n) {
         long got = 0
         runtime.net_recv(this.sock, buf, n, got)
@@ -786,9 +815,9 @@ public class Connection : Socket {
         return got
     }
 
-    // sendAll — all the n bytes. It fails when the peer went away meanwhile. Each
-    // piece is at most 1 MiB, so the length Winsock takes never overflows.
+    // Sends all the `n` bytes at `buf`. It fails when the peer went away meanwhile.
     public void sendAll(const pointer buf, const int n) {
+        // Each piece is at most 1 MiB, so the length Winsock takes never overflows.
         int done = 0
         while done < n {
             int want = n - done
@@ -803,7 +832,7 @@ public class Connection : Socket {
         }
     }
 
-    // sendStr — all the bytes of `data`.
+    // Sends all the bytes of `data`; `""` sends nothing.
     public void sendStr(const string data) {
         int n = str.len(data)
         if n == 0 {
@@ -814,8 +843,8 @@ public class Connection : Socket {
         this.sendAll(buf, n)
     }
 
-    // recvExact — n bytes, over as many receives as it takes. How many came: fewer
-    // than n when the peer closed first.
+    // Receives `n` bytes into `buf`, over as many receives as it takes. Returns how many came:
+    // fewer than `n` when the peer closed first.
     public long recvExact(const pointer buf, const int n) {
         int done = 0
         while done < n {
@@ -828,8 +857,7 @@ public class Connection : Socket {
         return done
     }
 
-    // recvStr — what one receive of up to `max` bytes gives, "" when the peer has
-    // closed.
+    // What one receive of up to `max` bytes gives, `""` when the peer has closed.
     public string recvStr(const int max) {
         if max <= 0 {
             return ""
@@ -847,8 +875,8 @@ public class Connection : Socket {
         return taken(buf, (int)got, max)
     }
 
-    // recvUpTo — everything until the peer closes, at most `limit` bytes. When it
-    // fails, what came before is dropped.
+    // Everything until the peer closes, at most `limit` bytes. When it fails, what came before is
+    // dropped.
     public string recvUpTo(const int limit) {
         if limit <= 0 {
             return ""
@@ -887,21 +915,21 @@ public class Connection : Socket {
         return taken(buf, len, cap)
     }
 
-    // recvAll — everything until the peer closes, at most 64 MiB: a guard against a
-    // peer that never stops.
+    // Everything until the peer closes, at most 64 MiB: a guard against a peer that never stops.
+    // What comes after is not read; `recvUpTo` takes another limit.
     public string recvAll() {
         return this.recvUpTo(67108864)
     }
 
-    // shutdownWrite — nothing more will be sent: the peer sees the end of the data,
-    // and this side can still receive.
+    // Says that nothing more will be sent: the peer sees the end of the data, and this side can
+    // still receive.
     public void shutdownWrite() {
         int rc = 0
         runtime.net_shutdown(this.sock, 1, rc)
         checked(rc, "shut down the socket")
     }
 
-    // shutdownBoth — stop both directions: a receive waiting in another thread ends.
+    // Stops both directions: a receive waiting in another thread ends.
     public void shutdownBoth() {
         int rc = 0
         runtime.net_shutdown(this.sock, 2, rc)
@@ -1116,34 +1144,55 @@ private long nowMs() {
 
 // ── Listener ─────────────────────────────────────────────────────────────────
 
-// Listener — waits for TCP connections on a port. `delete` closes it; the
-// connections it gave stay open.
+// Waits for TCP connections on a port of this machine. `delete` closes it; the connections it
+// gave stay open.
+//
+// ```fly
+// import fly.net
+// import fly.net.Connection
+// import fly.net.Listener
+// import fly.os.io
+//
+// void main() {
+//     Listener l = new Listener(net.loopback(), 0)
+//     Connection client = new Connection(net.loopback(), l.localPort())
+//     client.sendStr("ping")
+//
+//     Connection c = l.accept()
+//     io.printLn(c.recvStr(64))      // ping
+//
+//     delete c
+//     delete client
+//     delete l
+// }
+// ```
 public class Listener : Socket {
 
     int waitMs
 
-    // On an address of this machine: loopback() for this machine alone, anyAddress()
-    // for the network. Port 0 asks the system for a free one, which localPort() tells.
-    // `backlog` connections may wait for accept(), 128 when it is not given. A port that is taken fails with
-    // NetError.ADDRESS_IN_USE.
+    // Listens on an address of this machine: `loopback()` for this machine alone, `anyAddress()`
+    // for the network. Port 0 asks the system for a free one, which `localPort()` tells. Up to
+    // 128 connections may wait for `accept()`. A port that is taken fails with
+    // `NetError.ADDRESS_IN_USE`.
     public Listener(const Address address, const int port) {
         this.sock = listening(address, port, 128)
     }
 
+    // The same, with up to `backlog` connections that wait for `accept()`.
     public Listener(const Address address, const int port, const int backlog) {
         this.sock = listening(address, port, backlog)
     }
 
-    // setRecvTimeout — an accept() that waits more than `ms` milliseconds fails with
-    // NetError.TIMED_OUT; 0 waits for ever. Windows does not bound an accept with the
-    // option of the socket: the wait is made here, the same on every system.
+    // An `accept()` that waits more than `ms` milliseconds fails with `NetError.TIMED_OUT`; 0
+    // waits for ever.
     public void setRecvTimeout(const int ms) {
+        // Windows does not bound an accept with the option of the socket: the wait is made
+        // in accept(), the same on every system.
         this.waitMs = ms
     }
 
-    // accept — wait for a connection, which the caller deletes. A connection is
-    // complete as soon as the system has answered it, so one thread may connect to
-    // its own listener and then accept.
+    // Waits for a connection, which the caller deletes. A connection is complete as soon as the
+    // system has answered it, so one thread may connect to its own listener and then accept.
     public Connection accept() {
         if this.waitMs > 0 && becomes(this.sock, PollSet.READ, this.waitMs) == false {
             fail NetError.TIMED_OUT, "no connection in {this.waitMs} ms"
@@ -1199,23 +1248,25 @@ private Connection overSocket(const long s) {
 
 // ── UdpSocket ────────────────────────────────────────────────────────────────
 
-// UdpSocket — sends and receives UDP datagrams. `delete` closes it.
+// Sends and receives UDP datagrams. `delete` closes it.
 //
 // Four things about UDP no API can hide:
-//   • a datagram may be lost, and two may come in another order: set a receive
-//     timeout, so a lost one fails instead of waiting for ever;
-//   • one longer than the buffer loses its tail. Linux and macOS give the part that
-//     fits, Windows fails: size the buffer to the longest datagram of the protocol;
-//   • an EMPTY datagram is a message like another: a receive of 0 bytes is not the
-//     end of anything;
-//   • there is no connection, so sending to a port nobody listens on succeeds.
+//
+// - A datagram may be lost, and two may come in another order: set a receive timeout, so a
+//   lost one fails instead of waiting for ever.
+// - One longer than the buffer loses its tail. Linux and macOS give the part that fits,
+//   Windows fails: size the buffer to the longest datagram of the protocol.
+// - An EMPTY datagram is a message like another: a receive of 0 bytes is not the end of
+//   anything.
+// - There is no connection, so sending to a port nobody listens on succeeds.
 public class UdpSocket : Socket {
 
     bool dual
 
-    // On an address of this machine; port 0 asks the system for a free one. Use
-    // anyAddress() to send anywhere and receive from anywhere, over IPv6 and IPv4;
-    // ipv4(0, 0, 0, 0) for IPv4 alone, which a broadcast needs.
+    // A socket on an address of this machine; port 0 asks the system for a free one. Use
+    // `anyAddress()` to send anywhere and receive from anywhere, over IPv6 and IPv4;
+    // `ipv4(0, 0, 0, 0)` for IPv4 alone, which a broadcast needs. A port that is taken fails with
+    // `NetError.ADDRESS_IN_USE`.
     public UdpSocket(const Address address, const int port) {
         long s = 0
         bool both = false
@@ -1224,7 +1275,7 @@ public class UdpSocket : Socket {
         this.dual = both
     }
 
-    // sendTo — one datagram of n bytes to an address and a port.
+    // Sends one datagram, the `n` bytes at `buf`, to an address and a port.
     public void sendTo(const pointer buf, const int n, const Address to, const int port) {
         pointer rec = recordOf(to, port, this.dual)
         long sent = 0
@@ -1235,15 +1286,15 @@ public class UdpSocket : Socket {
         }
     }
 
-    // sendStrTo — one datagram with the bytes of `data`; "" sends an empty one.
+    // Sends one datagram with the bytes of `data`; `""` sends an empty one.
     public void sendStrTo(const string data, const Address to, const int port) {
         pointer buf = 0
         llvm.strGetPtr(data, buf)
         this.sendTo(buf, str.len(data), to, port)
     }
 
-    // recvFrom — wait for a datagram of up to n bytes: its size, and the address and
-    // the port it came from.
+    // Waits for a datagram of up to `n` bytes, written at `buf`: returns its size, and the address
+    // and the port it came from.
     public long, Address, int recvFrom(const pointer buf, const int n) {
         pointer rec = 0
         runtime.mem_alloc(28, rec)
@@ -1259,7 +1310,8 @@ public class UdpSocket : Socket {
         return got, from, port
     }
 
-    // recvStrFrom — recvFrom of up to `max` bytes, as a string.
+    // Waits for a datagram of up to `max` bytes: returns its bytes, and the address and the port
+    // it came from.
     public string, Address, int recvStrFrom(const int max) {
         pointer buf = 0
         runtime.str_alloc((ulong)max, buf)
@@ -1279,16 +1331,41 @@ public class UdpSocket : Socket {
 
 // ── PollSet ──────────────────────────────────────────────────────────────────
 
-// PollSet — watches many sockets from one thread, and tells which can be read or
-// written without waiting. The sockets stay the caller's: take one out of the set
-// before deleting it.
+// Watches many sockets from one thread, and tells which can be read or written without
+// waiting. The sockets stay the caller's: take one out of the set before deleting it.
 //
-// A closed peer is reported differently on each system: Linux and macOS mark the
-// socket READ, and the receive that follows gives 0; Windows gives HANGUP alone.
-// Wait for READ, and try the receive when READ, HANGUP or ERROR happened.
+// ```fly
+// import fly.net
+// import fly.net.PollSet
+// import fly.net.UdpSocket
+// import fly.os.io
 //
-// A TLS connection may hold bytes already decrypted that the system knows nothing
-// of: receive until WOULD_BLOCK before waiting on it again.
+// void main() {
+//     UdpSocket a = new UdpSocket(net.loopback(), 0)
+//     UdpSocket b = new UdpSocket(net.loopback(), 0)
+//     PollSet set = new PollSet()
+//     set.add(a, PollSet.READ)
+//     set.add(b, PollSet.READ)
+//
+//     a.sendStrTo("hi", net.loopback(), b.localPort())
+//     set.wait(1000)
+//     if set.isReady(b, PollSet.READ) {
+//         string text = ""
+//         text, _, _ = b.recvStrFrom(100)
+//         io.printLn(text)           // hi
+//     }
+//     delete set
+//     delete a
+//     delete b
+// }
+// ```
+//
+// A closed peer is reported differently on each system: Linux and macOS mark the socket
+// `READ`, and the receive that follows gives 0; Windows gives `HANGUP` alone. Wait for `READ`,
+// and try the receive when `READ`, `HANGUP` or `ERROR` happened.
+//
+// A `TlsConnection` may hold bytes already decrypted that the system knows nothing of: receive
+// until there is nothing more before waiting on it again.
 public class PollSet {
 
     // there is data to receive, or a connection to accept
@@ -1306,6 +1383,7 @@ public class PollSet {
     pointer entries
     int cap
 
+    // An empty set.
     public PollSet() {
         this.socks = new List<Socket>()
         this.cap = 8
@@ -1314,13 +1392,13 @@ public class PollSet {
         this.entries = p
     }
 
-    // count — how many sockets are watched.
+    // How many sockets are in the set.
     public int count() {
         return (int)this.socks.size()
     }
 
-    // add — watch `s` for `events`: PollSet.READ, PollSet.WRITE, or both with `|`. With
-    // 0 it stays in the set and nothing is watched, errors neither, until set().
+    // Watches `s` for `events`: `PollSet.READ`, `PollSet.WRITE`, or both with `|`. With 0 it stays
+    // in the set and nothing is watched, errors neither, until `set`.
     public void add(const Socket s, const int events) {
         int n = this.count()
         if n == this.cap {
@@ -1333,7 +1411,8 @@ public class PollSet {
         this.watch(n, events)
     }
 
-    // set — watch `s`, which is in the set, for `events` instead.
+    // Watches `s`, which is in the set, for `events` instead. A socket that is not there fails with
+    // `NetError.NOT_WATCHED`.
     public void set(const Socket s, const int events) {
         this.watch(this.placeOf(s), events)
     }
@@ -1349,7 +1428,8 @@ public class PollSet {
         mem.writeInt(this.entries, i * 16 + 12, 0)
     }
 
-    // remove — stop watching `s`. The last socket takes its place.
+    // Stops watching `s`. The last socket of the set takes its place. A socket that is not there
+    // fails with `NetError.NOT_WATCHED`.
     public void remove(const Socket s) {
         int i = this.placeOf(s)
         int last = this.count() - 1
@@ -1360,9 +1440,9 @@ public class PollSet {
         this.socks.remove(last)
     }
 
-    // wait — until something happens to a socket of the set, at most `timeoutMs`
-    // milliseconds: 0 does not wait, a negative number waits for ever. To how many
-    // sockets something happened: 0 when the time ran out.
+    // Waits until something happens to a socket of the set, at most `timeoutMs` milliseconds: 0
+    // does not wait, a negative number waits for ever. Returns to how many sockets something
+    // happened: 0 when the time ran out, and at once for an empty set.
     public int wait(const int timeoutMs) {
         int n = this.count()
         if n == 0 {
@@ -1376,18 +1456,20 @@ public class PollSet {
         return rc
     }
 
-    // isReady — did one of `events` happen to `s` in the last wait?
+    // `true` when one of `events` happened to `s` in the last `wait`. A socket that is not in the
+    // set fails with `NetError.NOT_WATCHED`.
     public bool isReady(const Socket s, const int events) {
         return (this.happened(this.placeOf(s)) & events) != 0
     }
 
-    // socketAt, happened — socket i of the set, from 0, and what happened to it in the
-    // last wait: to go through a large set once. An index out of range fails with
-    // RuntimeError.INDEX.
+    // Socket `i` of the set, from 0: with `happened`, to go through a large set once. An index out
+    // of range fails with `RuntimeError.INDEX`.
     public Socket socketAt(const int i) {
         return this.socks.get(i)
     }
 
+    // What happened to socket `i` in the last `wait`: the events, together with `|`, or 0. An index
+    // out of range fails with `RuntimeError.INDEX`.
     public int happened(const int i) {
         if i < 0 || i >= this.count() {
             fail RuntimeError.INDEX, "poll entry out of range"

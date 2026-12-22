@@ -6,6 +6,7 @@ import fly.compiler.ast.ASTStmt
 import fly.compiler.ast.ASTStmtKind
 import fly.compiler.ast.ASTVisitor
 
+// `test { … }`: statements compiled only in test mode and left out otherwise.
 public class ASTTestStmt : ASTStmt {
 
     ASTBlockStmt body

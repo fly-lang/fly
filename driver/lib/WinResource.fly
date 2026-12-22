@@ -10,6 +10,7 @@ import fly.str
 // manifest. Nothing in it depends on the date, the machine or the user.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// A `.res` file being written, in memory: add the resources, then take `bytes`.
 public class WinResource {
 
     // The longest text of a version field, in UTF-16 units: a version resource holds
@@ -38,6 +39,7 @@ public class WinResource {
         return str.fromBytes(this.buf, this.len)
     }
 
+    // One byte, the low one of `v`. The buffer doubles when it is full.
     void put8(const int v) {
         if this.len == this.cap {
             this.cap = this.cap * 2
@@ -47,6 +49,7 @@ public class WinResource {
         this.len = this.len + 1
     }
 
+    // Two bytes, the low one first, as everything in the file.
     void put16(const int v) {
         this.put8(v)
         this.put8(v >> 8)
@@ -57,6 +60,7 @@ public class WinResource {
         this.put16(v >> 16)
     }
 
+    // Zeros up to the next multiple of 4 bytes, where every entry and every node starts.
     void align4() {
         while this.len % 4 != 0 {
             this.put8(0)
@@ -124,6 +128,7 @@ public class WinResource {
         return this.len
     }
 
+    // Writes the size of the data into the header, now that it is known.
     void endEntry(const int start) {
         this.patch32(start - 32, this.len - start)
         this.align4()
@@ -173,6 +178,7 @@ public class WinResource {
         return start
     }
 
+    // Writes the size of the node, its children included, where it starts.
     void endNode(const int start) {
         this.patch16(start, this.len - start)
     }

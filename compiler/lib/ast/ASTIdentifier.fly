@@ -4,14 +4,14 @@ import fly.compiler.basic.SourceLocation
 import fly.compiler.ast.ASTExpr
 import fly.compiler.ast.ASTExprKind
 import fly.compiler.ast.ASTType
-import fly.compiler.ast.ASTVar
 import fly.compiler.ast.ASTVisitor
 import fly.data.List
 
+// A single name, not yet resolved: a variable, a function, a type or the first segment of a
+// namespace.
 public class ASTIdentifier : ASTExpr {
 
     string name
-    ASTVar var
     List<ASTType> typeArgs   // `pick<int>` as a value (fly-lang/fly#384)
 
     public ASTIdentifier(const SourceLocation loc, const string name) {
@@ -30,17 +30,8 @@ public class ASTIdentifier : ASTExpr {
     public string getName() {
         return this.name
     }
-    public ASTVar getVar() {
-        return this.var
-    }
-    public void setVar(const ASTVar v) {
-        this.var = v
-    }
     public List<ASTType> getTypeArgs() {
         return this.typeArgs
-    }
-    public void addTypeArg(const ASTType ta) {
-        this.typeArgs.add(ta)
     }
 
     public void accept(const ASTVisitor v) {

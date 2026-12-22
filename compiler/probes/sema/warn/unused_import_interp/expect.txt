@@ -1,5 +1,0 @@
-main.fly:2:1: warning: unused import 'fly.math'
-main.fly:5:1: warning: unused import 'fly.str'
-!'fly.error.RuntimeError'
-!'fly.os.io'
-!'fly.os.path'

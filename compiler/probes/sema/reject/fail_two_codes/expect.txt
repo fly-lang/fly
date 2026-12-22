@@ -1,1 +1,0 @@
-fail takes at most one code

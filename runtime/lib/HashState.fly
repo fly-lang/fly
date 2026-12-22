@@ -7,17 +7,20 @@ import fly.llvm
 //
 // env_init draws it once, from the system's random source, before main runs and
 // before any thread starts; the code the compiler emits for slotHashT and
-// slotHashAtT reads it with hash_seed and mixes it into every hash, so keys
-// cannot be chosen to collide in one probe chain (HashDoS). Until env_init runs
+// slotHashAtT reads it (hash_seed, or where hash_seed_cell says it is) and mixes
+// it into every hash, so keys cannot be chosen to collide in one probe chain (HashDoS). Until env_init runs
 // (a library called by a host that is not Fly) it is 0: the hash still works,
 // with fixed keys.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// Holds the key, one for the whole program.
 class HashState {
     static ulong seed = 0
+    static pointer cell = 0         // 8 bytes with the key, for the code that reads it without a call
     public HashState() { }
 }
 
+// The key, for the hash code the compiler emits.
 public void hash_seed(ulong out) {
     out = HashState.seed
 }
@@ -28,6 +31,36 @@ public void hash_seed(ulong out) {
 // key back after.
 public void hash_set_seed(const ulong seed) {
     HashState.seed = seed
+    if HashState.cell != 0 {
+        llvm.ptrPokeLong(HashState.cell, 0, (long)seed)
+    }
+}
+
+// hash_seeded — asked by a table in a method of its generic class: does the hash()
+// of its key type hold the key of the process already? The compiler answers the call
+// itself, from the type (true for the built-in hash of a number, a string, a struct;
+// false for a class or an interface, whose hash() the program writes), so a table
+// mixes the key in only when it must (fly-lang/fly#545). This body answers for code
+// built by an earlier compiler: false, mix always.
+public void hash_seeded(bool out) {
+    out = false
+}
+
+// hash_seed_cell — where the key is, for the hash code the compiler emits in an
+// optimized module (fly-lang/fly#545): it asks once and then reads the 8 bytes,
+// where hash_seed was a call for every hash. Made on the first call, never freed;
+// hash_init and hash_set_seed keep it equal to the key.
+public void hash_seed_cell(pointer out) {
+    if HashState.cell == 0 {
+        pointer c = 0
+        fly.runtime.malloc(8, c)
+        if c == 0 {
+            fly.runtime.mem_oom()
+        }
+        llvm.ptrPokeLong(c, 0, (long)HashState.seed)
+        HashState.cell = c
+    }
+    out = HashState.cell
 }
 
 // hash_init — the key from 8 random bytes (rand_fill, one per system). If the
@@ -48,4 +81,7 @@ public void hash_init() {
     }
     fly.runtime.free(buf)
     HashState.seed = (ulong)bits
+    if HashState.cell != 0 {
+        llvm.ptrPokeLong(HashState.cell, 0, bits)
+    }
 }

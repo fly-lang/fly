@@ -1,0 +1,2 @@
+--lib
+--emit-ll

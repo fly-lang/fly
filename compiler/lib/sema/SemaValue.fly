@@ -20,6 +20,7 @@ import fly.data.List
 // for now (deferred until a consumer needs them).
 // ─────────────────────────────────────────────────────────────────────────────
 
+// Its type is the one the literal has on its own; what it is assigned to may convert it.
 public class SemaValue : SemaExpr {
 
     ASTValue valueAst
@@ -34,6 +35,7 @@ public class SemaValue : SemaExpr {
     }
 }
 
+// `true` or `false`.
 public class SemaBoolValue : SemaValue {
 
     bool value
@@ -51,6 +53,7 @@ public class SemaBoolValue : SemaValue {
     }
 }
 
+// An integer literal, an int or a long.
 public class SemaIntValue : SemaValue {
 
     string value   // the integer literal text
@@ -68,6 +71,7 @@ public class SemaIntValue : SemaValue {
     }
 }
 
+// A literal with a point or an exponent, a double.
 public class SemaFloatValue : SemaValue {
 
     string value   // the float literal text
@@ -85,29 +89,7 @@ public class SemaFloatValue : SemaValue {
     }
 }
 
-public class SemaComplexValue : SemaValue {
-
-    string realPart
-    string imagPart
-
-    public SemaComplexValue(const ASTNumberValue ast, const SemaType type,
-                            const string realPart, const string imagPart) {
-        super(ast, type)
-        this.realPart = realPart
-        this.imagPart = imagPart
-    }
-
-    public string getReal() {
-        return this.realPart
-    }
-    public string getImag() {
-        return this.imagPart
-    }
-    public void accept(const SemaVisitor v) {
-        v.visit(this)
-    }
-}
-
+// A string literal, with its escapes already decoded.
 public class SemaStringValue : SemaValue {
 
     string value
@@ -125,6 +107,7 @@ public class SemaStringValue : SemaValue {
     }
 }
 
+// An array literal: its type is the array's, not the element's.
 public class SemaArrayValue : SemaValue {
 
     // Elements are held as SemaExpr (SemaValue *is* a SemaExpr), not SemaValue:
@@ -189,6 +172,8 @@ public class SemaStructValue : SemaValue {
     }
 }
 
+// `null`. Its type is null: it fits any class and any function type. Where it stands for
+// the address 0 of a `pointer` it has that type.
 public class SemaNullValue : SemaValue {
     public SemaNullValue(const ASTNullValue ast, const SemaType type) {
         super(ast, type)

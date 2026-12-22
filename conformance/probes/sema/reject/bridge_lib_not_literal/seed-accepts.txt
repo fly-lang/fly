@@ -1,0 +1,1 @@
+The 0.23.0 seed accepts a CLang library that is not a literal (fly-lang/fly#561).

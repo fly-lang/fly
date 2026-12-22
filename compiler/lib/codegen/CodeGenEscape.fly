@@ -36,6 +36,8 @@ import fly.data.List
 // such an assumption is kept only by the outermost of them.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// One question on one variable: it counts the reads of `target` that keep its value, and notes
+// whether one lets it go.
 public class CodeGenEscape : SemaVisitor {
 
     CodeGenModule cgm
@@ -237,16 +239,19 @@ public class CodeGenEscape : SemaVisitor {
 
     // ── the walk ──────────────────────────────────────────────────────────────
 
+    // The expression, when there is one: null is accepted, for the optional parts of a node.
     void walk(const SemaExpr e) {
         if e != null {
             e.accept(this)
         }
     }
+    // The statement, when there is one: null is accepted, as in `walk`.
     void walkStmt(const SemaStmt s) {
         if s != null {
             s.accept(this)
         }
     }
+    // Every statement of the list, which may be null.
     void walkStmts(const List<SemaStmt> l) {
         if l == null {
             return
@@ -257,6 +262,7 @@ public class CodeGenEscape : SemaVisitor {
             i = i + 1
         }
     }
+    // Every expression of the list, which may be null.
     void walkExprs(const List<SemaExpr> l) {
         if l == null {
             return
@@ -267,6 +273,7 @@ public class CodeGenEscape : SemaVisitor {
             i = i + 1
         }
     }
+    // The condition and the body of each `elsif` or `case`; the list may be null.
     void walkRules(const List<SemaRuleStmt> l) {
         if l == null {
             return
@@ -285,6 +292,7 @@ public class CodeGenEscape : SemaVisitor {
             this.leaves = true
         }
     }
+    // Whether the call was already looked at; if not, it is from now on.
     bool seenCall(const SemaCall c) {
         int i = 0
         while i < this.seen.size() {
@@ -310,6 +318,7 @@ public class CodeGenEscape : SemaVisitor {
     public void visit(const SemaReturnStmt node) {
         this.walk(node.getExpr())
     }
+    // The condition and every branch: which one runs is not known here.
     public void visit(const SemaIfStmt node) {
         this.walk(node.getCond())
         this.walkStmt(node.getThen())
@@ -321,6 +330,7 @@ public class CodeGenEscape : SemaVisitor {
         this.walkRules(node.getCases())
         this.walkStmt(node.getDefault())
     }
+    // The four parts of the loop, each looked at once.
     public void visit(const SemaLoopStmt node) {
         this.walkStmts(node.getInit())
         this.walk(node.getCond())
@@ -409,14 +419,12 @@ public class CodeGenEscape : SemaVisitor {
         this.walk(node.getExpr())
     }
     public void visit(const SemaEnumEntry node) { }
-    public void visit(const SemaEnumList node) { }
     public void visit(const SemaEnumAccessor node) { }
 
     // values
     public void visit(const SemaBoolValue node) { }
     public void visit(const SemaIntValue node) { }
     public void visit(const SemaFloatValue node) { }
-    public void visit(const SemaComplexValue node) { }
     public void visit(const SemaStringValue node) { }
     public void visit(const SemaArrayValue node) {
         this.walkExprs(node.getValues())
@@ -427,9 +435,12 @@ public class CodeGenEscape : SemaVisitor {
     public void visit(const SemaNullValue node) { }
 
     // variable references
+    // The variable on its own, not as an argument or a callee (those never get here): it lets the
+    // value go.
     public void visit(const SemaLocalVar node) {
         this.read(node)
     }
+    // As for a local.
     public void visit(const SemaParam node) {
         this.read(node)
     }

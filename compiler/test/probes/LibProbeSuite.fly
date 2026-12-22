@@ -11,7 +11,7 @@ import fly.data.List
 // ─────────────────────────────────────────────────────────────────────────────
 // LibProbeSuite — the library boundary: a package archive and its .fly.h on
 // one side, a program that imports it through -L on the other
-// (compiler/probes/lib; it was the lib_probes part of ci/*/test_abi,
+// (conformance/probes/lib; it was the lib_probes part of ci/*/test_abi,
 // fly-lang/fly#305).
 //
 // The other suites compile a program and everything it uses in one go, so they
@@ -21,10 +21,20 @@ import fly.data.List
 //   lib/       compiled with --lib -> object + .fly.h; lib_<x>/ when there are
 //              several, each in a directory of its own with its own -L
 //              (fly-lang/fly#287);
+//              lib/uses-libs.txt, when present (in dyn/ too): it is built with
+//              the -L of the libraries before it, by name, the dynamic ones
+//              first (fly-lang/fly#529);
+//              lib/build-expect.txt, when present (in dyn/ too): what the output of
+//              its build must hold, in the form of the sema probes (expectMissing):
+//              the warnings a library gets (fly-lang/fly#564);
 //              lib/header-expect.txt, when present: fragments its .fly.h must hold
 //              (`!fragment`: must not), fly-lang/fly#317;
 //              lib/headers-only.txt, when present: the archive is dropped and
 //              the directory gives its headers alone (fly-lang/fly#439);
+//              lib/header-first-line.txt, when present: the first line of each
+//              header written, its `// fly-abi` line, becomes the line the file
+//              holds, or goes when it is empty (fly-lang/fly#561: a header the
+//              compiler must refuse);
 //   dyn/       (or dyn_<x>/) compiled with --lib-dyn instead: a dynamic library
 //              and its .fly.h, written next to the program, where a program
 //              looks for its dynamic libraries on every system (fly-lang/fly#289);
@@ -33,8 +43,13 @@ import fly.data.List
 //              distinct code, so a mismatch names the clause that broke;
 //              prog/expect-stderr.txt, when present, a fragment its run must
 //              print on stderr (fly-lang/fly#290: the end-of-main report);
+//              prog/expect-exit.txt, when present, the exit code of its run, 0
+//              otherwise (fly-lang/fly#529: a library that fails to start);
+//              prog/expect-compile.txt, when present: the program must NOT
+//              compile, and the compiler's output holds each of its lines;
 //   reject_<x>/  a program that must NOT compile against the same libraries,
-//              and expect.txt with a fragment of its diagnostic (fly-lang/fly#292);
+//              and expect.txt naming its diagnostic, in the form of the sema probes
+//              (expectMissing; fly-lang/fly#292);
 //   suite/     built with --test against them; its cases must pass.
 //
 // --lib writes the library's object under the bare name; it is given the
@@ -129,6 +144,49 @@ string headerExpect(const string srcDir, const string libDir, const string sub) 
     return why
 }
 
+// buildExpect — <lib source>/build-expect.txt, when present: what the output `text` of the
+// library's build must hold (expectMissing). Returns "" or what is wrong.
+string buildExpect(const string srcDir, const string text, const string sub) {
+    string want = path.join(srcDir, "build-expect.txt")
+    if fs.exists(want) == false {
+        return ""
+    }
+    List<string> lines = fileLines(want)
+    string why = expectMissing(text, lines)
+    delete lines
+    if str.isEmpty(why) {
+        return ""
+    }
+    return "{sub}: {why}"
+}
+
+// editFirstLines — <lib source>/header-first-line.txt, when present: the first line
+// of every header written into `libDir` is replaced by the line it holds, or
+// removed when it holds none.
+void editFirstLines(const string srcDir, const string libDir) {
+    string edit = path.join(srcDir, "header-first-line.txt")
+    if fs.exists(edit) == false {
+        return
+    }
+    string line = str.trim(readText(edit))
+    List<string> files = headerFiles(libDir)
+    for f in files {
+        string text = readText(f)
+        bool found = false
+        int nl = 0
+        found, nl = str.find(text, "\n")
+        string rest = ""
+        if found {
+            rest = str.substring(text, nl + 1, str.len(text))
+        }
+        if str.isEmpty(line) == false {
+            rest = "{line}\n{rest}"
+        }
+        fs.writeStr(f, rest, 420)
+    }
+    delete files
+}
+
 // dynName — the file of a dynamic library called `stem` on this host.
 string dynName(const string stem) {
     if onWindows() {
@@ -138,6 +196,15 @@ string dynName(const string stem) {
         return str.concat(stem, ".dylib")
     }
     return str.concat(stem, ".so")
+}
+
+// addUsedLibs — the options of the libraries built so far, for the one in `srcDir` when it uses them.
+void addUsedLibs(const string srcDir, const List<string> libArgs, List<string> args) {
+    if fs.exists(path.join(srcDir, "uses-libs.txt")) {
+        for a in libArgs {
+            args.add(a)
+        }
+    }
 }
 
 // buildLibs — every library of the probe, each added to `libArgs` as a -L.
@@ -169,6 +236,7 @@ string buildLibs(const string fly, const string src, const string dir, const str
                 args.add(dir)
                 args.add("--src-dir")
                 args.add(path.join(src, sub))
+                addUsedLibs(path.join(src, sub), libArgs, args)
                 args.add("-L")
                 args.add(stdLib)
                 code, out, err = run(fly, args, dir, sub)
@@ -178,6 +246,7 @@ string buildLibs(const string fly, const string src, const string dir, const str
                 } elsif fs.exists(path.join(dir, dynName(libStem))) == false || hasHeader(dir) == false {
                     why = str.concat(str.concat("--lib-dyn ", sub), " produced no library or no header")
                 } else {
+                    why = buildExpect(path.join(src, sub), str.concat(out, err), sub)
                     libArgs.add("-L")
                     libArgs.add(dir)
                 }
@@ -192,6 +261,7 @@ string buildLibs(const string fly, const string src, const string dir, const str
                 args.add(libDir)
                 args.add("--src-dir")
                 args.add(path.join(src, sub))
+                addUsedLibs(path.join(src, sub), libArgs, args)
                 code, out, err = run(fly, args, dir, sub)
                 string bare = path.join(libDir, libStem)
                 string archive = str.concat(bare, ".a")
@@ -210,7 +280,11 @@ string buildLibs(const string fly, const string src, const string dir, const str
                     if fs.exists(archive) == false || hasHeader(libDir) == false {
                         why = str.concat(str.concat("--lib ", sub), " produced no archive or no header")
                     } else {
-                        why = headerExpect(path.join(src, sub), libDir, sub)
+                        why = buildExpect(path.join(src, sub), str.concat(out, err), sub)
+                        if str.isEmpty(why) {
+                            why = headerExpect(path.join(src, sub), libDir, sub)
+                        }
+                        editFirstLines(path.join(src, sub), libDir)
                         if fs.exists(path.join(path.join(src, sub), "headers-only.txt")) {
                             quiet.del(archive)
                         }
@@ -278,7 +352,21 @@ string libProbe(const string fly, const string stdLib, const string src, const s
         code, text = compileWith(fly, extra, libArgs, stdLib, dir, "compile")
         delete extra
         string exe = path.join(dir, exeName(stem))
-        if code != 0 || fs.exists(exe) == false {
+        string expectCompile = path.join(path.join(src, "prog"), "expect-compile.txt")
+        if fs.exists(expectCompile) {
+            // a program the libraries must make the compiler refuse
+            if code == 0 {
+                why = "program compiled, expected it to be refused"
+            }
+            List<string> want = fileLines(expectCompile)
+            for w in want {
+                if str.isEmpty(why) && str.isEmpty(w) == false && str.contains(text, w) == false {
+                    why = "the compiler's output lacks: {w}"
+                    show(text, 8)
+                }
+            }
+            delete want
+        } elsif code != 0 || fs.exists(exe) == false {
             why = "program, exit {code}"
             show(text, 8)
         } else {
@@ -287,9 +375,13 @@ string libProbe(const string fly, const string stdLib, const string src, const s
             string err = ""
             code, out, err = run(exe, none, dir, "run")
             delete none
-            if code != 0 {
-                why = str.concat("exit {code}",
-                        " - the two sides of the library boundary disagree")
+            string wantCode = "0"
+            string expectExit = path.join(path.join(src, "prog"), "expect-exit.txt")
+            if fs.exists(expectExit) {
+                wantCode = str.trim(readText(expectExit))
+            }
+            if str.equals("{code}", wantCode) == false {
+                why = "exit {code}, expected {wantCode} - the two sides of the library boundary disagree"
                 show(str.concat(out, err), 8)
             } else {
                 // prog/expect-stderr.txt: a fragment the run must print on stderr
@@ -314,7 +406,8 @@ string libProbe(const string fly, const string stdLib, const string src, const s
             string sub = subs.get(i)
             if str.startsWith(sub, "reject_") {
                 string rej = path.join(src, sub)
-                string expect = str.trim(readText(path.join(rej, "expect.txt")))
+                List<string> want = fileLines(path.join(rej, "expect.txt"))
+                string expect = want.get(0)
                 List<string> extra = new List<string>()
                 extra.add("--src-dir")
                 extra.add(rej)
@@ -323,10 +416,11 @@ string libProbe(const string fly, const string stdLib, const string src, const s
                 delete extra
                 if code == 0 {
                     why = str.concat(sub, str.concat(" - ACCEPTED (expected: ", str.concat(expect, ")")))
-                } elsif str.contains(text, expect) == false {
-                    why = str.concat(sub, str.concat(" - WRONG MSG (expected: ", str.concat(expect, ")")))
+                } elsif str.isEmpty(expectMissing(text, want)) == false {
+                    why = "{sub} - WRONG MSG ({expectMissing(text, want)})"
                     show(text, 5)
                 }
+                delete want
             }
             i = i + 1
         }
@@ -375,7 +469,7 @@ string libProbes() {
     string stdLib = flyLib(fly)
     string root = probeRoot("lib")
     List<string> names = entryNames(root, true)
-    string failed = ""
+    string failed = noProbes(root, names)
     int i = 0
     while i < names.size() {
         string name = names.get(i)

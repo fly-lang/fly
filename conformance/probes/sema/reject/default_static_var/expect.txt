@@ -1,0 +1,2 @@
+main.fly:6:23: error[default-value-not-constant]
+'b'

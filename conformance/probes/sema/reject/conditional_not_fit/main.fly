@@ -1,0 +1,7 @@
+byte pick(const bool c) {
+    byte b = c ? 1 : 300
+    return b
+}
+
+void main() {
+}

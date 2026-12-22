@@ -1,0 +1,99 @@
+namespace fly.test.lang
+
+import fly.assert
+import fly.llvm
+
+// ─────────────────────────────────────────────────────────────────────────────
+// IntrinsicsSuite — the functions of fly.llvm that the standard library does not
+// call yet, lowered by the code generator like the others (fly-lang/fly#568):
+// bswap and bitreverse on a long, sqrtf, fabsf, floorf and ceilf on a float.
+//
+// The inputs come from parameters, so the optimizer cannot fold the calls away.
+//
+// Assert codes: 1xx bswap, 2xx bitreverse, 3xx the float functions.
+// ─────────────────────────────────────────────────────────────────────────────
+
+long inBswap(const long n) {
+    long r = 0
+    llvm.bswap(n, r)
+    return r
+}
+
+long inBitreverse(const long n) {
+    long r = 0
+    llvm.bitreverse(n, r)
+    return r
+}
+
+float inSqrtf(const float x) {
+    float r = 0.0
+    llvm.sqrtf(x, r)
+    return r
+}
+
+float inFabsf(const float x) {
+    float r = 0.0
+    llvm.fabsf(x, r)
+    return r
+}
+
+float inFloorf(const float x) {
+    float r = 0.0
+    llvm.floorf(x, r)
+    return r
+}
+
+float inCeilf(const float x) {
+    float r = 0.0
+    llvm.ceilf(x, r)
+    return r
+}
+
+suite IntrinsicsSuite {
+
+    void bswapTest() {
+        case "the lowest byte becomes the highest": {
+            assert.assertEqL(inBswap(1), (long)1 << 56, 101)
+        }
+        case "the eight bytes in the reverse order": {
+            // 0x0102030405060708 → 0x0807060504030201
+            assert.assertEqL(inBswap(72623859790382856), 578437695752307201, 102)
+        }
+        case "twice is the value again, the sign included": {
+            assert.assertEqL(inBswap(inBswap(-123456789)), -123456789, 103)
+            assert.assertEqL(inBswap(-1), -1, 104)
+            assert.assertEqL(inBswap(0), 0, 105)
+        }
+    }
+
+    void bitreverseTest() {
+        case "the lowest bit becomes the sign bit": {
+            assert.assertEqL(inBitreverse(1), (long)1 << 63, 201)
+            assert.assertEqL(inBitreverse(2), (long)1 << 62, 202)
+        }
+        case "twice is the value again": {
+            assert.assertEqL(inBitreverse(inBitreverse(987654321)), 987654321, 203)
+            assert.assertEqL(inBitreverse(-1), -1, 204)
+            assert.assertEqL(inBitreverse(0), 0, 205)
+        }
+    }
+
+    void floatTest() {
+        case "sqrtf": {
+            assert.assertApprox((double)inSqrtf(2.25), 1.5, 301)
+            assert.assertApprox((double)inSqrtf(16.0), 4.0, 302)
+        }
+        case "fabsf": {
+            assert.assertApprox((double)inFabsf((float)-3.5), 3.5, 303)
+            assert.assertApprox((double)inFabsf(3.5), 3.5, 304)
+        }
+        case "floorf": {
+            assert.assertApprox((double)inFloorf((float)-1.5), -2.0, 305)
+            assert.assertApprox((double)inFloorf(2.75), 2.0, 306)
+        }
+        case "ceilf": {
+            assert.assertApprox((double)inCeilf(1.25), 2.0, 307)
+            assert.assertApprox((double)inCeilf((float)-1.75), -1.0, 308)
+        }
+    }
+}

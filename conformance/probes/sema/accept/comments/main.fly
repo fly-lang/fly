@@ -1,0 +1,18 @@
+// A line comment ends with its line, even after a backslash: \
+int one() {
+    return 1
+}
+
+/* A block comment
+   spans lines. */
+
+// A comment right above a declaration documents it.
+int two() {
+    return one() + 1 // a comment after code
+}
+
+void main() {
+    if two() != 2 {
+        fail 1, "the line after the backslash was read as a comment"
+    }
+}

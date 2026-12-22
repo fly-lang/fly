@@ -1,0 +1,2 @@
+main.fly:12:16: error[method-without-this]
+'own'

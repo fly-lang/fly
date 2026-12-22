@@ -1,1 +1,0 @@
-only an abstract class declares one

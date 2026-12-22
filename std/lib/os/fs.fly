@@ -1,3 +1,45 @@
+// Files and directories.
+//
+// ```fly
+// import fly.os.fs
+// import fly.os.fs.FsError
+//
+// fs.dirCreateAll("out", 493)                     // 493 is 0755
+// fs.writeStr("out/report.txt", "done\n", 420)    // 420 is 0644
+// string text = ""
+// handle {
+//     text = fs.readStr("conf")
+// }
+// if error {
+//     if error.code == FsError.NOT_FOUND {
+//         text = "defaults"
+//     } else {
+//         fail error
+//     }
+// }
+// ```
+//
+// **Failures.** An operation that cannot do its work fails with an `FsError`, the same on every
+// system: a missing file is `NOT_FOUND` on Windows, Linux and macOS. The message names the
+// operation, the path and the system's own code: `cannot write 'out/report.txt' (os error 3)`.
+// Each function names the constants a caller usually tells apart; any operation on a path can
+// also fail with `ACCESS_DENIED`, with `NOT_A_DIRECTORY` when a part of the path is a file, and
+// with `OTHER`. The questions `exists`, `isFile` and `isDir` answer a `bool` and never fail.
+//
+// **Text and bytes.** On Windows `read`, `readStr`, `write`, `writeStr`, `append` and
+// `appendStr` work in the text mode of the system: a read turns `\r\n` into `\n` and stops at a
+// `0x1A` byte, a write turns every `\n` into `\r\n`. For source text that is harmless; a
+// tarball, an image or any other exact payload is damaged with no failure. `readBytes`,
+// `writeBytes`, `copy` and a `File` move the bytes as they are. Linux and macOS never convert
+// anything.
+//
+// **Permissions.** `perm` and `mode` are the bits of Unix: 420 is `0644`, 493 is `0755`. They
+// count when the file or the directory is created, less the umask of the process; one that
+// exists keeps its own. On Windows only the owner's write bit (128) of a file counts: without it
+// the file is read-only.
+//
+// **Paths** are written with `/` on every system; Windows takes `\` too, and paths longer than
+// 260 characters.
 namespace fly.os.fs
 
 import fly.llvm
@@ -7,20 +49,9 @@ import fly.os.io.Buf
 import fly.str
 import fly.data.List
 
-// ─────────────────────────────────────────────────────────────────────────────
-// fly.os.fs — files and directories.
-//
-// An operation that cannot do its work fails with an FsError, the same on every
-// system (fly-lang/fly#450): a missing file is NOT_FOUND on Windows, Linux and
-// macOS. The message names the operation, the path and the system's own code:
-// `cannot write 'out/report.txt' (os error 3)`. The questions exists, isFile and
-// isDir answer a bool and never fail.
-// ─────────────────────────────────────────────────────────────────────────────
-
 // ── Types ─────────────────────────────────────────────────────────────────────
 
-// FsError — why an operation on a file or a directory could not be done. Also the
-// failures of fly.os.io.
+// Why an operation on a file or a directory could not be done. `fly.os.io` fails with it too.
 public enum FsError {
     // no file or directory with that name, or one of its directories is missing
     NOT_FOUND = 1,
@@ -40,10 +71,29 @@ public enum FsError {
     OTHER = 8
 }
 
-// File — an open file, from open(), create(), openOpts() or tempFile(). `delete`
-// closes it. Its bytes are read and written as they are, with no conversion of line
-// endings on any system. io.fileReader and io.fileWriter make a Reader or a Writer
-// of it, for the functions of fly.os.io.
+// An open file, from `open`, `create`, `openOpts` or `tempFile`. **`delete` closes it.**
+//
+// Its bytes are read and written as they are, with no conversion of line endings on any system.
+// `io.fileReader` and `io.fileWriter` make a `Reader` or a `Writer` of it, for the functions of
+// `fly.os.io`:
+//
+// ```fly
+// import fly.os.fs
+// import fly.os.fs.File
+// import fly.os.io
+// import fly.os.io.Reader
+//
+// File f = fs.open("notes.txt")
+// Reader r = io.fileReader(f)
+// bool more = false
+// string line = ""
+// more, line = io.readLine(r)
+// delete r
+// delete f
+// ```
+//
+// A failure of a method is an `FsError` whose message names the file:
+// `cannot read 'data.bin' (os error 5)`.
 public class File {
 
     int fd
@@ -54,7 +104,9 @@ public class File {
         this.path = path
     }
 
-    // read — up to n bytes into buf: how many, 0 at the end of the file.
+    // Read up to `n` bytes into `buf`, from where the file is. Returns how many, and puts the
+    // number in `buf.size`; 0 is the end of the file. Fewer than `n` are normal. `buf.ptr` must
+    // have room for `n` bytes: `buf.cap` is not looked at.
     public long read(Buf buf, const ulong n) {
         long got = 0
         runtime.fs_read(this.fd, buf.ptr, n, got)
@@ -65,14 +117,16 @@ public class File {
         return got
     }
 
-    // write — the n bytes of buf, all of them; returns n.
+    // Write the first `n` bytes of `buf`, all of them, where the file is. Returns `n`. Fails with
+    // `FsError.DISK_FULL` when there is no room left.
     public long write(Buf buf, const ulong n) {
         writeAllTo(this.fd, buf.ptr, n, this.path)
         return (long)n
     }
 
-    // seekTo — move to `offset` from the start (whence 0), from where it is (1) or
-    // from the end (2). Returns the new position from the start.
+    // Move to `offset` from the start (`whence` 0), from where the file is (1) or from its end
+    // (2). Returns the new position from the start. Fails when the system cannot move there: a
+    // pipe, an offset before the start.
     public long seekTo(const long offset, const int whence) {
         long at = 0
         runtime.fs_seek(this.fd, offset, whence, at)
@@ -82,12 +136,12 @@ public class File {
         return at
     }
 
-    // seekPos — the position from the start.
+    // The position in the file, from its start.
     public long seekPos() {
         return this.seekTo(0, 1)
     }
 
-    // sync — what was written reaches the disk before this returns.
+    // Wait until what was written is on the disk. On Windows it does nothing.
     public void sync() {
         int ret = 0
         runtime.fs_fsync(this.fd, ret)
@@ -101,30 +155,32 @@ public class File {
     }
 }
 
-// Stat holds file metadata returned by stat() or lstat().
-// Sizes are in bytes; times are Unix epoch seconds/nanoseconds.
+// What the system knows of a file or a directory, from `stat`, `lstat` or `dirRead`.
+//
+// On Windows `mode` is made up from the kind alone: 33188 (`0100644`) for a file, 16877
+// (`040755`) for a directory, 41453 (`0120755`) for a link. It does not show what `chmod` did.
 public struct Stat {
-    // File size in bytes.
+    // the size in bytes; of a directory, what the system gives
     ulong size
-    // Last-modification time: seconds since Unix epoch.
+    // last change: whole seconds since 1970, 0 when the system does not give it
     ulong mtime_sec
-    // Last-modification time: nanosecond component.
+    // last change: the nanoseconds after `mtime_sec`
     ulong mtime_nsec
-    // Raw mode bits (permissions + file-type nibble) from stat(2).
+    // the mode of Unix: permissions and kind of file
     uint mode
-    // Non-zero if the path is a regular file.
+    // 1 for a regular file, else 0
     int is_file
-    // Non-zero if the path is a directory.
+    // 1 for a directory, else 0
     int is_dir
-    // Non-zero if the path is a symbolic link (set by lstat only).
+    // 1 for a symbolic link, else 0; always 0 from `stat`, which follows it
     int is_symlink
 }
 
-// DirEntry — an entry of a directory, as dirRead lists it.
+// An entry of a directory, as `dirRead` lists it.
 public struct DirEntry {
-    // The name alone, without the directory.
+    // the name alone, without the directory
     string name
-    // Its metadata: of a symbolic link, the link's own.
+    // what `lstat` gives for it: of a symbolic link, the link itself
     Stat stat
 }
 
@@ -202,6 +258,23 @@ private string pathJoin(const string base, const string comp) {
     return res
 }
 
+// windowsHost — is the host Windows? There `\` separates the parts of a path as
+// `/` does (fly.os.path tells it the same way).
+private bool windowsHost() {
+    pointer buf = 0
+    runtime.mem_alloc(16, buf)
+    int len = 0
+    runtime.env_osname(buf, 16, len)
+    bool win = false
+    if len == 7 {
+        byte b = 0
+        llvm.ptrByteAt(buf, 0, b)
+        win = b == 119                     // 'w'indows
+    }
+    runtime.mem_free(buf, 0)
+    return win
+}
+
 // lastError — the system's code of the call that just failed. Read before
 // anything else is called.
 private int lastError() {
@@ -223,6 +296,15 @@ private int modeOf(const string path) {
     pointer cpath = strToCstr(path)
     int fmode = 0
     runtime.fs_mode(cpath, fmode)
+    cstrFree(cpath)
+    return fmode
+}
+
+// linkModeOf — modeOf, of the link itself when `path` is one.
+private int linkModeOf(const string path) {
+    pointer cpath = strToCstr(path)
+    int fmode = 0
+    runtime.fs_lmode(cpath, fmode)
     cstrFree(cpath)
     return fmode
 }
@@ -413,24 +495,50 @@ private Stat fillStatMode(const int fmode, const long fsize, const long mtimeNs)
 
 // ── Functions ─────────────────────────────────────────────────────────────────
 
-// open opens path for reading.
+// Open `path` for reading; the caller deletes the `File`. Fails with `FsError.NOT_FOUND` when
+// there is no such file, with `ACCESS_DENIED` when the system does not allow it. A directory
+// fails with `IS_A_DIRECTORY`: here on Windows, at the first `read` on Linux and macOS.
 public File open(const string path) {
     return openFile(path, 0, 0, "open")
 }
 
-// create creates or truncates path for writing, with the permissions 0644.
+// Open `path` for writing: the file is created, with the permissions `0644`, or emptied when it
+// exists. The caller deletes the `File`. Fails with `FsError.NOT_FOUND` when a directory of the
+// path is missing, with `ACCESS_DENIED` when the file cannot be written, with `IS_A_DIRECTORY`
+// when `path` is a directory.
 public File create(const string path) {
     return openFile(path, 577, 420, "create")
 }
 
-// openOpts opens path with the flags and the permissions of open(2) (O_RDWR = 2,
-// mode 0644 = 420).
+// Open `path` with the flags and the permissions of `open(2)`; the caller deletes the `File`.
+// The flags are the numbers of Linux on every system, added together:
+//
+// | Flag | Number | |
+// |---|---|---|
+// | `O_RDONLY`, `O_WRONLY`, `O_RDWR` | 0, 1, 2 | read, write, or both |
+// | `O_CREAT` | 64 | create the file when it is missing, with the permissions `perm` |
+// | `O_EXCL` | 128 | with `O_CREAT`: fail when the name is taken |
+// | `O_TRUNC` | 512 | empty the file |
+// | `O_APPEND` | 1024 | every write goes to the end |
+//
+// Windows and macOS know these flags only. Fails as `open` and `create` do, and with
+// `FsError.ALREADY_EXISTS` when `O_EXCL` finds the name taken.
+//
+// ```fly
+// import fly.os.fs
+// import fly.os.fs.File
+//
+// File f = fs.openOpts("data.bin", 2 + 64, 420)   // read and write, created when missing
+// delete f
+// ```
 public File openOpts(const string path, const int flags, const int perm) {
     return openFile(path, flags, perm, "open")
 }
 
-// read reads the entire file at path into a newly allocated Buf, which the caller
-// frees (io.bufFree). An empty file gives a Buf of size 0.
+// The whole file at `path` in a new `Buf`, which the caller frees with `io.bufFree`. An empty
+// file gives a `Buf` of size 0. Fails with `FsError.NOT_FOUND` when the file is missing, with
+// `ACCESS_DENIED` when it cannot be read, with `IS_A_DIRECTORY` for a directory. On Windows it
+// reads in text mode (see the top of the page): `readBytes` gives the exact bytes.
 public fly.os.io.Buf read(const string path) {
     fly.os.io.Buf res
     ulong fsize = fileSize(path, "read")
@@ -458,21 +566,25 @@ public fly.os.io.Buf read(const string path) {
     return res
 }
 
-// write writes the bytes of data to path, creating or truncating the file.
-// perm is the Unix permission mode (e.g. 0644 = 420).
+// Write the bytes of `data` to `path`: the file is created with the permissions `perm`, or
+// emptied first when it exists. Every byte is written, or the call fails: with
+// `FsError.NOT_FOUND` when a directory of the path is missing, with `ACCESS_DENIED` when the
+// file cannot be written, with `IS_A_DIRECTORY` for a directory, with `DISK_FULL` when there is
+// no room left. On Windows it writes in text mode: `writeBytes` writes the exact bytes.
 public void write(const string path, const fly.os.io.Buf data, const int perm) {
     int fd = openFd(path, 577, perm, "write")
     writeFd(fd, data.ptr, data.size, path)
 }
 
-// append appends the bytes of data to path, creating the file if needed.
-// perm is applied only when creating the file.
+// Write the bytes of `data` at the end of `path`, which is created with the permissions `perm`
+// when it is missing. Fails as `write` does, and on Windows is in text mode like it.
 public void append(const string path, const fly.os.io.Buf data, const int perm) {
     int fd = openFd(path, 1089, perm, "write")
     writeFd(fd, data.ptr, data.size, path)
 }
 
-// stat returns file metadata for path, following symbolic links.
+// What the system knows of `path`; a symbolic link is followed. Fails with `FsError.NOT_FOUND`
+// when `path` does not exist: to ask whether it does, use `exists`, `isFile` or `isDir`.
 public Stat stat(const string path) {
     Stat res = new Stat()
     pointer cpath = strToCstr(path)
@@ -492,8 +604,9 @@ public Stat stat(const string path) {
     return res
 }
 
-// lstat returns file metadata for path, reporting the symlink itself rather
-// than its target (unlike stat).
+// Like `stat`, but a symbolic link is not followed: the answer is about the link itself. On
+// Windows a junction counts as a link. A `path` that ends with `/` names a directory: that of
+// the link, when it is one, and a file fails with `FsError.NOT_A_DIRECTORY`.
 public Stat lstat(const string path) {
     Stat res = new Stat()
     pointer cpath = strToCstr(path)
@@ -513,12 +626,14 @@ public Stat lstat(const string path) {
     return res
 }
 
-// size returns the byte size of the file at path.
+// The size in bytes of the file at `path`; a symbolic link is followed. Fails with
+// `FsError.NOT_FOUND` when the file does not exist.
 public ulong size(const string path) {
     return fileSize(path, "read the size of")
 }
 
-// exists returns true if path exists (any file type).
+// Whether `path` exists, whatever it is. It never fails. A symbolic link is followed on Linux
+// and macOS, so one that leads nowhere is `false`; on Windows it is `true`.
 public bool exists(const string path) {
     pointer cpath = strToCstr(path)
     int fmode = 0
@@ -527,8 +642,9 @@ public bool exists(const string path) {
     return fmode >= 0
 }
 
-// truncate truncates the file at path to exactly size bytes.
-// If the file is shorter it is extended with null bytes.
+// Make the file at `path` exactly `size` bytes long: what is past them is cut, and a shorter
+// file grows with null bytes. Fails with `FsError.NOT_FOUND` when the file is missing, with
+// `ACCESS_DENIED` when it cannot be written.
 public void truncate(const string path, const long size) {
     pointer cpath = strToCstr(path)
     int ret = 0
@@ -541,8 +657,10 @@ public void truncate(const string path, const long size) {
     cstrFree(cpath)
 }
 
-// chmod changes the permission bits of the file at path.
-// mode follows the Unix convention (e.g. 0644 = 420, 0755 = 493).
+// Give the file or the directory at `path` the permissions `mode` (420 is `0644`, 493 is
+// `0755`). On Windows only the owner's write bit (128) counts: without it the file becomes
+// read-only. Fails with `FsError.NOT_FOUND` when `path` does not exist, with `ACCESS_DENIED`
+// when the system does not allow the change.
 public void chmod(const string path, const int mode) {
     pointer cpath = strToCstr(path)
     int ret = 0
@@ -555,10 +673,20 @@ public void chmod(const string path, const int mode) {
     cstrFree(cpath)
 }
 
-// del removes the file at path (unlink); a missing file fails with
-// FsError.NOT_FOUND, a directory with IS_A_DIRECTORY (dirDelete removes one).
-// Named `del` because `delete` is the keyword that frees an object.
+// Remove the file at `path`; of a symbolic link, the link. A read-only file is removed on every
+// system. Fails with `FsError.NOT_FOUND` when the file is missing, with `IS_A_DIRECTORY` when
+// `path` is a directory (`dirDelete` removes one), with `ACCESS_DENIED` when the system does
+// not allow it.
+//
+// ```fly
+// import fly.os.fs
+//
+// if fs.exists("build.lock") {
+//     fs.del("build.lock")
+// }
+// ```
 public void del(const string path) {
+    // Named `del` because `delete` is the keyword that frees an object.
     pointer cpath = strToCstr(path)
     int ret = 0
     runtime.fs_unlink(cpath, ret)
@@ -570,13 +698,18 @@ public void del(const string path) {
     cstrFree(cpath)
 }
 
-// copy copies the file at src to dst VERBATIM (no newline translation),
-// creating or truncating dst. Permissions of dst are 0644 (420).
+// Copy the bytes of the file `src` to `dst`, as they are. `dst` is created with the permissions
+// `0644`, or emptied first when it exists; those of `src` are not copied. The whole file is read
+// into memory. Fails with `FsError.NOT_FOUND` when `src`, or a directory of `dst`, is missing,
+// and as `write` does for `dst`.
 public void copy(const string src, const string dst) {
     writeBytes(dst, readBytes(src), 420)
 }
 
-// move renames src to dst using the rename(2) syscall.
+// Give the file or the directory `src` the name `dst`. A file that is at `dst` is replaced.
+// Fails with `FsError.NOT_FOUND` when `src`, or a directory of `dst`, is missing, with
+// `ACCESS_DENIED` when the system does not allow it, with `OTHER` when `dst` is on another
+// volume: `copy` and `del` do that. The message names `src`.
 public void move(const string src, const string dst) {
     pointer csrc = strToCstr(src)
     pointer cdst = strToCstr(dst)
@@ -593,14 +726,28 @@ public void move(const string src, const string dst) {
     }
 }
 
-// rename is an alias for move.
+// The same as `move`.
 public void rename(const string src, const string dst) {
     move(src, dst)
 }
 
-// dirCreate creates a single directory at path with the given permission bits.
-// A directory that exists fails with FsError.ALREADY_EXISTS, a missing parent
-// with NOT_FOUND; dirCreateAll accepts the first and creates the second.
+// Create the directory `path`, with the permissions `perm`; Windows does not use them. Fails
+// with `FsError.ALREADY_EXISTS` when the name is taken, with `NOT_FOUND` when its parent is
+// missing. `dirCreateAll` accepts the first and creates the second.
+//
+// ```fly
+// import fly.os.fs
+// import fly.os.fs.FsError
+//
+// handle {
+//     fs.dirCreate("out", 493)
+// }
+// if error {
+//     if error.code != FsError.ALREADY_EXISTS {
+//         fail error
+//     }
+// }
+// ```
 public void dirCreate(const string path, const int perm) {
     pointer cpath = strToCstr(path)
     int ret = 0
@@ -613,9 +760,13 @@ public void dirCreate(const string path, const int perm) {
     cstrFree(cpath)
 }
 
-// dirCreateAll creates path and all missing parent directories (like mkdir -p).
-// A directory that exists is accepted; it fails when path is not a directory at
-// the end.
+// Create the directory `path` and every parent that is missing, with the permissions `perm`. A
+// directory that exists is accepted, and so is an empty `path`, which does nothing. Fails when
+// `path` is not a directory at the end: with `FsError.NOT_A_DIRECTORY` or `ALREADY_EXISTS` when
+// a file has one of the names, with `ACCESS_DENIED` when a directory cannot be created.
+//
+// On Windows `\` separates the parents as `/` does. On Linux and macOS it is a character of a
+// name, so `a\b` is one directory.
 public void dirCreateAll(const string path, const int perm) {
     int plen = 0
     llvm.strSize(path, plen)
@@ -638,13 +789,14 @@ public void dirCreateAll(const string path, const int perm) {
     // refused though it exists (a drive, a directory that cannot be written)
     int ret = 0
     int code = 0
+    bool win = windowsHost()
     for i in 1..plen {
         byte b = 0
         if i < plen {
             llvm.ptrByteAt(buf, i, b)
         }
         bool at_bound = false
-        if b == 47 {
+        if b == 47 || (win && b == 92) {
             at_bound = true
         }
         if i == plen {
@@ -665,8 +817,8 @@ public void dirCreateAll(const string path, const int perm) {
     }
 }
 
-// dirDelete removes an empty directory at path (rmdir). A directory with entries
-// fails with FsError.NOT_EMPTY, a missing one with NOT_FOUND.
+// Remove the empty directory `path`. Fails with `FsError.NOT_EMPTY` when it still has entries,
+// with `NOT_FOUND` when it is missing, with `NOT_A_DIRECTORY` when it is a file.
 public void dirDelete(const string path) {
     pointer cpath = strToCstr(path)
     int ret = 0
@@ -679,11 +831,44 @@ public void dirDelete(const string path) {
     cstrFree(cpath)
 }
 
-// dirDeleteAll removes path and all its contents recursively (like rm -rf).
-// Regular files are unlinked; subdirectories are recursed into first. A path
-// that does not exist is accepted: there is nothing to remove. An entry that
-// cannot be removed fails, and what was removed before it stays removed.
+// Remove the directory `path` with everything in it. A path that does not exist is accepted:
+// there is nothing to remove. Fails at the first entry that cannot be removed, usually with
+// `FsError.ACCESS_DENIED`; what was removed before it stays removed. A file fails with
+// `NOT_A_DIRECTORY`.
+//
+// **Links are never followed**: a symbolic link, or a junction of Windows, is removed and what it
+// leads to stays as it is. So it is for the links in the directory, and for `path` itself when it
+// is one, with or without a final `/`.
 public void dirDeleteAll(const string path) {
+    string bare = withoutFinalSeparators(path)
+    if (linkModeOf(bare) / 4096) % 16 == 10 {
+        del(bare)
+        return
+    }
+    deleteTree(path)
+}
+
+// withoutFinalSeparators — `p` up to its last component: `a/b//` is `a/b`. A root
+// (`/`, `C:/`) stays as it is.
+private string withoutFinalSeparators(const string p) {
+    int n = str.len(p)
+    bool win = windowsHost()
+    int end = n
+    while end > 1 {
+        int b = str.byteAt(p, end - 1) & 255
+        if b != 47 && (win == false || b != 92) {
+            break
+        }
+        end = end - 1
+    }
+    if end == n || (win && str.byteAt(p, end - 1) == 58) {
+        return p
+    }
+    return str.substring(p, 0, end)
+}
+
+// deleteTree — dirDeleteAll of a directory that is not a link.
+private void deleteTree(const string path) {
     pointer cpath = strToCstr(path)
     pointer dh = 0
     runtime.dir_open(cpath, dh)
@@ -718,7 +903,9 @@ public void dirDeleteAll(const string path) {
     cstrFree(cpath)
 }
 
-// deleteEntries — every entry of the directory `path`, open as `dh`, is removed.
+// deleteEntries — every entry of the directory `path`, open as `dh`, is removed. The
+// kind of an entry is its own: a link to a directory is not a directory, and is
+// removed as a link (fly-lang/fly#514).
 private void deleteEntries(const string path, const pointer dh, const pointer dbuf, const int bufsize) {
     bool done = false
     while done == false {
@@ -803,7 +990,7 @@ private void deleteEntries(const string path, const pointer dh, const pointer db
                         llvm.strMake(ep_buf, ep_total, entry_path)
 
                         if dtype == 4 {
-                            dirDeleteAll(entry_path)
+                            deleteTree(entry_path)
                         } else {
                             del(entry_path)
                         }
@@ -822,10 +1009,23 @@ private int byName(const DirEntry a, const DirEntry b) {
     return str.compare(a.name, b.name)
 }
 
-// dirRead lists the entries in path (excluding "." and ".."), sorted by name
-// byte by byte: the same directory always comes back in the same order, on every
-// operating system (fly-lang/fly#273). The caller deletes the list. A path that is
-// not a directory fails with FsError.NOT_A_DIRECTORY, a missing one with NOT_FOUND.
+// The entries of the directory `path`, without `.` and `..`, sorted by name byte by byte (`B.txt`
+// before `a`, `a` before `a.txt`): the same directory comes back in the same order on every
+// system. The caller deletes the list. Fails with `FsError.NOT_FOUND` when `path` is missing,
+// with `NOT_A_DIRECTORY` when it is a file.
+//
+// ```fly
+// import fly.os.fs
+// import fly.os.fs.DirEntry
+// import fly.os.io
+// import fly.data.List
+//
+// List<DirEntry> entries = fs.dirRead("src")
+// for e in entries {
+//     io.printLn("{e.name} {e.stat.size}")
+// }
+// delete entries
+// ```
 public List<DirEntry> dirRead(const string path) {
     pointer cpath = strToCstr(path)
     pointer dh = 0
@@ -928,7 +1128,13 @@ private void readEntries(const string path, const pointer dh, const pointer dbuf
     }
 }
 
-// symlinkCreate creates a symbolic link at link pointing to target.
+// Create the symbolic link `link` that leads to `target`. `target` is kept as it is written and
+// need not exist; a relative one starts from the directory of the link. Fails with
+// `FsError.ALREADY_EXISTS` when the name `link` is taken, with `NOT_FOUND` when a directory of
+// `link` is missing, with `ACCESS_DENIED` when the system does not allow links.
+//
+// On Windows links need administrator rights or the Developer Mode, and only links to files are
+// made: one to a directory cannot be used as a directory.
 public void symlinkCreate(const string target, const string link) {
     pointer ctarget = strToCstr(target)
     pointer clink = strToCstr(link)
@@ -945,7 +1151,9 @@ public void symlinkCreate(const string target, const string link) {
     }
 }
 
-// symlinkRead reads the target of the symbolic link at path.
+// Where the symbolic link `path` leads, as it was written in the link. Fails with
+// `FsError.NOT_FOUND` when `path` does not exist, and with `OTHER` when it is not a link. **On
+// Windows it always fails**, with `OTHER`.
 public string symlinkRead(const string path) {
     string res = ""
     pointer cpath = strToCstr(path)
@@ -972,12 +1180,27 @@ public string symlinkRead(const string path) {
     return res
 }
 
-// tempFile creates a temporary file in dir whose name begins with pattern.
-// The file is opened with O_EXCL to avoid races.  Returns the full path and the
-// open File.  Tries up to 10 000 unique names: it fails with
-// FsError.ALREADY_EXISTS when every one is taken, and at once with the reason
-// when the file cannot be created (a missing directory, no permission).
+// Create a file in the directory `dir` with a name of its own that starts with `pattern`, and
+// open it for writing. Returns its path and the `File`, which the caller deletes; the file stays
+// until `del` removes it. Only its owner can read or write it (`0600`) on Linux and macOS.
+//
+// Up to 10 000 names are tried. Fails with `FsError.ALREADY_EXISTS` when every one is taken, and
+// at once with the system's reason when the file cannot be created: `NOT_FOUND` for a missing
+// directory, `ACCESS_DENIED` without the permission.
+//
+// ```fly
+// import fly.os.fs
+// import fly.os.fs.File
+//
+// string name = ""
+// File f = null
+// name, f = fs.tempFile(".", "report-")           // ./report-164386774654300
+// delete f
+// fs.del(name)
+// ```
 public string, File tempFile(const string dir, const string pattern) {
+    // The name is `pattern` and the monotonic clock in nanoseconds, plus the number of the attempt.
+    // O_EXCL (193 = O_WRONLY | O_CREAT | O_EXCL): a name somebody has is never opened.
     long base_ns = 0
     runtime.time_mono_ns(base_ns)
 
@@ -1065,9 +1288,9 @@ public string, File tempFile(const string dir, const string pattern) {
     fail FsError.ALREADY_EXISTS, "cannot create a temporary file in '{dir}' (every name is taken)"
 }
 
-// tempDir creates a temporary directory in dir whose name begins with pattern.
-// Returns the full path of the created directory. Tries up to 10 000 unique
-// names, and fails as tempFile does.
+// Create a directory in `dir` with a name of its own that starts with `pattern`, and return its
+// path. Only its owner can use it (`0700`) on Linux and macOS. The directory stays until
+// `dirDeleteAll` removes it. Up to 10 000 names are tried, and it fails as `tempFile` does.
 public string tempDir(const string dir, const string pattern) {
     string res = ""
     long base_ns = 0
@@ -1154,8 +1377,9 @@ public string tempDir(const string dir, const string pattern) {
     fail FsError.ALREADY_EXISTS, "cannot create a temporary directory in '{dir}' (every name is taken)"
 }
 
-// writeStr writes the Fly string content to path, creating or truncating the file.
-// perm is the Unix permission mode applied on creation (e.g. 0644 = 420).
+// Write the text `content` to `path`: the file is created with the permissions `perm`, or
+// emptied first when it exists. Fails as `write` does. On Windows every `\n` is written as
+// `\r\n`: `writeBytes` writes the exact bytes.
 public void writeStr(const string path, const string content, const int perm) {
     int fd = openFd(path, 577, perm, "write")
     writeFd(fd, strPtr(content), (ulong)len(content), path)
@@ -1185,8 +1409,9 @@ private int len(const string s) {
 // sources on a CRLF checkout, so a whole-toolchain risk for a problem that is
 // local to the few callers handling binary data.
 
-// writeBytes writes content to path VERBATIM, with no newline translation.
-// Use this for any payload that is not source text.
+// Write `content` to `path` as it is, with no conversion of line endings on any system: for
+// anything that is not text. The file is created with the permissions `perm`, or emptied first
+// when it exists. Fails as `write` does.
 public void writeBytes(const string path, const string content, const int perm) {
     int fd = openFd(path, 577, perm, "write")
     int bm = 0
@@ -1194,14 +1419,19 @@ public void writeBytes(const string path, const string content, const int perm) 
     writeFd(fd, strPtr(content), (ulong)len(content), path)
 }
 
-// readBytes reads the whole file VERBATIM, with no newline translation and no
-// early stop at 0x1A. A missing file fails with FsError.NOT_FOUND.
+// The whole file at `path` as it is, with no conversion of line endings and no stop at a `0x1A`
+// byte. An empty file gives `""`. Fails as `readStr` does.
 public string readBytes(const string path) {
     return readFile(path, true)
 }
 
-// readStr reads the entire file at path into a Fly string. A missing file fails
-// with FsError.NOT_FOUND; an empty one gives "".
+// The whole file at `path` as text; `""` for an empty file. Fails with `FsError.NOT_FOUND` when
+// the file is missing, with `IS_A_DIRECTORY` when `path` is a directory, with `ACCESS_DENIED`
+// when it cannot be read. On Windows `\r\n` is read as `\n` and a `0x1A` byte ends the text:
+// `readBytes` gives the exact bytes.
+//
+// As much is read as the size the system gives when the call starts: a file with no size of its
+// own, like those of `/proc` on Linux, gives `""`.
 public string readStr(const string path) {
     return readFile(path, false)
 }
@@ -1257,16 +1487,16 @@ private string readFile(const string path, const bool binary) {
     return res
 }
 
-// appendStr appends the Fly string content to path, creating it if needed.
-// perm is applied only on file creation.
+// Write the text `content` at the end of `path`, which is created with the permissions `perm`
+// when it is missing. Fails as `write` does. On Windows every `\n` is written as `\r\n`.
 public void appendStr(const string path, const string content, const int perm) {
     int fd = openFd(path, 1089, perm, "write")
     writeFd(fd, strPtr(content), (ulong)len(content), path)
 }
 
-// isFile returns true if path exists and is a regular file (follows symlinks).
-// S_IFREG: (mode >> 12) & 0xF == 8.
+// Whether `path` exists and is a regular file; a symbolic link is followed. It never fails.
 public bool isFile(const string path) {
+    // S_IFREG: (mode >> 12) & 0xF == 8.
     pointer cpath = strToCstr(path)
     int fmode = 0
     runtime.fs_mode(cpath, fmode)
@@ -1283,9 +1513,9 @@ public bool isFile(const string path) {
     }
 }
 
-// isDir returns true if path exists and is a directory (follows symlinks).
-// S_IFDIR: (mode >> 12) & 0xF == 4.
+// Whether `path` exists and is a directory; a symbolic link is followed. It never fails.
 public bool isDir(const string path) {
+    // S_IFDIR: (mode >> 12) & 0xF == 4.
     pointer cpath = strToCstr(path)
     int fmode = 0
     runtime.fs_mode(cpath, fmode)

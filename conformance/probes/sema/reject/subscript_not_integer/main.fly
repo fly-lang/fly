@@ -1,0 +1,6 @@
+// The index of an array is an integer.
+
+void main() {
+    int[] a = {1, 2}
+    int m = a["x"]
+}

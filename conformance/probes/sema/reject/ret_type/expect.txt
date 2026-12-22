@@ -1,0 +1,2 @@
+main.fly:2:5: error[type-mismatch]
+'string'

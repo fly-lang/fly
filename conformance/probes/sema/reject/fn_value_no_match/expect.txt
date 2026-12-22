@@ -1,0 +1,3 @@
+main.fly:10:27: error[function-value-no-match]
+'size'
+'(int)(const bool)'

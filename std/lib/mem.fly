@@ -1,107 +1,145 @@
+// Raw memory: blocks of bytes, and typed reads and writes in them. Addresses, sizes and
+// offsets are all `pointer`, the unsigned integer as wide as an address, never `long`.
+// Offsets are in bytes.
+//
+// ```fly
+// import fly.mem
+//
+// void main() {
+//     pointer buf = mem.alloc(16)
+//     mem.zero(buf, 16)
+//     mem.writeInt(buf, 0, 42)
+//     mem.writeLong(buf, 8, 7)
+//     int a = mem.readInt(buf, 0)     // 42
+//     long b = mem.readLong(buf, 8)   // 7
+//     mem.free(buf, 16)
+// }
+// ```
+//
+// **This module is unsafe by nature**: nothing checks that an address is valid, that an
+// offset stays inside the block, or that a block is freed once. Prefer the containers of
+// `fly.data` and `string` in application code. It is also the only raw-memory module a
+// program may call: from 0.15.0 `fly.llvm` and `fly.runtime` are reserved to the standard
+// library, so searching a program for `fly.mem` finds all of its unsafe code.
 namespace fly.mem
 
 import fly.llvm
 import fly.runtime
 
+// Copy `size` bytes from `src` to `dst`. The two ranges must not overlap: use `move` when
+// they may.
 public void copy(const pointer dst, const pointer src, const pointer size) {
     llvm.memcpy(dst, src, size)
 }
 
+// Copy `size` bytes from `src` to `dst`; the two ranges may overlap.
 public void move(const pointer dst, const pointer src, const pointer size) {
     llvm.memmove(dst, src, size)
 }
 
+// Set `size` bytes to zero.
 public void zero(const pointer dst, const pointer size) {
     llvm.memset(dst, 0, size)
 }
 
-// alloc — `size` uninitialised bytes, released with free. Never null: when the
-// system has no memory left the program stops with "fatal error: out of
-// memory", exit code 134 (fly-lang/fly#359). A size of 0 gives a 1-byte block.
+// Allocate `size` bytes and return their address. The bytes are **not** zeroed. A size of 0
+// gives a block of 1 byte. Release the block with `free`. The address is never null: when the
+// system has no memory left the program stops with `fatal error: out of memory` and exit code
+// 134.
 public pointer alloc(const pointer size) {
+    // fly-lang/fly#359
     pointer res
     runtime.mem_alloc(size, res)
     return res
 }
 
+// Release a block given by `alloc` or `realloc`; `size` is the size of the block. The null
+// address is accepted, and does nothing.
 public void free(const pointer ptr, const pointer size) {
     runtime.mem_free(ptr, size)
 }
 
-// Null-address check: returns true when ptr is 0 (unset).
+// `true` when `ptr` is the null address, 0.
 public bool isNull(const pointer ptr) {
     return ptr == 0
 }
 
-// Resize a previous alloc; returns new address (may differ from ptr). Never
-// null: like alloc, a block the system cannot give stops the program.
+// Change the size of a block given by `alloc`, keeping what it holds up to the smaller of the
+// two sizes. It returns the address of the block, which may be a new one: the old one is then
+// no longer valid. Bytes added are not zeroed. The address is never null: like `alloc`, a
+// block the system cannot give stops the program.
 public pointer realloc(const pointer ptr, const pointer newSize) {
     pointer res
     runtime.mem_realloc(ptr, newSize, res)
     return res
 }
 
-// Raw memory comparison (C memcmp semantics).
-// Returns 0 if equal, <0 if a<b, >0 if a>b.
+// Compare `size` bytes: 0 when they are equal, otherwise a negative or a positive number, as
+// the first byte that differs is smaller in `a` or in `b`. Bytes compare as numbers from 0 to
+// 255.
 public int compare(const pointer a, const pointer b, const pointer size) {
     int res
     llvm.memcmp(a, b, size, res)
     return res
 }
 
-// Typed reads — addresses are pointer; offset is in bytes, `pointer`-typed
-// (the Fly usize) so it can address the whole buffer.
+// Read the byte at `ptr + offset`.
 public byte readByte(const pointer ptr, const pointer offset) {
     byte res
     llvm.ptrByteAt(ptr, offset, res)
     return res
 }
 
+// Read the `short` (2 bytes) at `ptr + offset`.
 public short readShort(const pointer ptr, const pointer offset) {
     short res
     llvm.ptrReadShort(ptr, offset, res)
     return res
 }
 
+// Read the `int` (4 bytes) at `ptr + offset`.
 public int readInt(const pointer ptr, const pointer offset) {
     int res
     llvm.ptrReadInt(ptr, offset, res)
     return res
 }
 
+// Read the `long` (8 bytes) at `ptr + offset`.
 public long readLong(const pointer ptr, const pointer offset) {
     long res
     llvm.ptrReadLong(ptr, offset, res)
     return res
 }
 
-// Typed writes — addresses are pointer; offset is in bytes, `pointer`-typed.
+// Write a byte at `ptr + offset`.
 public void writeByte(const pointer ptr, const pointer offset, const byte val) {
     llvm.ptrPokeByte(ptr, offset, val)
 }
 
+// Write a `short` (2 bytes) at `ptr + offset`.
 public void writeShort(const pointer ptr, const pointer offset, const short val) {
     llvm.ptrPokeShort(ptr, offset, val)
 }
 
+// Write an `int` (4 bytes) at `ptr + offset`.
 public void writeInt(const pointer ptr, const pointer offset, const int val) {
     llvm.ptrPokeInt(ptr, offset, val)
 }
 
+// Write a `long` (8 bytes) at `ptr + offset`.
 public void writeLong(const pointer ptr, const pointer offset, const long val) {
     llvm.ptrPokeLong(ptr, offset, val)
 }
 
-// Pointer-sized read/write — for storing raw addresses inside buffers. Same
-// backing storage as read/writeLong (8 bytes on a 64-bit target) but typed
-// `pointer` so that addresses read out of / written into memory stay
-// pointer-sized end to end, without being laundered through `long`.
+// Read the address stored at `ptr + offset`, in 8 bytes. An address kept in a block stays a
+// `pointer` this way, and never becomes a `long`.
 public pointer readPtr(const pointer ptr, const pointer offset) {
     long v = 0
     llvm.ptrReadLong(ptr, offset, v)
     return v
 }
 
+// Write an address at `ptr + offset`, in 8 bytes.
 public void writePtr(const pointer ptr, const pointer offset, const pointer val) {
     llvm.ptrPokeLong(ptr, offset, (long)val)
 }

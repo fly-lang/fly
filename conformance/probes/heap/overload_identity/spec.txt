@@ -1,0 +1,2 @@
+namespace-declaration
+class-members

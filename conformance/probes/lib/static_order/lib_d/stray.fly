@@ -1,0 +1,11 @@
+namespace probe.sorder.stray
+
+// Never imported, never named: it does not start, so it does not fail either.
+public class Stray {
+
+    public static int n = Stray.load()
+
+    static int load() {
+        fail 99, "a library nobody uses was started"
+    }
+}

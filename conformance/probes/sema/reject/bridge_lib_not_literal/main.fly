@@ -1,0 +1,9 @@
+// The library of a `CLang` is a string literal, linked when the program is built (one
+// that was not was accepted and nothing was linked, fly-lang/fly#561).
+import fly.bridge.c.CLang
+
+void main() {
+    string lib = "c"
+    CLang c = new CLang(lib)
+    delete c
+}

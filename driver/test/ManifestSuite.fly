@@ -120,7 +120,7 @@ string firstIssue(const string body) {
     if mr.issueCount() > 0 {
         ManifestIssue mi = mr.issueAt(0)
         string at = "{mi.getLine()}:{mi.getCol()}"
-        r = str.concat(r, str.concat(" ", str.concat(at, str.concat(" ", mi.getMessage()))))
+        r = "{r} {at} error[{mi.getName()}]: {mi.getMessage()}"
     }
     delete m
     delete mr
@@ -531,94 +531,94 @@ suite ManifestSuite {
     void fieldCheckTest() {
         case "an unknown field of the manifest": {
             assert.assertStr(firstIssue("    string nme = \"x\""),
-                    "212 1 4:12 unknown field 'nme' in the manifest", 1101)
+                    "212 1 4:12 error[manifest-unknown-field]: unknown field 'nme' in the manifest", 1101)
             assert.assertStr(firstIssue("    string[] hooks = \{ \"a\" \}"),
-                    "212 1 4:14 unknown field 'hooks' in the manifest", 1102)
+                    "212 1 4:14 error[manifest-unknown-field]: unknown field 'hooks' in the manifest", 1102)
         }
         case "an unknown field of a target": {
             assert.assertStr(firstIssue(str.concat("    Target[] targets = \{\n",
                     "        \{ name = \"a\", srcDir = \{ \"src\" \} \}\n    \}")),
-                    "212 1 5:23 unknown field 'srcDir' in a target", 1103)
+                    "212 1 5:23 error[manifest-unknown-field]: unknown field 'srcDir' in a target", 1103)
         }
         case "an unknown field of a profile": {
             assert.assertStr(firstIssue(str.concat("    Profile[] profiles = \{\n",
                     "        \{ name = \"release\", optLvl = 2 \}\n    \}")),
-                    "212 1 5:29 unknown field 'optLvl' in a profile", 1104)
+                    "212 1 5:29 error[manifest-unknown-field]: unknown field 'optLvl' in a profile", 1104)
         }
         case "a value of the wrong shape": {
             assert.assertStr(firstIssue("    string name = 42"),
-                    "212 1 4:19 field 'name' of the manifest takes a string", 1105)
+                    "212 1 4:19 error[manifest-field-type]: field 'name' of the manifest takes a string", 1105)
             assert.assertStr(firstIssue("    string[] authors = \"solo\""),
-                    "212 1 4:24 field 'authors' of the manifest takes a list of strings", 1106)
+                    "212 1 4:24 error[manifest-field-type]: field 'authors' of the manifest takes a list of strings", 1106)
             assert.assertStr(firstIssue("    Target[] targets = \{ \{ name = \"a\", srcDirs = \"src\" \} \}"),
-                    "212 1 4:50 field 'srcDirs' of a target takes a list of strings", 1107)
+                    "212 1 4:50 error[manifest-field-type]: field 'srcDirs' of a target takes a list of strings", 1107)
             assert.assertStr(firstIssue("    Target[] targets = \{ \{ name = \"a\", flags = \{ 1 \} \} \}"),
-                    "212 1 4:48 field 'flags' of a target takes a list of strings", 1108)
+                    "212 1 4:48 error[manifest-field-type]: field 'flags' of a target takes a list of strings", 1108)
             assert.assertStr(firstIssue("    Profile[] profiles = \{ \{ name = \"p\", lto = 1 \} \}"),
-                    "212 1 4:48 field 'lto' of a profile takes true or false", 1109)
+                    "212 1 4:48 error[manifest-field-type]: field 'lto' of a profile takes 'true' or 'false'", 1109)
             assert.assertStr(firstIssue("    Profile[] profiles = \{ \{ name = 3 \} \}"),
-                    "212 1 4:37 field 'name' of a profile takes a string", 1110)
+                    "212 1 4:37 error[manifest-field-type]: field 'name' of a profile takes a string", 1110)
             assert.assertStr(firstIssue("    Target[] targets = \"app\""),
-                    "212 1 4:24 targets are a list, '\{ \{ name = ..., ... \}, ... \}'", 1111)
+                    "212 1 4:24 error[targets-not-list]: 'targets' is a list: '\{ \{ name = ..., ... \}, ... \}'", 1111)
         }
         case "the optimisation level is 0 to 3": {
             assert.assertStr(firstIssue("    Profile[] profiles = \{ \{ name = \"p\", optLevel = 7 \} \}"),
-                    "212 1 4:53 field 'optLevel' of a profile takes 0, 1, 2 or 3", 1112)
+                    "212 1 4:53 error[bad-opt-level]: field 'optLevel' of a profile takes 0, 1, 2 or 3", 1112)
             assert.assertStr(firstIssue("    Profile[] profiles = \{ \{ name = \"p\", optLevel = true \} \}"),
-                    "212 1 4:53 field 'optLevel' of a profile takes 0, 1, 2 or 3", 1113)
+                    "212 1 4:53 error[bad-opt-level]: field 'optLevel' of a profile takes 0, 1, 2 or 3", 1113)
             assert.assertStr(firstIssue("    Profile[] profiles = \{ \{ name = \"p\", optLevel = 3 \} \}"), "0 0", 1114)
         }
         case "the name of the package": {
             assert.assertStr(firstIssue("    string name = \"My App\""),
-                    "212 1 4:19 'My App' is not a package name (lower-case letters, digits, '-' and '_')", 1115)
+                    "212 1 4:19 error[bad-package-name]: 'My App' is not a package name: a name has lower-case letters, digits, '-' and '_'", 1115)
             assert.assertStr(firstIssue("    string name = \"\""),
-                    "212 1 4:19 '' is not a package name (lower-case letters, digits, '-' and '_')", 1116)
+                    "212 1 4:19 error[bad-package-name]: '' is not a package name: a name has lower-case letters, digits, '-' and '_'", 1116)
             assert.assertStr(firstIssue("    string name = \"my-app_2\""), "0 0", 1117)
         }
         case "a version is its author's": {
             assert.assertStr(firstIssue("    string version = \"1.0.0.RC1-SNAPSHOT_linux\""), "0 0", 1118)
             assert.assertStr(firstIssue("    string version = \"2026.11\""), "0 0", 1119)
             assert.assertStr(firstIssue("    string version = \"1.0 beta\""),
-                    "212 1 4:22 '1.0 beta' is not a version (letters, digits, '.', '-' and '_')", 1120)
+                    "212 1 4:22 error[bad-version]: '1.0 beta' is not a version: a version has letters, digits, '.', '-' and '_'", 1120)
         }
         case "lib and os take their own values": {
             assert.assertStr(firstIssue("    Target[] targets = \{ \{ name = \"a\", lib = \"shared\" \} \}"),
-                    "212 1 4:46 'shared' is not a kind of library (static, dynamic or both)", 1121)
+                    "212 1 4:46 error[bad-library-kind]: 'shared' is not a kind of library: 'static', 'dynamic' or 'both'", 1121)
             assert.assertStr(firstIssue("    Target[] targets = \{ new Target(\"a\", \"a.fly\", \"shared\") \}"),
-                    "212 1 4:26 'shared' is not a kind of library (static, dynamic or both)", 1122)
+                    "212 1 4:26 error[bad-library-kind]: 'shared' is not a kind of library: 'static', 'dynamic' or 'both'", 1122)
             assert.assertStr(firstIssue("    Target[] targets = \{ \{ name = \"a\", os = \"window\" \} \}"),
-                    "212 1 4:45 'window' is not an operating system (linux, windows or macos)", 1123)
+                    "212 1 4:45 error[bad-os]: 'window' is not an operating system: 'linux', 'windows' or 'macos'", 1123)
             assert.assertStr(firstIssue("    Target[] targets = \{ \{ name = \"a\", os = \"macos\", lib = \"both\" \} \}"),
                     "0 0", 1124)
         }
         case "a name is written once": {
             assert.assertStr(firstIssue("    string name = \"a\"\n    string name = \"b\""),
-                    "212 1 5:12 field 'name' is written twice", 1125)
+                    "212 1 5:12 error[manifest-field-twice]: field 'name' is written twice", 1125)
             assert.assertStr(firstIssue("    Target[] targets = \{ \{ name = \"a\", dir = \"x\", dir = \"y\" \} \}"),
-                    "212 1 4:51 field 'dir' is written twice", 1126)
+                    "212 1 4:51 error[manifest-field-twice]: field 'dir' is written twice", 1126)
             assert.assertStr(firstIssue(str.concat("    Target[] targets = \{\n        \{ name = \"a\" \},\n",
                     "        \{ name = \"a\" \}\n    \}")),
-                    "212 1 6:9 target 'a' is declared twice", 1127)
+                    "212 1 6:9 error[target-twice]: target 'a' is declared twice", 1127)
             assert.assertStr(firstIssue(str.concat("    Profile[] profiles = \{\n        \{ name = \"p\" \},\n",
                     "        \{ name = \"p\" \}\n    \}")),
-                    "212 1 6:9 profile 'p' is declared twice", 1128)
+                    "212 1 6:9 error[profile-twice]: profile 'p' is declared twice", 1128)
             assert.assertStr(firstIssue(str.concat("    Dependency[] dependencies = \{\n",
                     "        new Dependency(\"d\", \"1\"),\n        new Dependency(\"d\", \"2\")\n    \}")),
-                    "212 1 6:9 dependency 'd' is declared twice", 1129)
+                    "212 1 6:9 error[dependency-twice]: dependency 'd' is declared twice", 1129)
         }
         case "a target, a profile and a dependency need a name": {
             assert.assertStr(firstIssue("    Target[] targets = \{ \{ path = \"a.fly\" \} \}"),
-                    "212 1 4:26 a target needs a name", 1130)
+                    "212 1 4:26 error[target-without-name]: a target needs a name", 1130)
             assert.assertStr(firstIssue("    Profile[] profiles = \{ \{ optLevel = 1 \} \}"),
-                    "212 1 4:28 a profile needs a name", 1131)
+                    "212 1 4:28 error[profile-without-name]: a profile needs a name", 1131)
             assert.assertStr(firstIssue("    Dependency[] dependencies = \{ new Dependency(\"\", \"1\") \}"),
-                    "212 1 4:35 a dependency needs a name", 1132)
+                    "212 1 4:35 error[dependency-without-name]: a dependency needs a name", 1132)
         }
         case "the positional forms take strings": {
             assert.assertStr(firstIssue("    Target[] targets = \{ new Target(\"a\", \"b\", \"\", \"x\") \}"),
-                    "212 1 4:26 a target is written '\{ name = ..., ... \}' or 'new Target(name, path, lib)'", 1133)
+                    "212 1 4:26 error[target-shape]: a target is written '\{ name = ..., ... \}' or 'new Target(name, path, lib)'", 1133)
             assert.assertStr(firstIssue("    Dependency[] dependencies = \{ new Dependency(\"d\", 1) \}"),
-                    "212 1 4:35 a dependency is written 'new Dependency(name, version, ...)', from 1 to 5 strings",
+                    "212 1 4:35 error[dependency-shape]: a dependency is written 'new Dependency(name, version, ...)', with 1 to 5 strings",
                     1134)
         }
         case "every issue is reported, in the order written": {
@@ -634,7 +634,7 @@ suite ManifestSuite {
             assert.assertEqI(mr.issueAt(1).getLine(), 4, 1138)
             assert.assertStr(mr.issueAt(2).getMessage(), "unknown field 'srcDir' in a target", 1139)
             assert.assertStr(mr.issueAt(3).getMessage(),
-                    "'bsd' is not an operating system (linux, windows or macos)", 1140)
+                    "'bsd' is not an operating system: 'linux', 'windows' or 'macos'", 1140)
             assert.assertEqI(m.targetCount(), 0, 1141)
             delete m
             delete mr
@@ -792,14 +792,14 @@ suite ManifestSuite {
         }
         case "no manifest defines the registry 'local'": {
             assert.assertStr(firstIssue("    Registry[] registries = \{ \{ name = \"local\", url = \"u\" \} \}"),
-                    "212 1 4:31 registry 'local' is the local registry of the machine: a manifest cannot define it",
+                    "212 1 4:31 error[registry-local-defined]: registry 'local' is the local registry of the machine: a manifest cannot define it",
                     1165)
         }
         case "a registry that is named is one of the registries": {
             assert.assertStr(firstIssue("    Dependency[] dependencies = \{ new Dependency(\"j\", \"1\", \"corp\") \}"),
-                    "212 1 4:35 registry 'corp' is not one of 'registries'", 1154)
+                    "212 1 4:35 error[unknown-registry]: registry 'corp' is not one of 'registries'", 1154)
             assert.assertStr(firstIssue("    string registry = \"central\""),
-                    "212 1 4:23 registry 'central' is not one of 'registries'", 1155)
+                    "212 1 4:23 error[unknown-registry]: registry 'central' is not one of 'registries'", 1155)
         }
         case "a git or a path dependency needs no registry": {
             assert.assertStr(firstIssue(str.concat("    Dependency[] dependencies = \{\n",
@@ -809,35 +809,35 @@ suite ManifestSuite {
         case "a git dependency names one tag, and nothing else (fly-lang/fly#494)": {
             string open = "    Dependency[] dependencies = \{ new Dependency(\"g\", "
             assert.assertStr(firstIssue(str.concat(open, "\"\", \"\", \"https://g/x.git\") \}")),
-                    str.concat("212 1 4:35 dependency 'g' comes from a git repository:",
-                    " its version is the tag to take, as \"v1.2.0\""), 1166)
+                    str.concat("212 1 4:35 error[git-dependency-without-tag]: dependency 'g' comes from a git repository:",
+                    " its version is the tag to take, for example '\"v1.2.0\"'"), 1166)
             assert.assertStr(firstIssue(str.concat(open, "\"^1.2\", \"\", \"https://g/x.git\") \}")),
-                    str.concat("212 1 4:35 the version '^1.2' of dependency 'g' is not a tag:",
+                    str.concat("212 1 4:35 error[git-version-not-tag]: the version '^1.2' of dependency 'g' is not a tag:",
                     " a git dependency names one tag, with no operator"), 1167)
             assert.assertStr(firstIssue(str.concat(open, "\"v1\", \"corp\", \"https://g/x.git\") \}")),
-                    "212 1 4:35 dependency 'g' names more than one of a registry, a git repository and a path", 1168)
+                    "212 1 4:35 error[dependency-several-places]: dependency 'g' names more than one of a registry, a git repository and a path", 1168)
             assert.assertStr(firstIssue(str.concat(open, "\"v1\", \"\", \"https://g/x.git\", \"../g\") \}")),
-                    "212 1 4:35 dependency 'g' names more than one of a registry, a git repository and a path", 1169)
+                    "212 1 4:35 error[dependency-several-places]: dependency 'g' names more than one of a registry, a git repository and a path", 1169)
             // a branch and a commit had arguments of their own: there are five now
             string six = "\"\", \"\", \"https://g/x.git\", \"\", \"main\") \}"
             assert.assertStr(firstIssue(str.concat(open, six)),
-                    "212 1 4:35 a dependency is written 'new Dependency(name, version, ...)', from 1 to 5 strings",
+                    "212 1 4:35 error[dependency-shape]: a dependency is written 'new Dependency(name, version, ...)', with 1 to 5 strings",
                     1173)
         }
         case "the fields of a registry": {
             assert.assertStr(firstIssue("    Registry[] registries = \{ \{ name = \"c\", uri = \"x\" \} \}"),
-                    "212 1 4:45 unknown field 'uri' in a registry", 1157)
+                    "212 1 4:45 error[manifest-unknown-field]: unknown field 'uri' in a registry", 1157)
             assert.assertStr(firstIssue("    Registry[] registries = \{ \{ name = \"c\" \} \}"),
-                    "212 1 4:31 registry 'c' needs a url", 1158)
+                    "212 1 4:31 error[registry-without-url]: registry 'c' needs a url", 1158)
             assert.assertStr(firstIssue("    Registry[] registries = \{ \{ url = \"u\" \} \}"),
-                    "212 1 4:31 a registry needs a name", 1159)
+                    "212 1 4:31 error[registry-without-name]: a registry needs a name", 1159)
             assert.assertStr(firstIssue("    Registry[] registries = \{ \{ name = \"c\", url = 1 \} \}"),
-                    "212 1 4:51 field 'url' of a registry takes a string", 1160)
+                    "212 1 4:51 error[manifest-field-type]: field 'url' of a registry takes a string", 1160)
             string two = "    Registry[] registries = \{ \{ name = \"c\", url = \"u\" \}, \{ name = \"c\", url = \"v\" \} \}"
             assert.assertStr(firstIssue(two),
-                    "212 1 4:58 registry 'c' is declared twice", 1161)
+                    "212 1 4:58 error[registry-twice]: registry 'c' is declared twice", 1161)
             assert.assertStr(firstIssue("    Registry[] registries = \"central\""),
-                    "212 1 4:29 registries are a list, '\{ \{ name = ..., url = ... \}, ... \}'", 1162)
+                    "212 1 4:29 error[registries-not-list]: 'registries' is a list: '\{ \{ name = ..., url = ... \}, ... \}'", 1162)
         }
         case "a requirement: operators on numbers and dots, or one version by its text": {
             assert.assertStr(reqIssue("^1.2"), "0 0", 1163)
@@ -851,10 +851,10 @@ suite ManifestSuite {
         case "an operator does not apply to a free version": {
             string noOrder = "applies an operator to a version that is not numbers and dots"
             assert.assertStr(reqIssue("^1.0.0-RC1"),
-                    str.concat("212 1 6:35 the version '^1.0.0-RC1' of dependency 'json' ", noOrder), 1170)
+                    str.concat("212 1 6:35 error[operator-on-free-version]: the version '^1.0.0-RC1' of dependency 'json' ", noOrder), 1170)
             assert.assertStr(reqIssue(">=nightly"),
-                    str.concat("212 1 6:35 the version '>=nightly' of dependency 'json' ", noOrder), 1171)
-            assert.assertStr(reqIssue("1.0 beta"), str.concat("212 1 6:35 the version '1.0 beta' of dependency 'json' ",
+                    str.concat("212 1 6:35 error[operator-on-free-version]: the version '>=nightly' of dependency 'json' ", noOrder), 1171)
+            assert.assertStr(reqIssue("1.0 beta"), str.concat("212 1 6:35 error[bad-requirement]: the version '1.0 beta' of dependency 'json' ",
                     "is not a version (letters, digits, '.', '-' and '_') nor a requirement on one"), 1172)
         }
     }
@@ -1303,21 +1303,21 @@ suite ManifestSuite {
         }
         case "what a workspace may not write": {
             assert.assertStr(wsRead("    string[] members = \{ \"a\" \}"),
-                    "212 1 4:14 unknown field 'members' in the workspace", 1182)
+                    "212 1 4:14 error[manifest-unknown-field]: unknown field 'members' in the workspace", 1182)
             assert.assertStr(wsRead("    string[] packages = \"a\""),
-                    "212 1 4:25 field 'packages' of the workspace takes a list of strings", 1183)
+                    "212 1 4:25 error[manifest-field-type]: field 'packages' of the workspace takes a list of strings", 1183)
             assert.assertStr(wsRead("    string[] packages = \{ \"a\", \"a\" \}"),
-                    "212 1 4:32 package 'a' is written twice", 1184)
+                    "212 1 4:32 error[workspace-package-twice]: package 'a' is written twice", 1184)
             assert.assertStr(wsRead("    string[] packages = \{ \"../a\" \}"),
-                    "212 1 4:27 package '../a' is not a directory below the workspace", 1185)
+                    "212 1 4:27 error[workspace-package-outside]: package '../a' is not a directory below the workspace", 1185)
             assert.assertStr(wsRead("    string[] packages = \{ \"/a\" \}"),
-                    "212 1 4:27 package '/a' is not a directory below the workspace", 1186)
+                    "212 1 4:27 error[workspace-package-outside]: package '/a' is not a directory below the workspace", 1186)
             assert.assertStr(wsRead("    string[] packages = \{ \".\" \}"),
-                    "212 1 4:27 package '.' is not a directory below the workspace", 1187)
+                    "212 1 4:27 error[workspace-package-outside]: package '.' is not a directory below the workspace", 1187)
             assert.assertStr(wsRead("    string[] packages = \{ \"a\\\\b\" \}"),
-                    "212 1 4:27 package 'a\\b': write the directory with '/'", 1188)
+                    "212 1 4:27 error[workspace-package-backslash]: package 'a\\b': write the directory with '/'", 1188)
             assert.assertStr(wsRead("    string[] packages = \{ \"\" \}"),
-                    "212 1 4:27 a package is a directory, not ''", 1189)
+                    "212 1 4:27 error[workspace-package-empty]: a package is a directory, not ''", 1189)
         }
         case "no workspace class, or no parse": {
             int e = 0
@@ -1397,7 +1397,7 @@ string wsRead(const string body) {
     if r.issueCount() > 0 {
         ManifestIssue mi = r.issueAt(0)
         string at = "{mi.getLine()}:{mi.getCol()}"
-        res = str.concat(res, str.concat(" ", str.concat(at, str.concat(" ", mi.getMessage()))))
+        res = "{res} {at} error[{mi.getName()}]: {mi.getMessage()}"
     } else {
         string joined = ""
         int i = 0

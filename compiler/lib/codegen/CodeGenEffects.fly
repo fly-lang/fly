@@ -29,6 +29,7 @@ import fly.str
 // that gives nothing back; without the word it may.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// One per module: it grows while the bodies are emitted, and `settle` reads it once, at the end.
 public class CodeGenEffects {
 
     // the edges
@@ -82,6 +83,7 @@ public class CodeGenEffects {
         this.to.add(0 - 1)
         return (int)this.from.size() - 1
     }
+    // Closes the window `w`: what is emitted from here on is not in it.
     public void close(const int w) {
         this.to.set(w, (int)this.callers.size())
     }
@@ -96,6 +98,7 @@ public class CodeGenEffects {
             w = w + 1
         }
     }
+    // How many windows were opened so far: the mark to give to `closeSince`.
     public int count() {
         return (int)this.from.size()
     }
@@ -115,6 +118,8 @@ public class CodeGenEffects {
         return fn.isFromHeader() == false || fn.isKeeping() == false
     }
 
+    // Whether the edge number `i` may give a value back, as found so far. Nothing is known of
+    // group -1, so it may.
     bool edge(const CodeGenModule cgm, const pointer i) {
         SemaFunctionBase fn = this.callees.get(i)
         if fn != null {
@@ -127,6 +132,7 @@ public class CodeGenEffects {
         return cgm.groupReleases(g)
     }
 
+    // Whether one of the edges of the window `w`, which must be closed, may give a value back.
     bool window(const CodeGenModule cgm, const int w) {
         pointer i = this.from.get(w)
         pointer end = this.to.get(w)

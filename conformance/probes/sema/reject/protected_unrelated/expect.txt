@@ -1,0 +1,4 @@
+main.fly:23:18: error[protected-access]
+'v'
+'Base'
+'Base'

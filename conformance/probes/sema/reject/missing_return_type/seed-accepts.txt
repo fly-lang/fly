@@ -1,0 +1,1 @@
+The 0.23.0 seed compiles a function without a return type as void (fly-lang/fly#560 point 1).

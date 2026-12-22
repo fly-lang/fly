@@ -6,18 +6,17 @@ namespace fly.compiler.ast
 // Ordinals match the historical order (MODULE=0 … METHOD=17).
 // ─────────────────────────────────────────────────────────────────────────────
 
+// Not every node uses its own category: an attribute has `VAR`, a method `FUNCTION`, an enum
+// constant `EXPR`. Tell those apart with the `as…` methods of `ASTNode`.
 public enum ASTKind {
     MODULE,
     NAMESPACE,
     IMPORT,
-    COMMENT,
     CLASS,
     ENUM,
     ENUM_ENTRY,
     FUNCTION,
-    PARAM,
     VAR,         // global / local var declaration
-    ATTRIBUTE,   // class field
     MODIFIER,
     TYPE,
     STMT,

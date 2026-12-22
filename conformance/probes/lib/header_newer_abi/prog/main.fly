@@ -1,0 +1,11 @@
+// A header of a later version than the compiler reads is refused as newer, not older
+// (fly-lang/fly#561).
+namespace probe.prog
+
+import probe.geom
+
+void main() {
+    if geom.area(2, 3) != 6 {
+        fail 1
+    }
+}

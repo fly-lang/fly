@@ -1,0 +1,5 @@
+namespace probe.left
+
+public interface I {
+    int one()
+}

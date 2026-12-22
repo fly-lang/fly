@@ -1,0 +1,2 @@
+class-allocation
+leak-report

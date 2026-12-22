@@ -21,6 +21,7 @@ import fly.str
 // division by zero or a shift past the width is not a value (`overflowed`).
 // ─────────────────────────────────────────────────────────────────────────────
 
+// What a folded value is; it says which field of `SemaConstValue` holds it.
 public enum SemaConstKind {
     CONST_INT,
     CONST_FLOAT,
@@ -82,20 +83,18 @@ public class SemaConstValue : Pooled {
     }
 }
 
+// Use `fold` and nothing else: each `visit` leaves its value in `result`, null when the node is
+// not constant. One object may fold several expressions, but `isOverflowed` is never reset.
 public class SemaConstFold : SemaVisitor {
 
     SemaConstValue result
     bool overflowed
     bool runTimeShifts  // a shift as the program runs it (fly-lang/fly#200)
-    bool zeroDivisor    // the last overflow was a division by zero
-    bool badShift       // the last overflow was a shift count out of range
 
     public SemaConstFold() {
         this.result = null
         this.overflowed = false
         this.runTimeShifts = false
-        this.zeroDivisor = false
-        this.badShift = false
     }
 
     // setRunTimeShifts — fold `<<` and `>>` as the program runs them: a count
@@ -103,12 +102,6 @@ public class SemaConstFold : SemaVisitor {
     // a shift that loses bits is out of range (a static initializer).
     public void setRunTimeShifts(const bool on) {
         this.runTimeShifts = on
-    }
-    public bool isZeroDivisor() {
-        return this.zeroDivisor
-    }
-    public bool isBadShift() {
-        return this.badShift
     }
 
     // fold — the value of `e`, or null when it is not a constant expression.
@@ -141,8 +134,6 @@ public class SemaConstFold : SemaVisitor {
     // outOfRange — no value, because a checked operation went out of range.
     public void outOfRange() {
         this.overflowed = true
-        this.zeroDivisor = false
-        this.badShift = false
         this.result = null
     }
 
@@ -212,11 +203,13 @@ public class SemaConstFold : SemaVisitor {
     public void visit(const SemaBoolValue node) {
         this.result = this.boolValue(node.getValue())
     }
+    // Marked as a literal: its fit in the type is checked elsewhere, with its sign.
     public void visit(const SemaIntValue node) {
         SemaConstValue c = this.intValue(parseConstLong(node.getValue()))
         c.setLiteral(true)
         this.result = c
     }
+    // Keeps the text: the value is never computed here.
     public void visit(const SemaFloatValue node) {
         SemaConstValue c = new SemaConstValue(SemaConstKind.CONST_FLOAT)
         c.setText(node.getValue())
@@ -231,6 +224,7 @@ public class SemaConstFold : SemaVisitor {
     public void visit(const SemaNullValue node) {
         this.result = new SemaConstValue(SemaConstKind.CONST_NULL)
     }
+    // An enum constant is the integer it stands for.
     public void visit(const SemaEnumEntry node) {
         this.result = this.intValue(node.getValue())
     }
@@ -239,6 +233,7 @@ public class SemaConstFold : SemaVisitor {
     public void visit(const SemaClassAttribute node) {
         this.result = staticConstValue(node)
     }
+    // Only `K.A`, a static field: the field of an object has no static attribute, so no value.
     public void visit(const SemaMember node) {
         this.result = staticConstValue(node.getStaticAttr())
     }
@@ -251,6 +246,8 @@ public class SemaConstFold : SemaVisitor {
     }
 
     // ── operators ─────────────────────────────────────────────────────────────
+    // `!` of a bool, `-` of an integer or a float; a negated float gets its sign in the text.
+    // Nothing else: `++` and `--` write their operand.
     public void visit(const SemaUnary node) {
         SemaConstValue v = this.fold(node.getExpr())
         if v == null {
@@ -287,6 +284,8 @@ public class SemaConstFold : SemaVisitor {
         }
     }
 
+    // Two bools or two integers. Both sides must be constant, even when the first decides a
+    // `&&` or a `||`.
     public void visit(const SemaBinary node) {
         SemaConstValue l = this.fold(node.getLeft())
         if l == null {
@@ -406,7 +405,6 @@ public class SemaConstFold : SemaVisitor {
         }
         if b < 0 || b >= bits {
             this.outOfRange()
-            this.badShift = true
             return false
         }
         return true
@@ -416,7 +414,6 @@ public class SemaConstFold : SemaVisitor {
     public void divide(const long a, const long b, const SemaType t, const bool rem) {
         if b == 0 {
             this.outOfRange()
-            this.zeroDivisor = true
             return
         }
         long minL = math.wrapSubL(0, 1) << 63
@@ -448,6 +445,8 @@ public class SemaConstFold : SemaVisitor {
         }
     }
 
+    // Only an integer is converted: to an integer type it loses the bits the cast drops at run
+    // time, to a floating type it becomes the text `N.0`.
     public void visit(const SemaCast node) {
         SemaConstValue v = this.fold(node.getExpr())
         if v == null {
@@ -471,16 +470,10 @@ public class SemaConstFold : SemaVisitor {
     public void visit(const SemaCall node) {
         this.result = null
     }
-    public void visit(const SemaEnumList node) {
-        this.result = null
-    }
     public void visit(const SemaEnumAccessor node) {
         this.result = null
     }
     public void visit(const SemaValueOp node) {
-        this.result = null
-    }
-    public void visit(const SemaComplexValue node) {
         this.result = null
     }
     public void visit(const SemaArrayValue node) {

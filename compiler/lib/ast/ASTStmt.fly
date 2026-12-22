@@ -4,6 +4,7 @@ import fly.compiler.basic.SourceLocation
 import fly.compiler.ast.ASTKind
 import fly.compiler.ast.ASTNode
 
+// The kinds of statement. An `elsif` has `STMT_IF`, like the `if` it belongs to.
 public enum ASTStmtKind {
     STMT_BLOCK,
     STMT_DECL,
@@ -23,22 +24,16 @@ public enum ASTStmtKind {
     STMT_CASE
 }
 
+// The base of every statement.
 public class ASTStmt : ASTNode {
 
     ASTStmtKind stmtKind
-    ASTStmt parent
 
     public ASTStmt(const SourceLocation loc, const ASTStmtKind stmtKind) {
         super(ASTKind.STMT, loc)
         this.stmtKind = stmtKind
     }
 
-    public ASTStmt getParent() {
-        return this.parent
-    }
-    public void setParent(const ASTStmt parent) {
-        this.parent = parent
-    }
     public ASTStmtKind getStmtKind() {
         return this.stmtKind
     }

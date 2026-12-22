@@ -1,0 +1,9 @@
+// A struct literal goes to a variable of a struct type.
+
+class A {
+    int x
+}
+
+void main() {
+    A a = {x = 1}
+}

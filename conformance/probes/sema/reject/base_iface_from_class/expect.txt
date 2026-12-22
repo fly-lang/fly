@@ -1,0 +1,2 @@
+main.fly:8:19: error[interface-bad-base]
+the class 'Box'

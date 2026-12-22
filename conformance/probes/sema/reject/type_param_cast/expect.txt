@@ -1,0 +1,2 @@
+main.fly:3:13: error[type-parameter-cast]
+'T' to 'int'

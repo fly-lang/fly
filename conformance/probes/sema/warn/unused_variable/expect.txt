@@ -1,0 +1,5 @@
+main.fly:8:9: warning[unused-variable]
+'unused'
+main.fly:22:9: warning[unused-variable]
+'guard'
+!'_skipped'

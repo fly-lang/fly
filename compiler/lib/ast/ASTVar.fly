@@ -8,13 +8,15 @@ import fly.compiler.ast.ASTType
 import fly.compiler.ast.ASTModifier
 import fly.data.List
 
+// What fields, parameters and locals have in common: type, name, modifiers. `expr` is a field's
+// initializer or a parameter's default value, null without one and always null on a local,
+// which keeps it in its `ASTDeclStmt`.
 public class ASTVar : ASTNode {
 
     ASTType type
     string name
     List<ASTModifier> modifiers
     ASTExpr expr
-    bool lazyInit
 
     public ASTVar(const SourceLocation loc, const ASTType type, const string name, const List<ASTModifier> modifiers) {
         super(ASTKind.VAR, loc)
@@ -26,7 +28,6 @@ public class ASTVar : ASTNode {
         // rather than left to the allocator. See ASTBuilder.CreateParam for the
         // seed defect that once made it non-null.
         this.expr = null
-        this.lazyInit = false
     }
 
     // delete() — the lists the parser handed over are this node's (fly-lang/fly#238)
@@ -53,15 +54,5 @@ public class ASTVar : ASTNode {
     }
     public void setExpr(const ASTExpr expr) {
         this.expr = expr
-    }
-
-    // isLazyInit: a STATIC field whose initializer is not a constant (set by
-    // the resolver): it runs on the first use of such a field of its class
-    // (fly-lang/fly#256), and a library header marks the field.
-    public bool isLazyInit() {
-        return this.lazyInit
-    }
-    public void setLazyInit(const bool lazyInit) {
-        this.lazyInit = lazyInit
     }
 }

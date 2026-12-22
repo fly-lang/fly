@@ -1,0 +1,2 @@
+main.fly:3:11: error[not-assignable]
+the result of an expression

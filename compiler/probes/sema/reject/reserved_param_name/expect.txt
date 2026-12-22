@@ -1,2 +1,0 @@
-main.fly:3:17: error: 'new' is a reserved word
-!unclosed block

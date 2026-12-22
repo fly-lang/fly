@@ -1,0 +1,2 @@
+main.fly:8:19: error[wait-without-body]
+'serve'

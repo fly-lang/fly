@@ -1,0 +1,7 @@
+error[abstract-not-implemented]
+'Half'
+'f(string, int[])'
+error[abstract-not-implemented]
+error[abstract-not-implemented]
+error[abstract-not-implemented]
+error[abstract-not-implemented]

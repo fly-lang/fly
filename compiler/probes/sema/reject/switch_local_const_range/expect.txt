@@ -1,1 +1,0 @@
-the case label 300 does not fit 'byte', the type of the switch value

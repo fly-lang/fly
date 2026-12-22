@@ -11,10 +11,11 @@ import fly.meta.package
 // to the suites that compile the compiler sources. It is the driver's: the
 // front end (compiler/lib) is a library and carries no version. Consumed by:
 //   - Driver.printVersion()  (the `fly --version` output)
-//   - `fly new` (the flyVersion of a new project) and the build fingerprints
+//   - `fly init` (the flyVersion of a new project) and the build fingerprints
 //   - .github/workflows/release.yml reads the same Manifest.fly line.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// Always the version written in the Manifest.fly this compiler was built from.
 public string flyVersion() {
     return package.version()
 }

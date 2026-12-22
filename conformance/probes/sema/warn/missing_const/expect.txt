@@ -1,0 +1,19 @@
+main.fly:30:13: warning[missing-const]
+'a'
+main.fly:15:33: warning[missing-const]
+'n'
+main.fly:20:27: warning[missing-const]
+'n'
+main.fly:70:19: warning[missing-const]
+'p'
+main.fly:74:17: warning[missing-const]
+'a'
+!main.fly:10:25: warning
+!main.fly:35:
+!main.fly:40:
+!main.fly:45:
+!main.fly:49:
+!main.fly:58:
+!main.fly:64:
+!main.fly:79:
+!main.fly:84:

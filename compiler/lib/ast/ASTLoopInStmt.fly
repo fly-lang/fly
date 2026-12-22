@@ -40,9 +40,6 @@ public class ASTLoopInStmt : ASTStmt {
     public ASTStmt getStmt() {
         return this.stmt
     }
-    public void setStmt(const ASTStmt s) {
-        this.stmt = s
-    }
 
     public void accept(const ASTVisitor v) {
         v.visit(this)

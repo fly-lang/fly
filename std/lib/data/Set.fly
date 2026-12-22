@@ -2,56 +2,71 @@ namespace fly.data
 
 import fly.error.RuntimeError
 
-// Set<T> — unordered hash set over a RawTable of keys alone (fly-lang/fly#387);
-// an element is stored at most once. Elements are hashed with hash() and told
-// apart with equals(), as Map keys: a class element implements Hashable. The
-// hash is mixed with a random seed drawn once per process (fly-lang/fly#327):
-// the order of values() changes between runs. Ownership: add clones owned
-// elements (string); remove, clear and delete release them. Sizes are `pointer`
-// (the Fly usize).
+// A Set is a RawTable of keys alone with an iterator and a change count (fly-lang/fly#387). The
+// order changes between runs because the hash is seeded per process (fly-lang/fly#327).
+
+// A set: each element is in it at most once, in no order. Elements are hashed and compared as the
+// keys of a `Map`: a class element implements `Hashable`.
+//
+// ```fly
+// import fly.data.Set
+//
+// Set<string> seen = new Set<string>()
+// seen.add("a")
+// seen.add("a")
+// bool there = seen.has("a")  // true
+// pointer n = seen.size()     // 1
+// delete seen
+// ```
 public class Set<T : Hashable<T>> : Iterable<T> {
     RawTable<T, bool> table
     pointer mods            // structural changes so far: what an iterator checks (fly-lang/fly#395)
 
+    // A new empty set.
     public Set() {
         this.table = new RawTable<T, bool>(false)
         this.mods = 0
     }
 
+    // Puts `key` in the set. When an equal element is already there the set is unchanged, and keeps
+    // the one it has.
     public void add(const T key) {
         if this.table.add(key) {
             this.mods = this.mods + 1
         }
     }
 
+    // True when an element equal to `key` is in the set.
     public bool has(const T key) {
         return this.table.has(key)
     }
 
+    // Takes `key` out; does nothing when it is not there. An object taken out is not deleted.
     public void remove(const T key) {
         if this.table.remove(key) {
             this.mods = this.mods + 1
         }
     }
 
-    // iterator — a new iterator over the elements, in the order of values()
-    // (unspecified), with no copy (fly-lang/fly#395). The caller deletes it.
+    // A new iterator over the elements, in the order of `values`, which is unspecified: what
+    // `for … in` walks. The caller deletes it.
     public Iterator<T> iterator() {
         return new SetIterator<T>(this)
     }
 
+    // The number of elements.
     public pointer size() {
         return this.table.count
     }
 
-    // values — the elements, in a new List the caller deletes (fly-lang/fly#213),
-    // in an unspecified order (it follows the buckets, see above).
+    // The elements, in a new list that the caller deletes. Their order is unspecified and changes
+    // from one run of the program to the next.
     public List<T> values() {
         return this.table.keys()
     }
 
-    // clear — release every element and the storage: the container is empty, as a
-    // new one, and may be filled again.
+    // Takes every element out and gives the storage back: the set is empty, as a new one, and may
+    // be filled again. Objects (class instances) that were in it are not deleted.
     public void clear() {
         this.mods = this.mods + 1
         this.table.clear()
@@ -63,12 +78,14 @@ public class Set<T : Hashable<T>> : Iterable<T> {
     }
 }
 
-// SetIterator — the iterator of a Set: bucket by bucket.
+// The iterator of a `Set`, in the order of `values`, which is unspecified. `set.iterator()` gives
+// one, and `for … in` uses it.
 public class SetIterator<T : Hashable<T>> : Iterator<T> {
     Set<T> set
     pointer at              // the next occupied bucket, or cap at the end
     pointer seen
 
+    // A new iterator at the first element of `set`. It walks the set itself, not a copy.
     public SetIterator(const Set<T> set) {
         this.set = set
         this.at = 0
@@ -76,11 +93,15 @@ public class SetIterator<T : Hashable<T>> : Iterator<T> {
         this.seek()
     }
 
+    // True while `next` has an element to give. Fails with `RuntimeError.CONTAINER_CHANGED` when
+    // the set changed since the iterator was made.
     public bool hasNext() {
         this.check()
         return this.at < this.set.table.cap
     }
 
+    // The next element; the iterator moves past it. Past the end it fails with `DataError.EMPTY`,
+    // and with `RuntimeError.CONTAINER_CHANGED` when the set changed since the iterator was made.
     public T next() {
         this.check()
         T res

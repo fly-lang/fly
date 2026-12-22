@@ -8,6 +8,8 @@ import fly.data.List
 import fly.compiler.ast.ASTCaseStmt
 import fly.compiler.ast.ASTVisitor
 
+// A `switch`. `case 3, 4:` gives two cases, all but the last marked as shared. `getDefault()`
+// is null without a `default`.
 public class ASTSwitchStmt : ASTStmt {
 
     ASTExpr expr

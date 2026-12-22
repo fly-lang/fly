@@ -1,0 +1,27 @@
+namespace fly.runtime
+
+// ─────────────────────────────────────────────────────────────────────────────
+// file_map — a file as memory shared by the processes that map it, for the marks of
+// `--coverage` (coverage_base.fly). Linux and macOS.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// The first `size` bytes of the file `file`, to read and to write, or 0 when it cannot be opened or
+// is shorter. Never unmapped: it goes with the process, and the file keeps what was written.
+public void file_map(const pointer file, const long size, pointer out) {
+    out = 0
+    int fd = 0
+    fly.runtime.fs_open(file, 2, 0, fd)                                  // O_RDWR
+    if fd < 0 {
+        return
+    }
+    long end = 0
+    fly.runtime.fs_seek(fd, 0, 2, end)
+    if end >= size {
+        pointer p = 0
+        fly.runtime.mmap(0, (ulong)size, 3, 1, fd, 0, p)                // PROT_READ|PROT_WRITE, MAP_SHARED
+        if (long)p != 0 - 1 {
+            out = p
+        }
+    }
+    fly.runtime.fs_close(fd)
+}

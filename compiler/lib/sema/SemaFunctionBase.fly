@@ -5,7 +5,6 @@ import fly.compiler.sema.SemaNode
 import fly.compiler.sema.SemaType
 import fly.compiler.sema.SemaParam
 import fly.compiler.sema.SemaLocalVar
-import fly.compiler.sema.SemaError
 import fly.compiler.sema.SemaBlockStmt
 import fly.compiler.sema.SymbolTable
 import fly.compiler.ast.ASTFunction
@@ -25,9 +24,8 @@ public class SemaFunctionBase : SemaNode {
     ASTFunction funcAst
     string namespaceName
     List<SemaLocalVar> localVars
-    SemaError errorHandler
-    bool fallible
     bool fromHeader          // declared in a preloaded .fly.h (external — no body emitted)
+    bool bodyLeft            // its header ships a body that is left to the library (fly-lang/fly#567)
     Symbol declSymbol        // the module-scope FUNCTION symbol (param types filled in the signature phase)
     SemaBlockStmt body
     pointer llvmFn       // CodeGen back-pointer: the LLVM function (null until codegen'd)
@@ -41,6 +39,7 @@ public class SemaFunctionBase : SemaNode {
     // field, an element or a static field holds (CodeGenEffects).
     bool releasing
     bool returnBuilt     // its one return value is built in the caller's slot (NRVO)
+    int startNumber      // its number in CodeGenStatics, 0 none (fly-lang/fly#529)
     // the name in the symbol of a function whose source name is not unique: a
     // lambda's (fly-lang/fly#377), `lambda.N`; "" for the others
     string linkName
@@ -53,8 +52,8 @@ public class SemaFunctionBase : SemaNode {
         this.paramTypes = new List<SemaType>()
         this.localVars = new List<SemaLocalVar>()
         this.namespaceName = ""
-        this.fallible = false
         this.fromHeader = false
+        this.bodyLeft = false
         this.llvmFn = 0
         this.llvmFnType = 0
         this.outParamCount = 0
@@ -62,6 +61,7 @@ public class SemaFunctionBase : SemaNode {
         this.returnBuilt = false
         this.failsHere = false
         this.releasing = false
+        this.startNumber = 0
         this.linkName = ""
     }
 
@@ -103,6 +103,12 @@ public class SemaFunctionBase : SemaNode {
     public void setBuildsReturn(const bool v) {
         this.returnBuilt = v
     }
+    public int getStartNumber() {
+        return this.startNumber
+    }
+    public void setStartNumber(const int n) {
+        this.startNumber = n
+    }
     public bool isFailsHere() {
         return this.failsHere
     }
@@ -115,7 +121,7 @@ public class SemaFunctionBase : SemaNode {
     public void setReleasing(const bool v) {
         this.releasing = v
     }
-    // isKeeping — its header says `keeps` (ASTFunction.setKeeps).
+    // isKeeping — its header says `keeps` (ASTFunction.setSigMods).
     public bool isKeeping() {
         if this.funcAst == null {
             return false
@@ -194,20 +200,16 @@ public class SemaFunctionBase : SemaNode {
     public void addLocalVar(const SemaLocalVar localVar) {
         this.localVars.add(localVar)
     }
-    public SemaError getErrorHandler() {
-        return this.errorHandler
-    }
-    public void setErrorHandler(const SemaError errorHandler) {
-        this.errorHandler = errorHandler
-    }
-    public bool isFallible() {
-        return this.fallible
-    }
-    public void setFallible(const bool fallible) {
-        this.fallible = fallible
-    }
     public bool isFromHeader() {
         return this.fromHeader
+    }
+    // isBodyLeft — the body its header ships is not compiled by this program: it
+    // needs an instance of a generic that nothing of the program uses.
+    public bool isBodyLeft() {
+        return this.bodyLeft
+    }
+    public void setBodyLeft(const bool left) {
+        this.bodyLeft = left
     }
 
     // asClassMethod — narrow to SemaClassMethod (null on the base; the method
@@ -238,8 +240,8 @@ public class SemaFunctionBase : SemaNode {
     }
 
     // getParamTypes — the EXPLICIT parameter types (excludes the synthetic trailing
-    // 'out' param a non-void function carries). Overrides SemaNode.getParamTypes so
-    // function symbols can be matched by signature from a Symbol ref. The list is
+    // 'out' param a non-void function carries), what the overload lookup compares
+    // through the function's Symbol. The list is
     // the function's own, refreshed at each call (fly-lang/fly#238): it used to be
     // a new list per call, which nobody deleted.
     public List<SemaType> getParamTypes() {

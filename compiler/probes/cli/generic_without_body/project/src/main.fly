@@ -1,0 +1,7 @@
+import gen
+
+void main() {
+    if gen.pick(1, 2) != 1 {
+        fail 1
+    }
+}

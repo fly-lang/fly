@@ -215,6 +215,90 @@ suite BuilderSuite {
             delete b
             delete m
         }
+        case "a profile with lto, or --lto, builds with --lto (fly-lang/fly#547)": {
+            Manifest m = new Manifest()
+            BuildProfile p = new BuildProfile()
+            p.setOptLevel(2)
+            p.setDebugInfo(false)
+            p.setLto(true)
+            m.addProfile("fast", p)
+            Builder b = new Builder(m, "fast", false)
+            assert.assertTrue(b.lto(), 1313)
+            assert.assertStr(b.profileFlags(), "-O2 --lto", 1314)
+            assert.assertStr(b.ltoError(), "", 1315)
+            delete b
+            // the built-in release profile has none: the command line asks for it
+            Builder br = new Builder(m, "release", false)
+            assert.assertFalse(br.lto(), 1316)
+            br.setLtoAsked(true)
+            assert.assertStr(br.profileFlags(), "-O3 --lto", 1317)
+            delete br
+            delete m
+        }
+        case "a dependency is built with the profile of the project (fly-lang/fly#566)": {
+            // the project's `fast`: -O3, no debug info, warnings as errors
+            BuildProfile fast = new BuildProfile()
+            fast.setOptLevel(3)
+            fast.setDebugInfo(false)
+            fast.setWarningsAsErrors(true)
+            // the dependency declares no `fast`: it used to get the debug defaults
+            Manifest bare = new Manifest()
+            Builder alone = new Builder(bare, "fast", false)
+            assert.assertStr(alone.profileFlags(), "-O0 --debug-symbols", 1323)
+            delete alone
+            Builder dep = new Builder(bare, "fast", false)
+            dep.setProjectProfile(fast)
+            // ... and a warning in its code stays a warning
+            assert.assertStr(dep.profileFlags(), "-O3", 1324)
+            assert.assertFalse(dep.warningsAsErrors(), 1325)
+            delete dep
+            delete bare
+            // a `fast` of its own is not read either
+            Manifest own = new Manifest()
+            BuildProfile slow = new BuildProfile()
+            slow.setOptLevel(1)
+            own.addProfile("fast", slow)
+            Builder dep2 = new Builder(own, "fast", false)
+            dep2.setProjectProfile(fast)
+            assert.assertStr(dep2.profileFlags(), "-O3", 1326)
+            delete dep2
+            // built on its own, the package has its profile, warnings as errors included
+            slow.setWarningsAsErrors(true)
+            Builder self = new Builder(own, "fast", false)
+            assert.assertStr(self.profileFlags(), "-O1 --debug-symbols --warnings-as-errors", 1327)
+            assert.assertTrue(self.warningsAsErrors(), 1328)
+            delete self
+            delete own
+            delete fast
+        }
+        case "lto without optimization is an error; a dependency then stays as it is": {
+            Manifest m = new Manifest()
+            BuildProfile p = new BuildProfile()
+            p.setLto(true)
+            m.addProfile("slow", p)
+            Builder b = new Builder(m, "slow", false)
+            assert.assertStr(b.ltoError(),
+                    str.concat("error[lto-profile-unoptimized]: profile 'slow' has 'lto' and 'optLevel' 0: ",
+                            "'lto' needs 'optLevel' 1 or higher"), 1318)
+            delete b
+            Builder bd = new Builder(m, "debug", false)
+            bd.setLtoAsked(true)
+            assert.assertStr(bd.ltoError(),
+                    str.concat("error[lto-on-unoptimized-profile]: cannot use '--lto' with profile 'debug', ",
+                            "which has 'optLevel' 0: '--lto' needs 'optLevel' 1 or higher"), 1319)
+            delete bd
+            // a dependency follows the project: with lto at -O3, without at -O0
+            Builder dep = new Builder(m, "release", false)
+            dep.setLtoDep(true)
+            assert.assertTrue(dep.lto(), 1320)
+            delete dep
+            Builder dep0 = new Builder(m, "debug", false)
+            dep0.setLtoDep(true)
+            assert.assertFalse(dep0.lto(), 1321)
+            assert.assertStr(dep0.ltoError(), "", 1322)
+            delete dep0
+            delete m
+        }
         case "lib passes use --lib-dyn / --lib (never the removed --shared)": {
             // Regression: buildTarget once passed `--shared`, which the driver
             // dropped — under the unknown-option hard error every dynamic lib
@@ -512,11 +596,11 @@ suite BuilderSuite {
             assert.assertFalse(b.insideProject("src/../../a.fly"), 528)
             assert.assertTrue(b.insideProject(path.join(path.absolute("."), "x.fly")), 529)
             Target empty = new Target("e", "e", "", "")
-            assert.assertStr(b.pathError(empty), "target 'e': no path (the source file to build)", 530)
+            assert.assertStr(b.pathError(empty), "error[target-without-path]: target 'e' has no path: the source file it builds", 530)
             Target above = new Target("u", "u", "../a.fly", "")
-            assert.assertStr(b.pathError(above), "target 'u': path '../a.fly' is outside the project", 534)
+            assert.assertStr(b.pathError(above), "error[target-outside]: target 'u': the path '../a.fly' is outside the project", 534)
             Target gone = new Target("g", "g", "no/such/file.fly", "")
-            assert.assertStr(b.pathError(gone), "target 'g': path 'no/such/file.fly' does not exist", 535)
+            assert.assertStr(b.pathError(gone), "error[target-path-missing]: target 'g': the path 'no/such/file.fly' does not exist", 535)
             delete gone
             delete above
             delete empty
@@ -778,10 +862,11 @@ suite BuilderSuite {
             assert.assertTrue(okRoot, 686)
             assert.assertEqI(rootClaimed, 2, 687)
             assert.assertFalse(okFly, 688)
-            string wantClash = "error: namespace 'util' is declared by package 'a' and by package 'b'"
-            string wantFly = "error: package 'b' declares namespace 'fly.str': 'fly.*' belongs to the Fly toolchain"
-            assert.assertStr(clash, wantClash, 689)
-            assert.assertStr(flyMsg, wantFly, 690)
+            string wantClash = "error[namespace-two-packages]: namespace 'util' is declared by package 'a' ('"
+            string wantFly = "error[reserved-namespace-dependency]: package 'b' declares the namespace 'fly.str' in '"
+            assert.assertTrue(str.startsWith(clash, wantClash) && str.contains(clash, "and by package 'b' ('"), 689)
+            assert.assertTrue(str.startsWith(flyMsg, wantFly) && str.endsWith(flyMsg, "': 'fly.*' belongs to the Fly toolchain"),
+                              690)
             delete files3
             delete owners3
             delete nss3

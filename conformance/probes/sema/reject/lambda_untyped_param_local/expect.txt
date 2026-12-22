@@ -1,0 +1,5 @@
+main.fly:2:40: error[lambda-parameter-type]
+'a'
+a
+!cannot find
+!'return' cannot carry a value

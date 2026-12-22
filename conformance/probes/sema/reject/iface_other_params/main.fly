@@ -1,0 +1,57 @@
+// fly-lang/fly#527: a method with the name an interface or an abstract class asks for
+// and other parameters is not that method. Each class was accepted, and a call through
+// the interface ran no method.
+interface Shape {
+    int f(const int v)
+    int f(const string v, const int[] w)
+}
+
+interface Sink<T> {
+    int put(const T v)
+}
+
+abstract class Base {
+    public abstract int g(const int v)
+}
+
+class Hidden {
+    private int f(const int v) {
+        return v
+    }
+}
+
+class Half : Shape {
+    public int f(const int v) {
+        return v
+    }
+}
+
+class Wider : Shape {
+    public int f(const long v) {
+        return 1
+    }
+    public int f(const string v, const int[] w) {
+        return 2
+    }
+}
+
+class Derived : Base {
+    public int g(const string v) {
+        return 3
+    }
+}
+
+class OneSink : Sink<int>, Sink<string> {
+    public int put(const int v) {
+        return v
+    }
+}
+
+class Private : Hidden, Shape {
+    public int f(const string v, const int[] w) {
+        return 4
+    }
+}
+
+void main() {
+}

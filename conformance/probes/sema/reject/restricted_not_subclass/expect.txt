@@ -1,0 +1,4 @@
+main.fly:15:7: error[restricted-not-subclass]
+'feed'
+'int'
+'Animal'

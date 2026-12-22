@@ -1,0 +1,15 @@
+import fly.os.io
+import fly.os.proc
+import fly.os.proc.Output
+import fly.os.signal
+
+// The stop signals are blocked in this process once onStop is called; a program
+// it starts blocks none (fly-lang/fly#543). Linux only: /proc/self/status.
+void main() {
+    signal.onStop(() {
+        io.print("unexpected stop\n")
+    })
+    io.print("ready\n")
+    Output o = proc.capture("sh", {"-c", "grep SigBlk /proc/self/status"})
+    io.print(o.out)
+}

@@ -1,0 +1,2 @@
+main.fly:7:9: error[fail-in-nofail]
+'lambda'

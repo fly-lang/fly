@@ -1,0 +1,9 @@
+namespace probe.sorder.named
+
+import probe.sorder.trace.Trace
+
+// The program names it in full, with no import.
+public class Named {
+
+    public static int at = Trace.add("named;")
+}

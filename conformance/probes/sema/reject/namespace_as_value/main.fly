@@ -1,0 +1,5 @@
+// A namespace is a qualifier, not a value.
+
+void main() {
+    int n = fly
+}

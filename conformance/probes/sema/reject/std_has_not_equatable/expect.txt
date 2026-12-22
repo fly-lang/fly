@@ -1,0 +1,4 @@
+main.fly:13:16: error[restricted-not-implemented]
+'has'
+'Sock'
+'Equatable<Sock>'

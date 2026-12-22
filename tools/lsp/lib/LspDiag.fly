@@ -32,14 +32,16 @@ public class LspDiag {
     public int severity      // LSP: 1=error 2=warning 3=info 4=hint
     public string message
     public string file
+    public string code       // the name of the diagnostic in the catalogue; "" for none
 
     public LspDiag(const int line, const int col, const int severity,
-                   const string message, const string file) {
+                   const string message, const string file, const string code = "") {
         this.line = line
         this.col = col
         this.severity = severity
         this.message = message
         this.file = file
+        this.code = code
     }
 }
 
@@ -138,6 +140,7 @@ public class LspText {
     string src
     List<int> starts             // byte offset of each line's first byte
 
+    // Finds where each line starts, once, so that any line is reached without a scan.
     public LspText(const string src) {
         this.src = src
         this.starts = new List<int>()
@@ -309,6 +312,9 @@ public JsonValue mkDiagnostic(const LspDiag d, const LspText text) {
     JsonValue o = json.newObject()
     o.put("range", mkRangeIn(text, d.line, d.col, 1))
     o.put("severity", d.severity)
+    if str.isEmpty(d.code) == false {
+        o.put("code", d.code)
+    }
     o.put("source", "fly")
     o.put("message", d.message)
     return o
@@ -385,102 +391,6 @@ public int tokenTypeOf(const SymbolKind k) {
         return 7
     }
     return 0 - 1
-}
-
-// severityOfWord — "error"/"fatal" → 1, "warning" → 2, anything else → 3.
-public int severityOfWord(const string w) {
-    if str.equals(w, "error") {
-        return 1
-    }
-    if str.equals(w, "fatal") {
-        return 1
-    }
-    if str.equals(w, "warning") {
-        return 2
-    }
-    return 3
-}
-
-// parseRendered — decode the engine's "line:col: level: message" short form into
-// an LspDiag. This is how PARSE diagnostics are recovered: the Parser hardwires
-// its own StoringDiagnosticConsumer, which keeps only the rendered string. The
-// format is produced by exactly one function (DiagnosticsEngine.emitDiagnostic),
-// so this is a stable contract, not screen-scraping. Returns null when the
-// string does not have that shape.
-public LspDiag parseRendered(const string s, const string file) {
-    int n = str.len(s)
-    int i = 0
-    int line = 0
-    bool sawLine = false
-    bool go = true
-    while go {
-        if i >= n {
-            go = false
-        } else {
-            byte b = str.byteAt(s, i)
-            int c = b
-            c = c & 255
-            bool digit = c >= 48 && c <= 57
-            if digit {
-                line = line * 10 + (c - 48)
-                sawLine = true
-                i = i + 1
-            } else {
-                go = false
-            }
-        }
-    }
-    if sawLine == false {
-        return null
-    }
-    if i >= n {
-        return null
-    }
-    byte sep = str.byteAt(s, i)
-    int sepI = sep
-    sepI = sepI & 255
-    if sepI != 58 { // ':'
-        return null
-    }
-    i = i + 1
-    int col = 0
-    bool sawCol = false
-    go = true
-    while go {
-        if i >= n {
-            go = false
-        } else {
-            byte b2 = str.byteAt(s, i)
-            int c2 = b2
-            c2 = c2 & 255
-            bool digit2 = c2 >= 48 && c2 <= 57
-            if digit2 {
-                col = col * 10 + (c2 - 48)
-                sawCol = true
-                i = i + 1
-            } else {
-                go = false
-            }
-        }
-    }
-    if sawCol == false {
-        return null
-    }
-    // ": level: message"
-    string tail = str.substring(s, i, n)
-    if str.startsWith(tail, ": ") == false {
-        return null
-    }
-    tail = str.substring(tail, 2, str.len(tail))
-    bool hasLv = false
-    int lv = 0
-    hasLv, lv = str.find(tail, ": ")
-    if hasLv == false {
-        return null
-    }
-    string word = str.substring(tail, 0, lv)
-    string msg = str.substring(tail, lv + 2, str.len(tail))
-    return new LspDiag(line, col, severityOfWord(word), msg, file)
 }
 
 // diagFileSet — the distinct files carrying at least one diagnostic, with

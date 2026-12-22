@@ -1,0 +1,1 @@
+main.fly:6:7: error[restricted-method-in-interface]

@@ -1,0 +1,40 @@
+// fly-lang/fly#519: an object is no number. Stored into one, the number was the
+// address of the value.
+class Node {
+    long at = 0
+}
+
+struct Pair {
+    long a
+}
+
+class Holder {
+    long a = 0
+}
+
+long number(const Node s) {
+    return s
+}
+
+void main() {
+    Node s = new Node()
+    byte byteOf = s
+    short shortOf = s
+    ushort ushortOf = s
+    int intOf = s
+    uint uintOf = s
+    long longOf = s
+    ulong ulongOf = s
+    pointer pointerOf = s
+    float floatOf = s
+    double doubleOf = s
+    long n = 0
+    n = s
+    Holder h = new Holder()
+    h.a = s
+    Pair p = {a = s}
+    long[] xs = {1, 2}
+    xs[0] = s
+    long[] ys = {1, s}
+    n += s
+}

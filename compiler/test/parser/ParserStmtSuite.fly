@@ -6,6 +6,17 @@ import fly.assert
 
 // Statements parsed inside a function body via parseModule.
 suite ParserStmtSuite {
+
+    // stmtCount — the statements of the one function `p` reads, -1 after an error.
+    private int stmtCount(const Parser p) {
+        ASTModule m = p.parseModule("demo")
+        if p.isSuccess() == false {
+            return -1
+        }
+        ASTFunction f = m.getNodes().get(0).asFunction()
+        return (int)f.getBody().getContent().size()
+    }
+
     void stmtTest() {
         case "return in body": {
             Parser p = new Parser("int f(const int a) \{ int x = a + 1  return x \}")
@@ -20,6 +31,18 @@ suite ParserStmtSuite {
             ASTModule m = p.parseModule("d")
             assert.assertTrue(p.isSuccess(), 3)
             delete p
+        }
+        case "the value of a fail starts on its line (fly-lang/fly#521)": {
+            Parser bare = new Parser("void g() \{\n    fail\n    next()\n\}")
+            assert.assertEqI(stmtCount(bare), 2, 4)
+            delete bare
+            Parser more = new Parser("void g() \{\n    fail 7,\n        \"why\"\n    next()\n\}")
+            assert.assertEqI(stmtCount(more), 2, 5)
+            delete more
+            string cases = "case 1:\n            fail\n        case 2:\n            f()"
+            Parser inCase = new Parser("void g(int c) \{\n    switch c \{\n        {cases}\n    \}\n\}")
+            assert.assertEqI(stmtCount(inCase), 1, 6)
+            delete inCase
         }
     }
 }

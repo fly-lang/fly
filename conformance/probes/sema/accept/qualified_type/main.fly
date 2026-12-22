@@ -1,0 +1,11 @@
+import geom
+
+// A type of another namespace is named with the namespace's prefix.
+void main() {
+    geom.Circle c = new geom.Circle()
+    c.r = 2
+    if c.r != 2 {
+        fail 1, "the qualified type"
+    }
+    delete c
+}

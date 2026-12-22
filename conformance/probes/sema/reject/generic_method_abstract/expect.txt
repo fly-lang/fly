@@ -1,0 +1,1 @@
+main.fly:3:23: error[generic-method-abstract]

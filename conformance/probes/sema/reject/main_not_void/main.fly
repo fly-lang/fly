@@ -1,0 +1,5 @@
+// 'main' returns nothing: the exit code comes from a 'fail' that is not handled.
+
+int main() {
+    return 0
+}

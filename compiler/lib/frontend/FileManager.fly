@@ -1,6 +1,5 @@
 namespace fly.compiler.frontend
 
-import fly.compiler.basic.quiet
 import fly.compiler.frontend.*
 import fly.os.fs
 
@@ -10,16 +9,11 @@ import fly.os.fs
 // getFile() reading via fly.os.fs.readStr.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// The files the front end is given, by path.
 public class FileManager {
     public FileManager() { }
 
     public bool exists(const string path) {
         return fs.exists(path)
-    }
-
-    // getFile — read `path` into a MemoryBuffer (empty text if unreadable).
-    public MemoryBuffer getFile(const string path) {
-        string txt = quiet.readStr(path)
-        return new MemoryBuffer(path, txt)
     }
 }

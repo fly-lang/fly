@@ -12,6 +12,7 @@ import fly.compiler.ast.ASTVar
 // to the AST var.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// A variable is also the expression that reads it: every use shares this one node.
 public class SemaVar : SemaExpr {
 
     ASTVar varAst
@@ -53,6 +54,8 @@ public class SemaVar : SemaExpr {
     public ASTVar getAST() {
         return this.varAst
     }
+    // Not on a variable without a declaration: `SemaClassInstance` overrides it, `SemaError`,
+    // whose AST is null, does not.
     public string getName() {
         return this.varAst.getName()
     }

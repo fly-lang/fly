@@ -1,0 +1,185 @@
+namespace fly.compiler.codegen
+
+import fly.compiler.ast.ASTNode
+import fly.compiler.codegen.CodeGenLLVM
+import fly.compiler.codegen.CodeGenModule
+import fly.compiler.codegen.CoverageMap
+import llvm.api.*
+import fly.data.List
+
+// ─────────────────────────────────────────────────────────────────────────────
+// CodeGenCoverage — the marks of `--coverage` in the code (fly-lang/fly#223). A mark
+// is one byte, set to 1 when its statement or function starts: storing the same value
+// needs no atomic, whatever threads and processes run the code, and a loop costs a
+// store. A build without the option has none of this.
+//
+// The bytes are in the file of the module (CoverageMap), which the runtime maps
+// (coverage_base). The module keeps their address in `fly.cov.base`, found by the first of
+// its functions that runs: no start routine is needed, so a library loaded at run time and
+// a static initializer are like the rest. When the file is not there, as on another
+// machine, the marks go to a table of the module and are lost.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// The coverage of one module. It owns its map.
+public class CodeGenCoverage {
+
+    CoverageMap map
+    string file         // where the marks go
+    pointer base        // `fly.cov.base`
+    pointer openFn      // `fly.cov.open`, which sets it
+    pointer openTy
+
+    public CodeGenCoverage(const CoverageMap map, const string file) {
+        this.map = map
+        this.file = file
+        this.base = 0
+        this.openFn = 0
+        this.openTy = 0
+    }
+
+    delete() {
+        delete this.map
+    }
+
+    // Writes the file the code marks. Fails when it cannot.
+    public void writeMap() {
+        this.map.write(this.file)
+    }
+
+    // enter — at the start of the body of the function written as `node`: the address of the marks
+    // is there for the body, and the function has run.
+    public void enter(const CodeGenModule cgm, const ASTNode node) {
+        if node == null || node.getCoverMark() == 0 {
+            return
+        }
+        if this.openFn == 0 {
+            this.defineOpen(cgm)
+        }
+        List<pointer> none = new List<pointer>()
+        pointer cv
+        cgm.getCg().buildCallN(cgm.getBuilder(), this.openTy, this.openFn, none, "", cv)
+        delete none
+        this.hit(cgm, node)
+    }
+
+    // hit — `node` runs now. Nothing when it has no mark.
+    public void hit(const CodeGenModule cgm, const ASTNode node) {
+        if node == null || node.getCoverMark() <= 0 || this.base == 0 {
+            return
+        }
+        LLVM llvm = cgm.getCg().getLLVM()
+        pointer b = cgm.getBuilder()
+        pointer i8t
+        llvm.int8TypeInContext(cgm.getCtx(), i8t)
+        pointer i64t
+        llvm.int64TypeInContext(cgm.getCtx(), i64t)
+        pointer at
+        llvm.buildLoad2(b, cgm.getTypes().ptrType(), this.base, "cov.base", at)
+        pointer idx
+        llvm.constInt(i64t, node.getCoverMark() - 1, false, idx)
+        List<pointer> idxs = new List<pointer>()
+        idxs.add(idx)
+        pointer slot
+        cgm.getCg().buildGEP2N(b, i8t, at, idxs, "cov.mark", slot)
+        delete idxs
+        pointer one
+        llvm.constInt(i8t, 1, false, one)
+        llvm.buildStore(b, one, slot)
+    }
+
+    // defineOpen — `void fly.cov.open()`: once, asks the runtime where the marks are. Two threads
+    // that ask together get the same file.
+    void defineOpen(const CodeGenModule cgm) {
+        CodeGenLLVM cg = cgm.getCg()
+        LLVM llvm = cg.getLLVM()
+        pointer ctx = cgm.getCtx()
+        pointer ptrTy = cgm.getTypes().ptrType()
+        pointer i32t
+        llvm.int32TypeInContext(ctx, i32t)
+        pointer i8t
+        llvm.int8TypeInContext(ctx, i8t)
+        pointer voidTy
+        llvm.voidTypeInContext(ctx, voidTy)
+        pointer nullP
+        llvm.constPointerNull(ptrTy, nullP)
+
+        pointer g
+        llvm.addGlobal(cgm.getModule(), ptrTy, "fly.cov.base", g)
+        llvm.setInitializer(g, nullP)
+        llvm.setLinkage(g, 8)                       // internal
+        this.base = g
+        pointer tableTy
+        llvm.arrayType(i8t, this.map.size(), tableTy)
+        pointer table
+        llvm.addGlobal(cgm.getModule(), tableTy, "fly.cov.lost", table)
+        pointer zero
+        llvm.constNull(tableTy, zero)
+        llvm.setInitializer(table, zero)
+        llvm.setLinkage(table, 8)
+
+        List<pointer> none = new List<pointer>()
+        pointer fty
+        cg.functionTypeN(voidTy, none, false, fty)
+        this.openTy = fty
+        pointer f
+        llvm.addFunction(cgm.getModule(), "fly.cov.open", fty, f)
+        llvm.setLinkage(f, 8)
+        this.openFn = f
+        pointer savedLoc = 0
+        if cgm.getDebug() != null {
+            savedLoc = cgm.getDebug().suspend()
+        }
+        pointer nb
+        llvm.createBuilderInContext(ctx, nb)
+        pointer entry
+        llvm.appendBasicBlockInContext(ctx, f, "entry", entry)
+        pointer firstBB
+        llvm.appendBasicBlockInContext(ctx, f, "first", firstBB)
+        pointer doneBB
+        llvm.appendBasicBlockInContext(ctx, f, "done", doneBB)
+
+        llvm.positionBuilderAtEnd(nb, entry)
+        pointer known
+        llvm.buildLoad2(nb, ptrTy, g, "base", known)
+        pointer isNull
+        llvm.buildICmp(nb, 32, known, nullP, "base.none", isNull)        // 32 = EQ
+        pointer br
+        llvm.buildCondBr(nb, isNull, firstBB, doneBB, br)
+
+        llvm.positionBuilderAtEnd(nb, firstBB)
+        List<pointer> tys = new List<pointer>()
+        tys.add(ptrTy)
+        tys.add(ptrTy)
+        tys.add(i32t)
+        pointer askTy
+        cg.functionTypeN(ptrTy, tys, false, askTy)
+        pointer ask
+        llvm.addFunction(cgm.getModule(), "coverage_base", askTy, ask)
+        pointer count
+        llvm.constInt(i32t, this.map.size(), false, count)
+        List<pointer> args = new List<pointer>()
+        args.add(cgm.cstr(this.file))
+        args.add(cgm.cstr(this.map.id()))
+        args.add(count)
+        pointer got
+        cg.buildCallN(nb, askTy, ask, args, "marks", got)
+        pointer lost
+        llvm.buildICmp(nb, 32, got, nullP, "marks.none", lost)
+        pointer use
+        llvm.buildSelect(nb, lost, table, got, "marks.at", use)
+        llvm.buildStore(nb, use, g)
+        pointer br2
+        llvm.buildBr(nb, doneBB, br2)
+
+        llvm.positionBuilderAtEnd(nb, doneBB)
+        pointer ret
+        llvm.buildRetVoid(nb, ret)
+        llvm.disposeBuilder(nb)
+        if cgm.getDebug() != null {
+            cgm.getDebug().resume(savedLoc)
+        }
+        delete args
+        delete tys
+        delete none
+    }
+}

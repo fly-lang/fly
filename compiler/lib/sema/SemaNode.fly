@@ -14,6 +14,7 @@ import fly.compiler.basic.Pooled
 // CodeGen visits declare it, on SemaExpr and SemaStmt (see SemaVisitor.fly).
 // ─────────────────────────────────────────────────────────────────────────────
 
+// A node joins the pool of the analysis when it is built, and nobody deletes it alone.
 public class SemaNode : Pooled {
 
     SemaKind kind

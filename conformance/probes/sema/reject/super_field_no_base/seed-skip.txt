@@ -1,0 +1,1 @@
+the 0.23.0 seed stops on its own null reference (fly-lang/fly#561)

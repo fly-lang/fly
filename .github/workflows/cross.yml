@@ -1,0 +1,235 @@
+name: Cross builds
+
+# Every host builds a small program for every other platform with
+# `fly build --platform`, and each program runs on its own platform (fly-lang/fly#537).
+# The fly of each host and the release of each platform are the artifacts the build
+# workflows left in the same run: build.yml and release.yml call this workflow after
+# them, with the name of each artifact, so nothing is built twice and nothing is waited
+# for. Only the pairs host -> target of the platforms built are tried (ci/cross_plan.sh).
+# macOS is a target on a Mac only (the SDK of macOS may be used on a Mac only), and a
+# program for another platform is only built, never run under an emulator.
+
+on:
+  workflow_call:
+    inputs:
+      linux-x86_64:
+        description: 'The release artifact of linux-x86_64 in this run; empty when it was not built.'
+        type: string
+        default: ''
+      linux-aarch64:
+        description: 'The release artifact of linux-aarch64 in this run; empty when it was not built.'
+        type: string
+        default: ''
+      win-x64:
+        description: 'The release artifact of win-x64 in this run; empty when it was not built.'
+        type: string
+        default: ''
+      macos-arm64:
+        description: 'The release artifact of macos-arm64 in this run; empty when it was not built.'
+        type: string
+        default: ''
+
+jobs:
+
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      build_posix: ${{ steps.plan.outputs.build_posix }}
+      build_windows: ${{ steps.plan.outputs.build_windows }}
+      run_posix: ${{ steps.plan.outputs.run_posix }}
+      run_windows: ${{ steps.plan.outputs.run_windows }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: The pairs of the platforms built
+        id: plan
+        # bash -eo pipefail: a failed plan is not hidden by tee
+        shell: bash
+        env:
+          LINUX_X86_64: ${{ inputs.linux-x86_64 }}
+          LINUX_AARCH64: ${{ inputs.linux-aarch64 }}
+          WIN_X64: ${{ inputs.win-x64 }}
+          MACOS_ARM64: ${{ inputs.macos-arm64 }}
+        run: bash ./ci/cross_plan.sh | tee -a "$GITHUB_OUTPUT"
+
+  # One job per Linux or macOS host: its own fly, and the release of each target in
+  # platforms/<platform> (lib/, plus sysroot/ for Linux or mingw/ for Windows).
+  build-posix:
+    needs: plan
+    if: needs.plan.outputs.build_posix != '[]'
+    name: build-posix (${{ matrix.host }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.build_posix) }}
+    runs-on: ${{ matrix.runs-on }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: The fly of this host
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: host
+
+      - name: The release of linux-x86_64
+        if: contains(matrix.targets, 'linux-x86_64')
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.linux-x86_64 }}
+          path: platforms/linux-x86_64
+
+      - name: The system files of linux-x86_64
+        if: contains(matrix.targets, 'linux-x86_64')
+        uses: actions/download-artifact@v4
+        with:
+          name: sysroot-linux-x86_64
+          path: sysroot-linux-x86_64
+
+      - name: The release of linux-aarch64
+        if: contains(matrix.targets, 'linux-aarch64')
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.linux-aarch64 }}
+          path: platforms/linux-aarch64
+
+      - name: The system files of linux-aarch64
+        if: contains(matrix.targets, 'linux-aarch64')
+        uses: actions/download-artifact@v4
+        with:
+          name: sysroot-linux-aarch64
+          path: sysroot-linux-aarch64
+
+      - name: The release of win-x64
+        if: contains(matrix.targets, 'win-x64')
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.win-x64 }}
+          path: platforms/win-x64
+
+      - name: Cross builds
+        run: |
+          # download-artifact@v4 drops the Unix executable bit; restore it.
+          chmod +x host/bin/*
+          # the sysroot download, unpacked where fly build looks for it
+          for t in ${{ matrix.targets }}; do
+            case "$t" in
+              linux-*) mkdir -p "platforms/$t/sysroot" && tar -xzf sysroot-$t/*.tar.gz -C "platforms/$t/sysroot" ;;
+            esac
+          done
+          bash ./ci/linux/test_cross.sh host/bin/fly platforms cross-out ${{ matrix.targets }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cross-${{ matrix.host }}
+          path: cross-out
+          if-no-files-found: error
+
+  build-windows:
+    needs: plan
+    if: needs.plan.outputs.build_windows != ''
+    runs-on: windows-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: The fly of this host
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.win-x64 }}
+          path: host
+
+      - name: The release of linux-x86_64
+        if: contains(needs.plan.outputs.build_windows, 'linux-x86_64')
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.linux-x86_64 }}
+          path: platforms/linux-x86_64
+
+      - name: The system files of linux-x86_64
+        if: contains(needs.plan.outputs.build_windows, 'linux-x86_64')
+        uses: actions/download-artifact@v4
+        with:
+          name: sysroot-linux-x86_64
+          path: sysroot-linux-x86_64
+
+      - name: The release of linux-aarch64
+        if: contains(needs.plan.outputs.build_windows, 'linux-aarch64')
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.linux-aarch64 }}
+          path: platforms/linux-aarch64
+
+      - name: The system files of linux-aarch64
+        if: contains(needs.plan.outputs.build_windows, 'linux-aarch64')
+        uses: actions/download-artifact@v4
+        with:
+          name: sysroot-linux-aarch64
+          path: sysroot-linux-aarch64
+
+      - name: Cross builds
+        shell: pwsh
+        env:
+          TARGETS: ${{ needs.plan.outputs.build_windows }}
+        run: |
+          $targets = $env:TARGETS -split ' ' | Where-Object { $_ }
+          # the sysroot download, unpacked by the tar of Windows where fly build looks for it
+          foreach ($t in $targets) {
+            $to = "platforms\$t\sysroot"
+            New-Item -ItemType Directory -Force $to | Out-Null
+            $archive = (Get-ChildItem "sysroot-$t\*.tar.gz" | Select-Object -First 1).FullName
+            & "$env:SystemRoot\System32\tar.exe" -xzf $archive -C $to
+            if ($LASTEXITCODE -ne 0) { throw "cannot unpack $archive" }
+          }
+          .\ci\windows\test_cross.ps1 host\fly.exe platforms cross-out @targets
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cross-win-x64
+          path: cross-out
+          if-no-files-found: error
+
+  # Each platform runs what the other hosts built for it.
+  run-posix:
+    needs: [plan, build-posix, build-windows]
+    if: ${{ !cancelled() && needs.plan.outputs.run_posix != '[]' }}
+    name: run-posix (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.run_posix) }}
+    runs-on: ${{ matrix.runs-on }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: cross-*
+          merge-multiple: true
+          path: cross-in
+      - name: Run the programs built for ${{ matrix.platform }}
+        run: bash ./ci/linux/run_cross.sh cross-in ${{ matrix.hosts }}
+
+  run-windows:
+    needs: [plan, build-posix, build-windows]
+    if: ${{ !cancelled() && needs.plan.outputs.run_windows != '' }}
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: cross-*
+          merge-multiple: true
+          path: cross-in
+      - name: Run the programs built for win-x64
+        shell: pwsh
+        env:
+          HOSTS: ${{ needs.plan.outputs.run_windows }}
+        run: |
+          $from = $env:HOSTS -split ' ' | Where-Object { $_ }
+          .\ci\windows\run_cross.ps1 cross-in @from

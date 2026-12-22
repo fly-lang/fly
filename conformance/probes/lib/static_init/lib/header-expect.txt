@@ -1,0 +1,3 @@
+// fly-start staticinit.abi_static_init.probe.sinit.store
+!static initializer
+!Store.open(

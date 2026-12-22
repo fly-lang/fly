@@ -1,3 +1,40 @@
+// A reader and a writer of JSON (RFC 8259).
+//
+// ```fly
+// import fly.json
+// import fly.json.JsonValue
+// import fly.os.io
+//
+// void main() {
+//     JsonValue root = json.newObject()
+//     root.put("name", "fly")
+//
+//     JsonValue tags = json.newArray()
+//     tags.add("lang")
+//     root.put("tags", tags)                    // tags belongs to root
+//
+//     string text = root.write()                // {"name":"fly","tags":["lang"]}
+//     io.printLn(text)
+//
+//     JsonValue back = json.parse(text)         // fails with a JsonError on bad text
+//     io.printLn(back.get("name").asString())   // fly
+//
+//     delete back
+//     delete root                               // tags too
+// }
+// ```
+//
+// **A value** is a `JsonValue`, of any kind. The one that `parse` gives, or one of the `new…`
+// functions, is the root of a tree: the caller deletes it, and everything below it goes too.
+//
+// **Failures.** The constants of `JsonError` from 301 to 314 say why a text is not JSON. The
+// functions that read or change a value fail with `WRONG_KIND` when the value is not of the
+// kind they need. An index out of range is `RuntimeError.INDEX` of `fly.error`, and a number
+// that does not fit the type asked for is `StrError.OUT_OF_RANGE` of `fly.str`.
+//
+// **JSON in a string literal** needs its quotes and braces escaped: `"\{\"a\":1\}"` is the text
+// `{"a":1}`. A raw literal keeps its backslashes as written, so `"""{"s":"a\nb"}"""` holds the
+// JSON escape `\n`.
 namespace fly.json
 
 import fly.llvm
@@ -7,40 +44,27 @@ import fly.str
 import fly.data.List
 import fly.error.RuntimeError
 
-// ─────────────────────────────────────────────────────────────────────────────
-// fly.json — a JSON reader and writer.
-//
-// Promoted to std from the compiler's private fly.driver.json so that both the
-// package driver and the tooling (LSP, registry) can share one implementation.
-// Two things changed in the move: the reader now decodes the FULL escape set
-// (\b \f \n \r \t and \uXXXX including surrogate pairs, UTF-8 encoded), and
-// there is a writer.
-//
-// A value is a JsonValue: `delete` of the root releases the whole tree.
-//
-// Numbers keep their raw source text; asNumber() converts it (str.toDouble)
-// and asInt() reads the integral part, asString() the literal itself.
-// ─────────────────────────────────────────────────────────────────────────────
+// Shared by the package driver and the tooling (LSP, registry).
 
-// JsonError — why a text is not JSON, or a value is not what was asked for.
+// Why a text is not JSON, or why a value could not be read or changed.
 public enum JsonError {
-    // a word that is not true, false or null
+    // a word that is not `true`, `false` or `null`
     BAD_LITERAL = 301,
-    // a byte that starts no value
+    // a byte that starts no value, or a text with no value at all
     UNEXPECTED_CHARACTER = 302,
     // a string without its closing quote
     UNTERMINATED_STRING = 303,
     // a backslash followed by none of the escapes
     BAD_ESCAPE = 304,
-    // an array element followed by neither ',' nor ']'
+    // an array element followed by neither `,` nor `]`
     BAD_ARRAY = 305,
     // an object member that does not start with a string
     MISSING_KEY = 306,
-    // a key without its ':'
+    // a key without its `:`
     MISSING_COLON = 307,
-    // an object member followed by neither ',' nor '}'
+    // an object member followed by neither `,` nor `}`
     BAD_OBJECT = 308,
-    // a \u escape without four hexadecimal digits
+    // a `\u` escape without four hexadecimal digits
     BAD_UNICODE_ESCAPE = 309,
     // half of a surrogate pair
     UNPAIRED_SURROGATE = 310,
@@ -50,16 +74,15 @@ public enum JsonError {
     BAD_NUMBER = 312,
     // a control byte that is not escaped, inside a string
     CONTROL_CHARACTER = 313,
-    // arrays and objects nested past the limit (512 for parse(), the maxDepth of
-    // parseDepth())
+    // arrays and objects nested past the limit: 512 for `parse`, the `maxDepth` of `parseDepth`
     TOO_DEEP = 314,
     // the value is not of the kind that was asked for
     WRONG_KIND = 315,
     // the object has no member with that name
     NO_MEMBER = 316,
-    // add or put of a value that already belongs to an array or an object
+    // `add` or `put` of a value that already belongs to an array or an object
     HAS_PARENT = 317,
-    // add or put of a value into itself, or into something it holds
+    // `add` or `put` of a value into itself, or into something it holds
     CYCLE = 318
 }
 
@@ -200,23 +223,33 @@ private string sbTake(const pointer sb) {
 
 // ── Values ───────────────────────────────────────────────────────────────────
 
-// JsonKind — the six kinds of JSON value.
+// The six kinds of JSON value.
 public enum JsonKind {
+    // the word `null`
     NULL,
+    // `true` or `false`
     BOOL,
+    // a number, kept as it was written
     NUMBER,
+    // a string, kept with its escapes decoded
     STRING,
+    // a list of values
     ARRAY,
+    // a list of members, each a name and a value
     OBJECT
 }
 
-// JsonValue — a JSON value of any kind, and everything below it. A value comes
-// from parse() or from one of the new… functions, which give a root: the caller
-// deletes it, and the whole tree goes with it.
+// A JSON value of any kind, with everything below it. It comes from `parse`, or from one of
+// the functions `newNull`, `newArray`, `newObject`, `newValue` and `newNumber`.
 //
-// A value put into an array or an object belongs to it. get(), at() and find()
-// hand out values that stay in the tree: they live as long as it does. Deleting
-// one of them takes it out of its parent first.
+// **Who deletes it.** The caller deletes the root, and the whole tree goes with it. A value put
+// into an array or an object belongs to it. `get`, `at` and `find` give values that stay in
+// the tree and live as long as it does; `delete` of one of them takes it out of its parent.
+//
+// **Numbers** keep the text they were written with, their literal. `asNumber` reads it as a
+// `double`, `asInt` and `asLong` read its whole part, `asString` gives it as it is.
+//
+// **Members** keep the order in which they were added.
 public class JsonValue {
 
     JsonKind what
@@ -230,35 +263,43 @@ public class JsonValue {
         this.what = what
     }
 
+    // The kind of the value.
     public JsonKind kind() {
         return this.what
     }
 
+    // `true` for the JSON `null`.
     public bool isNull() {
         return this.what == JsonKind.NULL
     }
 
+    // `true` for a boolean.
     public bool isBool() {
         return this.what == JsonKind.BOOL
     }
 
+    // `true` for a number.
     public bool isNumber() {
         return this.what == JsonKind.NUMBER
     }
 
+    // `true` for a string.
     public bool isString() {
         return this.what == JsonKind.STRING
     }
 
+    // `true` for an array.
     public bool isArray() {
         return this.what == JsonKind.ARRAY
     }
 
+    // `true` for an object.
     public bool isObject() {
         return this.what == JsonKind.OBJECT
     }
 
-    // asBool — the boolean; any other kind fails with JsonError.WRONG_KIND.
+    // The boolean. A value of another kind fails with `JsonError.WRONG_KIND`, here and in the
+    // other `as…` functions: ask the kind first when the document may hold another.
     public bool asBool() {
         if this.what != JsonKind.BOOL {
             fail JsonError.WRONG_KIND, "JSON: the value is not a boolean"
@@ -266,8 +307,8 @@ public class JsonValue {
         return this.flag
     }
 
-    // asString — a string, or the literal of a number as it was written; any other
-    // kind fails with JsonError.WRONG_KIND.
+    // The string, its escapes decoded; for a number, its literal as it was written. Any other kind
+    // fails with `JsonError.WRONG_KIND`.
     public string asString() {
         if this.what != JsonKind.STRING && this.what != JsonKind.NUMBER {
             fail JsonError.WRONG_KIND, "JSON: the value is not a string"
@@ -275,9 +316,9 @@ public class JsonValue {
         return this.text
     }
 
-    // asNumber — the number as a double (str.toDouble over its literal: the nearest
-    // double, correctly rounded). Any other kind fails with JsonError.WRONG_KIND, a
-    // literal beyond the range of a double with StrError.OUT_OF_RANGE.
+    // The number as the nearest `double`, as `str.toDouble` reads its literal. A value that is not
+    // a number fails with `JsonError.WRONG_KIND`, a number beyond the range of a `double` with
+    // `StrError.OUT_OF_RANGE`.
     public double asNumber() {
         if this.what != JsonKind.NUMBER {
             fail JsonError.WRONG_KIND, "JSON: the value is not a number"
@@ -285,40 +326,114 @@ public class JsonValue {
         return str.toDouble(this.text)
     }
 
-    // asInt — the integral part of a number's literal (a leading '-' is honoured, a
-    // fraction or exponent is ignored). Any other kind fails with
-    // JsonError.WRONG_KIND, an integral part outside the range of an int with
-    // StrError.OUT_OF_RANGE.
+    // The whole part of the number: what follows the point is left out, so `-2.9` gives -2, `1e3`
+    // gives 1000 and `25e-1` gives 2. It is exact, with every digit of the literal. A value that is
+    // not a number fails with `JsonError.WRONG_KIND`, a whole part beyond an `int` with
+    // `StrError.OUT_OF_RANGE`.
     public int asInt() {
         return str.toInt(this.integral())
     }
 
-    // asLong — asInt with the range of a long.
+    // As `asInt`, with the range of a `long`.
     public long asLong() {
         return str.toLong(this.integral())
     }
 
-    // integral — the literal of a number up to its fraction or exponent.
+    // integral — the whole part of the number, as a text of digits for str.toInt
+    // and str.toLong. Without an exponent it is the literal up to its fraction.
     private string integral() {
         if this.what != JsonKind.NUMBER {
             fail JsonError.WRONG_KIND, "JSON: the value is not a number"
         }
         int n = str.len(this.text)
-        int i = 0
+        int from = 0
         if n > 0 && str.byteAt(this.text, 0) == 45 {
-            i = 1
+            from = 1
         }
-        while i < n {
+        int dot = n                 // the end of the digits before the point
+        int exp = n                 // the end of the digits, before the exponent
+        int i = from
+        while i < exp {
             int c = str.byteAt(this.text, i) & 255
-            if c < 48 || c > 57 {
-                n = i
+            if c == 46 {
+                dot = i
+            } elsif c < 48 || c > 57 {
+                exp = i
             }
             i = i + 1
         }
-        return str.substring(this.text, 0, n)
+        if dot > exp {
+            dot = exp
+        }
+        if exp < n {
+            return this.shifted(from, dot, exp)
+        }
+        return str.substring(this.text, 0, dot)
     }
 
-    // size — the length of an array; 0 for anything else.
+    // shifted — integral() of a number with an exponent: its digits, with the point
+    // moved by the exponent. They are never read as a `double`, which would lose
+    // those past 2^53 (fly-lang/fly#516).
+    private string shifted(const int from, const int dot, const int exp) {
+        string digits = str.substring(this.text, from, dot)
+        if dot < exp {
+            digits = str.concat(digits, str.substring(this.text, dot + 1, exp))
+        }
+        int n = str.len(digits)
+        int zeros = 0
+        while zeros < n && str.byteAt(digits, zeros) == 48 {
+            zeros = zeros + 1
+        }
+        // how many digits the whole part has, the zeros in front left out
+        long whole = (long)(dot - from) - zeros + this.exponent(exp + 1)
+        if zeros == n || whole <= 0 {
+            return "0"
+        }
+        string sign = ""
+        if from == 1 {
+            sign = "-"
+        }
+        if whole > 19 {
+            // more digits than any `long`, maybe a billion of them: these twenty are
+            // out of range as well
+            return str.concat(sign, str.repeat("9", 20))
+        }
+        int count = (int)whole
+        int have = n - zeros
+        if count <= have {
+            return str.concat(sign, str.substring(digits, zeros, zeros + count))
+        }
+        return str.concat(sign, str.concat(str.substring(digits, zeros, n), str.repeat("0", count - have)))
+    }
+
+    // exponent — the exponent written from byte `at` of the literal to its end. One
+    // past ten billion, more than a text has digits, stays there.
+    private long exponent(const int at) {
+        int n = str.len(this.text)
+        int i = at
+        bool neg = false
+        if i < n {
+            int c = str.byteAt(this.text, i) & 255
+            neg = c == 45
+            if neg || c == 43 {
+                i = i + 1
+            }
+        }
+        long v = 0
+        while i < n {
+            if v < 10000000000 {
+                v = v * 10 + (str.byteAt(this.text, i) & 255) - 48
+            }
+            i = i + 1
+        }
+        if neg {
+            return 0 - v
+        }
+        return v
+    }
+
+    // The number of elements of an array; 0 for a value of another kind, an object included (see
+    // `keyCount`).
     public int size() {
         if this.what != JsonKind.ARRAY {
             return 0
@@ -326,8 +441,8 @@ public class JsonValue {
         return this.count()
     }
 
-    // at — element i of an array. A value that is not an array fails with
-    // JsonError.WRONG_KIND, an index out of range with RuntimeError.INDEX.
+    // Element `i` of an array, counted from 0; it stays in the array. A value that is not an array
+    // fails with `JsonError.WRONG_KIND`, an index out of range with `RuntimeError.INDEX`.
     public JsonValue at(const int i) {
         if this.what != JsonKind.ARRAY {
             fail JsonError.WRONG_KIND, "JSON: the value is not an array"
@@ -338,7 +453,7 @@ public class JsonValue {
         return this.items.get(i)
     }
 
-    // keyCount — how many members an object has; 0 for anything else.
+    // The number of members of an object; 0 for a value of another kind.
     public int keyCount() {
         if this.what != JsonKind.OBJECT {
             return 0
@@ -346,9 +461,9 @@ public class JsonValue {
         return this.count()
     }
 
-    // keyAt — the name of member i of an object, in insertion order. A value that is
-    // not an object fails with JsonError.WRONG_KIND, an index out of range with
-    // RuntimeError.INDEX.
+    // The name of member `i` of an object, counted from 0 in the order in which they were added. A
+    // value that is not an object fails with `JsonError.WRONG_KIND`, an index out of range with
+    // `RuntimeError.INDEX`.
     public string keyAt(const int i) {
         if this.what != JsonKind.OBJECT {
             fail JsonError.WRONG_KIND, "JSON: the value is not an object"
@@ -359,13 +474,14 @@ public class JsonValue {
         return this.keys.get(i)
     }
 
-    // has — true when the object has a member `key`.
+    // `true` when the object has a member `key`; `false` for a value that is not an object.
     public bool has(const string key) {
         return this.keyIndex(key) >= 0
     }
 
-    // get — the member `key` of an object. A value that is not an object fails with
-    // JsonError.WRONG_KIND, a member that is not there with JsonError.NO_MEMBER.
+    // The value of the member `key` of an object; it stays in the object. A value that is not an
+    // object fails with `JsonError.WRONG_KIND`, a member that is not there with
+    // `JsonError.NO_MEMBER`.
     public JsonValue get(const string key) {
         if this.what != JsonKind.OBJECT {
             fail JsonError.WRONG_KIND, "JSON: the value is not an object"
@@ -377,8 +493,29 @@ public class JsonValue {
         return this.items.get(idx)
     }
 
-    // find — is there a member `key`, and its value (null when there is not, or when
-    // this is not an object).
+    // Whether there is a member `key`, and its value, which stays in the object. The answer is
+    // `false` and `null` when there is none, or when the value is not an object. It never fails.
+    //
+    // ```fly
+    // import fly.json
+    // import fly.json.JsonValue
+    //
+    // int portOf(const JsonValue doc) {
+    //     bool found = false
+    //     JsonValue port = null
+    //     found, port = doc.find("port")
+    //     if found {
+    //         return port.asInt()
+    //     }
+    //     return 8080
+    // }
+    //
+    // void main() {
+    //     JsonValue doc = json.parse("\{\"port\": 80\}")
+    //     int port = portOf(doc)                // 80
+    //     delete doc
+    // }
+    // ```
     public bool, JsonValue find(const string key) {
         int idx = this.keyIndex(key)
         if idx < 0 {
@@ -387,10 +524,12 @@ public class JsonValue {
         return true, this.items.get(idx)
     }
 
-    // add — append a value to an array, which then owns it. When this is not an
-    // array (JsonError.WRONG_KIND), or `child` already belongs to a value
-    // (JsonError.HAS_PARENT) or holds this one (JsonError.CYCLE), add fails,
-    // nothing changes and `child` stays the caller's.
+    // Appends `child` to an array, which then owns it. It fails with `JsonError.WRONG_KIND` when
+    // this value is not an array, with `HAS_PARENT` when `child` already belongs to another value,
+    // and with `CYCLE` when `child` is this value or holds it. Nothing changes then, and `child` is
+    // still the caller's.
+    //
+    // A string, a number or a boolean can be given as it is, in the place of a `JsonValue`.
     public void add(const JsonValue child) {
         if this.what != JsonKind.ARRAY {
             fail JsonError.WRONG_KIND, "JSON: the value is not an array"
@@ -399,41 +538,52 @@ public class JsonValue {
         this.append(child)
     }
 
+    // Appends a string.
     public void add(const string s) {
         this.addNew(newValue(s))
     }
 
+    // Appends an `int`.
     public void add(const int n) {
         this.addNew(newValue(n))
     }
 
+    // Appends a `uint`.
     public void add(const uint n) {
         this.addNew(newValue(n))
     }
 
+    // Appends a `long`.
     public void add(const long n) {
         this.addNew(newValue(n))
     }
 
+    // Appends a `ulong`.
     public void add(const ulong n) {
         this.addNew(newValue(n))
     }
 
+    // Appends a `float`; `null` when it is not finite.
     public void add(const float f) {
         this.addNew(newValue(f))
     }
 
+    // Appends a `double`; `null` when it is not finite.
     public void add(const double d) {
         this.addNew(newValue(d))
     }
 
+    // Appends a boolean.
     public void add(const bool b) {
         this.addNew(newValue(b))
     }
 
-    // put — set the member `key` of an object, which then owns the value. A member
-    // that is already there keeps its position, and its old value is deleted. It
-    // fails as add() does, and then nothing changes and `child` stays the caller's.
+    // Sets the member `key` of an object, which then owns `child`. A member that is already there
+    // keeps its position, and its old value is deleted. It fails with `JsonError.WRONG_KIND` when
+    // this value is not an object, and with `HAS_PARENT` or `CYCLE` as `add` does. Nothing changes
+    // then, and `child` is still the caller's.
+    //
+    // A string, a number or a boolean can be given as it is, in the place of a `JsonValue`.
     public void put(const string key, const JsonValue child) {
         if this.what != JsonKind.OBJECT {
             fail JsonError.WRONG_KIND, "JSON: the value is not an object"
@@ -442,47 +592,55 @@ public class JsonValue {
         this.setMember(key, child)
     }
 
+    // Sets the member to a string.
     public void put(const string key, const string s) {
         this.putNew(key, newValue(s))
     }
 
+    // Sets the member to an `int`.
     public void put(const string key, const int n) {
         this.putNew(key, newValue(n))
     }
 
+    // Sets the member to a `uint`.
     public void put(const string key, const uint n) {
         this.putNew(key, newValue(n))
     }
 
+    // Sets the member to a `long`.
     public void put(const string key, const long n) {
         this.putNew(key, newValue(n))
     }
 
+    // Sets the member to a `ulong`.
     public void put(const string key, const ulong n) {
         this.putNew(key, newValue(n))
     }
 
+    // Sets the member to a `float`; to `null` when it is not finite.
     public void put(const string key, const float f) {
         this.putNew(key, newValue(f))
     }
 
+    // Sets the member to a `double`; to `null` when it is not finite.
     public void put(const string key, const double d) {
         this.putNew(key, newValue(d))
     }
 
+    // Sets the member to a boolean.
     public void put(const string key, const bool b) {
         this.putNew(key, newValue(b))
     }
 
-    // write — the value as compact JSON text.
+    // The value as compact JSON text, with no blanks between its parts.
     public string write() {
         pointer sb = sbNew(64)
         sbValue(sb, this, 0, 0)
         return sbTake(sb)
     }
 
-    // writePretty — `indent` spaces per nesting level, newline-separated. indent <= 0
-    // is write().
+    // The value as JSON text with one element or member per line, and `indent` spaces for each
+    // level of nesting. With an `indent` of 0 or less it is the same as `write`.
     public string writePretty(const int indent) {
         pointer sb = sbNew(128)
         sbValue(sb, this, indent, 0)
@@ -612,57 +770,70 @@ public class JsonValue {
     }
 }
 
-// newNull, newArray, newObject — a null value, an empty array, an empty object.
+// A `null`. The caller deletes it, unless it goes into an array or an object; so for every
+// value that a `new…` function gives.
 public JsonValue newNull() {
     return new JsonValue(JsonKind.NULL)
 }
 
+// An empty array.
 public JsonValue newArray() {
     return new JsonValue(JsonKind.ARRAY)
 }
 
+// An empty object.
 public JsonValue newObject() {
     return new JsonValue(JsonKind.OBJECT)
 }
 
-// newValue — a string, a number or a boolean as a value of its own: add() and put()
-// take them as they are. A string is kept raw, and escaped when it is written.
+// A string, a number or a boolean as a value of its own. Inside an array or an object it is not
+// needed: `add` and `put` take them as they are. A string is given without escapes: they are
+// written by `write`.
 public JsonValue newValue(const string s) {
     return textValue(JsonKind.STRING, s)
 }
 
+// For an `int`.
 public JsonValue newValue(const int n) {
     return textValue(JsonKind.NUMBER, "{n}")
 }
 
+// For a `uint`.
 public JsonValue newValue(const uint n) {
     return textValue(JsonKind.NUMBER, "{n}")
 }
 
+// For a `long`.
 public JsonValue newValue(const long n) {
     return textValue(JsonKind.NUMBER, "{n}")
 }
 
+// For a `ulong`.
 public JsonValue newValue(const ulong n) {
     return textValue(JsonKind.NUMBER, "{n}")
 }
 
-// A floating-point number is written as the shortest text that reads back as it.
+// For a `float`, written as the shortest text that reads back as the same number. One that is
+// not finite (`inf`, `nan`) has no JSON spelling and gives a `null`.
 public JsonValue newValue(const float f) {
     return finiteValue("{f}")
 }
 
+// For a `double`, with the same rules as a `float`.
 public JsonValue newValue(const double d) {
     return finiteValue("{d}")
 }
 
+// For a boolean.
 public JsonValue newValue(const bool b) {
     JsonValue v = new JsonValue(JsonKind.BOOL)
     v.flag = b
     return v
 }
 
-// newNumber — a number with the literal the caller gives, written as it is.
+// A number with the text the caller gives, for one that no type of Fly holds. The text is
+// written as it is and is not checked: one that JSON does not allow makes a text that is not
+// JSON. An empty one is written `0`.
 public JsonValue newNumber(const string literal) {
     return textValue(JsonKind.NUMBER, literal)
 }
@@ -741,9 +912,9 @@ private void sbEscaped(const pointer sb, const string s) {
     }
 }
 
-// escape — the JSON-escaped BODY of s (no surrounding quotes).
-//   " -> \"   \ -> \\   0x08 \b   0x09 \t   0x0A \n   0x0C \f   0x0D \r
-//   other bytes < 0x20 -> \u00XX.  Bytes >= 0x80 pass through.
+// `s` with the escapes of a JSON string, without the quotes around it. The quote, the backslash
+// and the bytes below 0x20 are escaped, these as `\b`, `\t`, `\n`, `\f`, `\r` or `\u00XX`; every
+// other byte stays as it is. It never fails.
 public string escape(const string s) {
     pointer sb = sbNew(str.len(s) + 16)
     sbEscaped(sb, s)
@@ -1011,8 +1182,9 @@ private void unescBody(const pointer sb, const string raw, const pointer errSlot
     }
 }
 
-// unescape — decode a JSON string BODY (no surrounding quotes). It fails with
-// JsonError.BAD_ESCAPE, BAD_UNICODE_ESCAPE or UNPAIRED_SURROGATE.
+// The inverse of `escape`: the text of a JSON string given without its quotes. It decodes every
+// escape of JSON, `\uXXXX` and surrogate pairs included, into UTF-8. It fails with
+// `JsonError.BAD_ESCAPE`, `BAD_UNICODE_ESCAPE` or `UNPAIRED_SURROGATE`.
 public string unescape(const string s) {
     int e = 0
     string res = ""
@@ -1277,17 +1449,54 @@ private JsonValue pValue(const string src, const pointer ps) {
     return newNull()
 }
 
-// parse — JSON text → the root value, which the caller deletes.
-// A text that is not JSON fails with a JsonError and leaves nothing to release.
-// Arrays and objects may nest 512 levels deep; deeper is JsonError.TOO_DEEP.
+// The value that a JSON text holds, the root of its tree: the caller deletes it. A text that is
+// not JSON fails with one of the constants of `JsonError` from 301 to 314, and leaves nothing to
+// delete.
+//
+// ```fly
+// import fly.json
+// import fly.json.JsonValue
+// import fly.os.io
+//
+// void load(const string text) {
+//     JsonValue doc = null
+//     handle {
+//         doc = json.parse(text)
+//     }
+//     if error {
+//         io.printErrLn("bad configuration: {error.message}")
+//         return
+//     }
+//     io.printLn(doc.write())
+//     delete doc
+// }
+//
+// void main() {
+//     load("[1, 2")                         // BAD_ARRAY
+// }
+// ```
+//
+// The text is read strictly, as RFC 8259 says:
+//
+// - Only whitespace may follow the root value: `[1] x`, `1 2` and `truex` are `EXTRA_TEXT`.
+// - A number is an optional `-`, then `0` or a digit from 1 to 9 and more digits, then
+//   optionally a `.` and digits, then optionally an `e` or `E`, a sign and digits: `-`, `01`,
+//   `1.` and `1e` are `BAD_NUMBER`.
+// - A byte below 0x20 inside a string must be escaped: otherwise it is `CONTROL_CHARACTER`.
+//
+// When an object has two members with the same name, the last value stays.
+//
+// Arrays and objects may nest 512 levels deep, the root counted as one. Deeper fails with
+// `JsonError.TOO_DEEP`, before the stack grows: a hostile text cannot exhaust it. `parseDepth`
+// takes another limit.
 public JsonValue parse(const string src) {
     return parseDepth(src, 512)
 }
 
-// parseDepth — parse() with another nesting limit: maxDepth arrays/objects may
-// enclose one another (the root counts as 1), deeper is JsonError.TOO_DEEP. A maxDepth
-// below 1 accepts no array or object at all. Raise it only as far as the stack
-// of the parsing thread allows: every level costs a few hundred bytes of stack.
+// As `parse`, with another limit of nesting: `maxDepth` arrays and objects may enclose one
+// another, the root counted as one, and deeper fails with `JsonError.TOO_DEEP`. A `maxDepth`
+// below 1 accepts no array and no object. Raise it only as far as the stack of the thread
+// allows: every level takes a few hundred bytes of it.
 public JsonValue parseDepth(const string src, const int maxDepth) {
     pointer ps = mem.alloc(24)
     mem.writeInt(ps, 0, 0)

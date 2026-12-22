@@ -1,0 +1,2 @@
+main.fly:8:5: error[error-type-declared]
+!unclosed block

@@ -1,0 +1,24 @@
+// fly-lang/fly#519: a string and an array are no numbers and no truth values
+// either. `+` joins two strings; every other use stopped in the backend, or
+// was read as true.
+void main() {
+    string s = "a"
+    int[] xs = {1, 2}
+    int n = 1
+    string c0 = s - s
+    string c1 = s * s
+    string c2 = s & s
+    string c3 = s << s
+    bool c4 = s && s
+    bool c5 = n && s
+    bool c6 = s || n
+    int[] c7 = xs + xs
+    int c8 = xs - n
+    int c9 = n * xs
+    bool c10 = n && xs
+    bool c11 = xs || n
+    bool u0 = !s
+    bool u1 = !xs
+    s++
+    int[] ys = {1, "b"}
+}

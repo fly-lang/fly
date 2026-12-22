@@ -1,0 +1,8 @@
+// The members of a class are written between '{' and '}'.
+
+class Point
+    int x = 0
+}
+
+void main() {
+}

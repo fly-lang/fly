@@ -1,0 +1,1 @@
+main.fly:10:9: error[duplicate-default]

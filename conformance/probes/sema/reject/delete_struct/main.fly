@@ -1,0 +1,10 @@
+// A struct is released at the end of its scope, not with 'delete'.
+
+struct P {
+    int x
+}
+
+void main() {
+    P p = {x = 1}
+    delete p
+}

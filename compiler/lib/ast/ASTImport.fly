@@ -7,6 +7,8 @@ import fly.compiler.ast.ASTName
 import fly.compiler.ast.ASTVisitor
 import fly.data.List
 
+// `import a.b.C`, `import a.b.*` (`wildcard`, the star not among the names) or
+// `import a.b.C as D`: `alias` then has one element, otherwise none.
 public class ASTImport : ASTNode {
 
     List<ASTName> names

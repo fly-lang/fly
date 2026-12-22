@@ -8,6 +8,8 @@ import fly.compiler.ast.ASTNode
 import fly.compiler.ast.ASTVisitor
 import fly.data.List
 
+// A source file or a header, the root of its tree. `nameSpace` is null when the file declares
+// none; `nodes` holds everything else in order, the imports included.
 public class ASTModule : ASTNode {
 
     ASTNameSpace nameSpace
@@ -19,6 +21,8 @@ public class ASTModule : ASTNode {
     // the file tag of this module's symbols when its base name is not enough
     // (fly.compiler.sema.FileTags); empty otherwise
     string fileTag
+    // of a header: the routine that starts its library (HeaderGen.startMark); "" when it has none
+    string startSymbol
     List<ASTNode> nodes
     // Imports also kept as a TYPED list: consumers that only need the import graph
     // (Frontend.resolveSourceDeps) read it without an ASTNode → ASTImport downcast.
@@ -33,6 +37,7 @@ public class ASTModule : ASTNode {
         this.header = false
         this.definesAgain = false
         this.fileTag = ""
+        this.startSymbol = ""
         this.nodes = new List<ASTNode>()
         this.imports = new List<ASTImport>()
         this.pool = null
@@ -65,6 +70,12 @@ public class ASTModule : ASTNode {
     }
     public void setFileTag(const string fileTag) {
         this.fileTag = fileTag
+    }
+    public string getStartSymbol() {
+        return this.startSymbol
+    }
+    public void setStartSymbol(const string sym) {
+        this.startSymbol = sym
     }
     public ASTNameSpace getNameSpace() {
         return this.nameSpace

@@ -28,7 +28,8 @@ int byteOf(const string s, const int i) {
 // A value is a JsonValue: the root is deleted, and the tree goes with it.
 //
 // Numbers keep their raw literal text: asNumber() converts it (str.toDouble),
-// asInt() parses the integral part, asString() returns the literal itself.
+// asInt() and asLong() read the whole part, exponent included, with no double in
+// between (fly-lang/fly#516), asString() returns the literal itself.
 //
 // Assert codes: 1xx scalars/kinds, 2xx arrays, 3xx objects, 4xx parse errors
 // (49x the nesting limit),
@@ -98,6 +99,72 @@ suite JsonSuite {
         case "an exponent form is consumed whole": {
             JsonValue v = json.parse("1e10")
             assert.assertStr(v.asString(), "1e10", 118)
+            delete v
+        }
+        case "asInt and asLong apply the exponent (fly-lang/fly#516)": {
+            JsonValue v = json.parse("[1e3, 1E2, 2e+3, -1e3, 1.5e1, 12e0, 0.001e5, 10e-1]")
+            assert.assertEqI(v.at(0).asInt(), 1000, 151)
+            assert.assertEqI(v.at(1).asInt(), 100, 152)
+            assert.assertEqI(v.at(2).asInt(), 2000, 153)
+            assert.assertEqI(v.at(3).asInt(), -1000, 154)
+            assert.assertEqI(v.at(4).asInt(), 15, 155)
+            assert.assertEqI(v.at(5).asInt(), 12, 156)
+            assert.assertEqI(v.at(6).asInt(), 100, 157)
+            assert.assertEqI(v.at(7).asInt(), 1, 158)
+            assert.assertEqL(v.at(0).asLong(), 1000, 159)
+            delete v
+        }
+        case "asInt leaves out what follows the point, wherever the exponent puts it": {
+            JsonValue v = json.parse("[2.9, -2.9, 25e-1, -25e-1, 1.25e1, 0.5, -0.5, 9e-1, 1e-999999999999, 123.456e2]")
+            assert.assertEqI(v.at(0).asInt(), 2, 172)
+            assert.assertEqI(v.at(1).asInt(), -2, 173)
+            assert.assertEqI(v.at(2).asInt(), 2, 174)
+            assert.assertEqI(v.at(3).asInt(), -2, 175)
+            assert.assertEqI(v.at(4).asInt(), 12, 176)
+            for i in 5..8 {
+                assert.assertEqI(v.at(i).asInt(), 0, 177)
+            }
+            assert.assertEqI(v.at(9).asInt(), 12345, 178)
+            delete v
+        }
+        case "asLong with an exponent keeps every digit, past 2^53 too": {
+            JsonValue v = json.parse("[9.007199254740993e15, 9007199254740993000e-3, -9.223372036854775808e18]")
+            assert.assertEqL(v.at(0).asLong(), 9007199254740993, 161)
+            assert.assertEqL(v.at(1).asLong(), 9007199254740993, 162)
+            assert.assertEqL(v.at(2).asLong(), -9223372036854775807 - 1, 163)
+            delete v
+        }
+        case "an exponent at the limits of an int and of a long": {
+            JsonValue v = json.parse("[2.147483647e9, -2.147483648e9, 2.147483648e9, 9223372036854775807e0]")
+            assert.assertEqI(v.at(0).asInt(), 2147483647, 164)
+            assert.assertEqI(v.at(1).asInt(), 0 - 2147483647 - 1, 165)
+            assert.assertEqL(v.at(2).asLong(), 2147483648, 166)
+            assert.assertEqL(v.at(3).asLong(), 9223372036854775807, 167)
+            handle {
+                v.at(2).asInt()
+            }
+            assert.assertTrue(error.code == StrError.OUT_OF_RANGE, 168)
+            delete v
+            JsonValue over = json.parse("[9.223372036854775808e18, 1e19, -1e30]")
+            for i in 0..2 {
+                handle {
+                    over.at(i).asLong()
+                }
+                assert.assertTrue(error.code == StrError.OUT_OF_RANGE, 169)
+            }
+            delete over
+        }
+        case "a very large exponent is out of range, a zero stays zero": {
+            JsonValue v = json.parse("[1e99999999999999999999, -1e2147483648, 0e99999999999999999999, 0.0e5, -0e3]")
+            for i in 0..1 {
+                handle {
+                    v.at(i).asInt()
+                }
+                assert.assertTrue(error.code == StrError.OUT_OF_RANGE, 170)
+            }
+            for i in 2..4 {
+                assert.assertEqI(v.at(i).asInt(), 0, 171)
+            }
             delete v
         }
         case "asNumber converts the literal to a double": {

@@ -1,0 +1,2 @@
+main.fly:3:14: error[privileged-call]
+'fly.llvm.strSize'

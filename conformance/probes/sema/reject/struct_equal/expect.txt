@@ -1,0 +1,2 @@
+main.fly:10:19: error[struct-compare]
+'P'

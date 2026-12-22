@@ -1,0 +1,1 @@
+main.fly:2:5: error[continue-outside-loop]

@@ -1,5 +1,6 @@
 namespace fly.driver.workspace
 import fly.compiler.basic.quiet
+import fly.compiler.basic.*
 import fly.driver.*
 
 import fly.compiler.manifest.*
@@ -32,7 +33,7 @@ import fly.os.path
 // workspace is the nearest directory above it whose Workspace.fly lists it.
 // ─────────────────────────────────────────────────────────────────────────────
 
-// workspacePath — `Workspace.fly` in the directory `dir`, "" when it has none.
+// fileIn — `Workspace.fly` in the directory `dir`, "" when it has none.
 public string fileIn(const string dir) {
     string p = path.join(dir, "Workspace.fly")
     if fs.exists(p) {
@@ -41,7 +42,7 @@ public string fileIn(const string dir) {
     return ""
 }
 
-// readWorkspaceFile — the packages the workspace file `file` lists, as written.
+// readFile — the packages the workspace file `file` lists, as written.
 // errOut: 0 ok, else the reader's code (210 parse error, 211 no class extends
 // fly.meta.Workspace, 212 not the schema); each issue is printed as
 // `<file>:<line>:<col>: error: <what>`, then a line naming the file.
@@ -53,22 +54,20 @@ public List<string> readFile(const string file, int errOut) {
     int i = 0
     while i < r.issueCount() {
         ManifestIssue mi = r.issueAt(i)
-        string at = "{file}:{mi.getLine()}"
-        at += ":{mi.getCol()}"
-        io.printErrLn("{at}: error: {mi.getMessage()}")
+        io.printErrLn(diagHead(file, mi.getLine(), mi.getCol(), DiagLevel.Error, mi.getName(), mi.getMessage()))
         i = i + 1
     }
     delete r
     if e == 211 {
-        io.printErrLn("error: {file} declares no class extending fly.meta.Workspace")
+        diagReport(DiagID.no_workspace_class, file)
     } elsif e != 0 {
-        io.printErrLn("error: {file} is not valid")
+        diagReport(DiagID.manifest_not_valid, file)
     }
     errOut = e
     return pkgs
 }
 
-// enclosingWorkspace — the absolute directory of the workspace the package in
+// enclosing — the absolute directory of the workspace the package in
 // the current directory belongs to: the nearest directory above it whose
 // Workspace.fly lists it. "" when there is none. A Workspace.fly above that
 // does not read is passed over: building the package does not depend on it.
@@ -134,13 +133,13 @@ public bool inherit(const Manifest m) {
         }
         m.setWorkspace(root)
     } else {
-        io.printErrLn("error: the manifest of the workspace, {mf}, is not valid")
+        diagReport(DiagID.manifest_not_valid, mf)
     }
     delete root
     return ok
 }
 
-// workspacePackages — the packages of the Workspace.fly in the current
+// packages — the packages of the Workspace.fly in the current
 // directory, checked: each is a directory with its Manifest.fly. errOut 0 =
 // ok, else the error is printed (the reader's code, or 1).
 public List<string> packages(int errOut) {
@@ -157,8 +156,7 @@ public List<string> packages(int errOut) {
             return pkgs
         }
         if manifestState(pkgs.get(i)) != 0 {
-            string head = "error: package '{pkgs.get(i)}' of Workspace.fly has no "
-            io.printErrLn(str.concat(head, "Manifest.fly"))
+            diagReport(DiagID.workspace_package_no_manifest, pkgs.get(i))
             errOut = 1
             return pkgs
         }
@@ -186,6 +184,7 @@ public string enterPackage(const string dir) {
     return back
 }
 
+// Back to the directory `enterPackage` returned.
 public void leavePackage(const string back) {
     env.cwdSet(back)
 }

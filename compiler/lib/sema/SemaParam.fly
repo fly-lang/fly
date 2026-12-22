@@ -20,6 +20,7 @@ public class SemaParam : SemaVar {
     public bool isSynthetic() {
         return this.synthetic
     }
+    // Also sets the same mark on the expression (`SemaExpr.isOutSlot`).
     public void setSynthetic(const bool s) {
         this.synthetic = s
         this.setOutSlot(s)

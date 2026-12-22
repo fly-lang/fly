@@ -27,6 +27,8 @@ import fly.str
 // (the Parser owns its own sink and doesn't carry a SourceManager for carets yet).
 // ─────────────────────────────────────────────────────────────────────────────
 
+// One compile, from the sources to the artifact: `execute` runs it all. A language server calls the
+// single steps instead; what they parsed goes when the `Frontend` is deleted.
 public class Frontend {
 
     CompilerInstance ci
@@ -154,8 +156,8 @@ public class Frontend {
     // (.ll/.o/.s) the output goes to FrontendOptions.outputFile. `noOutput` type-
     // checks only. Returns 0 on success, 1 on the first failing phase.
     //
-    // Thin wrapper over executeImpl: the body has many early returns, so the
-    // --log-file flush needs a single point AFTER the pipeline — here.
+    // Thin wrapper over executeImpl: the body has many early returns, so
+    // the --log-file flush needs a single point AFTER the pipeline — here.
     public int execute(const string objPath, const bool noOutput) {
         FrontendOptions wfo = this.ci.getFrontendOptions()
         if str.isEmpty(wfo.getLogFile()) == false {
@@ -174,6 +176,8 @@ public class Frontend {
         return rc
     }
 
+    // The objects of the compile go with it, the pools of the modules no cache took included. The
+    // `CompilerInstance` and the module cache are the caller's.
     delete() {
         // what a caller of the steps (a language server) left: no cache took it
         this.releasePools()
@@ -233,12 +237,20 @@ public class Frontend {
     // writeStatsFile — write statsJson() to the --stats-file path; failure warns
     // and is non-fatal.
     public void writeStatsFile(const string path) {
-        fs.writeStr(path, this.statsJson(), 420)
-        if fs.exists(path) == false {
-            io.printErrLn("warning: unable to open statistics output file '{path}'")
+        // fs.writeStr fails when the file cannot be opened: the warning carries why, and the
+        // command goes on (fly-lang/fly#564)
+        handle {
+            fs.writeStr(path, this.statsJson(), 420)
+        }
+        if error {
+            diagReport(DiagID.stats_file_unwritable, error.message)
         }
     }
 
+    // The pipeline behind `execute`: parse the inputs, load the headers and the imported sources,
+    // resolve, generate and verify the code, write the headers, emit. 0, or 1 at the first phase
+    // that fails, its error already printed. With `noOutput` the headers are still written, the
+    // artifact is not.
     public int executeImpl(const string objPath, const bool noOutput) {
         FrontendOptions fo = this.ci.getFrontendOptions()
         TargetOptions topts = this.ci.getTargetOptions()
@@ -253,7 +265,7 @@ public class Frontend {
         this.target = targetInfoCreate(topts)
         TargetInfo ti = this.target
         if ti.isValid() == false {
-            io.printErrLn(str.concat("error: unsupported target: ", topts.getTriple()))
+            diagReport(DiagID.unknown_target, topts.getTriple())
             return 1
         }
 
@@ -285,7 +297,7 @@ public class Frontend {
                 // nothing read from a file that is not empty: it could not be
                 // read (an empty file is an empty module, like one of blank lines)
                 if str.isEmpty(isrc) && quiet.size(ipath) != 0 {
-                    io.printErrLn(str.concat("error: cannot read input file: ", ipath))
+                    diagReport(DiagID.unreadable_file, ipath)
                     delete entryMods
                     return 1
                 }
@@ -395,7 +407,7 @@ public class Frontend {
             }
             if str.isEmpty(tf0) == false {
                 if this.checkTestFilter(reg, cgo0.getSuiteName(), tf0) == false {
-                    io.printErrLn("error: --test filter '{tf0}' matches no test method in the selected suites")
+                    diagReport(DiagID.no_matching_test, tf0)
                     delete ctx
                     delete mods
                     delete entryNs
@@ -421,16 +433,47 @@ public class Frontend {
             HeaderGen.neededTypes(entryMods, needed)
         }
         cgm.setOpenWorld(openWorld, needed)      // cgm owns `needed` now
+        // a program calls its start routine itself; any other output needs a name for it,
+        // the one its header says, also when another command writes that header
+        if fo.getCreateHeader() || fo.getBackendAction() != 3 {
+            cgm.getStatics().setStartName(this.startName(entryMods, path.stem(path.basename(fo.getOutputFile()))))
+        }
+        this.startImported(mods, cgm.getStatics())
+        // --coverage: what the code will mark, and the file the marks go to
+        CodeGenOptions covOpts = this.ci.getCodeGenOptions()
+        bool covers = covOpts != null && covOpts.getCoverage()
+        if covers {
+            CoverageMap map = new CoverageMap()
+            for cm in mods {
+                map.addModule(cm)
+            }
+            if map.size() > 0 {
+                string covFile = CoverageMap.fileIn(path.absolute(covOpts.getCoverageData()), fo.getOutputFile())
+                cgm.setCoverage(new CodeGenCoverage(map, covFile))
+            } else {
+                delete map
+            }
+        }
+        int reported = DiagReport.errorCount()
         cgm.generate(reg)
+        // an error of the code generator (unlowered-intrinsic) leaves a call out of the
+        // module: nothing is written from it (fly-lang/fly#564)
+        if DiagReport.errorCount() > reported {
+            delete cgm
+            delete ctx
+            delete mods
+            delete entryNs
+            delete diags
+            delete opts
+            delete entryMods
+            return 1
+        }
         bool ok = false
         cgm.verify(ok)
         if ok == false {
-            io.printErrLn("error: backend module verification failed")
-            // reason via a second verify, consumed DIRECTLY as a call argument
-            // (binding the returned string to a method-frame local double-frees
-            // under the bootstrap — the trace() arg pattern is safe)
+            // the reason comes from a second verify
             bool ok2 = false
-            io.printErrLn(cgm.verifyMsg(ok2))
+            diagReport(DiagID.verification_failed, cgm.verifyMsg(ok2))
             delete cgm
             delete ctx
             delete mods
@@ -482,7 +525,12 @@ public class Frontend {
                     while hj < entryMods.size() {
                         if str.equals(hpaths.get(hj), hp) {
                             HeaderGen.dropLegacy(entryMods.get(hj), fo.getOutDir(), hp)
-                            texts.add(HeaderGen.headerText(entryMods.get(hj), hp, diags, needed))
+                            if covers {
+                                HeaderGen.coverFile = entryMods.get(hj).getName()
+                            }
+                            string text = HeaderGen.headerText(entryMods.get(hj), hp, diags, needed)
+                            HeaderGen.coverFile = ""
+                            texts.add(HeaderGen.markStart(text, cgm.getStatics().startSymbol()))
                         }
                         hj = hj + 1
                     }
@@ -517,10 +565,27 @@ public class Frontend {
             delete entryMods
             return 0
         }
+        // the file the marks of --coverage go to
+        if cgm.getCoverage() != null {
+            handle {
+                cgm.getCoverage().writeMap()
+            }
+            if error {
+                diagReport(DiagID.coverage_not_written, error.message)
+                delete cgm
+                delete ctx
+                delete mods
+                delete entryNs
+                delete diags
+                delete opts
+                delete entryMods
+                return 1
+            }
+        }
         // optimize (-O1..-O3) once, before the module is written in any form
         string optErr = cgm.optimize(ti)
         if str.isEmpty(optErr) == false {
-            io.printErrLn(str.concat("error: optimization failed: ", optErr))
+            diagReport(DiagID.optimization_failed, optErr)
             delete cgm
             delete ctx
             delete mods
@@ -534,9 +599,14 @@ public class Frontend {
         if action == 3 {
             this.trace(str.concat("emitting ", objPath))
             bool eok = false
-            cgm.emitObjectOrAsm(ti, objPath, 1, eok)     // 1 = object
+            if this.ci.getCodeGenOptions().getLto() {
+                // --lto: the link optimizes the program with its libraries
+                eok = cgm.emitLtoChecked(ti, objPath)
+            } else {
+                cgm.emitObjectOrAsm(ti, objPath, 1, eok)     // 1 = object
+            }
             if eok == false {
-                io.printErrLn("error: object emission failed: cannot write '{objPath}'")
+                diagReport(DiagID.output_not_written, objPath)
                 delete cgm
                 delete ctx
                 delete mods
@@ -555,7 +625,7 @@ public class Frontend {
                 // exit 0 with no .ll produced
                 bool iok = cgm.emitIRChecked(outPath)
                 if iok == false {
-                    io.printErrLn(str.concat("error: cannot write LLVM IR to ", outPath))
+                    diagReport(DiagID.output_not_written, outPath)
                     delete cgm
                     delete ctx
                     delete mods
@@ -569,7 +639,7 @@ public class Frontend {
                 // real LLVM bitcode (--emit-bc)
                 bool bok = cgm.emitBitcodeChecked(outPath)
                 if bok == false {
-                    io.printErrLn(str.concat("error: cannot write LLVM bitcode to ", outPath))
+                    diagReport(DiagID.output_not_written, outPath)
                     delete cgm
                     delete ctx
                     delete mods
@@ -584,10 +654,31 @@ public class Frontend {
                 if action == 2 { // assembly
                     fileType = 0
                 }
+                // A library built with --lto is one file with both forms: the one the
+                // optimizer reads goes in a section of the object.
+                bool lok = true
+                if fileType == 1 && fo.getCreateLibrary() && this.ci.getCodeGenOptions().getLto() {
+                    lok = cgm.embedOpenForm(ti)
+                    if lok == false {
+                        diagReport(DiagID.output_not_written, outPath)
+                    }
+                }
                 bool eok = false
-                cgm.emitObjectOrAsm(ti, outPath, fileType, eok)
+                if lok {
+                    cgm.emitObjectOrAsm(ti, outPath, fileType, eok)
+                }
+                if lok == false {
+                    delete cgm
+                    delete ctx
+                    delete mods
+                    delete entryNs
+                    delete diags
+                    delete opts
+                    delete entryMods
+                    return 1
+                }
                 if eok == false {
-                    io.printErrLn("error: object/assembly emission failed: cannot write '{outPath}'")
+                    diagReport(DiagID.output_not_written, outPath)
                     delete cgm
                     delete ctx
                     delete mods
@@ -638,6 +729,61 @@ public class Frontend {
             }
             di = di + 1
         }
+    }
+
+    // startName — the symbol of the routine that starts library `lib`, made of
+    // `mods` (CodeGenStatics, fly-lang/fly#529): with one of its namespaces, the first by
+    // name, as two libraries may have the same file name.
+    string startName(const List<ASTModule> mods, const string lib) {
+        string first = ""
+        for m in mods {
+            ASTNameSpace ns = m.getNameSpace()
+            if ns != null {
+                string n = this.joinNames(ns.getNames())
+                if str.isEmpty(first) || str.compare(n, first) < 0 {
+                    first = n
+                }
+            }
+        }
+        return "staticinit.{lib}.{first}"
+    }
+
+    // startImported — the libraries the sources among `mods` import, or whose
+    // namespace they extend, are started even when no code uses them. `import a.b.C`
+    // names a namespace or something of `a.b`.
+    void startImported(const List<ASTModule> mods, const CodeGenStatics statics) {
+        for h in mods {
+            ASTNameSpace hns = h.getNameSpace()
+            if h.isHeader() == false || hns == null || str.isEmpty(h.getStartSymbol()) {
+                continue
+            }
+            string name = this.joinNames(hns.getNames())
+            for m in mods {
+                if m.isHeader() == false && this.importsNs(m, name) {
+                    statics.addLibrary(h.getStartSymbol())
+                    break
+                }
+            }
+        }
+    }
+
+    // importsNs — does source `m` import the namespace `name` or a name of it, or is it of that
+    // namespace itself?
+    bool importsNs(const ASTModule m, const string name) {
+        ASTNameSpace own = m.getNameSpace()
+        if own != null && str.equals(this.joinNames(own.getNames()), name) {
+            return true
+        }
+        for imp in m.getImports() {
+            string ns = this.joinNames(imp.getNames())
+            if str.equals(ns, name) {
+                return true
+            }
+            if imp.isWildcard() == false && str.equals(this.dropLastSegment(ns), name) {
+                return true
+            }
+        }
+        return false
     }
 
     // topLevelNames — the names of the functions, classes and enums `mods` declare
@@ -702,11 +848,11 @@ public class Frontend {
     // those files (fly-lang/fly#284). The walk goes on, so every such path is
     // reported; its caller fails on walkFailed.
     public void reportUnreadable(const string p, const bool isDir) {
-        string what = "error: cannot read '"
         if isDir {
-            what = "error: cannot read directory '"
+            diagReport(DiagID.unreadable_directory, p)
+        } else {
+            diagReport(DiagID.unreadable_file, p)
         }
-        io.printErrLn("{what}{p}'")
         this.walkFailed = true
     }
 
@@ -796,6 +942,23 @@ public class Frontend {
                 if parts.size() == 0 {
                     string src = quiet.readStr(full)
                     older = HeaderGen.olderAbi(src)
+                    // a header the compiler cannot place (Reference 13.2): one without
+                    // its first line, which it would not read at all, or one of a later
+                    // Fly, whose layout it does not know
+                    int abi = HeaderGen.abiOf(src)
+                    bool refused = false
+                    if abi < 0 && HeaderGen.bridgeText(src) == false {
+                        diagReport(DiagID.header_without_abi, full)
+                        refused = true
+                    } elsif abi > HeaderGen.abiVersion() {
+                        diagReport(DiagID.header_newer_abi, full, "{abi}", "{HeaderGen.abiVersion()}")
+                        refused = true
+                    }
+                    if refused {
+                        this.walkFailed = true
+                        delete parts
+                        continue
+                    }
                     // one header holds the files of a namespace whose names meet
                     // (fly-lang/fly#411): each part is a module of its own, and the
                     // cache keeps them together when all of them parsed
@@ -818,6 +981,7 @@ public class Frontend {
                             // the file tag its name does not give (fly-lang/fly#403);
                             // a cache hit keeps the one set here
                             parsed.setFileTag(HeaderGen.fileMark(text))
+                            parsed.setStartSymbol(HeaderGen.partStart(text))
                             fresh.add(parsed)
                             if hp.isSuccess() {
                                 parts.add(parsed)
@@ -880,8 +1044,7 @@ public class Frontend {
                         skip = true
                     }
                     if skip == false && older && HeaderGen.abiExempt(hnsStr) == false {
-                        io.printErrLn(str.concat(str.concat("error: '", full),
-                                "' was written by an older Fly, which lays out or passes values in another way: rebuild the library"))
+                        diagReport(DiagID.header_older_abi, full)
                         this.walkFailed = true
                         skip = true
                     }
@@ -1259,7 +1422,7 @@ public class Frontend {
                         string src = quiet.readStr(p)
                         // nothing read from a file that is not empty: it could not be read
                         if str.isEmpty(src) && quiet.size(p) > 0 {
-                            io.printErrLn(str.concat("error: cannot read input file: ", p))
+                            diagReport(DiagID.unreadable_file, p)
                             return false
                         }
                         Parser dp = new Parser(src)
@@ -1544,10 +1707,7 @@ public class Frontend {
                 bool bothNs = mods.get(i).getNameSpace() != null && mods.get(k).getNameSpace() != null
                 bool caseOnly = str.equals(res.get(k), res.get(i)) == false
                 if bothNs && caseOnly && str.equalsIgnoreCase(res.get(k), res.get(i)) {
-                    string msg = str.concat("error: ", mods.get(i).getName())
-                    string msg2 = "{msg} and {mods.get(k).getName()}"
-                    string msg3 = "{msg2} would both write {res.get(i)}"
-                    io.printErrLn(str.concat(msg3, ": their namespaces differ only in case"))
+                    diagReport(DiagID.header_case_clash, mods.get(i).getName(), mods.get(k).getName(), res.get(i))
                     return false
                 }
                 k = k + 1
@@ -1631,10 +1791,7 @@ public class Frontend {
             int k = i + 1
             while k < res.size() {
                 if str.equalsIgnoreCase(res.get(k), res.get(i)) {
-                    string msg = str.concat("error: ", mods.get(i).getName())
-                    string msg2 = "{msg} and {mods.get(k).getName()}"
-                    string msg3 = "{msg2} would both write {res.get(i)}"
-                    io.printErrLn(str.concat(msg3, ": give them different namespaces or file names"))
+                    diagReport(DiagID.header_clash, mods.get(i).getName(), mods.get(k).getName(), res.get(i))
                     delete plain
                     return false
                 }
@@ -1679,39 +1836,23 @@ public class Frontend {
         return false
     }
 
-    // printDiags — dump every stored parser message to stderr. When --log-file is
-    // active the messages are also collected: parser diagnostics bypass the
-    // DiagnosticsEngine (pre-rendered "line:col: …" strings), so file/line/col
-    // arrive embedded in the message and the structured fields stay "0".
-    // printDiags — report the diagnostics a Parser collected in its own sink.
-    // Rendered field by field, in the SAME shape as a Sema diagnostic
-    // (`file:line:col: level: message`, TextDiagnostic.header): these used to be
-    // printed as the engine's short form, which carries no filename, so an editor
-    // or problem matcher could not tell WHICH file failed to parse — and the log
-    // recorded every parse error as file "" at 0:0. The short form stays the
-    // fallback for an unnamed buffer (its contract is decoded by the LSP, so it
-    // must keep starting with the line number).
+    // printDiags — report the diagnostics a Parser collected in its own sink, in the
+    // same form as a Sema diagnostic (head, source line, caret: getPrinted), and log them.
     public void printDiags(const StoringDiagnosticConsumer sink) {
         int n = sink.count()
         int i = 0
         while i < n {
-            string file = sink.getFile(i)
-            if str.isEmpty(file) {
-                io.printErrLn(sink.getMessage(i))
-            } else {
-                string head = "{file}:{sink.getLine(i)}:{sink.getCol(i)}: "
-                io.printErrLn("{head}{sink.getLevelName(i)}: {sink.getText(i)}")
-            }
+            io.printErrLn(sink.getPrinted(i))
             if this.logger != null {
-                this.logger.add(sink.getLevelName(i), file, sink.getLine(i),
+                this.logger.add(sink.getLevelName(i), sink.getName(i), sink.getFile(i), sink.getLine(i),
                                 sink.getCol(i), sink.getText(i))
             }
             i = i + 1
         }
     }
 
-    // inputsJoined — the input file list as one space-separated string (for the
-    // --log-file report header).
+    // inputsJoined — the input file list as one space-separated string (for
+    // the --log-file report header).
     public string inputsJoined(const FrontendOptions fo) {
         string res = ""
         int n = fo.inputCount()
@@ -1746,9 +1887,12 @@ public class Frontend {
         } else {
             text = this.logger.toTextReport(this.inputsJoined(fo), fo.getOutputFile())
         }
-        fs.writeStr(path, text, 420)
-        if fs.exists(path) == false {
-            io.printErrLn("warning: unable to open log file '{path}'")
+        // as for the statistics file: a log that cannot be written warns, it does not stop
+        handle {
+            fs.writeStr(path, text, 420)
+        }
+        if error {
+            diagReport(DiagID.log_file_unwritable, error.message)
         }
     }
 }

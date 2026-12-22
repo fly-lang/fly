@@ -1,0 +1,2 @@
+main.fly:12:21: error[interpolation-type]
+'Point'

@@ -1,0 +1,4 @@
+main.fly:11:13: error[private-override]
+'run'
+'run'
+'A'

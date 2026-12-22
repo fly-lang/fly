@@ -1,1 +1,0 @@
-interface 'I' inherits from itself: I -> J -> I

@@ -1,1 +1,0 @@
-a lambda of type '(int)(const int, const int)' does not fit the function type '(int)(const int)'

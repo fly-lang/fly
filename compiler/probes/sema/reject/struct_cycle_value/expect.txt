@@ -1,2 +1,0 @@
-struct 'S' contains itself by value: S -> P -> S
-!struct 'P' contains

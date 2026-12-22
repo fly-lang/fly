@@ -1,0 +1,4 @@
+main.fly:18:18: error[protected-access]
+'make'
+'Base'
+'Base'

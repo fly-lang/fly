@@ -1,0 +1,1 @@
+main.fly:7:9: error[empty-case]

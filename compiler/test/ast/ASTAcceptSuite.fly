@@ -54,9 +54,6 @@ public class AcceptProbe : ASTVisitor {
     public void visit(const ASTParam node) {
         this.last = "param"
     }
-    public void visit(const ASTComment node) {
-        this.last = "comment"
-    }
     public void visit(const ASTBuiltinType node) {
         this.last = "builtinType"
     }

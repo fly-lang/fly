@@ -9,8 +9,9 @@ import fly.compiler.ast.ASTStmt
 import fly.data.List
 
 // SemaBlockStmt — a resolved block of statements, in source order.
-// `allocs` is the scope's owned heap allocations (class handles from `new`) to free
-// at scope exit (CodeGen Stage 7 — the deferred Allocs list, now implemented).
+// `allocs` are the locals whose value the scope exit releases (ResolverStmt.decl):
+// strings, arrays, function values, structs, and the hidden iterator of a `for … in`.
+// An object made with `new` is not one: only `delete` frees it.
 public class SemaBlockStmt : SemaStmt {
 
     List<SemaStmt> content
@@ -39,6 +40,7 @@ public class SemaBlockStmt : SemaStmt {
     public List<SemaLocalVar> getAllocs() {
         return this.allocs
     }
+    // For `SemaHandleStmt.keep`, which adds each handle once.
     public void addKept(const SemaHandleStmt h) {
         this.kept.add(h)
     }

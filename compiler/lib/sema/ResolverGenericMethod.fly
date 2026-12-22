@@ -22,6 +22,7 @@ import fly.data.Map
 //   library earlier never needs a slot for a type a program picks.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// Static functions only, like the other Resolver companions.
 public class ResolverGenericMethod {
 
     public ResolverGenericMethod() { }
@@ -128,7 +129,6 @@ public class ResolverGenericMethod {
         SemaEnumType savedEnum = r.getCurrentEnum()
         SemaFunctionBase savedFn = r.getCurrentFunction()
         SemaBlockStmt savedBlock = r.getCurrentSemaBlock()
-        SemaError savedEH = r.getCurrentErrorHandler()
         SemaModule savedMod = r.getCurrentModule()
         SemaType savedExp = r.getExpectedType()
         ASTExpr savedArg = r.getPendingRefArg()
@@ -153,7 +153,6 @@ public class ResolverGenericMethod {
         r.setCurrentEnum(savedEnum)
         r.setCurrentFunctionBase(savedFn)
         r.setCurrentSemaBlock(savedBlock)
-        r.setCurrentErrorHandler(savedEH)
         r.setCurrentModule(savedMod)
         r.setExpectedType(savedExp)
         r.setPendingRefArg(savedArg)

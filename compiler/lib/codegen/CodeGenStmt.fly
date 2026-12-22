@@ -1,5 +1,6 @@
 namespace fly.compiler.codegen
 
+import fly.compiler.basic.*
 import fly.compiler.sema.*
 import fly.compiler.codegen.CodeGenOwn
 import fly.compiler.codegen.CodeGenExpr
@@ -12,7 +13,6 @@ import fly.compiler.codegen.CodeGenError
 import fly.compiler.codegen.CodeGenEscape
 import fly.compiler.codegen.CodeGenHold
 import llvm.api.*
-import fly.os.io
 import fly.data.List
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -24,6 +24,8 @@ import fly.data.List
 // br (branch only if the current block isn't already terminated).
 // ─────────────────────────────────────────────────────────────────────────────
 
+// Declarations, `return`, branches, loops and `delete`, with the body of the release helpers. It
+// has no state.
 public class CodeGenStmt {
 
     public CodeGenStmt() { }
@@ -87,7 +89,7 @@ public class CodeGenStmt {
                 // Sema decided NRVO and dropped the assignment at `return name`,
                 // so a body emitted without its slot bound would hand back
                 // nothing. Say so instead of miscompiling in silence.
-                io.printErrLn("error: internal: return slot not bound for NRVO local '{v.getName()}'")
+                diagReport(DiagID.unbound_return_slot, v.getName())
             }
         }
         if useNrvo {
@@ -184,6 +186,9 @@ public class CodeGenStmt {
                 // the initializer leaves by an exit whose cleanup must skip it, since
                 // the slot still holds stack garbage (fly-lang/fly#258).
                 v.setLlvmAlloca(alloca)
+                if v.isDeleteAtExit() {
+                    CodeGenClass.readIterator(cge, v, init, iv)
+                }
             } else {
                 v.setLlvmAlloca(alloca)
                 // A STRUCT variable is a POINTER CELL, so it needs STORAGE to point
@@ -250,22 +255,12 @@ public class CodeGenStmt {
         SemaClassType cls = target.getType().asClass()
         pointer slot = cge.genAddr(target)
         // an object already deleted (through another reference) is not a live
-        // slot of the object heap any more: stop here, with the position, before
-        // its vtable — now a free-list link — is followed (fly-lang/fly#235)
+        // slot of the object heap any more: the body says so before it follows its
+        // vtable, and the program stops here, with the position (fly-lang/fly#235)
+        pointer twice = CodeGenStmt.emitDeleteSlot(cge, cls, slot)
         if cls.getClassKind() != SemaClassKind.STRUCT {
-            LLVM llvm = cge.getLLVM()
-            pointer obj
-            llvm.buildLoad2(cge.getBuilder(), cge.ptrType(), slot, "ddel", obj)
-            pointer rc = cge.getCgm().objCheck(obj)
-            pointer i32Ty
-            llvm.int32TypeInContext(cge.getCgm().getCtx(), i32Ty)
-            pointer two
-            llvm.constInt(i32Ty, 2, false, two)
-            pointer twice
-            llvm.buildICmp(cge.getBuilder(), 32, rc, two, "ddtwice", twice)
             cge.trapIf(twice, "double delete of a '{cls.getName()}'", "ddel")
         }
-        CodeGenStmt.emitDeleteSlot(cge, cls, slot)
         // a failure comes back only from a destructor: when every class the
         // object can have is known, only from one of theirs (fly-lang/fly#364)
         int dtors = cge.getCgm().destructorGroup(cls)
@@ -276,35 +271,29 @@ public class CodeGenStmt {
         }
     }
 
-    // emitNullStore — store null into a reference slot: what a move leaves behind.
-    public static void emitNullStore(const CodeGenExpr cge, const pointer slot) {
-        LLVM llvm = cge.getLLVM()
-        pointer nul
-        llvm.constPointerNull(cge.ptrType(), nul)
-        llvm.buildStore(cge.getBuilder(), nul, slot)
-    }
-
-    // emitDeleteSlot — the body of `delete`, for the reference stored at `slot`.
-    public static void emitDeleteSlot(const CodeGenExpr cge, const SemaClassType cls, const pointer slot) {
-        // One `@__fly_drop.<class>` per class holds the body (emitDeleteBody), so a
+    // emitDeleteSlot — the body of `delete`, for the reference stored at `slot`; an
+    // i1, true when the object was deleted already.
+    public static pointer emitDeleteSlot(const CodeGenExpr cge, const SemaClassType cls, const pointer slot) {
+        // One `@__fly_delete.<class>` per class holds the body (emitDeleteBody), so a
         // destructor deleting a field of its own type (a list node deleting the next
         // one) recurses at run time, over real objects, not in the compiler.
         CodeGenModule cgm = cge.getCgm()
-        pointer fn = cgm.dropFn(cls)
+        pointer fn = cgm.deleteFn(cls)
         List<pointer> args = new List<pointer>()
         args.add(cge.getErrPtr())
         args.add(slot)
         pointer cv
-        cgm.getCg().buildCallN(cge.getBuilder(), cgm.dropFnTy(), fn, args, "", cv)
+        cgm.getCg().buildCallN(cge.getBuilder(), cgm.deleteFnTy(), fn, args, "twice", cv)
         delete args
+        return cv
     }
 
-    // emitDeleteBody — what `@__fly_drop.<class>` does with the reference at `slot`:
+    // emitDeleteBody — what `@__fly_delete.<class>` does with the reference at `slot`:
     // nothing when it is null; otherwise the destructors (if the class has any), the
     // object itself (back to the object heap), and null into the slot. An object
     // the heap does not count as live is left alone: the end-of-main teardown
     // releasing it already (a cycle, an object reached twice), or one already
-    // deleted (`delete` traps on that before calling here).
+    // deleted: the function returns true for that one, and `delete` traps.
     public static void emitDeleteBody(const CodeGenExpr cge, const SemaClassType cls, const pointer slot) {
         LLVM llvm = cge.getLLVM()
         pointer b = cge.getBuilder()
@@ -320,8 +309,15 @@ public class CodeGenStmt {
         pointer cbr
         llvm.buildCondBr(b, notNull, doBB, endBB, cbr)
         cge.position(doBB)
+        pointer i1Ty
+        llvm.int1TypeInContext(cge.getCgm().getCtx(), i1Ty)
+        pointer no
+        llvm.constInt(i1Ty, 0, false, no)
+        pointer rv
         if cls.getClassKind() != SemaClassKind.STRUCT {
-            pointer rc = cge.getCgm().objCheck(obj)
+            // dying from here to obj_free: a `delete` its destructors make of it again
+            // is a double delete, not a second run of them (fly-lang/fly#334)
+            pointer rc = cge.getCgm().objBegin(obj)
             pointer i32Ty
             llvm.int32TypeInContext(cge.getCgm().getCtx(), i32Ty)
             pointer zero
@@ -334,17 +330,19 @@ public class CodeGenStmt {
             llvm.buildCondBr(b, isLive, goBB, skipBB, cbr2)
             cge.position(skipBB)
             llvm.buildStore(b, nul, slot)
-            cge.br(endBB)
+            pointer two
+            llvm.constInt(i32Ty, 2, false, two)
+            pointer twice
+            llvm.buildICmp(b, 32, rc, two, "deltwice", twice)
+            llvm.buildRet(b, twice, rv)
             cge.position(goBB)
-            // dying until obj_free: a `delete` its destructors make of it again
-            // is a double delete, not a second run of them (fly-lang/fly#334)
-            cge.getCgm().objDying(obj)
         }
         CodeGenStmt.emitDestroyDynamic(cge, cls, obj)
         cge.getCgm().objFree(obj)
         llvm.buildStore(b, nul, slot)
         cge.br(endBB)
         cge.position(endBB)
+        llvm.buildRet(b, no, rv)
     }
 
     // emitDestroyDynamic — destroy `obj` (not null) as its DYNAMIC class: a class or
@@ -382,8 +380,16 @@ public class CodeGenStmt {
         args.add(cge.getErrPtr())
         args.add(obj)
         args.add(mode)
-        pointer cv
-        cgm.getCg().buildCallN(b, cgm.destroyFnTy(), entry, args, "", cv)
+        bool own = cls.getClassKind() == SemaClassKind.CLASS && cls.isAbstract() == false && cls.isFromHeader() == false
+        if cgm.optimized() && own {
+            // most objects are of the class their reference names: its entry by name,
+            // where LLVM can inline it, when the table holds it (fly-lang/fly#534). Not
+            // of a library's class: its entry is built with its table, there
+            CodeGenClass.guardedCall(cge, cgm.destroyFnTy(), entry, cgm.destroyFn(cls), args)
+        } else {
+            pointer cv
+            cgm.getCg().buildCallN(b, cgm.destroyFnTy(), entry, args, "", cv)
+        }
         delete args
         delete idx
     }
@@ -596,6 +602,9 @@ public class CodeGenStmt {
             CodeGenDebug dbg = cge.getCgm().getDebug()
             if dbg != null {
                 dbg.atStmt(r.getStmt())
+            }
+            if cge.getCgm().getCoverage() != null && r.getStmt() != null {
+                cge.getCgm().getCoverage().hit(cge.getCgm(), r.getStmt().getAST())
             }
             emitIfChain(cge, r.getExpr(), r.getStmt(), elsifs, idx + 1, elseS, mergeBB)
             // the rest of the chain has met its branches already
@@ -846,6 +855,8 @@ public class CodeGenStmt {
         cge.br(cge.getBreakTarget())
         cge.getNull().setDead()
     }
+    // The same as `breakStmt`, toward the post block of the innermost loop: a `switch` in between
+    // is left too.
     public static void continueStmt(const CodeGenExpr cge, const SemaContinueStmt node) {
         if cge.isTerminated() {
             return

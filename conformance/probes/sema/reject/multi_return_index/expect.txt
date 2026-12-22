@@ -1,0 +1,4 @@
+main.fly:9:13: error[multi-value-call]
+'divmod'
+2
+divmod

@@ -1,6 +1,8 @@
 namespace fly.test.data
 
 import fly.assert
+import fly.data.Hashable
+import fly.data.List
 import fly.data.Map
 import fly.data.Set
 import fly.runtime
@@ -21,8 +23,27 @@ import fly.runtime
 // leaves no container hashed under a foreign key.
 //
 // Assert codes: 1xx int keys spaced by 1024, 2xx consecutive int keys,
-// 3xx short string keys, 4xx Set, 5xx seeds that broke the one-round hash.
+// 3xx short string keys, 4xx Set, 5xx seeds that broke the one-round hash,
+// 6xx the buckets a search visits after many removals (fly-lang/fly#515),
+// 7xx keys of a class, whose hash() the program writes (fly-lang/fly#545).
 // ─────────────────────────────────────────────────────────────────────────────
+
+// A key whose hash() is its number: nothing of the process's key in it.
+class SeedKey : Hashable<SeedKey> {
+    int n
+
+    public SeedKey(const int n) {
+        this.n = n
+    }
+
+    public int hash() {
+        return this.n
+    }
+
+    public bool equals(const SeedKey o) {
+        return this.n == o.n
+    }
+}
 
 suite HashSeedSuite {
 
@@ -47,6 +68,31 @@ suite HashSeedSuite {
         }
         pointer most = m.table.longestProbe()
         delete m
+        runtime.hash_set_seed(old)
+        return most
+    }
+
+    // classSpread — the longest probe of a Map<SeedKey, int> of 1000 keys i * 1024.
+    pointer classSpread(const ulong seed) {
+        ulong old = 0
+        runtime.hash_seed(old)
+        runtime.hash_set_seed(seed)
+        Map<SeedKey, int> m = new Map<SeedKey, int>()
+        List<SeedKey> keys = new List<SeedKey>()
+        int i = 0
+        while i < 1000 {
+            SeedKey k = new SeedKey(i * 1024)
+            keys.add(k)
+            m.put(k, i)
+            i = i + 1
+        }
+        pointer most = m.table.longestProbe()
+        delete m
+        for k in keys {
+            SeedKey gone = k
+            delete gone
+        }
+        delete keys
         runtime.hash_set_seed(old)
         return most
     }
@@ -85,6 +131,92 @@ suite HashSeedSuite {
         return most
     }
 
+    // mapChurn — the most buckets a search for a missing key visits in a Map of `live`
+    // keys, after `pairs` other keys were put and removed, and the buckets there
+    // are. The tombstones of the removed keys once filled the whole table.
+    pointer, pointer mapChurn(const ulong seed, const int live, const int pairs) {
+        ulong old = 0
+        runtime.hash_seed(old)
+        runtime.hash_set_seed(seed)
+        Map<int, int> m = new Map<int, int>()
+        for i in 1..live {
+            m.put(i, i)
+        }
+        for i in 1..pairs {
+            m.put(live + i, i)
+            m.remove(live + i)
+        }
+        bool whole = (int)m.size() == live
+        for i in 1..live {
+            bool found = false
+            int v = 0
+            found, v = m.find(i)
+            if found == false || v != i {
+                whole = false
+            }
+        }
+        pointer most = m.table.longestMiss()
+        pointer cap = m.table.cap
+        delete m
+        runtime.hash_set_seed(old)
+        assert.assertTrue(whole, 600)
+        return most, cap
+    }
+
+    // setChurn — mapChurn of a Set.
+    pointer, pointer setChurn(const ulong seed, const int live, const int pairs) {
+        ulong old = 0
+        runtime.hash_seed(old)
+        runtime.hash_set_seed(seed)
+        Set<int> s = new Set<int>()
+        for i in 1..live {
+            s.add(i)
+        }
+        for i in 1..pairs {
+            s.add(live + i)
+            s.remove(live + i)
+        }
+        bool whole = (int)s.size() == live
+        pointer most = s.table.longestMiss()
+        pointer cap = s.table.cap
+        delete s
+        runtime.hash_set_seed(old)
+        assert.assertTrue(whole, 601)
+        return most, cap
+    }
+
+    // With three quarters of the buckets not empty, the longest run of them in a table
+    // of 16384 is about 250 for a random hash; all the buckets were, before.
+    void churnTest() {
+        case "a missing key is found missing soon after 200,000 removals": {
+            pointer most = 0
+            pointer cap = 0
+            most, cap = this.mapChurn(88172645463325252, 10000, 200001)
+            assert.assertTrue(most < 2048, 602)
+            assert.assertTrue(cap <= 32768, 603)
+            most, cap = this.setChurn(88172645463325252, 10000, 200001)
+            assert.assertTrue(most < 2048, 604)
+            assert.assertTrue(cap <= 32768, 605)
+        }
+        case "a table of few keys stays small, however many come and go": {
+            pointer most = 0
+            pointer cap = 0
+            most, cap = this.mapChurn(88172645463325252, 3, 100000)
+            assert.assertTrue(most < 8, 606)
+            assert.assertTrue(cap <= 8, 607)
+            most, cap = this.setChurn(88172645463325252, 5, 100000)
+            assert.assertTrue(most < 16, 608)
+            assert.assertTrue(cap <= 16, 609)
+        }
+        case "a table emptied by removals": {
+            pointer most = 0
+            pointer cap = 0
+            most, cap = this.mapChurn(88172645463325252, 0, 5000)
+            assert.assertTrue(most < 8, 610)
+            assert.assertTrue(cap == 8, 611)
+        }
+    }
+
     void spreadTest() {
         case "int keys spaced by 1024 spread for 200 seeds": {
             ulong seed = 88172645463325252
@@ -119,6 +251,18 @@ suite HashSeedSuite {
             while n < 200 {
                 seed = this.nextSeed(seed)
                 assert.assertTrue(this.setSpread(seed) < 64, 401)
+                n = n + 1
+            }
+        }
+        // the table hashes a number or a string once, since their hash holds the key
+        // of the process; the hash() of a class does not, and the table still mixes
+        // it: without that these keys would share a few buckets
+        case "keys of a class spaced by 1024 spread for 200 seeds": {
+            ulong seed = 88172645463325252
+            int n = 0
+            while n < 200 {
+                seed = this.nextSeed(seed)
+                assert.assertTrue(this.classSpread(seed) < 64, 701)
                 n = n + 1
             }
         }

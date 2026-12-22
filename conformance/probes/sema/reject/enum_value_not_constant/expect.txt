@@ -1,0 +1,4 @@
+main.fly:7:12: error[enum-value-not-constant]
+'LATE'
+main.fly:8:12: error[enum-value-not-constant]
+'TEXT'

@@ -1,0 +1,204 @@
+name: Build Linux aarch64
+
+# The staged bootstrap on Linux aarch64 (fly-lang/fly#227), with the scripts of
+# Linux x86_64 (ci/linux/platform.sh tells the two apart). The seed of this line
+# is a release with no Linux aarch64 archive, so the chain starts on x86_64: the
+# job `bridge` makes stage 0 and stage 1 there, as build-linux does, and the
+# stage-1 fly builds the whole toolchain for aarch64 (fly build --platform). On an
+# aarch64 machine that bridge is stage 1; stage 2 rebuilds everything natively,
+# the suites run, and stage 3 checks the fixpoint. From the release that ships
+# linux-aarch64 on, that release is the seed here and the bridge goes.
+
+on:
+  # Called by build.yml (a push to release/*, or by hand with the platforms to build) and
+  # by release.yml: this workflow has no trigger of its own.
+  workflow_call:
+    inputs:
+      debug_symbols:
+        description: '"1" embeds DWARF (crash → source line); "0" builds lean, as a release ships; empty: ci/build_flavor.sh decides.'
+        required: false
+        type: string
+        default: ''
+    outputs:
+      artifact:
+        description: 'The release artifact of this run: <system>-lean, or <system>-artifact-<branch> with debug symbols.'
+        value: ${{ jobs.build-linux-aarch64.outputs.artifact }}
+
+jobs:
+
+  bridge:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Choose debug symbols or lean
+        run: |
+          DEBUG=$(bash ./ci/build_flavor.sh "${{ github.event_name }}" "${{ inputs.debug_symbols }}")
+          echo "FLY_DEBUG_SYMBOLS=$DEBUG" >> $GITHUB_ENV
+          echo "FLY_DEBUG_SYMBOLS=$DEBUG"
+
+      # The same key as build-linux: the LLVM of x86_64, for stage 0 and stage 1.
+      - name: Cache fork LLVM (x86_64)
+        uses: actions/cache@v4
+        with:
+          path: .fly/bootstrap/llvm
+          key: fly-llvm-22.1.8-linux-x86_64-dylib-v1
+
+      - name: Cache fork LLVM (aarch64, what the bridge links)
+        uses: actions/cache@v4
+        with:
+          path: .fly/bootstrap/llvm-aarch64
+          key: fly-llvm-22.1.8-linux-aarch64-v2
+
+      - name: Stage 0 (bootstrap fly + fork LLVM)
+        env:
+          FLY_BUNDLE_LLVM: "1"
+        run: chmod +x ./ci/linux/*.sh && ./ci/linux/stage0.sh
+
+      - name: Stage 1 (bootstrap builds the self-host)
+        env:
+          FLY_BUNDLE_LLVM: "1"
+          FLY_STAGE1_TESTS: "0"
+        run: ./ci/linux/stage1.sh
+
+      # The C library of aarch64 for the link (/usr/aarch64-linux-gnu), and qemu to
+      # run once what was built.
+      - name: The C library of aarch64
+        run: sudo apt-get update -q && sudo apt-get install -q -y libc6-dev-arm64-cross qemu-user
+
+      - name: The bridge (stage 1 for aarch64, built here)
+        run: ./ci/linux/bridge_aarch64.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bridge-linux-aarch64
+          path: bridge-linux-aarch64.tar.gz
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 3
+
+  build-linux-aarch64:
+    outputs:
+      artifact: ${{ steps.artifact.outputs.artifact_name }}
+    needs: bridge
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 150
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Choose debug symbols or lean
+        id: flavor
+        run: |
+          DEBUG=$(bash ./ci/build_flavor.sh "${{ github.event_name }}" "${{ inputs.debug_symbols }}")
+          echo "FLY_DEBUG_SYMBOLS=$DEBUG" >> $GITHUB_ENV
+          echo "debug=$DEBUG" >> $GITHUB_OUTPUT
+          echo "FLY_DEBUG_SYMBOLS=$DEBUG"
+
+      - name: Cache fork LLVM (aarch64)
+        uses: actions/cache@v4
+        with:
+          path: .fly/bootstrap/llvm
+          key: fly-llvm-22.1.8-linux-aarch64-dylib-v2
+
+      # LLVM only: no seed release has Linux aarch64 (FLY_STAGE0_NO_SEED).
+      - name: Stage 0 (fork LLVM, no seed)
+        env:
+          FLY_BUNDLE_LLVM: "1"
+          FLY_STAGE0_NO_SEED: "1"
+        run: chmod +x ./ci/linux/*.sh && ./ci/linux/stage0.sh
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: bridge-linux-aarch64
+
+      - name: Stage 1 (the bridge)
+        env:
+          FLY_STAGE1_TESTS: "0"
+        run: ./ci/linux/stage1_bridge.sh bridge-linux-aarch64.tar.gz
+
+      - name: Test stage 1 (the bridge)
+        env:
+          STAGE: "1"
+        run: |
+          ./ci/linux/test_runtime.sh
+          ./ci/linux/test_std.sh
+          ./ci/linux/test_compiler.sh
+
+      - name: The shells of the installer's test, OpenSSL, Valgrind
+        run: sudo apt-get update -q && sudo apt-get install -q -y zsh fish libssl-dev valgrind
+
+      - name: Stage 2 (self-host rebuilds the shipped artifacts)
+        env:
+          FLY_BUNDLE_LLVM: "1"
+          FLY_STAGE0_NO_SEED: "1"
+        run: ./ci/linux/stage2.sh
+
+      - name: Test runtime
+        env:
+          STAGE: "2"
+        run: ./ci/linux/test_runtime.sh
+
+      - name: Test std
+        env:
+          STAGE: "2"
+        run: ./ci/linux/test_std.sh
+
+      - name: Fuzz suites under Valgrind
+        env:
+          STAGE: "2"
+        run: ./ci/linux/fuzz_valgrind.sh
+
+      - name: Test self-host compiler
+        env:
+          STAGE: "2"
+        run: ./ci/linux/test_compiler.sh
+
+      - name: Stage 3 (fixpoint check)
+        run: ./ci/linux/stage3.sh
+
+      - name: Reproducible build check
+        env:
+          FLY_BUNDLE_LLVM: "1"
+        run: bash ./ci/linux/repro_check.sh
+
+      # The system files a link for this platform reads, for `fly build --platform`
+      # on another machine (fly-lang/fly#537): the sysroot download of the release.
+      - name: The sysroot download
+        run: |
+          sudo apt-get update -qq
+          bash ./ci/linux/sysroot.sh .fly/bootstrap/sysroot "$(bash ./ci/version.sh)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sysroot-linux-aarch64
+          path: .fly/bootstrap/sysroot/*.tar.gz
+          if-no-files-found: error
+          overwrite: true
+
+      - name: Set artifact name
+        id: artifact
+        run: |
+          # linux-aarch64-lean is what release.yml publishes (ci/find_release_build.sh).
+          BRANCH="${{ github.ref_name }}"
+          NAME="linux-aarch64-artifact-${BRANCH//\//-}"
+          if [ "${{ steps.flavor.outputs.debug }}" = "0" ]; then NAME="linux-aarch64-lean"; fi
+          echo "artifact_name=$NAME" >> $GITHUB_OUTPUT
+
+      - uses: actions/upload-artifact@v4
+        with:
+          include-hidden-files: true
+          name: ${{ steps.artifact.outputs.artifact_name }}
+          path: |
+            .fly/bootstrap/stage2/bin
+            .fly/bootstrap/stage2/lib
+            !.fly/bootstrap/stage2/lib/compiler
+          if-no-files-found: error
+          overwrite: true

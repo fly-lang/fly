@@ -1,0 +1,1 @@
+main.fly:8:9: error[delete-captured]

@@ -3,14 +3,12 @@ import fly.compiler.sema.SemaVisitor
 
 import fly.compiler.sema.SemaKind
 import fly.compiler.sema.SemaStmt
-import fly.compiler.sema.SemaError
 import fly.compiler.sema.SemaBlockStmt
 import fly.compiler.ast.ASTStmt
 
 // SemaHandleStmt — a resolved handle { } guard with its error binding.
 public class SemaHandleStmt : SemaStmt {
 
-    SemaError errorHandler
     SemaBlockStmt handleBlock   // 'handle' is a Fly keyword — name the field handleBlock
     SemaBlockStmt owner         // the block that holds the handle
     bool kept                   // the code after it reads the failure (fly-lang/fly#444)
@@ -23,12 +21,6 @@ public class SemaHandleStmt : SemaStmt {
         this.keptSlot = 0
     }
 
-    public SemaError getErrorHandler() {
-        return this.errorHandler
-    }
-    public void setErrorHandler(const SemaError errorHandler) {
-        this.errorHandler = errorHandler
-    }
     public SemaBlockStmt getHandle() {
         return this.handleBlock
     }

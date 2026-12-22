@@ -1,0 +1,15 @@
+// A suite has no constructor: nothing would run it.
+suite ProbeSuite {
+
+    int n
+
+    public ProbeSuite() {
+        this.n = 7
+    }
+
+    void aTest() {
+    }
+}
+
+void main() {
+}

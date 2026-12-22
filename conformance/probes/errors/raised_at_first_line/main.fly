@@ -1,0 +1,13 @@
+int f(const string s) {
+    if s == "" {
+        fail 7, "boom"
+    }
+    return 1
+}
+
+// The report of an unhandled failure starts where it was raised, also when the
+// function that raised it starts on the first line of its file.
+void main() {
+    int a = f("")
+    a = a + 1
+}

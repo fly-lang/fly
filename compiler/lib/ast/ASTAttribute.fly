@@ -7,6 +7,7 @@ import fly.compiler.ast.ASTModifier
 import fly.compiler.ast.ASTVisitor
 import fly.data.List
 
+// A field of a class or a struct. Its initializer, when written, is `getExpr()`.
 public class ASTAttribute : ASTVar {
 
     public ASTAttribute(const SourceLocation loc, const ASTType type, const string name,

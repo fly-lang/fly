@@ -63,6 +63,8 @@ import fly.str
 // hook must not clobber; the runtime only reads it (err_text).
 // ─────────────────────────────────────────────────────────────────────────────
 
+// The code `--trace-calls` adds to a function, and the position added to the calls of `fly.log`.
+// It has no state.
 public class CodeGenTrace {
 
     public CodeGenTrace() { }
@@ -304,6 +306,7 @@ public class CodeGenTrace {
         return contBB
     }
 
+    // Ends the code `openTraced` opened; `contBB` is the block it returned.
     static void closeTraced(const CodeGenExpr cge, const pointer contBB) {
         cge.br(contBB)
         cge.position(contBB)

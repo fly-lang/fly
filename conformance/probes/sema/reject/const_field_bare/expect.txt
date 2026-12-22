@@ -1,0 +1,2 @@
+main.fly:9:11: error[const-assign]
+'v'

@@ -1,0 +1,2 @@
+main.fly:3:12: error[type-parameter-static]
+'T'

@@ -1,0 +1,94 @@
+namespace fly.compiler.frontend
+
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// DocComment — reads the documentation of a declaration out of its source
+// (fly-lang/fly#222): the `//` lines directly above it, as in Go. The parser
+// skips comments and keeps none, so a build costs nothing more; whoever wants
+// one gives the place of a declaration the parser found, and the text is read
+// upwards from there.
+//
+// What is not documentation: a comment a blank line detaches, a comment on the
+// line of the declaration, a comment inside a body, a `/* */` block.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// The reader of documentation comments. It has no state: its functions are static.
+public class DocComment {
+
+    public DocComment() { }
+
+    // above — the documentation of the declaration whose first token after its
+    // modifiers is at the offset `at` of `src` (the getLoc() of its node), "" for
+    // none. It is the text of the comment without the `//` and the one space after
+    // it, so what is left of the indentation still says what it says in Markdown.
+    // `src` has LF line endings. A declaration that is not the first on its line
+    // has none: the comment is of the first.
+    public static string above(const string src, const int at) {
+        int ls = DocComment.lineStart(src, at)
+        string before = str.trim(str.substring(src, ls, at))
+        if HeaderGen.isModifierWords(before) == false {
+            return ""
+        }
+        // `first` goes up to the first line of the block
+        int first = ls
+        bool go = true
+        while go && first > 0 {
+            int pls = DocComment.lineStart(src, first - 1)
+            if DocComment.isCommentLine(src, pls) {
+                first = pls
+            } else {
+                go = false
+            }
+        }
+        string text = ""
+        int p = first
+        while p < ls {
+            int end = DocComment.lineEnd(src, p)
+            string line = str.trim(str.substring(src, p, end))
+            int skip = 2
+            if str.startsWith(line, "// ") {
+                skip = 3
+            }
+            line = str.substring(line, skip, str.len(line))
+            if str.isEmpty(text) == false {
+                text += "\n"
+                text += line
+            } elsif str.isEmpty(line) == false {
+                text = line
+            }
+            p = end + 1
+        }
+        return str.trimRight(text)
+    }
+
+    // isCommentLine — the first thing on the line that starts at `ls` is `//`.
+    static bool isCommentLine(const string src, const int ls) {
+        int i = ls
+        int n = str.len(src)
+        while i < n && (str.byteAt(src, i) == 32 || str.byteAt(src, i) == 9) {
+            i = i + 1
+        }
+        return i + 1 < n && str.byteAt(src, i) == 47 && str.byteAt(src, i + 1) == 47
+    }
+
+    // lineStart — the offset of the first byte of the line that holds `at`.
+    public static int lineStart(const string src, const int at) {
+        int i = at
+        while i > 0 && str.byteAt(src, i - 1) != 10 {
+            i = i - 1
+        }
+        return i
+    }
+
+    // lineEnd — the offset of the line feed that ends the line holding `at`, or of
+    // the end of the text.
+    public static int lineEnd(const string src, const int at) {
+        int i = at
+        int n = str.len(src)
+        while i < n && str.byteAt(src, i) != 10 {
+            i = i + 1
+        }
+        return i
+    }
+}

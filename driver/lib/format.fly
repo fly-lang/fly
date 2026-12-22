@@ -58,10 +58,10 @@ public int cmdFmt(const string pathsSemi, const bool check) {
     while i < np {
         string arg = strlist.segAt(pathsSemi, i)
         if fs.exists(arg) == false {
-            io.printErrLn("fmt: no such file or directory: '{arg}'")
+            diagReport(DiagID.no_such_path, arg)
             broken = broken + 1
         } elsif path.isDir(arg) == false && str.endsWith(arg, ".fly") == false {
-            io.printErrLn("fmt: not a Fly source file: '{arg}'")
+            diagReport(DiagID.not_fly_source, arg)
             broken = broken + 1
         } else {
             collectFlyFiles(arg, files)
@@ -78,14 +78,14 @@ public int cmdFmt(const string pathsSemi, const bool check) {
             src = quiet.readBytes(f)
         }
         Formatter fm = new Formatter()
-        // the parse errors name the file (`f:line:col: error: …`)
+        // the parse errors name the file (`f:line:col: error[name]: ...`)
         fm.setFile(f)
         string out = fm.format(src)
         if readable == false {
-            io.printErrLn("fmt: cannot read '{f}'")
+            diagReport(DiagID.unreadable_file, f)
             broken = broken + 1
         } elsif fm.isOk() == false {
-            io.printErrLn(str.concat("fmt: does not parse, left as is: ", f))
+            diagReport(DiagID.format_parse_failed, f)
             broken = broken + 1
         } elsif str.equals(out, src) == false {
             changed = changed + 1
@@ -211,6 +211,7 @@ public int lineStartOf(const string src, const int off) {
     return s
 }
 
+// The offset of the `\n` that ends the line holding `off`, the length of `src` on the last line.
 public int lineEndOf(const string src, const int off) {
     int e = off
     int n = str.len(src)

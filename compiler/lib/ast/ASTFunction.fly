@@ -11,11 +11,16 @@ import fly.compiler.ast.ASTParam
 import fly.compiler.ast.ASTVisitor
 import fly.data.List
 
+// Whether the node is an `ASTMethod` or a function outside a class.
 public enum ASTFunctionKind {
     F_FUNCTION,
     F_METHOD
 }
 
+// A function, or the part a method shares with it. `body` is null for a declaration only. One
+// return type is in `returnType`, two or more are in `returnTypes` and then `returnType` is
+// null; a constructor has neither. Lambdas and function types hold one too, without a name of
+// their own.
 public class ASTFunction : ASTNode {
 
     ASTFunctionKind functionKind
@@ -76,14 +81,8 @@ public class ASTFunction : ASTNode {
     public bool isWipe() {
         return this.wipeFlag
     }
-    public void setWipe(const bool v) {
-        this.wipeFlag = v
-    }
     public bool isWait() {
         return this.waitFlag
-    }
-    public void setWait(const bool v) {
-        this.waitFlag = v
     }
     // setSigMods — the modifiers after the parameters, as Parser.parseSigMods
     // reads them: the sum of 1 `nofail`, 2 `wipe`, 4 `wait`, 8 `keeps`.

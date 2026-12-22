@@ -33,8 +33,7 @@ public void truncate(const pointer path, const long size, int out) {}
 public void chmod(const pointer path, const int mode, int out) {}
 public void symlink(const pointer target, const pointer link, int out) {}
 public void readlink(const pointer path, const pointer buf, const ulong size, long out) {}
-public void stat(const pointer path, const pointer buf, int out) {}
-public void lstat(const pointer path, const pointer buf, int out) {}
+public void statx(const int dirfd, const pointer path, const int flags, const uint mask, const pointer buf, int out) {}
 public void getdents64(const int fd, const pointer buf, const ulong size, long out) {}
 public void clock_gettime(const int clk, const pointer ts, int out) {}
 public void explicit_bzero(const pointer ptr, const ulong size) {}
@@ -47,6 +46,7 @@ public void dlsym(const pointer lib, const pointer name, pointer out) {}
 public void setenv(const pointer name, const pointer val, const int overwrite, int out) {}
 public void unsetenv(const pointer name, int out) {}
 public void uname(const pointer buf, int out) {}
+public void sysconf(const int name, long out) {}
 public void exit(const int code) {}
 public void _exit(const int code) {}            // a forked child that failed to exec: no atexit handlers
 public void mmap(const pointer addr, const ulong len, const int prot, const int flags, const int fd, const long off,
@@ -57,6 +57,7 @@ public void munmap(const pointer addr, const ulong len, int out) {}
 public void sigaction(const int sig, const pointer act, const pointer old, int out) {}
 public void sigaltstack(const pointer ss, const pointer old, int out) {}
 public void strlen(const pointer s, ulong out) {}
+public void memchr(const pointer s, const int c, const ulong n, pointer out) {}
 public void __errno_location(pointer out) {}         // the address of this thread's errno
 // process / threads
 public void fork(int out) {}
@@ -66,6 +67,10 @@ public void pipe2(const pointer fds, const int flags, int out) {}
 public void kill(const int pid, const int sig, int out) {}
 public void pthread_sigmask(const int how, const pointer set, const pointer old, int out) {}
 public void sigtimedwait(const pointer set, const pointer info, const pointer timeout, int out) {}
+// stop (fly-lang/fly#543)
+public void sigwait(const pointer set, const pointer sig, int out) {}
+public void raise(const int sig, int out) {}
+public void sched_yield(int out) {}
 public void waitpid(const int pid, const pointer status, const int options, int out) {}
 public void sched_getaffinity(const int pid, const ulong size, const pointer mask, int out) {}
 public void dup2(const int oldfd, const int newfd, int out) {}
@@ -174,6 +179,7 @@ public void tls_set(const long key, const pointer value) {
 // Reserve = an inaccessible anonymous mapping; commit = make it read-write;
 // decommit = map fresh inaccessible pages over it (the old ones go back).
 
+// `size` bytes of address space that nobody can read or write yet; 0 when the system has none left.
 public void vm_reserve(const ulong size, pointer out) {
     pointer p = 0
     fly.runtime.mmap(0, size, 0, 2 | 32 | 16384, 0 - 1, 0, p)       // PROT_NONE, PRIVATE|ANON|NORESERVE
@@ -185,6 +191,8 @@ public void vm_reserve(const ulong size, pointer out) {
     out = p
 }
 
+// Make `size` bytes of a reservation usable: 1, or 0 when the system has no memory left. New pages
+// are all zero.
 public void vm_commit(const pointer p, const ulong size, int out) {
     int rc = 0
     fly.runtime.mprotect(p, size, 3, rc)                     // PROT_READ|PROT_WRITE
@@ -195,11 +203,13 @@ public void vm_commit(const pointer p, const ulong size, int out) {
     }
 }
 
+// Give the memory of these pages back, and keep their addresses: an access fails until `vm_commit`.
 public void vm_decommit(const pointer p, const ulong size) {
     pointer q = 0
     fly.runtime.mmap(p, size, 0, 2 | 32 | 16384 | 16, 0 - 1, 0, q)  // + MAP_FIXED
 }
 
+// Give back the `size` bytes of a reservation, addresses and memory.
 public void vm_release(const pointer p, const ulong size) {
     int rc = 0
     fly.runtime.munmap(p, size, rc)
@@ -230,19 +240,17 @@ public void mem_alloc(const ulong size, pointer out) {
     }
 }
 
+// Release a block of `mem_alloc`. `size` is not used: the C library knows it.
 public void mem_free(const pointer ptr, const ulong size) {
-    fly.runtime.free(ptr)
+    // a buffer of a container may be the heap's (fly-lang/fly#552): buf_free tells
+    fly.runtime.buf_free(ptr)
 }
 
+// The block at `ptr` with room for `newSize` bytes, moved when it must be: `ptr` is not valid any
+// more. Never null: without memory the program stops (`mem_oom`).
 public void mem_realloc(const pointer ptr, const ulong newSize, pointer out) {
-    ulong s = newSize
-    if s == 0 {
-        s = 1
-    }
-    fly.runtime.realloc(ptr, s, out)
-    if out == 0 {
-        fly.runtime.mem_oom()
-    }
+    // as mem_free: buf_realloc grows a block of the system as realloc does
+    fly.runtime.buf_realloc(ptr, newSize, out)
 }
 // mem_usable — how many bytes the block at `ptr` (not null) can hold: what was
 // asked for, or a little more (str_grow keeps its spare room there).
@@ -333,11 +341,16 @@ public void os_error_kind(const int code, int out) {
 }
 
 // ── I/O ─────────────────────────────────────────────────────────────────────
+
+// Up to `count` bytes of `buf` to `fd`: how many went, which may be fewer, or -1 on failure.
 public void io_write(const int fd, const pointer buf, const ulong count, long out) {
     fly.runtime.write(fd, buf, count, out)
 }
 
 // ── Process ───────────────────────────────────────────────────────────────────
+
+// End the process the normal way: the atexit handlers run, and with them the end of the object
+// heap.
 public void proc_exit(const int code) {
     fly.runtime.exit(code)
 }
@@ -350,23 +363,31 @@ public void proc_abort(const int code) {
 }
 
 // ── Filesystem — thin libc wrappers ──────────────────────────────────────────
+
+// Open the file `path`: its descriptor, -1 on failure. `flags` are those of open(2) on Linux, on
+// every system; `mode` is for a file this creates.
 public void fs_open(const pointer path, const int flags, const int mode, int out) {
     fly.runtime.open(path, flags, mode, out)
 }
 
+// Close `fd`; a failure is not reported.
 public void fs_close(const int fd) {
     int r = 0
     fly.runtime.close(fd, r)
 }
 
+// Up to `count` bytes from `fd` into `buf`: how many came, 0 at the end, -1 on failure.
 public void fs_read(const int fd, const pointer buf, const ulong count, long out) {
     fly.runtime.read(fd, buf, count, out)
 }
 
+// Up to `count` bytes of `buf` to `fd`: how many went, which may be fewer, or -1 on failure.
 public void fs_write(const int fd, const pointer buf, const ulong count, long out) {
     fly.runtime.write(fd, buf, count, out)
 }
 
+// Move in `fd`, from its start (`whence` 0), from here (1) or from its end (2): the new position
+// from the start, -1 on failure.
 public void fs_seek(const int fd, const long offset, const int whence, long out) {
     fly.runtime.lseek(fd, offset, whence, out)
 }
@@ -379,18 +400,24 @@ public void io_set_binary(const int fd, int out) {
     out = 0
 }
 
+// Create a directory with the permissions `mode`, less the umask: 0, or -1 on failure, also when it
+// exists.
 public void fs_mkdir(const pointer path, const int mode, int out) {
     fly.runtime.mkdir(path, mode, out)
 }
 
+// Remove an empty directory: 0, or -1 on failure.
 public void fs_rmdir(const pointer path, int out) {
     fly.runtime.rmdir(path, out)
 }
 
+// Delete a file, or a link but not what it leads to: 0, or -1 on failure.
 public void fs_unlink(const pointer path, int out) {
     fly.runtime.unlink(path, out)
 }
 
+// Rename `src`, in place of a file `dst` that exists: 0, or -1 on failure, also when the two are on
+// different file systems.
 public void fs_rename(const pointer src, const pointer dst, int out) {
     fly.runtime.rename(src, dst, out)
 }
@@ -408,27 +435,26 @@ public void fs_fsync(const int fd, int out) {
     }
 }
 
+// Cut or extend the file `path` to `size` bytes: 0, or -1 on failure.
 public void fs_truncate(const pointer path, const long size, int out) {
     fly.runtime.truncate(path, size, out)
 }
 
+// Set the permissions of the file `path` leads to: 0, or -1 on failure.
 public void fs_chmod(const pointer path, const int mode, int out) {
     fly.runtime.chmod(path, mode, out)
 }
 
+// Create the link `link`, which holds the text `target` as it is written: 0, or -1 on failure.
 public void fs_symlink(const pointer target, const pointer link, int out) {
     fly.runtime.symlink(target, link, out)
 }
 
+// The text the link `path` holds, at most `size` bytes into `buf`, with no NUL at the end: its
+// length, -1 when it is not a link. A longer one is cut.
 public void fs_readlink(const pointer path, const pointer buf, const ulong size, int out) {
     long r = 0
     fly.runtime.readlink(path, buf, size, r)
-    llvm.longToInt(r, out)
-}
-
-public void fs_getdents(const int fd, const pointer buf, const ulong size, int out) {
-    long r = 0
-    fly.runtime.getdents64(fd, buf, size, r)
     llvm.longToInt(r, out)
 }
 
@@ -449,6 +475,9 @@ public void dir_open(const pointer path, pointer out) {
     llvm.ptrPokeInt(ctx, 0, fd)
     out = ctx
 }
+
+// The next entries as linux_dirent64 records, at most `size` bytes: how many bytes, 0 at the end,
+// -1 on failure.
 public void dir_read(const pointer ctx, const pointer buf, const ulong size, int out) {
     int fd = 0
     llvm.ptrReadInt(ctx, 0, fd)
@@ -456,6 +485,8 @@ public void dir_read(const pointer ctx, const pointer buf, const ulong size, int
     fly.runtime.getdents64(fd, buf, size, r)
     llvm.longToInt(r, out)
 }
+
+// Close the directory and release the context.
 public void dir_close(const pointer ctx) {
     int fd = 0
     llvm.ptrReadInt(ctx, 0, fd)
@@ -463,75 +494,93 @@ public void dir_close(const pointer ctx) {
     fly.runtime.mem_free(ctx, 4)
 }
 
-// stat helpers — glibc `struct stat` (x86-64) matches the kernel layout:
-// st_mode @ offset 24 (i32), st_size @ offset 48 (i64). Buffer is 144 B.
+// stat helpers — statx(2) (glibc 2.28), whose `struct statx` is the same on every
+// processor, where `struct stat` is not (st_mode is at 24 on x86-64, at 16 on
+// AArch64). In its 256 bytes: stx_mode @ 28 (u16, the next u16 is zero), stx_size
+// @ 40 (u64), stx_mtime @ 112 (tv_sec i64, tv_nsec u32 @ 120). statFile asks for
+// what `stat` gives (STATX_BASIC_STATS), from the current directory (AT_FDCWD = -100);
+// `link` does not follow a symbolic link (AT_SYMLINK_NOFOLLOW = 0x100). statBuf
+// allocates the buffer, which the caller frees with freeKeep (one result per
+// function: fly-lang/fly#507).
+private void statBuf(pointer out) {
+    fly.runtime.malloc(256, out)
+    if out == 0 {
+        fly.runtime.mem_oom()
+    }
+}
+
+// statFile — statx of `path` into `st` (statBuf); rc < 0 on failure.
+private void statFile(const pointer path, const bool link, const pointer st, int rc) {
+    int flags = 0
+    if link {
+        flags = 256
+    }
+    fly.runtime.statx(0 - 100, path, flags, 2047, st, rc)
+}
+
+// The size of the file `path` leads to; -1 when there is none.
 public void fs_size(const pointer path, long out) {
     pointer st = 0
-    fly.runtime.malloc(144, st)
-    if st == 0 {
-        fly.runtime.mem_oom()
-    }
+    statBuf(st)
     int rc = 0
-    fly.runtime.stat(path, st, rc)
+    statFile(path, false, st, rc)
     if rc < 0 {
         out = 0 - 1
     } else {
-        llvm.ptrReadLong(st, 48, out)
+        llvm.ptrReadLong(st, 40, out)
     }
     freeKeep(st)
 }
 
+// The st_mode of the file `path` leads to, type and permissions; -1 when there is none.
 public void fs_mode(const pointer path, int out) {
     pointer st = 0
-    fly.runtime.malloc(144, st)
-    if st == 0 {
-        fly.runtime.mem_oom()
-    }
+    statBuf(st)
     int rc = 0
-    fly.runtime.stat(path, st, rc)
+    statFile(path, false, st, rc)
     if rc < 0 {
         out = 0 - 1
     } else {
-        llvm.ptrReadInt(st, 24, out)
+        int m = 0
+        llvm.ptrReadInt(st, 28, m)
+        out = m & 65535
     }
     freeKeep(st)
 }
 
+// Like `fs_size`, of a link itself: the length of the text it holds.
 public void fs_lsize(const pointer path, long out) {
     pointer st = 0
-    fly.runtime.malloc(144, st)
-    if st == 0 {
-        fly.runtime.mem_oom()
-    }
+    statBuf(st)
     int rc = 0
-    fly.runtime.lstat(path, st, rc)
+    statFile(path, true, st, rc)
     if rc < 0 {
         out = 0 - 1
     } else {
-        llvm.ptrReadLong(st, 48, out)
+        llvm.ptrReadLong(st, 40, out)
     }
     freeKeep(st)
 }
 
+// Like `fs_mode`, of a link itself.
 public void fs_lmode(const pointer path, int out) {
     pointer st = 0
-    fly.runtime.malloc(144, st)
-    if st == 0 {
-        fly.runtime.mem_oom()
-    }
+    statBuf(st)
     int rc = 0
-    fly.runtime.lstat(path, st, rc)
+    statFile(path, true, st, rc)
     if rc < 0 {
         out = 0 - 1
     } else {
-        llvm.ptrReadInt(st, 24, out)
+        int m = 0
+        llvm.ptrReadInt(st, 28, m)
+        out = m & 65535
     }
     freeKeep(st)
 }
 
 // mtime helpers — last-modification time as TOTAL NANOSECONDS since the Unix
 // epoch in one i64 (sec = out/1e9, nsec = out%1e9; splitting is the caller's
-// job so the primitive keeps a single out). st_mtim: tv_sec @ 88, tv_nsec @ 96.
+// job so the primitive keeps a single out). stx_mtime: tv_sec @ 112, tv_nsec @ 120.
 // -1 on a failed stat.
 // num_strtod — the double the NUL-terminated text at `s` spells (libc strtod: an
 // overflow gives +-inf, an underflow 0). fly.str.toDouble validates the syntax
@@ -546,41 +595,40 @@ public void num_gcvt(const double v, const int digits, const pointer buf) {
     pointer p = 0
     fly.runtime.gcvt(v, digits, buf, p)
 }
+
+// When what `path` leads to was last changed, in nanoseconds since 1970; -1 when there is none.
 public void fs_mtime(const pointer path, long out) {
     pointer st = 0
-    fly.runtime.malloc(144, st)
-    if st == 0 {
-        fly.runtime.mem_oom()
-    }
+    statBuf(st)
     int rc = 0
-    fly.runtime.stat(path, st, rc)
+    statFile(path, false, st, rc)
     if rc < 0 {
         out = 0 - 1
     } else {
         long sec = 0
-        long nsec = 0
-        llvm.ptrReadLong(st, 88, sec)
-        llvm.ptrReadLong(st, 96, nsec)
+        llvm.ptrReadLong(st, 112, sec)
+        int ns = 0
+        llvm.ptrReadInt(st, 120, ns)
+        long nsec = ns
         out = sec * 1000000000 + nsec
     }
     freeKeep(st)
 }
 
+// Like `fs_mtime`, of a link itself.
 public void fs_lmtime(const pointer path, long out) {
     pointer st = 0
-    fly.runtime.malloc(144, st)
-    if st == 0 {
-        fly.runtime.mem_oom()
-    }
+    statBuf(st)
     int rc = 0
-    fly.runtime.lstat(path, st, rc)
+    statFile(path, true, st, rc)
     if rc < 0 {
         out = 0 - 1
     } else {
         long sec = 0
-        long nsec = 0
-        llvm.ptrReadLong(st, 88, sec)
-        llvm.ptrReadLong(st, 96, nsec)
+        llvm.ptrReadLong(st, 112, sec)
+        int ns = 0
+        llvm.ptrReadInt(st, 120, ns)
+        long nsec = ns
         out = sec * 1000000000 + nsec
     }
     freeKeep(st)
@@ -605,6 +653,9 @@ public void rand_fill(const pointer buf, const ulong len, int out) {
 }
 
 // ── Time — clock_gettime / nanosleep (timespec { i64 sec@0, i64 nsec@8 }) ──────
+
+// Nanoseconds since 1970 by the system's clock, which may be set back: for durations use
+// `time_mono_ns`.
 public void time_now_ns(long out) {
     pointer ts = 0
     fly.runtime.malloc(16, ts)
@@ -621,6 +672,7 @@ public void time_now_ns(long out) {
     fly.runtime.free(ts)
 }
 
+// Nanoseconds of a clock that never goes back, to measure durations: its start means nothing.
 public void time_mono_ns(long out) {
     pointer ts = 0
     fly.runtime.malloc(16, ts)
@@ -637,6 +689,7 @@ public void time_mono_ns(long out) {
     fly.runtime.free(ts)
 }
 
+// Sleep for `sec` seconds and `nsec` nanoseconds. A signal cuts the sleep short.
 public void time_sleep(const long sec, const long nsec) {
     pointer ts = 0
     fly.runtime.malloc(16, ts)
@@ -680,47 +733,100 @@ private void toCStr(const string s, pointer out) {
     out = buf
 }
 
-// procRead — read a whole /proc file into buf[0..cap); returns bytes read.
-// /proc files report size 0, so read until EOF or the buffer fills.
-private void procRead(const pointer cpath, const pointer buf, const long cap, long out) {
-    int fd = 0
-    fly.runtime.open(cpath, 0, 0, fd)
-    if fd < 0 {
-        out = 0
-        return
+// procRead — the whole /proc file `file` in a fresh block the caller frees: its length, 8 bytes,
+// then its bytes; a length of 0 when it cannot be read. /proc files report size 0, so it reads to
+// the end of the file, in a block that grows (fly-lang/fly#523: the first 64 KiB only, before).
+private void procRead(const string file, pointer out) {
+    long cap = 65536
+    pointer buf = 0
+    fly.runtime.malloc((ulong)(cap + 8), buf)
+    if buf == 0 {
+        fly.runtime.mem_oom()
     }
     long total = 0
-    long n = 1
-    while n > 0 {
-        long room = cap - total
-        if room <= 0 {
-            n = 0
-        } else {
-            pointer at = buf + total
-            fly.runtime.read(fd, at, (ulong)room, n)
+    pointer cpath = 0
+    toCStr(file, cpath)
+    int fd = 0
+    fly.runtime.open(cpath, 0, 0, fd)
+    fly.runtime.free(cpath)
+    if fd >= 0 {
+        long n = 1
+        while n > 0 {
+            if total == cap {
+                cap = cap * 2
+                pointer bigger = 0
+                fly.runtime.realloc(buf, (ulong)(cap + 8), bigger)
+                if bigger == 0 {
+                    fly.runtime.mem_oom()
+                }
+                buf = bigger
+            }
+            pointer at = buf + 8 + total
+            fly.runtime.read(fd, at, (ulong)(cap - total), n)
             if n > 0 {
                 total = total + n
             }
         }
+        int rc = 0
+        fly.runtime.close(fd, rc)
     }
-    int rc = 0
-    fly.runtime.close(fd, rc)
-    out = total
+    llvm.ptrPokeLong(buf, 0, total)
+    out = buf
 }
 
-// countNul — number of NUL-terminated records in buf[0..len).
-private void countNul(const pointer buf, const long len, int out) {
+// procCount — how many NUL-terminated records the /proc file `file` holds.
+private void procCount(const string file, int out) {
+    pointer buf = 0
+    procRead(file, buf)
+    long len = 0
+    llvm.ptrReadLong(buf, 0, len)
+    pointer text = buf + 8
     int c = 0
     long i = 0
     while i < len {
         byte b = 0
-        llvm.ptrReadByte(buf, i, b)
+        llvm.ptrReadByte(text, i, b)
         if b == 0 {
             c = c + 1
         }
         i = i + 1
     }
+    fly.runtime.free(buf)
     out = c
+}
+
+// procFill — the first `count` records of the /proc file `file` into the slots at `arr_base`, each
+// a fresh copy the caller frees.
+private void procFill(const string file, const pointer arr_base, const int count) {
+    pointer buf = 0
+    procRead(file, buf)
+    long len = 0
+    llvm.ptrReadLong(buf, 0, len)
+    pointer text = buf + 8
+    int idx = 0
+    long start = 0
+    long i = 0
+    while i < len && idx < count {
+        byte b = 0
+        llvm.ptrReadByte(text, i, b)
+        if b == 0 {
+            long size = i - start
+            pointer dst = 0
+            fly.runtime.malloc((ulong)(size + 1), dst)
+            if dst == 0 {
+                fly.runtime.mem_oom()
+            }
+            // the NUL of the record with it
+            llvm.memcpy(dst, text + start, size + 1)
+            int isize = 0
+            llvm.longToInt(size, isize)
+            fly.runtime.str_slot_set(arr_base, idx, dst, isize)
+            idx = idx + 1
+            start = i + 1
+        }
+        i = i + 1
+    }
+    fly.runtime.free(buf)
 }
 
 // copyCStr — copy the NUL-terminated C string at src into dst[0..cap), truncated to
@@ -751,6 +857,7 @@ private void copyCStr(const pointer src, const pointer dst, const ulong cap, int
     out = i
 }
 
+// Change the current directory of the whole process: 0, or -1 on failure.
 public void env_chdir(const pointer path, int out) {
     fly.runtime.chdir(path, out)
 }
@@ -803,22 +910,27 @@ private void unameField(const int offset, const pointer buf, const ulong size, i
     fly.runtime.free(u)
 }
 
+// The name of this machine into `buf`; its length.
 public void env_hostname(const pointer buf, const ulong size, int out) {
     unameField(65, buf, size, out)
 }
 
+// The name uname gives to the processor into `buf`; its length.
 public void env_arch(const pointer buf, const ulong size, int out) {
     unameField(260, buf, size, out)
 }
 
+// The release of the kernel, as uname gives it, into `buf`; its length.
 public void env_kernel(const pointer buf, const ulong size, int out) {
     unameField(130, buf, size, out)
 }
 
+// The build of the kernel, as uname gives it, into `buf`; its length.
 public void env_kernelversion(const pointer buf, const ulong size, int out) {
     unameField(195, buf, size, out)
 }
 
+// Always "linux", into `buf`; its length.
 public void env_osname(const pointer buf, const ulong size, int out) {
     pointer src = 0
     toCStr("linux", src)
@@ -851,67 +963,13 @@ public void env_exe_path(const pointer buf, const ulong size, int out) {
 
 // env_args_count / env_args_fill — from /proc/self/cmdline (arg0\0arg1\0…\0).
 public void env_args_count(int out) {
-    pointer cp = 0
-    toCStr("/proc/self/cmdline", cp)
-    pointer buf = 0
-    fly.runtime.malloc(65536, buf)
-    if buf == 0 {
-        fly.runtime.mem_oom()
-    }
-    long len = 0
-    procRead(cp, buf, 65536, len)
-    countNul(buf, len, out)
-    fly.runtime.free(buf)
-    fly.runtime.free(cp)
+    procCount("/proc/self/cmdline", out)
 }
 
+// The first `count` arguments, the program's name included, into the slots at `arr_base`: each a
+// fresh copy the caller frees.
 public void env_args_fill(const pointer arr_base, const int count) {
-    pointer cp = 0
-    toCStr("/proc/self/cmdline", cp)
-    pointer buf = 0
-    fly.runtime.malloc(65536, buf)
-    if buf == 0 {
-        fly.runtime.mem_oom()
-    }
-    long len = 0
-    procRead(cp, buf, 65536, len)
-    // Walk NUL-separated records; for each, malloc a copy and set the slot.
-    int idx = 0
-    long start = 0
-    long i = 0
-    while i < len {
-        byte b = 0
-        llvm.ptrReadByte(buf, i, b)
-        if b == 0 {
-            if idx < count {
-                long slen = i - start
-                int isl = 0
-                llvm.longToInt(slen, isl)
-                pointer dst = 0
-                fly.runtime.malloc((ulong)(slen + 1), dst)
-                if dst == 0 {
-                    fly.runtime.mem_oom()
-                }
-                long j = 0
-                while j < slen {
-                    byte cb = 0
-                    pointer sp = buf + start
-                    llvm.ptrReadByte(sp, j, cb)
-                    int ij = 0
-                    llvm.longToInt(j, ij)
-                    llvm.ptrPokeByte(dst, ij, cb)
-                    j = j + 1
-                }
-                llvm.ptrPokeByte(dst, isl, 0)
-                fly.runtime.str_slot_set(arr_base, idx, dst, isl)
-            }
-            idx = idx + 1
-            start = i + 1
-        }
-        i = i + 1
-    }
-    fly.runtime.free(buf)
-    fly.runtime.free(cp)
+    procFill("/proc/self/cmdline", arr_base, count)
 }
 
 // liveEnviron — libc's `environ` (char**, NULL-terminated): the LIVE environment,
@@ -951,20 +1009,11 @@ public void env_all_count(int out) {
         out = n
         return
     }
-    pointer cp = 0
-    toCStr("/proc/self/environ", cp)
-    pointer buf = 0
-    fly.runtime.malloc(65536, buf)
-    if buf == 0 {
-        fly.runtime.mem_oom()
-    }
-    long len = 0
-    procRead(cp, buf, 65536, len)
-    countNul(buf, len, out)
-    fly.runtime.free(buf)
-    fly.runtime.free(cp)
+    procCount("/proc/self/environ", out)
 }
 
+// The first `count` variables, as KEY=VALUE, into the slots at `arr_base`: each a fresh copy the
+// caller frees.
 public void env_all_fill(const pointer arr_base, const int count) {
     pointer env = 0
     liveEnviron(env)
@@ -998,51 +1047,7 @@ public void env_all_fill(const pointer arr_base, const int count) {
         }
         return
     }
-    pointer cp = 0
-    toCStr("/proc/self/environ", cp)
-    pointer buf = 0
-    fly.runtime.malloc(65536, buf)
-    if buf == 0 {
-        fly.runtime.mem_oom()
-    }
-    long len = 0
-    procRead(cp, buf, 65536, len)
-    int idx = 0
-    long start = 0
-    long i = 0
-    while i < len {
-        byte b = 0
-        llvm.ptrReadByte(buf, i, b)
-        if b == 0 {
-            if idx < count {
-                long slen = i - start
-                int isl = 0
-                llvm.longToInt(slen, isl)
-                pointer dst = 0
-                fly.runtime.malloc((ulong)(slen + 1), dst)
-                if dst == 0 {
-                    fly.runtime.mem_oom()
-                }
-                long j = 0
-                while j < slen {
-                    byte cb = 0
-                    pointer sp = buf + start
-                    llvm.ptrReadByte(sp, j, cb)
-                    int ij = 0
-                    llvm.longToInt(j, ij)
-                    llvm.ptrPokeByte(dst, ij, cb)
-                    j = j + 1
-                }
-                llvm.ptrPokeByte(dst, isl, 0)
-                fly.runtime.str_slot_set(arr_base, idx, dst, isl)
-            }
-            idx = idx + 1
-            start = i + 1
-        }
-        i = i + 1
-    }
-    fly.runtime.free(buf)
-    fly.runtime.free(cp)
+    procFill("/proc/self/environ", arr_base, count)
 }
 
 // env_init — the generated main wrapper calls this with argc/argv; the arg/env
@@ -1053,10 +1058,12 @@ public void env_init(const int argc, const pointer argv) {
     fly.runtime.hash_init()
 }
 
+// Set a variable of this process, in place of the value it had: 0, or -1 on failure.
 public void env_set(const pointer key, const pointer val, int out) {
     fly.runtime.setenv(key, val, 1, out)
 }
 
+// Remove a variable of this process: 0, or -1 on failure.
 public void env_delete(const pointer key, int out) {
     fly.runtime.unsetenv(key, out)
 }
@@ -1097,13 +1104,20 @@ private void posixExecRedirect(const pointer path, const pointer argv, const poi
     if crashed != 0 {
         llvm.ptrPokeInt(crashed, 0, 0)
     }
+    // the child blocks no signal, whatever this thread blocks (fly-lang/fly#543)
+    pointer noSigs = 0
+    fly.runtime.procAlloc(128, noSigs)
     int pid = 0
     fly.runtime.fork(pid)
+    if pid != 0 {
+        fly.runtime.free(noSigs)
+    }
     if pid < 0 {
         out = 0 - 1
         return
     }
     if pid == 0 {
+        fly.runtime.procChildSignals(noSigs)
         int fd = 0
         fly.runtime.open(outPath, 577, 420, fd)
         if fd < 0 {
@@ -1388,7 +1402,9 @@ public void proc_symbol(const pointer name, pointer out) {
     fly.runtime.dlsym(0, name, out)
 }
 // thread_spawn → pthread_create with a stack of stackSize bytes reserved (a
-// multiple of the page size, at least PTHREAD_STACK_MIN: fly.sync rounds it);
+// multiple of the page size: fly.sync rounds it), and at least the system's
+// minimum, which depends on the processor: 16 KiB on x86-64, 128 KiB on AArch64
+// (sysconf(_SC_THREAD_STACK_MIN), 75 in glibc);
 // returns the pthread_t handle (truncated to int) on success, -1 on failure.
 // The thread is detached: fly.sync.join waits on the state word the thread sets.
 public void thread_spawn(const pointer fn, const pointer arg, const ulong stackSize, int out) {
@@ -1404,10 +1420,16 @@ public void thread_spawn(const pointer fn, const pointer arg, const ulong stackS
     if attr == 0 {
         fly.runtime.mem_oom()
     }
+    ulong stack = stackSize
+    long least = 0
+    fly.runtime.sysconf(75, least)
+    if least > 0 && stack < (ulong)least {
+        stack = (ulong)least
+    }
     int rc = 0
     fly.runtime.pthread_attr_init(attr, rc)
     if rc == 0 {
-        fly.runtime.pthread_attr_setstacksize(attr, stackSize, rc)
+        fly.runtime.pthread_attr_setstacksize(attr, stack, rc)
     }
     if rc == 0 {
         // detached (PTHREAD_CREATE_DETACHED = 1): nothing is kept for a
@@ -1415,7 +1437,19 @@ public void thread_spawn(const pointer fn, const pointer arg, const ulong stackS
         fly.runtime.pthread_attr_setdetachstate(attr, 1, rc)
     }
     if rc == 0 {
+        // it starts with the stop signals blocked: they go to main, or to the
+        // thread of the runtime that waits for them (fly-lang/fly#543)
+        pointer sets = 0
+        fly.runtime.malloc(256, sets)
+        if sets == 0 {
+            fly.runtime.mem_oom()
+        }
+        stopSignals(sets)
+        int mr = 0
+        fly.runtime.pthread_sigmask(0, sets, sets + 128, mr)
         fly.runtime.pthread_create(th, attr, fn, arg, rc)
+        fly.runtime.pthread_sigmask(2, sets + 128, 0, mr)
+        fly.runtime.free(sets)
     }
     int drc = 0
     fly.runtime.pthread_attr_destroy(attr, drc)
@@ -1430,17 +1464,56 @@ public void thread_spawn(const pointer fn, const pointer arg, const ulong stackS
     fly.runtime.free(th)
 }
 
-// futex via the libc syscall() wrapper (SYS_futex = 202; FUTEX_WAIT=0, FUTEX_WAKE=1).
-public void futex_wait(const pointer addr, const int expected) {
-    long e = expected
-    long r = 0
-    fly.runtime.syscall(202, addr, 0, e, 0, 0, r)      // a1 = uaddr (pointer, no cast)
+// The number of the futex system call, which differs with the processor: 202 on
+// x86-64, 98 on AArch64. 0 until futexNumber reads it from uname, once.
+class SysNumbers {
+    static long futex = 0
+    public SysNumbers() { }
 }
 
+// futexNumber — SYS_futex for the processor this runs on: uname's machine field
+// (at 260) starts "aarch64" on AArch64. Two threads that ask at once both find the
+// same number.
+private void futexNumber(long out) {
+    out = SysNumbers.futex
+    if out != 0 {
+        return
+    }
+    pointer u = 0
+    fly.runtime.malloc(390, u)
+    if u == 0 {
+        fly.runtime.mem_oom()
+    }
+    int rc = 0
+    fly.runtime.uname(u, rc)
+    byte b0 = 0
+    byte b1 = 0
+    llvm.ptrReadByte(u, 260, b0)
+    llvm.ptrReadByte(u, 261, b1)
+    fly.runtime.free(u)
+    out = 202
+    if rc == 0 && b0 == 97 && b1 == 97 {
+        out = 98
+    }
+    SysNumbers.futex = out
+}
+
+// futex via the libc syscall() wrapper (FUTEX_WAIT=0, FUTEX_WAKE=1).
+public void futex_wait(const pointer addr, const int expected) {
+    long e = expected
+    long nr = 0
+    futexNumber(nr)
+    long r = 0
+    fly.runtime.syscall(nr, addr, 0, e, 0, 0, r)       // a1 = uaddr (pointer, no cast)
+}
+
+// Wake at most `count` threads that sleep on the word `addr`; how many were.
 public void futex_wake(const pointer addr, const int count, int out) {
     long c = count
+    long nr = 0
+    futexNumber(nr)
     long r = 0
-    fly.runtime.syscall(202, addr, 1, c, 0, 0, r)      // a1 = uaddr (pointer, no cast)
+    fly.runtime.syscall(nr, addr, 1, c, 0, 0, r)       // a1 = uaddr (pointer, no cast)
     llvm.longToInt(r, out)
 }
 
@@ -1449,6 +1522,7 @@ public void atomic_load_i32(const pointer addr, int out) {
     fly.runtime.__atomic_load_4(addr, 2, out)
 }
 
+// Store with release order: a thread that loads `val` also sees what was written before.
 public void atomic_store_i32(const pointer addr, const int val) {
     fly.runtime.__atomic_store_4(addr, val, 3)
 }
@@ -1469,6 +1543,7 @@ public void atomic_cas_i32(const pointer addr, const int expected, const int des
     fly.runtime.free(exp)
 }
 
+// Add `delta` in one step; the value the word had before.
 public void atomic_fetch_add_i32(const pointer addr, const int delta, int out) {
     fly.runtime.__atomic_fetch_add_4(addr, delta, 4, out)
 }
@@ -1485,12 +1560,7 @@ public void atomic_fetch_add_i32(const pointer addr, const int delta, int out) {
 // raises SIGPIPE and KILLS the process, which in a test suite looks like a silent
 // disappearance rather than a failure.
 
-// net_init — nothing to do on POSIX; always 0. Exists so a caller can fail early
-// on Windows, where it drives WSAStartup.
-public void net_init(int out) {
-    out = 0
-}
-
+// Close a socket; one below 0 is ignored, and a failure is not reported.
 public void net_close(const long s) {
     if s < 0 {
         return
@@ -1560,6 +1630,7 @@ public void net_reuseaddr(const long s, int out) {
 // call miscompile only bites when the CALL FOLLOWS a store in the SAME body, and
 // here every store happens inside the helper, after the call into it.
 
+// Set an option of a socket whose value is an int: 0, or -1 on failure, also for a socket below 0.
 private void setIntOpt(const long s, const int level, const int opt, const int val, int out) {
     if s < 0 {
         out = 0 - 1
@@ -1588,18 +1659,22 @@ public void net_set_nodelay(const long s, const int on, int out) {
     setIntOpt(s, 6, 1, on, out)
 }
 
+// SO_KEEPALIVE: the system checks now and then that a silent connection is still there.
 public void net_set_keepalive(const long s, const int on, int out) {
     setIntOpt(s, 1, 9, on, out)
 }
 
+// SO_BROADCAST: a UDP socket may send to a broadcast address.
 public void net_set_broadcast(const long s, const int on, int out) {
     setIntOpt(s, 1, 6, on, out)
 }
 
+// SO_RCVBUF: the size asked for the system's receive buffer, which may choose another.
 public void net_set_recvbuf(const long s, const int bytes, int out) {
     setIntOpt(s, 1, 8, bytes, out)
 }
 
+// SO_SNDBUF: the size asked for the system's send buffer, which may choose another.
 public void net_set_sendbuf(const long s, const int bytes, int out) {
     setIntOpt(s, 1, 7, bytes, out)
 }
@@ -1641,10 +1716,12 @@ private void setTimeout(const long s, const int ms, const int opt, int out) {
     }
 }
 
+// `net_recv` gives up after `ms` milliseconds; 0 or less waits for ever.
 public void net_set_recv_timeout(const long s, const int ms, int out) {
     setTimeout(s, ms, 20, out)                      // SO_RCVTIMEO
 }
 
+// `net_send` gives up after `ms` milliseconds; 0 or less waits for ever.
 public void net_set_send_timeout(const long s, const int ms, int out) {
     setTimeout(s, ms, 21, out)                      // SO_SNDTIMEO
 }
@@ -1748,6 +1825,8 @@ public void net_sock_error(const long s, int out) {
     }
 }
 
+// Accept connections on a bound socket; `backlog` is how many may wait for `net_accept`. 0, or -1
+// on failure.
 public void net_listen(const long s, const int backlog, int out) {
     if s < 0 {
         fly.runtime.os_error_set(9)            // EBADF: not a socket
@@ -2268,6 +2347,8 @@ public void net_poll(const pointer entries, const int count, const int timeoutMs
 }
 
 // ── Fly string-array slot helpers (string slot = { i64 ptr, i32 size, i32 pad }) ─
+
+// Slot `idx` of the array refers to the `size` bytes at `ptr`, which are not copied.
 public void str_slot_set(const pointer arr_base, const int idx, const pointer ptr, const int size) {
     int off = idx * 16
     llvm.ptrPokeLong(arr_base, off, (long)ptr)
@@ -2275,6 +2356,7 @@ public void str_slot_set(const pointer arr_base, const int idx, const pointer pt
     llvm.ptrPokeInt(arr_base, off + 12, 0)
 }
 
+// The address of the bytes of slot `idx`.
 public void str_slot_ptr(const pointer arr_base, const int idx, pointer out) {
     int off = idx * 16
     long v = 0
@@ -2282,6 +2364,7 @@ public void str_slot_ptr(const pointer arr_base, const int idx, pointer out) {
     out = v
 }
 
+// The length in bytes of slot `idx`.
 public void str_slot_size(const pointer arr_base, const int idx, int out) {
     int off = idx * 16
     llvm.ptrReadInt(arr_base, off + 8, out)
@@ -2493,6 +2576,7 @@ public void crash_report(const int sig, const pointer info, const pointer stackR
     crHexLine(addr, scratch)
 }
 
+// The report of a failure on stderr: `error <code>`, then `: <msg>` when there is a message.
 public void err_print(const int code, const pointer msg) {
     wrLit(2, "error ")
     wrDec(2, code)
@@ -2524,12 +2608,14 @@ public void err_print_at(const int code, const pointer what, const pointer file,
     wrNl(2)
 }
 
+// The first line of a suite's report. Reports go to stdout.
 public void suite_begin(const pointer name) {
     wrLit(1, "suite ")
     wrCStr(1, name)
     wrNl(1)
 }
 
+// The line of a test method, above those of its cases.
 public void suite_method(const pointer name) {
     wrLit(1, "  ")
     wrCStr(1, name)
@@ -2543,15 +2629,7 @@ public void suite_case_begin(const pointer label) {
     wrLit(1, " ...")
 }
 
-public void suite_case_result(const int code, const pointer msg) {
-    if code == 0 {
-        wrLit(1, " ok")
-        wrNl(1)
-        return
-    }
-    wrFail(code, msg)
-}
-
+// A whole line for a step that is not a case (`label`: the setup, for example) and failed.
 public void suite_step_fail(const pointer label, const int code, const pointer msg) {
     wrLit(1, "    ")
     wrCStr(1, label)
@@ -2559,6 +2637,7 @@ public void suite_step_fail(const pointer label, const int code, const pointer m
     wrFail(code, msg)
 }
 
+// The last line of a suite's report: how many cases there were, passed and failed.
 public void suite_end(const pointer name, const int total, const int failed) {
     wrLit(1, "suite ")
     wrCStr(1, name)
@@ -2570,4 +2649,114 @@ public void suite_end(const pointer name, const int total, const int failed) {
     wrDec(1, failed)
     wrLit(1, " failed")
     wrNl(1)
+}
+
+// ── stop (fly-lang/fly#543): the Linux side; StopState.fly has the rest ──────
+// sigset_t here is 128 bytes; SIG_BLOCK 0, SIG_UNBLOCK 1, SIG_SETMASK 2.
+
+// stopSignals — the set of SIGINT (2) and SIGTERM (15), in 128 bytes at `set`.
+private void stopSignals(const pointer set) {
+    ulong size = 128
+    llvm.memset(set, 0, size)
+    llvm.ptrPokeInt(set, 0, 16386)                     // bits 1 and 14
+}
+
+// stopYield — let another thread run.
+void stopYield() {
+    int r = 0
+    fly.runtime.sched_yield(r)
+}
+
+// stopStart — the pipe that wakes the thread of fly.os.signal, the signals blocked
+// in this thread (main), and the thread that takes them, started with `entry`:
+// it inherits the blocked signals, which sigwait needs.
+void stopStart(const pointer c, const pointer entry) {
+    int r = 0
+    fly.runtime.pipe2(c + 20, 524288, r)               // O_CLOEXEC
+    pointer set = 0
+    fly.runtime.malloc(128, set)
+    if set == 0 {
+        fly.runtime.mem_oom()
+    }
+    stopSignals(set)
+    fly.runtime.pthread_sigmask(0, set, 0, r)
+    fly.runtime.free(set)
+    pointer th = 0
+    fly.runtime.malloc(8, th)
+    pointer attr = 0
+    fly.runtime.malloc(64, attr)
+    if th == 0 || attr == 0 {
+        fly.runtime.mem_oom()
+    }
+    fly.runtime.pthread_attr_init(attr, r)
+    fly.runtime.pthread_attr_setdetachstate(attr, 1, r)
+    fly.runtime.pthread_create(th, attr, entry, 0, r)
+    fly.runtime.pthread_attr_destroy(attr, r)
+    fly.runtime.free(attr)
+    fly.runtime.free(th)
+}
+
+// stopWake — wake the thread of fly.os.signal.
+void stopWake(const pointer c) {
+    int w = 0
+    llvm.ptrReadInt(c, 24, w)
+    long n = 0
+    fly.runtime.write(w, c + 48, 1, n)
+}
+
+// stop_wait — for the thread of fly.os.signal: wait for the first stop; out is its
+// signal.
+public void stop_wait(int out) {
+    pointer c = StopState.cell
+    out = 0
+    if c == 0 {
+        return
+    }
+    int fd = 0
+    llvm.ptrReadInt(c, 20, fd)
+    pointer b = 0
+    fly.runtime.malloc(8, b)
+    if b == 0 {
+        fly.runtime.mem_oom()
+    }
+    long n = 0
+    while n != 1 {
+        fly.runtime.read(fd, b, 1, n)
+    }
+    fly.runtime.free(b)
+    llvm.ptrReadInt(c, 48, out)
+}
+
+// stop_loop — the thread of the runtime that takes the stop signals, for ever. A
+// stop nothing takes ends the process as the signal would have: unblocked in this
+// thread and sent to it again.
+public void stop_loop() {
+    pointer set = 0
+    fly.runtime.malloc(136, set)
+    if set == 0 {
+        fly.runtime.mem_oom()
+    }
+    stopSignals(set)
+    while true {
+        int sig = 0
+        int r = 0
+        fly.runtime.sigwait(set, set + 128, r)
+        llvm.ptrReadInt(set, 128, sig)
+        int taken = 0
+        if r == 0 {
+            fly.runtime.stop_event(sig, taken)
+        }
+        if r == 0 && taken == 0 {
+            fly.runtime.pthread_sigmask(1, set, 0, r)
+            fly.runtime.raise(sig, r)
+            fly.runtime.pthread_sigmask(0, set, 0, r)
+        }
+    }
+}
+
+// procChildSignals — in a child between fork and exec: no signal blocked, whatever
+// this thread blocks.
+public void procChildSignals(const pointer none) {
+    int r = 0
+    fly.runtime.pthread_sigmask(2, none, 0, r)
 }

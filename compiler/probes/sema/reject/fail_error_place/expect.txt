@@ -1,4 +1,0 @@
-main.fly:9:5: error: 'fail error' raises a handled failure again
-main.fly:21:9: error: 'fail error' raises a handled failure again
-main.fly:24:9: error: 'fail error' raises a handled failure again
-main.fly:35:21: error: 'fail error' takes nothing else

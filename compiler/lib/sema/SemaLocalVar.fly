@@ -5,21 +5,61 @@ import fly.compiler.sema.SemaKind
 import fly.compiler.sema.SemaVar
 import fly.compiler.sema.SemaType
 import fly.compiler.sema.SemaConstValue
+import fly.compiler.sema.SemaClassType
 import fly.compiler.ast.ASTVar
 
 // SemaLocalVar — a resolved function/method local variable: a SemaVar of kind
 // LOCAL_VAR. `deleteAtExit` marks the hidden iterator of a `for … in`: leaving
-// its scope deletes the object it holds (fly-lang/fly#394). `constInit` is the
+// its scope deletes the object it holds (fly-lang/fly#394); `hasNextFn` and `nextFn` are
+// its two methods, read once by the code of the loop (CodeGenClass.readIterator). `constInit` is the
 // value of a `const` local whose initializer is a constant: such a local is a
 // constant itself (fly-lang/fly#392).
 public class SemaLocalVar : SemaVar {
     bool deleteAtExit
     SemaConstValue constInit
+    pointer hasNextFn
+    pointer nextFn
+    pointer iterator            // the LLVM value of the iterator itself
+    SemaClassType likely        // the class the iterator has as far as its maker's body says
 
     public SemaLocalVar(const ASTVar varAst, const SemaType type) {
         super(varAst, SemaKind.LOCAL_VAR, type)
         this.deleteAtExit = false
         this.constInit = null
+        this.hasNextFn = 0
+        this.nextFn = 0
+        this.iterator = 0
+        this.likely = null
+    }
+
+    public pointer getIterator() {
+        return this.iterator
+    }
+
+    public void setIterator(const pointer obj) {
+        this.iterator = obj
+    }
+
+    public SemaClassType getLikely() {
+        return this.likely
+    }
+
+    public void setLikely(const SemaClassType cls) {
+        this.likely = cls
+    }
+
+    // The LLVM values of the iterator's two methods; 0 for any other local.
+    public pointer getHasNextFn() {
+        return this.hasNextFn
+    }
+
+    public pointer getNextFn() {
+        return this.nextFn
+    }
+
+    public void setIteratorFns(const pointer hasNextFn, const pointer nextFn) {
+        this.hasNextFn = hasNextFn
+        this.nextFn = nextFn
     }
 
     // getConstInit — the folded initializer (SemaConstFold) of a `const` local
@@ -30,6 +70,10 @@ public class SemaLocalVar : SemaVar {
 
     public void setConstInit(const SemaConstValue constInit) {
         this.constInit = constInit
+    }
+
+    public SemaLocalVar asLocalVar() {
+        return this
     }
 
     public bool isDeleteAtExit() {

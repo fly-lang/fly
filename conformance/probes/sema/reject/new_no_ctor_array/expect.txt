@@ -1,0 +1,4 @@
+main.fly:8:5: error[array-element-no-constructor]
+'A'
+A
+'A'

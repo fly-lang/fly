@@ -1,0 +1,19 @@
+// A compound assignment takes a literal that fits, and the count of a shift is not
+// stored (fly-lang/fly#571).
+void main() {
+    byte b = 1
+    b += 1
+    b *= 3
+    float f = 1.0
+    f += 0.5
+    f -= -0.25
+    int x = 1
+    long n = 3
+    x <<= n
+    long l = 1
+    int i = 4
+    l += i
+    if b != 6 || f != 1.75 || x != 8 || l != 5 {
+        fail 1, "compound assignments"
+    }
+}

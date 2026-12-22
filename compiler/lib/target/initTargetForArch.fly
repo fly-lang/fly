@@ -10,6 +10,8 @@ import llvm.api.*
 // "unsupported", never crashes.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// Makes the LLVM backend of `a` known to LLVM. It says nothing for an architecture without one: the
+// lookup of the target by its triple fails after it.
 public void initTargetForArch(const LLVM llvm, const Arch a) {
     if a == Arch.X86 || a == Arch.X86_64 {
         llvm.initX86()

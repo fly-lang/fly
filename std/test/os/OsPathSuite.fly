@@ -150,6 +150,16 @@ suite OsPathSuite {
             assert.assertStr(path.ext(".bashrc.bak"), ".bak", 320)
             assert.assertStr(path.stem(".bashrc"), ".bashrc", 321)        // agrees with stem
         }
+        case "the parent directory is a name with no extension (fly-lang/fly#518)": {
+            assert.assertEmpty(path.ext(".."), 322)
+            assert.assertStr(path.stem(".."), "..", 323)
+            assert.assertEmpty(path.ext("a.b/.."), 324)
+            assert.assertStr(path.stem("a.b/.."), "..", 325)
+            assert.assertEmpty(path.ext("."), 326)
+            assert.assertStr(path.stem("."), ".", 327)
+            assert.assertStr(path.ext("..a"), ".a", 328)
+            assert.assertStr(path.stem("a."), "a", 329)
+        }
         case "stem": {
             assert.assertStr(path.stem("foo.fly"), "foo", 305)
             assert.assertStr(path.stem("foo"), "foo", 306)

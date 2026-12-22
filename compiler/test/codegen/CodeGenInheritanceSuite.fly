@@ -147,7 +147,7 @@ suite CodeGenInheritanceSuite {
             // the drop of an Animal reads the entry at -1 of the object's vtable
             assert.assertTrue(str.contains(ir, "getelementptr ptr, ptr %vt, i64 -1"), 54)
             // Dog's entry runs Dog's destructor, which deletes the field only Dog declares
-            assert.assertTrue(str.contains(ir, "@__fly_drop...f_t.Res"), 55)
+            assert.assertTrue(str.contains(ir, "@__fly_delete...f_t.Res"), 55)
         }
     }
 }

@@ -1,2 +1,0 @@
-the case label 1 appears twice in this switch
-the first label with that value is here

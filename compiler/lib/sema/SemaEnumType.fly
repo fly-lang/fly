@@ -4,7 +4,6 @@ import fly.compiler.sema.SemaKind
 import fly.compiler.sema.SemaType
 import fly.compiler.sema.SemaNode
 import fly.compiler.sema.SemaEnumEntry
-import fly.compiler.sema.SemaComment
 import fly.compiler.sema.SemaModule
 import fly.compiler.sema.SemaVisibilityKind
 import fly.compiler.sema.SymbolTable
@@ -13,19 +12,15 @@ import fly.data.List
 import fly.data.Map
 
 // SemaEnumType — a resolved enum type: its entries (by name, and in order as
-// nodes), its base enums, visibility and comment. Base enums are a List: they
-// are only iterated, never looked up by name.
+// nodes) and its visibility.
 public class SemaEnumType : SemaType {
 
     ASTEnum enumAst
     SemaModule module
     SymbolTable symbols
     List<SemaNode> nodes
-    List<SemaEnumType> superEnums
     SemaVisibilityKind visibility
-    bool constantFlag
     Map<string, SemaEnumEntry> entries
-    SemaComment comment
     bool valuesDone     // the written values are resolved
 
     public SemaEnumType(const ASTEnum enumAst, const SemaModule module, const SymbolTable symbols) {
@@ -34,9 +29,7 @@ public class SemaEnumType : SemaType {
         this.module = module
         this.symbols = symbols
         this.nodes = new List<SemaNode>()
-        this.superEnums = new List<SemaEnumType>()
         this.visibility = SemaVisibilityKind.DEFAULT
-        this.constantFlag = false
         this.valuesDone = false
         this.entries = new Map<string, SemaEnumEntry>()
     }
@@ -56,23 +49,11 @@ public class SemaEnumType : SemaType {
     public List<SemaNode> getNodes() {
         return this.nodes
     }
-    public List<SemaEnumType> getBaseEnums() {
-        return this.superEnums
-    }
-    public void addBaseEnum(const SemaEnumType base) {
-        this.superEnums.add(base)
-    }
     public SemaVisibilityKind getVisibility() {
         return this.visibility
     }
     public void setVisibility(const SemaVisibilityKind visibility) {
         this.visibility = visibility
-    }
-    public bool isConstant() {
-        return this.constantFlag
-    }
-    public void setConstant(const bool constantFlag) {
-        this.constantFlag = constantFlag
     }
     public bool isValuesDone() {
         return this.valuesDone
@@ -83,18 +64,13 @@ public class SemaEnumType : SemaType {
     public Map<string, SemaEnumEntry> getEntries() {
         return this.entries
     }
-    public SemaComment getComment() {
-        return this.comment
-    }
-    public void setComment(const SemaComment comment) {
-        this.comment = comment
-    }
 
     public void addEntry(const SemaEnumEntry entry) {
         this.nodes.add(entry)
         this.entries.put(entry.getName(), entry)
     }
 
+    // Null when the enum has no constant of that name.
     public SemaEnumEntry LookupEntry(const string name) {
         SemaEnumEntry r = null
         _, r = this.entries.find(name)
@@ -130,36 +106,9 @@ public class SemaEnumType : SemaType {
         return true
     }
 
-    public bool isDerivedOrEquals(const SemaEnumType base) {
-        bool r = false
-        if this.isEquals(base) {
-            r = true
-        } else {
-            int i = 0
-            while i < this.superEnums.size() && r == false {
-                SemaEnumType b = this.superEnums.get(i)
-                r = b.isDerivedOrEquals(base)
-                i = i + 1
-            }
-        }
-        return r
-    }
-
-    public bool isDerived(const SemaEnumType base) {
-        bool r = false
-        int i = 0
-        while i < this.superEnums.size() && r == false {
-            SemaEnumType b = this.superEnums.get(i)
-            r = b.isDerivedOrEquals(base)
-            i = i + 1
-        }
-        return r
-    }
-
     // delete() — the objects this one owns go with it.
     delete() {
         delete this.nodes
-        delete this.superEnums
         delete this.entries
     }
 }

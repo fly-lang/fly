@@ -1,0 +1,41 @@
+// fly-lang/fly#519: a number is no object. It was taken for the address of one.
+class Node {
+    long at = 0
+}
+
+class Holder {
+    Node s
+}
+
+Node made(const long n) {
+    return n
+}
+
+void main() {
+    byte byteN = 1
+    Node byteS = byteN
+    short shortN = 1
+    Node shortS = shortN
+    ushort ushortN = 1
+    Node ushortS = ushortN
+    int intN = 1
+    Node intS = intN
+    uint uintN = 1
+    Node uintS = uintN
+    long longN = 1
+    Node longS = longN
+    ulong ulongN = 1
+    Node ulongS = ulongN
+    pointer pointerN = 4096
+    Node pointerS = pointerN
+    float floatN = 1
+    Node floatS = floatN
+    double doubleN = 1
+    Node doubleS = doubleN
+    Node zero = 0
+    Node s = new Node()
+    s = longN
+    Holder h = new Holder()
+    h.s = longN
+    Node[] xs = {longN}
+}

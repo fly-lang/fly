@@ -1,1 +1,0 @@
-'fail' cannot leave the nofail function 'check'

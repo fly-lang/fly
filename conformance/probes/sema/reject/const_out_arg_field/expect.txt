@@ -1,0 +1,5 @@
+main.fly:13:14: error[const-assign]
+'limit'
+main.fly:1:15: note[parameter-not-const]
+'x'
+'bump'

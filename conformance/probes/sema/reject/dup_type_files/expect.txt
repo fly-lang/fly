@@ -1,0 +1,2 @@
+note[previous-definition]
+'Point'

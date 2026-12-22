@@ -8,9 +8,9 @@ import fly.str
 // and setter.
 //
 // Representation conventions:
-//   • a list of strings → a single ";a;b;" string (fly.data.List stores
-//     `long`, so List<string> is avoided); addX appends, getX returns the raw
-//     string, callers iterate with strlist.segCount/segAt (basic/strlist.fly).
+//   • a list of strings → a single ";a;b;" string; addX appends, getX returns
+//     the raw string, callers iterate with strlist.segCount/segAt
+//     (basic/strlist.fly).
 //   • relocation model and denormal mode → the canonical string
 //     ("static"/"pic"/… ; "ieee").
 //   • the sanitizer sets (sanitizeRecover/sanitizeTrap) → ";"-delimited
@@ -19,9 +19,10 @@ import fly.str
 //     the bitcode files to link → ";"-delimited filenames.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// What the code generator and the linker are asked to do. It only carries the values: the driver
+// checks them first.
 public class CodeGenOptions {
     // ── flags (directly-declared bools) ──
-    bool isStatic
     bool isShared
     bool testMode
     // --suite [Name] / --test [Method] filters.
@@ -31,11 +32,19 @@ public class CodeGenOptions {
     string testFilter
     bool rdynamic
     bool pie
-    bool staticPie
     bool debugSymbols
     // traceCalls (--trace-calls) — instrument every user function/method with
     // fly.log enter/exit hooks at codegen time (see codegen/CodeGenTrace.fly).
     bool traceCalls
+    // coverage (--coverage) — the code marks each statement and function it runs
+    // in the file of the module below coverageData (fly-lang/fly#223,
+    // codegen/CodeGenCoverage.fly)
+    bool coverage
+    string coverageData
+    // fuzz (--fuzz) — the code counts the blocks it runs and reports the values it
+    // compares, for the fuzzer of `fly test --fuzz` (fly-lang/fly#533,
+    // codegen/CodeGenFuzz.fly)
+    bool fuzz
     // errorTrace (on unless --no-error-trace) — a failure knows where it was raised
     // and the calls it went through (fly-lang/fly#446, codegen/CodeGenFailInfo.fly).
     bool errorTrace
@@ -44,18 +53,19 @@ public class CodeGenOptions {
     // symlink, so making it unconditional would break every link on a machine that
     // has only the runtime package.
     bool enableTls
-    // cfGuard (on unless --no-guard-cf) — Control Flow Guard on Windows
-    // (fly-lang/fly#357): every indirect call is checked against the table of the
-    // functions whose address is taken, and the image is marked for it. Ignored on
-    // the other targets.
-    bool cfGuard
-    // cet (on unless --no-cet) — Intel CET on x86-64 Linux (fly-lang/fly#358): an
-    // endbr64 at every indirect target (IBT) and the shadow stack marking (SHSTK)
-    // in the GNU property note. Ignored on the other targets.
-    bool cet
+    // cfProtection (on unless --no-cf-protection) — the protection of the control
+    // flow the target platform has (fly-lang/fly#538, target.cfProtectionFor):
+    // Control Flow Guard on Windows, Intel CET on x86-64 Linux, BTI and PAC on
+    // AArch64 Linux. Nothing on the other targets.
+    bool cfProtection
     // gcSections (on unless --no-gc-sections) — the linker leaves out the functions
     // and the data nothing in the program reaches (fly-lang/fly#476)
     bool gcSections
+    // lto (--lto, fly-lang/fly#547) — the program is optimized together with the
+    // libraries that come in the form the optimizer reads: its object is written
+    // in that form, and the link takes the open form out of a library that has
+    // one. A library is written as one file with both forms.
+    bool lto
     // wipeCheck (on unless --no-wipe-check) — stop the program when an object
     // created by a `wipe` call would outlive it (fly-lang/fly#431)
     bool wipeCheck
@@ -66,50 +76,22 @@ public class CodeGenOptions {
     // ── scalars / strings ──
     int optLevel              // OptimizationLevel (-O)
     int jobs                  // Jobs (--jobs)
-    string bbSections         // BBSections
     string codeModel          // CodeModel (-mcmodel)
     string runtimeLibDir      // RuntimeLibDir
     string toolchainLibDirs   // -L package dirs, in the order given (";dir1;dir2;")
     string mingwSysrootDir    // MingwSysrootDir (--mingw-sysroot; Windows link)
+    string sysroot            // --sysroot: the C library of the target machine (Linux link)
     string llvmLibDir         // LlvmLibDir (--llvm-lib-dir; Windows LLVM-C link)
-    string coverageDataFile   // CoverageDataFile
-    string coverageNotesFile  // CoverageNotesFile
-    string profileFilterFiles // ProfileFilterFiles
-    string profileExcludeFiles// ProfileExcludeFiles
     string coverageVersion    // CoverageVersion (char[4])
-    string debugPass          // DebugPass
-    string debugCompilationDir// DebugCompilationDir
-    string dwarfDebugFlags    // DwarfDebugFlags
-    string recordCommandLine  // RecordCommandLine
     string debugPrefixMap     // DebugPrefixMap → ";k=v;" pairs
     string floatABI           // FloatABI
     string fpDenormalMode     // FPDenormalMode (canonical string, default "ieee")
     string fp32DenormalMode   // FP32DenormalMode
-    string limitFloatPrecision// LimitFloatPrecision
     string mainFileName       // MainFileName
-    string splitDwarfFile     // SplitDwarfFile
-    string splitDwarfOutput   // SplitDwarfOutput
     string relocationModel    // RelocationModel (canonical string: "static"/"pic"/…)
     string threadModel        // ThreadModel (-mthread-model)
-    string trapFuncName       // TrapFuncName
-    string instrProfileOutput // InstrProfileOutput
-    string sampleProfileFile  // SampleProfileFile
-    string profileInstrumentUsePath // ProfileInstrumentUsePath
-    string profileRemappingFile     // ProfileRemappingFile
-    string thinLTOIndexFile   // ThinLTOIndexFile
-    string thinLinkBitcodeFile// ThinLinkBitcodeFile
-    string saveTempsFilePrefix// SaveTempsFilePrefix
-    string cudaGpuBinaryFileName    // CudaGpuBinaryFileName
-    string optRecordFile      // OptRecordFile
-    string optRecordPasses    // OptRecordPasses
     string optRecordFormat    // OptRecordFormat
-    string symbolPartition    // SymbolPartition
-    string preferVectorWidth  // PreferVectorWidth
-    string argv0              // Argv0
-    string cmdArgs            // CmdArgs (vector<uint8_t> → string)
     string optimizationRemarkPattern         // OptimizationRemarkPattern (regex src)
-    string optimizationRemarkMissedPattern   // OptimizationRemarkMissedPattern
-    string optimizationRemarkAnalysisPattern // OptimizationRemarkAnalysisPattern
 
     // ── ";"-delimited lists ──
     string linkerOptions      // LinkerOptions (";-lfoo;-lbar;")
@@ -117,18 +99,10 @@ public class CodeGenOptions {
     string dynLibs            // dynamic libraries found in the -L dirs, to link (";path1;path2;")
     string noBuiltinFuncs     // NoBuiltinFuncs (";name1;name2;")
     string dependentLibraries // DependentLibraries
-    string linkBitcodeFiles   // LinkBitcodeFiles (filenames only)
-    string rewriteMapFiles    // RewriteMapFiles
-    string reciprocals        // Reciprocals
-    string defaultFunctionAttrs     // DefaultFunctionAttrs
     string passPlugins        // PassPlugins
-    string sanitizeCoverageAllowlistFiles // SanitizeCoverageAllowlistFiles
-    string sanitizeCoverageBlocklistFiles // SanitizeCoverageBlocklistFiles
     string sanitizeRecover    // SanitizeRecover (sanitizer names)
-    string sanitizeTrap       // SanitizeTrap (sanitizer names)
 
     public CodeGenOptions() {
-        this.isStatic = false
         this.isShared = false
         this.testMode = false
         this.suiteName = ""
@@ -137,85 +111,46 @@ public class CodeGenOptions {
         // A program is position independent by default (fly-lang/fly#320): the code
         // is generated PIC anyway, and a fixed load address defeats ASLR.
         this.pie = true
-        this.staticPie = false
         this.debugSymbols = false
         this.traceCalls = false
+        this.coverage = false
+        this.coverageData = ""
+        this.fuzz = false
         this.errorTrace = true
         this.enableTls = false
-        this.cfGuard = true
+        this.cfProtection = true
         this.gcSections = true
-        this.cet = true
+        this.lto = false
         this.wipeCheck = true
         this.library = false
         this.optLevel = 0
         this.jobs = 0
-        this.bbSections = ""
         this.codeModel = ""
         this.runtimeLibDir = ""
         this.toolchainLibDirs = ";"
         this.mingwSysrootDir = ""
+        this.sysroot = ""
         this.llvmLibDir = ""
-        this.coverageDataFile = ""
-        this.coverageNotesFile = ""
-        this.profileFilterFiles = ""
-        this.profileExcludeFiles = ""
         this.coverageVersion = "402*"
-        this.debugPass = ""
-        this.debugCompilationDir = ""
-        this.dwarfDebugFlags = ""
-        this.recordCommandLine = ""
         this.debugPrefixMap = ";"
         this.floatABI = ""
         this.fpDenormalMode = "ieee"
         this.fp32DenormalMode = "ieee"
-        this.limitFloatPrecision = ""
         this.mainFileName = ""
-        this.splitDwarfFile = ""
-        this.splitDwarfOutput = ""
         this.relocationModel = ""
         this.threadModel = ""
-        this.trapFuncName = ""
-        this.instrProfileOutput = ""
-        this.sampleProfileFile = ""
-        this.profileInstrumentUsePath = ""
-        this.profileRemappingFile = ""
-        this.thinLTOIndexFile = ""
-        this.thinLinkBitcodeFile = ""
-        this.saveTempsFilePrefix = ""
-        this.cudaGpuBinaryFileName = ""
-        this.optRecordFile = ""
-        this.optRecordPasses = ""
         this.optRecordFormat = ""
-        this.symbolPartition = ""
-        this.preferVectorWidth = ""
-        this.argv0 = ""
-        this.cmdArgs = ""
         this.optimizationRemarkPattern = ""
-        this.optimizationRemarkMissedPattern = ""
-        this.optimizationRemarkAnalysisPattern = ""
         this.linkerOptions = ";"
         this.rpaths = ";"
         this.dynLibs = ";"
         this.noBuiltinFuncs = ";"
         this.dependentLibraries = ";"
-        this.linkBitcodeFiles = ";"
-        this.rewriteMapFiles = ";"
-        this.reciprocals = ";"
-        this.defaultFunctionAttrs = ";"
         this.passPlugins = ";"
-        this.sanitizeCoverageAllowlistFiles = ";"
-        this.sanitizeCoverageBlocklistFiles = ";"
         this.sanitizeRecover = ";"
-        this.sanitizeTrap = ";"
     }
 
     // ── flag accessors ──
-    public bool getStatic() {
-        return this.isStatic
-    }
-    public void setStatic(const bool b) {
-        this.isStatic = b
-    }
     public bool getShared() {
         return this.isShared
     }
@@ -243,20 +178,11 @@ public class CodeGenOptions {
     public bool getRDynamic() {
         return this.rdynamic
     }
-    public void setRDynamic(const bool b) {
-        this.rdynamic = b
-    }
     public bool getPIE() {
         return this.pie
     }
     public void setPie(const bool b) {
         this.pie = b
-    }
-    public bool getStaticPIE() {
-        return this.staticPie
-    }
-    public void setStaticPie(const bool b) {
-        this.staticPie = b
     }
     public bool getDebugSymbols() {
         return this.debugSymbols
@@ -276,23 +202,34 @@ public class CodeGenOptions {
     public void setTraceCalls(const bool b) {
         this.traceCalls = b
     }
+    public bool getCoverage() {
+        return this.coverage
+    }
+    public string getCoverageData() {
+        return this.coverageData
+    }
+    // setCoverage — mark what runs, in the files of the directory `data`.
+    public void setCoverage(const string data) {
+        this.coverage = true
+        this.coverageData = data
+    }
+    public bool getFuzz() {
+        return this.fuzz
+    }
+    public void setFuzz(const bool b) {
+        this.fuzz = b
+    }
     public bool getEnableTls() {
         return this.enableTls
     }
     public void setEnableTls(const bool b) {
         this.enableTls = b
     }
-    public bool getCfGuard() {
-        return this.cfGuard
+    public bool getCfProtection() {
+        return this.cfProtection
     }
-    public void setCfGuard(const bool b) {
-        this.cfGuard = b
-    }
-    public bool getCet() {
-        return this.cet
-    }
-    public void setCet(const bool b) {
-        this.cet = b
+    public void setCfProtection(const bool b) {
+        this.cfProtection = b
     }
     public bool getGcSections() {
         return this.gcSections
@@ -300,6 +237,13 @@ public class CodeGenOptions {
     public void setGcSections(const bool b) {
         this.gcSections = b
     }
+    public bool getLto() {
+        return this.lto
+    }
+    public void setLto(const bool b) {
+        this.lto = b
+    }
+
     public bool getWipeCheck() {
         return this.wipeCheck
     }
@@ -326,12 +270,6 @@ public class CodeGenOptions {
     public void setJobs(const int n) {
         this.jobs = n
     }
-    public string getBBSections() {
-        return this.bbSections
-    }
-    public void setBBSections(const string s) {
-        this.bbSections = s
-    }
     public string getCodeModel() {
         return this.codeModel
     }
@@ -351,6 +289,14 @@ public class CodeGenOptions {
     public string getToolchainLibDirs() {
         return this.toolchainLibDirs
     }
+    // The root of the target machine's C library (crt1.o, libc.so), for a link on another
+    // processor; "" = the system's own directories.
+    public string getSysroot() {
+        return this.sysroot
+    }
+    public void setSysroot(const string d) {
+        this.sysroot = d
+    }
     public string getMingwSysrootDir() {
         return this.mingwSysrootDir
     }
@@ -363,68 +309,11 @@ public class CodeGenOptions {
     public void setLlvmLibDir(const string d) {
         this.llvmLibDir = d
     }
-    public string getCoverageDataFile() {
-        return this.coverageDataFile
-    }
-    public void setCoverageDataFile(const string s) {
-        this.coverageDataFile = s
-    }
-    public string getCoverageNotesFile() {
-        return this.coverageNotesFile
-    }
-    public void setCoverageNotesFile(const string s) {
-        this.coverageNotesFile = s
-    }
-    public string getProfileFilterFiles() {
-        return this.profileFilterFiles
-    }
-    public void setProfileFilterFiles(const string s) {
-        this.profileFilterFiles = s
-    }
-    public string getProfileExcludeFiles() {
-        return this.profileExcludeFiles
-    }
-    public void setProfileExcludeFiles(const string s) {
-        this.profileExcludeFiles = s
-    }
-    public string getCoverageVersion() {
-        return this.coverageVersion
-    }
-    public void setCoverageVersion(const string s) {
-        this.coverageVersion = s
-    }
-    public string getDebugPass() {
-        return this.debugPass
-    }
-    public void setDebugPass(const string s) {
-        this.debugPass = s
-    }
-    public string getDebugCompilationDir() {
-        return this.debugCompilationDir
-    }
-    public void setDebugCompilationDir(const string s) {
-        this.debugCompilationDir = s
-    }
-    public string getDwarfDebugFlags() {
-        return this.dwarfDebugFlags
-    }
-    public void setDwarfDebugFlags(const string s) {
-        this.dwarfDebugFlags = s
-    }
-    public string getRecordCommandLine() {
-        return this.recordCommandLine
-    }
-    public void setRecordCommandLine(const string s) {
-        this.recordCommandLine = s
-    }
     public string getDebugPrefixMap() {
         return this.debugPrefixMap
     }
     public void setDebugPrefixMap(const string pairs) {
         this.debugPrefixMap = pairs
-    }
-    public void addDebugPrefixMap(const string pair) {
-        this.debugPrefixMap += "{pair};"
     }
     public string getFloatABI() {
         return this.floatABI
@@ -435,38 +324,14 @@ public class CodeGenOptions {
     public string getFPDenormalMode() {
         return this.fpDenormalMode
     }
-    public void setFPDenormalMode(const string s) {
-        this.fpDenormalMode = s
-    }
     public string getFP32DenormalMode() {
         return this.fp32DenormalMode
-    }
-    public void setFP32DenormalMode(const string s) {
-        this.fp32DenormalMode = s
-    }
-    public string getLimitFloatPrecision() {
-        return this.limitFloatPrecision
-    }
-    public void setLimitFloatPrecision(const string s) {
-        this.limitFloatPrecision = s
     }
     public string getMainFileName() {
         return this.mainFileName
     }
     public void setMainFileName(const string s) {
         this.mainFileName = s
-    }
-    public string getSplitDwarfFile() {
-        return this.splitDwarfFile
-    }
-    public void setSplitDwarfFile(const string s) {
-        this.splitDwarfFile = s
-    }
-    public string getSplitDwarfOutput() {
-        return this.splitDwarfOutput
-    }
-    public void setSplitDwarfOutput(const string s) {
-        this.splitDwarfOutput = s
     }
     public string getRelocationModel() {
         return this.relocationModel
@@ -480,119 +345,17 @@ public class CodeGenOptions {
     public void setThreadModel(const string s) {
         this.threadModel = s
     }
-    public string getTrapFuncName() {
-        return this.trapFuncName
-    }
-    public void setTrapFuncName(const string s) {
-        this.trapFuncName = s
-    }
-    public string getInstrProfileOutput() {
-        return this.instrProfileOutput
-    }
-    public void setInstrProfileOutput(const string s) {
-        this.instrProfileOutput = s
-    }
-    public string getSampleProfileFile() {
-        return this.sampleProfileFile
-    }
-    public void setSampleProfileFile(const string s) {
-        this.sampleProfileFile = s
-    }
-    public string getProfileInstrumentUsePath() {
-        return this.profileInstrumentUsePath
-    }
-    public void setProfileInstrumentUsePath(const string s) {
-        this.profileInstrumentUsePath = s
-    }
-    public string getProfileRemappingFile() {
-        return this.profileRemappingFile
-    }
-    public void setProfileRemappingFile(const string s) {
-        this.profileRemappingFile = s
-    }
-    public string getThinLTOIndexFile() {
-        return this.thinLTOIndexFile
-    }
-    public void setThinLTOIndexFile(const string s) {
-        this.thinLTOIndexFile = s
-    }
-    public string getThinLinkBitcodeFile() {
-        return this.thinLinkBitcodeFile
-    }
-    public void setThinLinkBitcodeFile(const string s) {
-        this.thinLinkBitcodeFile = s
-    }
-    public string getSaveTempsFilePrefix() {
-        return this.saveTempsFilePrefix
-    }
-    public void setSaveTempsFilePrefix(const string s) {
-        this.saveTempsFilePrefix = s
-    }
-    public string getCudaGpuBinaryFileName() {
-        return this.cudaGpuBinaryFileName
-    }
-    public void setCudaGpuBinaryFileName(const string s) {
-        this.cudaGpuBinaryFileName = s
-    }
-    public string getOptRecordFile() {
-        return this.optRecordFile
-    }
-    public void setOptRecordFile(const string s) {
-        this.optRecordFile = s
-    }
-    public string getOptRecordPasses() {
-        return this.optRecordPasses
-    }
-    public void setOptRecordPasses(const string s) {
-        this.optRecordPasses = s
-    }
     public string getOptRecordFormat() {
         return this.optRecordFormat
     }
     public void setOptRecordFormat(const string s) {
         this.optRecordFormat = s
     }
-    public string getSymbolPartition() {
-        return this.symbolPartition
-    }
-    public void setSymbolPartition(const string s) {
-        this.symbolPartition = s
-    }
-    public string getPreferVectorWidth() {
-        return this.preferVectorWidth
-    }
-    public void setPreferVectorWidth(const string s) {
-        this.preferVectorWidth = s
-    }
-    public string getArgv0() {
-        return this.argv0
-    }
-    public void setArgv0(const string s) {
-        this.argv0 = s
-    }
-    public string getCmdArgs() {
-        return this.cmdArgs
-    }
-    public void setCmdArgs(const string s) {
-        this.cmdArgs = s
-    }
     public string getOptimizationRemarkPattern() {
         return this.optimizationRemarkPattern
     }
     public void setOptimizationRemarkPattern(const string s) {
         this.optimizationRemarkPattern = s
-    }
-    public string getOptimizationRemarkMissedPattern() {
-        return this.optimizationRemarkMissedPattern
-    }
-    public void setOptimizationRemarkMissedPattern(const string s) {
-        this.optimizationRemarkMissedPattern = s
-    }
-    public string getOptimizationRemarkAnalysisPattern() {
-        return this.optimizationRemarkAnalysisPattern
-    }
-    public void setOptimizationRemarkAnalysisPattern(const string s) {
-        this.optimizationRemarkAnalysisPattern = s
     }
 
     // ── linker options (consumed by driver/ToolChain.fly) ──
@@ -623,9 +386,6 @@ public class CodeGenOptions {
     public void addNoBuiltinFunc(const string name) {
         this.noBuiltinFuncs += "{name};"
     }
-    public string getNoBuiltinFuncs() {
-        return this.noBuiltinFuncs
-    }
     // isNoBuiltinFunc — is this a libc/libm function no longer treated as a
     // builtin because a -fno-builtin-* option named it?
     public bool isNoBuiltinFunc(const string name) {
@@ -641,58 +401,16 @@ public class CodeGenOptions {
     public string getDependentLibraries() {
         return this.dependentLibraries
     }
-    public void addLinkBitcodeFile(const string s) {
-        this.linkBitcodeFiles += "{s};"
-    }
-    public string getLinkBitcodeFiles() {
-        return this.linkBitcodeFiles
-    }
-    public void addRewriteMapFile(const string s) {
-        this.rewriteMapFiles += "{s};"
-    }
-    public string getRewriteMapFiles() {
-        return this.rewriteMapFiles
-    }
-    public void addReciprocal(const string s) {
-        this.reciprocals += "{s};"
-    }
-    public string getReciprocals() {
-        return this.reciprocals
-    }
-    public void addDefaultFunctionAttr(const string s) {
-        this.defaultFunctionAttrs += "{s};"
-    }
-    public string getDefaultFunctionAttrs() {
-        return this.defaultFunctionAttrs
-    }
     public void addPassPlugin(const string s) {
         this.passPlugins += "{s};"
     }
     public string getPassPlugins() {
         return this.passPlugins
     }
-    public void addSanitizeCoverageAllowlistFile(const string s) {
-        this.sanitizeCoverageAllowlistFiles += "{s};"
-    }
-    public string getSanitizeCoverageAllowlistFiles() {
-        return this.sanitizeCoverageAllowlistFiles
-    }
-    public void addSanitizeCoverageBlocklistFile(const string s) {
-        this.sanitizeCoverageBlocklistFiles += "{s};"
-    }
-    public string getSanitizeCoverageBlocklistFiles() {
-        return this.sanitizeCoverageBlocklistFiles
-    }
     public void addSanitizeRecover(const string s) {
         this.sanitizeRecover += "{s};"
     }
     public string getSanitizeRecover() {
         return this.sanitizeRecover
-    }
-    public void addSanitizeTrap(const string s) {
-        this.sanitizeTrap += "{s};"
-    }
-    public string getSanitizeTrap() {
-        return this.sanitizeTrap
     }
 }

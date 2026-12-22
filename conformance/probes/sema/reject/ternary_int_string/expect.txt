@@ -1,0 +1,2 @@
+main.fly:4:12: error[ternary-types]
+'int' and 'string'

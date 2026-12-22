@@ -1,0 +1,2 @@
+main.fly:22:18: error[duplicate-case]
+A

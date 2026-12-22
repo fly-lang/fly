@@ -1,0 +1,3 @@
+main.fly:4:18: error[format-zero-type]
+08
+'bool'

@@ -1,0 +1,7 @@
+// A function declares its return type, `void` included.
+doSomething(const int n) {
+}
+
+void main() {
+    doSomething(1)
+}

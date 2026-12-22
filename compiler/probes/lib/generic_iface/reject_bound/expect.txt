@@ -1,1 +1,0 @@
-'Rock' does not implement 'Comparable<Rock>'

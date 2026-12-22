@@ -6,10 +6,11 @@ import fly.compiler.target.*
 // triple, the CPU, the (comma-joined) feature string and the code model.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// What the user asks of the target, as text: nothing is checked here. `targetInfoCreate` reads it.
 public class TargetOptions {
     string triple      // e.g. "x86_64-unknown-linux-gnu" (already defaulted by the caller)
     string cpu         // e.g. "" (generic) or "x86-64-v2"
-    string features    // LLVM feature string, comma-joined "+sse4.2,-avx" ("" = none)
+    string features    // LLVM's feature string, e.g. "+avx2,-avx512f"; "" = those of the cpu
     string codeModel   // "default" / "small" / ... (passed through to the TargetMachine)
 
     public TargetOptions(const string triple) {

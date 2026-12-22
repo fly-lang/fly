@@ -1,0 +1,2 @@
+error[dependency-no-manifest]
+'x'

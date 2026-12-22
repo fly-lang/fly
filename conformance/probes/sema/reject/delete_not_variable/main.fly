@@ -1,0 +1,12 @@
+// 'delete' takes a variable or a field, which it sets to null.
+
+class A {
+}
+
+A make() {
+    return new A()
+}
+
+void main() {
+    delete make()
+}

@@ -1,0 +1,9 @@
+namespace probe.statics.south
+
+import probe.statics.north.North
+
+// The other side of probe.statics.north.North.
+public class South {
+
+    public static int b = North.a + 1
+}

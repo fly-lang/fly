@@ -1,0 +1,36 @@
+// A `(name) {` inside a control header is an expression and the body, not a
+// lambda without parameter types (fly-lang/fly#530).
+void main() {
+    int y = 2
+    bool s = true
+    int hits = 0
+    if y == (y) {
+        hits = hits + 1
+    } elsif y == (s ? 1 : 0) {
+        hits = hits + 10
+    }
+    while s && (s) {
+        s = false
+        hits = hits + 1
+    }
+    for int i = 0; i < (y); i = (i) + 1 {
+        hits = hits + 1
+    }
+    switch (y) + 0 {
+        case 2:
+            hits = hits + 1
+        default:
+            hits = 0
+    }
+    // a lambda in a header: its body is not part of the header
+    (int)(const int) twice = (const int x) {
+        int t = (x) * 2
+        return t
+    }
+    if twice((y)) == (4) {
+        hits = hits + 1
+    }
+    if hits != 6 {
+        fail 1
+    }
+}

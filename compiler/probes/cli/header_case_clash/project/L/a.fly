@@ -1,0 +1,5 @@
+namespace app.Util
+
+public int one() {
+    return 1
+}

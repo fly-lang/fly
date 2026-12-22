@@ -14,6 +14,8 @@ import fly.compiler.sema.SemaFloatTypeKind
 // integer. The kinds are the SemaIntTypeKind / SemaFloatTypeKind enums of SemaType.fly.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// A signed type has its width less one, so an unsigned type outranks the signed one of its
+// width. `pointer` has the rank of `ulong`.
 public int ofInt(const SemaIntTypeKind k) {
     int r = 0
     if k == SemaIntTypeKind.TYPE_BYTE {
@@ -36,6 +38,7 @@ public int ofInt(const SemaIntTypeKind k) {
     return r
 }
 
+// 320 for `float`, 640 for `double`: any integer ranks below.
 public int ofFloat(const SemaFloatTypeKind k) {
     int r = 320
     if k == SemaFloatTypeKind.TYPE_DOUBLE {

@@ -1,0 +1,6 @@
+// An array whose bytes do not fit the address space stops the program as out
+// of memory: not a failure, no position.
+void main() {
+    long n = 2305843009213693951
+    long[n] a
+}

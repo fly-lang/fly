@@ -1,1 +1,0 @@
-'b': its default value is not a constant

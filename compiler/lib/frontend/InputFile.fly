@@ -13,6 +13,7 @@ import fly.str
 // here and tagged with a FileID (always id 1: the SourceManager has one buffer).
 // ─────────────────────────────────────────────────────────────────────────────
 
+// What a file is, from its name alone. `extOf` gives HEAD to no file.
 public enum FileExt {
     UNKNOWN, FLY, FLY_H, LIB, OBJ, HEAD
 }
@@ -34,6 +35,7 @@ public FileExt extOf(const string fileName) {
     return FileExt.UNKNOWN
 }
 
+// One input file, read when `load` is called and not before.
 public class InputFile {
     DiagnosticsEngine diags
     SourceManager sourceMgr
@@ -44,6 +46,7 @@ public class InputFile {
     MemoryBuffer buffer
     bool loaded
 
+    // Nothing is read here, and the file need not exist.
     public InputFile(const DiagnosticsEngine diags, const SourceManager sourceMgr, const string fileName) {
         this.diags = diags
         this.sourceMgr = sourceMgr
@@ -81,12 +84,14 @@ public class InputFile {
         return str.isEmpty(src) == false
     }
 
+    // True as well while nothing was loaded.
     public bool isEmpty() {
         if this.loaded == false {
             return true
         }
         return this.buffer.isEmpty()
     }
+    // Whether a text was loaded, from the disk or from memory.
     public bool isBuffer() {
         return this.loaded
     }
@@ -102,6 +107,7 @@ public class InputFile {
     public FileID getFileID() {
         return this.fid
     }
+    // The text, null until it is loaded. It stays the property of the `InputFile`.
     public MemoryBuffer getBuffer() {
         return this.buffer
     }

@@ -1,0 +1,1 @@
+main.fly:4:21: error[interpolation-type]

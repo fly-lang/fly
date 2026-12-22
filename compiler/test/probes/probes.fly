@@ -13,14 +13,16 @@ import fly.data.List
 // ─────────────────────────────────────────────────────────────────────────────
 // fly.compiler.test.probes — what the probe suites share (fly-lang/fly#305).
 //
-// A probe is a whole program under compiler/probes/<family>/<name>/: it is
-// compiled by the fly under test, as a process of its own, and the program it
-// makes is run the same way. The suites check what only shows from outside: a
-// program the compiler must refuse, its diagnostics and warnings, the object
-// report after main, a library and a program compiled apart. compiler/probes is
-// reached by no build: the compiler's suites are discovered under compiler/test.
-// The run-time errors a program stops on are suite cases with an `expect`
-// (compiler/test/traps, fly-lang/fly#309).
+// A probe is a whole program under conformance/probes/<family>/<name>/ (the
+// language, checked against spec/, fly-lang/fly#225) or compiler/probes/trace (a
+// tool): it is compiled by the fly under test, as a process of its own, and the
+// program it makes is run the same way. The suites check what only shows from
+// outside: a program the compiler must refuse, its diagnostics and warnings, the
+// object report after main, a library and a program compiled apart. The probes
+// are reached by no build: suites are discovered under compiler/test and
+// conformance/suites. The run-time errors a program stops on are suite cases with
+// an `expect` (conformance/suites/traps, fly-lang/fly#309). A probe with a
+// diverges.txt shows a known difference from the specification (see judge).
 //
 // The fly under test is $FLY, or the one of $STAGE (default 2) under
 // .fly/bootstrap; the suites run from the repository root, as test_compiler
@@ -94,9 +96,69 @@ string optimizedOnly(const string src) {
     return str.trim(readText(marker))
 }
 
-// probeRoot — compiler/probes/<family>.
+// probeRoot — where the probes of `family` are: conformance/probes/<family> for
+// the language, compiler/probes/<family> for what only the toolchain promises
+// (trace: the output of --trace-calls).
 string probeRoot(const string family) {
-    return path.join("compiler/probes", family)
+    if str.equals(family, "trace") {
+        return path.join("compiler/probes", family)
+    }
+    return path.join("conformance/probes", family)
+}
+
+// noProbes — "" when `names` holds probes; otherwise the failure of a family
+// whose directory is missing or empty, as in a copy of the tree that left it
+// out: no probe must not read as every probe passed.
+string noProbes(const string root, const List<string> names) {
+    if names.size() > 0 {
+        return ""
+    }
+    bad(root, "no probes here: the directory is missing or empty")
+    return root
+}
+
+// conformanceRoot — the suites of the conformance suite: the language checked
+// from inside a program.
+string conformanceRoot() {
+    return "conformance/suites"
+}
+
+// specPath — the specification the conformance suite checks.
+string specPath() {
+    return "spec/Fly-Language-Reference.md"
+}
+
+// diverges — what a test's diverges.txt says ("" when it has none): the test
+// shows a known difference between the specification and the compiler, and the
+// issue that will remove it.
+string diverges(const string src) {
+    string p = path.join(src, "diverges.txt")
+    if fs.exists(p) == false {
+        return ""
+    }
+    return str.trim(readText(p))
+}
+
+// judge — one probe's verdict from `why` ("" when it passed), through its
+// diverges.txt: a known divergence must still fail, and a probe that passes
+// while its diverges.txt is there fails, so the file goes with the fix. Prints
+// the verdict; returns true when the probe counts as failed.
+bool judge(const string what, const string src, const string why) {
+    string known = diverges(src)
+    if str.isEmpty(known) {
+        if str.isEmpty(why) {
+            ok(what)
+            return false
+        }
+        bad(what, why)
+        return true
+    }
+    if str.isEmpty(why) {
+        bad(what, "passes, but its diverges.txt says it does not: remove the file ({known})")
+        return true
+    }
+    ok("{what} - known divergence: {known}")
+    return false
 }
 
 // freshOut — an empty directory for one probe's files:
@@ -176,6 +238,54 @@ bool hasLine(const string text, const string want) {
     }
     delete ls
     return found
+}
+
+// isNamedLine — does a line of expect.txt name a diagnostic, `main.fly:8:17: error[undeclared-name]`?
+bool isNamedLine(const string line) {
+    return str.contains(line, "error[") || str.contains(line, "warning[") || str.contains(line, "note[")
+}
+
+// expectMissing — what of the lines of an expect.txt the compiler's output `text` does not
+// hold, "" when it holds them all (fly-lang/fly#563):
+//   `main.fly:8:17: error[<name>]`   names a diagnostic: some line of the output holds it;
+//   `'bool' and 'int'`             a value: it is on the same line of the output as the line
+//                                  named above it (anywhere, when none is named above);
+//   `!text`                        appears nowhere in the output.
+string expectMissing(const string text, const List<string> want) {
+    List<string> outs = str.split(norm(text), "\n")
+    string named = ""
+    string why = ""
+    int k = 0
+    while k < want.size() && str.isEmpty(why) {
+        string line = want.get(k)
+        if str.startsWith(line, "!") {
+            string absent = str.substring(line, 1, str.len(line))
+            if str.contains(text, absent) {
+                why = "UNEXPECTED: {absent}"
+            }
+        } elsif isNamedLine(line) {
+            named = line
+            if str.contains(text, line) == false {
+                why = "MISSING: {line}"
+            }
+        } elsif str.isEmpty(line) == false {
+            bool found = false
+            int i = 0
+            while i < outs.size() && found == false {
+                string o = outs.get(i)
+                found = str.contains(o, line) && (str.isEmpty(named) || str.contains(o, named))
+                i = i + 1
+            }
+            if found == false && str.isEmpty(named) {
+                why = "MISSING: {line}"
+            } elsif found == false {
+                why = "MISSING: {line} (on the line of {named})"
+            }
+        }
+        k = k + 1
+    }
+    delete outs
+    return why
 }
 
 // show — the first `n` lines of `text`, each indented under a probe's report.

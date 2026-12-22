@@ -1,0 +1,61 @@
+// fly-lang/fly#526: `null` goes into no number, bool, enum, struct, string or array: it
+// was stored as an address, past the end of the smaller ones, and left the length of a
+// string and of an array as it was.
+enum Color {
+    RED,
+    GREEN
+}
+
+struct P {
+    int x
+}
+
+class Holder {
+    int kept = null
+}
+
+int give() {
+    return null
+}
+
+int take(const int n = null) {
+    return n
+}
+
+string name() {
+    return null
+}
+
+int count(const int[] xs = null, const string s = null) {
+    return 0
+}
+
+T same<T>(const T v) {
+    T w = null
+    return w
+}
+
+void main() {
+    int i = null
+    long l = null
+    double d = null
+    bool t = null
+    Color c = null
+    P p = null
+    P q = {x = null}
+    int[] xs = {1, null}
+    xs[0] = null
+    i = null
+    i = (int)null
+    i = t ? 1 : null
+    P r = t ? null : p
+    string s = null
+    s = null
+    s = t ? "a" : null
+    s = (string)null
+    string[] ss = {"a", null}
+    ss[0] = null
+    int[] ys = null
+    ys = null
+    Holder h = t ? null : null
+}

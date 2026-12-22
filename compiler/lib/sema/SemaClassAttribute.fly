@@ -5,26 +5,23 @@ import fly.compiler.sema.SemaKind
 import fly.compiler.sema.SemaVar
 import fly.compiler.sema.SemaType
 import fly.compiler.sema.SemaClassType
-import fly.compiler.sema.SemaComment
 import fly.compiler.sema.SemaExpr
 import fly.compiler.sema.SemaVisibilityKind
 import fly.compiler.sema.SemaConstValue
 import fly.compiler.ast.ASTAttribute
 
 // SemaClassAttribute — a resolved class member variable: its owning class,
-// visibility, static flag, the class it is inherited from and its initializer.
+// visibility, static flag and its initializer.
 public class SemaClassAttribute : SemaVar {
 
     SemaClassType classType
     SemaVisibilityKind visibility
     bool staticFlag
-    SemaClassType inherited
-    SemaComment comment
     SemaExpr initExpr
     SemaConstValue constInit
     bool headerInit
     bool bornFull       // a static field `int[2] a`, with no initializer: its array
-                        // is built on first use (ResolverClass.staticDefaultInit)
+                        // is built before `main` (ResolverClass.staticDefaultInit)
     bool initPending
 
     public SemaClassAttribute(const ASTAttribute attrAst, const SemaClassType classType, const SemaType type) {
@@ -42,12 +39,6 @@ public class SemaClassAttribute : SemaVar {
     public SemaClassType getClass() {
         return this.classType
     }
-    public SemaComment getComment() {
-        return this.comment
-    }
-    public void setComment(const SemaComment comment) {
-        this.comment = comment
-    }
     public SemaVisibilityKind getVisibility() {
         return this.visibility
     }
@@ -57,15 +48,10 @@ public class SemaClassAttribute : SemaVar {
     public bool isStatic() {
         return this.staticFlag
     }
+    // Also marks the expression as naming static storage (`SemaExpr.isStaticStorage`).
     public void setStatic(const bool staticFlag) {
         this.staticFlag = staticFlag
         this.setStaticStorage(staticFlag)
-    }
-    public SemaClassType getInherited() {
-        return this.inherited
-    }
-    public void setInherited(const SemaClassType inherited) {
-        this.inherited = inherited
     }
     public SemaExpr getInitExpr() {
         return this.initExpr
@@ -83,14 +69,15 @@ public class SemaClassAttribute : SemaVar {
         this.constInit = constInit
     }
 
-    // isHeaderInit — a field of a HEADER type whose declaration has an
-    // initializer: the archive's fieldinit routine sets it (HeaderGen).
+    // A static array field with a size and no initializer: its array is built before `main`.
     public bool isBornFull() {
         return this.bornFull
     }
     public void setBornFull(const bool bornFull) {
         this.bornFull = bornFull
     }
+    // isHeaderInit — a field of a HEADER type whose declaration has an
+    // initializer: the archive's fieldinit routine sets it (HeaderGen).
     public bool isHeaderInit() {
         return this.headerInit
     }
@@ -108,16 +95,13 @@ public class SemaClassAttribute : SemaVar {
         this.initPending = initPending
     }
 
-    // isLazyStatic: a STATIC field whose initializer runs on first use
-    // (fly-lang/fly#256): not a constant, or marked so by a library header.
-    public bool isLazyStatic() {
+    // isStaticSet: a STATIC field whose first value is no constant: it is set before
+    // `main` (CodeGenStatics, fly-lang/fly#529). Not known for a field of a header.
+    public bool isStaticSet() {
         if this.staticFlag == false {
             return false
         }
-        if this.headerInit || this.bornFull {
-            return true
-        }
-        return this.initExpr != null && this.constInit == null
+        return this.bornFull || (this.initExpr != null && this.constInit == null)
     }
 
     public void accept(const SemaVisitor v) {

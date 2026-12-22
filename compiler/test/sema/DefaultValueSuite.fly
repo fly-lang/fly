@@ -8,8 +8,8 @@ import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
 // DefaultValueSuite — default values and the headers of libraries
-// (fly-lang/fly#486). What a program may write is in compiler/probes/sema, and a
-// whole library in compiler/probes/lib/default_values; here are the headers
+// (fly-lang/fly#486). What a program may write is in conformance/probes/sema, and a
+// whole library in conformance/probes/lib/default_values; here are the headers
 // written by 0.20.0, which have no default values but in the text of a template,
 // where any expression was allowed.
 // ─────────────────────────────────────────────────────────────────────────────

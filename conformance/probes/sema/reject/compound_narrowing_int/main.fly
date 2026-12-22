@@ -1,0 +1,8 @@
+byte add(const int big) {
+    byte b = 1
+    b += big
+    return b
+}
+
+void main() {
+}

@@ -1,0 +1,7 @@
+// Only an interface method, an abstract method and a header declare a function
+// without a body: in a source a call to it would give nothing to run.
+int f(const int n)
+
+void main() {
+    int x = f(3)
+}

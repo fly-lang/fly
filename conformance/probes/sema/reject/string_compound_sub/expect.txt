@@ -1,0 +1,2 @@
+main.fly:5:7: error[binary-operand-types]
+'string' and 'string'
