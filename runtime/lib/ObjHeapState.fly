@@ -1608,6 +1608,113 @@ public void str_retain(const pointer p) {
     llvm.ptrPokeLong(h, 0, c + 1)
 }
 
+// ── a string key of a hash table (fly-lang/fly#574) ──────────────────────────
+// The 16 bytes of a bucket of `fly.data.RawTable` whose key is a string. A key of
+// up to 15 bytes is there itself: its bytes, zeros, and in the last byte 64 + its
+// length; no buffer is held for it, and a lookup that compares it reads no other
+// memory. A longer key is as a string value is: the address of its bytes (one
+// reference), its length, and zeros, so its last byte is 0. The compiler calls
+// these from the four methods of the table that touch a key.
+
+// str_key_put — the key of `size` bytes at `bytes` goes in the bucket at `slot`.
+public void str_key_put(const pointer slot, const pointer bytes, const int size) {
+    llvm.ptrPokeLong(slot, 0, 0)
+    llvm.ptrPokeLong(slot, 8, 0)
+    if size <= 15 {
+        if size > 0 {
+            pointer n = size
+            llvm.memcpy(slot, bytes, n)
+        }
+        llvm.ptrPokeByte(slot, 15, (byte)(64 + size))
+        return
+    }
+    str_retain(bytes)
+    llvm.ptrPokeLong(slot, 0, (long)bytes)
+    llvm.ptrPokeInt(slot, 8, size)
+}
+
+// str_key_cmp — 0 when the key of the bucket at `slot` is the `size` bytes at `bytes`,
+// 1 otherwise.
+public void str_key_cmp(const pointer slot, const pointer bytes, const int size, int out) {
+    out = 1
+    byte tag = 0
+    llvm.ptrByteAt(slot, 15, tag)
+    pointer n = size
+    int c = 0
+    if tag != 0 {
+        if (int)tag != 64 + size {
+            return
+        }
+        if size > 0 {
+            llvm.memcmp(slot, bytes, n, c)
+        }
+        if c == 0 {
+            out = 0
+        }
+        return
+    }
+    int kept = 0
+    llvm.ptrReadInt(slot, 8, kept)
+    if kept != size {
+        return
+    }
+    long at = 0
+    llvm.ptrReadLong(slot, 0, at)
+    llvm.memcmp((pointer)at, bytes, n, c)
+    if c == 0 {
+        out = 0
+    }
+}
+
+// str_key_size — the length of the key of the bucket at `slot`.
+public void str_key_size(const pointer slot, int out) {
+    byte tag = 0
+    llvm.ptrByteAt(slot, 15, tag)
+    if tag != 0 {
+        out = (int)tag - 64
+        return
+    }
+    llvm.ptrReadInt(slot, 8, out)
+}
+
+// str_key_get — the bytes of the key of the bucket at `slot`, as a string's that the
+// caller owns: a short key is a buffer made now, a longer one takes one reference
+// more. 0 for the empty key.
+public void str_key_get(const pointer slot, pointer out) {
+    byte tag = 0
+    llvm.ptrByteAt(slot, 15, tag)
+    if tag != 0 {
+        out = 0
+        const int size = (int)tag - 64
+        if size == 0 {
+            return
+        }
+        pointer h = 0
+        buf_alloc((ulong)size + 8, h)
+        llvm.ptrPokeLong(h, 0, 1)
+        pointer n = size
+        llvm.memcpy(h + 8, slot, n)
+        out = h + 8
+        return
+    }
+    long at = 0
+    llvm.ptrReadLong(slot, 0, at)
+    str_retain((pointer)at)
+    out = (pointer)at
+}
+
+// str_key_drop — the key of the bucket at `slot` is let go: a longer key gives its
+// reference back.
+public void str_key_drop(const pointer slot) {
+    byte tag = 0
+    llvm.ptrByteAt(slot, 15, tag)
+    if tag == 0 {
+        long at = 0
+        llvm.ptrReadLong(slot, 0, at)
+        str_release((pointer)at)
+    }
+}
+
 // str_concat — the bytes of a string to give `a + b`, the left operand `p1`
 // (`n1` bytes) and the right `p2` (`n2` bytes) borrowed (fly-lang/fly#369): a
 // buffer `[count 1 | p1 bytes | p2 bytes]`, or, when one side is empty, the

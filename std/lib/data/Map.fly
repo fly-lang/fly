@@ -93,6 +93,33 @@ public class Map<K : Hashable<K>, V> : Iterable<Entry<K, V>> {
         return found, res
     }
 
+    // Changes the value of `key` with one lookup: `change` gets the value the key has, or the zero
+    // value of `V` (0, `""`, `null`) when the key is not in the map, and what it returns becomes the
+    // value. A key that was not there goes in. Where `find` and then `put` look the key up twice,
+    // this looks it up once.
+    //
+    // ```fly
+    // import fly.data.Map
+    //
+    // Map<string, int> counts = new Map<string, int>()
+    // for word in {"to", "be", "or", "not", "to", "be"} {
+    //     counts.update(word, (const int n) {
+    //         return n + 1
+    //     })
+    // }
+    // int twice = counts.get("to")        // 2
+    // delete counts
+    // ```
+    //
+    // When `change` fails, the update fails with the same failure and the map is as it was.
+    // `change` may read the map; when it puts a key in or takes one out, the update fails with
+    // `RuntimeError.CONTAINER_CHANGED`.
+    public void update(const K key, const (V)(const V) change) {
+        if this.table.update(key, change) {
+            this.mods = this.mods + 1
+        }
+    }
+
     // Takes `key` and its value out; does nothing when the key is not there. Objects taken out are
     // not deleted.
     public void remove(const K key) {
@@ -172,8 +199,8 @@ public class MapIterator<K : Hashable<K>, V> : Iterator<Entry<K, V>> {
         }
         K k
         V v
-        fly.llvm.slotReadT(t.keys, this.at * t.kstride, k)
-        fly.llvm.slotReadT(t.vals, this.at * t.vstride, v)
+        k = t.keyAt(this.at)
+        fly.llvm.slotReadT(t.vals, this.at * t.step(), v)
         e.key = k
         e.value = v
         this.at = this.at + 1

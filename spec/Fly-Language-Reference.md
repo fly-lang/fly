@@ -2526,7 +2526,7 @@ The same holds for the function, array or string a `for … in` visits: the body
 
 **A place that gets another value releases the one it held**: a local, a field, an element, a parameter that is not `const` and a static field, with a string, an array, a function value or a struct in it. Two threads that assign the same static field without a `Mutex` are a race, as for a field of an object.
 
-**Libraries.** A library header (`.fly.h`) starts with the line `// fly-abi 5`, the version of how values are laid out and passed. A header with an older version, or without the line, is refused (`… was written by an older Fly, which lays out or passes values in another way: rebuild the library`). The compiler writes `keeps` after the parameters of a function that gives back no value a field, an element or a static field holds, so that its callers take no reference for it. The word belongs to headers: a source cannot write it.
+**Libraries.** A library header (`.fly.h`) starts with the line `// fly-abi 6`, the version of how values are laid out and passed. A header with an older version, or without the line, is refused (`… was written by an older Fly, which lays out or passes values in another way: rebuild the library`). The compiler writes `keeps` after the parameters of a function that gives back no value a field, an element or a static field holds, so that its callers take no reference for it. The word belongs to headers: a source cannot write it.
 
 #### Arrays: reference-counted, freed automatically {#array-lifetime}
 
@@ -6180,7 +6180,7 @@ its sources, and links its code.
 
 ### 13.2 Headers {#library-headers}
 
-A header is Fly source with a fixed first line, `// fly-abi 5`, the version of how values
+A header is Fly source with a fixed first line, `// fly-abi 6`, the version of how values
 are laid out and passed. A header without the line, or with another version, is refused,
 and the message says which:
 
@@ -6207,7 +6207,7 @@ The compiler writes the header; a program only reads it. What it holds:
   `keeps` cannot be written in a source.
 
 ```fly fragment
-// fly-abi 5
+// fly-abi 6
 // fly-lib geom
 namespace geom
 

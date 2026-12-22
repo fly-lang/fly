@@ -36,6 +36,9 @@ namespace fly.str
 
 import fly.llvm
 import fly.runtime
+import fly.data.DataError
+import fly.data.Iterable
+import fly.data.Iterator
 import fly.data.List
 import fly.error.RuntimeError
 
@@ -991,6 +994,126 @@ private string padding(const int have, const int width, const string fill) {
 }
 
 // ── Split, join, compare, search ───────────────────────────────────────────
+
+// The parts of a text, cut one at a time as a loop asks for them: what `pieces` gives to a
+// `for … in`. It is made for one loop, which deletes it when it is left; kept in a variable and
+// never walked, it is the program's to delete.
+public final class Pieces : Iterable<string>, Iterator<string> {
+    // the two texts are held so that their bytes stay; a part is cut from the bytes
+    // themselves, which counts no reference at every part (fly-lang/fly#574)
+    string text
+    string sep
+    pointer textAt
+    pointer sepAt
+    int size
+    int sepSize
+    int first
+    // where the next part starts; -1 when there is none
+    int at
+
+    Pieces(const string text, const string sep) {
+        this.text = text
+        this.sep = sep
+        pointer p = 0
+        llvm.strGetPtr(text, p)
+        this.textAt = p
+        llvm.strGetPtr(sep, p)
+        this.sepAt = p
+        this.size = fly.str.len(text)
+        this.sepSize = fly.str.len(sep)
+        this.first = 0
+        if this.sepSize > 0 {
+            byte b = 0
+            llvm.strByteAt(sep, 0, b)
+            this.first = (int)b & 255
+        }
+        this.at = 0
+        // no character is no part; no separator in an empty text is one empty part
+        if this.sepSize == 0 && this.size == 0 {
+            this.at = -1
+        }
+    }
+
+    // The object itself: it is its own iterator, so the loop that walks it deletes it.
+    public Iterator<string> iterator() {
+        return this
+    }
+
+    // True while there is a part that `next` has not given yet.
+    public bool hasNext() {
+        return this.at >= 0
+    }
+
+    // The next part. After the last one it fails with `DataError.EMPTY`.
+    public string next() {
+        if this.at < 0 {
+            fail DataError.EMPTY, "no more pieces"
+        }
+        const int from = this.at
+        if this.sepSize == 0 {
+            const int wide = fly.str.utf8LenAt(this.text, from)
+            this.at = from + wide
+            if this.at >= this.size {
+                this.at = -1
+            }
+            return pieceOf(this.textAt + from, wide)
+        }
+        // the first byte of the separator several bytes at a time, the rest where it is
+        int i = from
+        while i <= this.size - this.sepSize {
+            pointer hit = 0
+            runtime.memchr(this.textAt + i, this.first, (ulong)(this.size - this.sepSize - i + 1), hit)
+            if hit == 0 {
+                i = this.size
+            } else {
+                i = (int)(hit - this.textAt)
+                int c = 0
+                if this.sepSize > 1 {
+                    llvm.memcmp(hit + 1, this.sepAt + 1, (pointer)(this.sepSize - 1), c)
+                }
+                if c == 0 {
+                    this.at = i + this.sepSize
+                    return pieceOf(this.textAt + from, i - from)
+                }
+                i = i + 1
+            }
+        }
+        this.at = -1
+        return pieceOf(this.textAt + from, this.size - from)
+    }
+}
+
+// pieceOf — a string of the `size` bytes at `at`.
+private string pieceOf(const pointer at, const int size) {
+    string res = ""
+    if size <= 0 {
+        return res
+    }
+    pointer buf = 0
+    runtime.str_alloc((ulong)size, buf)
+    llvm.memcpy(buf, at, (pointer)size)
+    llvm.strMake(buf, size, res)
+    return res
+}
+
+// The parts of `s` between the occurrences of `sep`, one at a time, for a `for … in`: the parts
+// `split` gives, in the same order, without the list. Use it when the parts are only walked;
+// `split` when the list is needed.
+//
+// ```fly
+// import fly.os.io
+// import fly.str
+//
+// for word in str.pieces("to be or not", " ") {
+//     io.printLn(word)                // to, be, or, not: one line each
+// }
+// ```
+//
+// Empty parts are kept and an empty `sep` gives the characters, as for `split`. The loop deletes
+// what `pieces` returns.
+public Pieces pieces(const string s, const string sep) {
+    return new Pieces(s, sep)
+}
 
 // The parts of `s` between the occurrences of `sep`, in order. Empty parts are kept: `"a,,b"`
 // split at `","` gives `"a"`, `""`, `"b"`, and `""` gives one empty part. An empty `sep`

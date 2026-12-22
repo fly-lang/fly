@@ -1208,4 +1208,198 @@ suite MapSuite {
             delete m
         }
     }
+
+    // fly-lang/fly#574: a string key of up to 15 bytes lives in its bucket
+    void shortKeyTest() {
+        case "keys of every length from 0 to 40 bytes in one map": {
+            Map<string, int> m = new Map<string, int>()
+            for n in 0..40 {
+                m.put(str.repeat("k", n), n)
+            }
+            assert.assertEqI((int)m.size(), 41, 1331)
+            int wrong = 0
+            for n in 0..40 {
+                bool found = false
+                int v = 0
+                found, v = m.find(str.repeat("k", n))
+                if found == false || v != n {
+                    wrong++
+                }
+            }
+            assert.assertEqI(wrong, 0, 1332)
+            // a key that differs in its last byte, at the two sides of the limit
+            assert.assertFalse(m.has("kkkkkkkkkkkkkkx"), 1333)
+            assert.assertFalse(m.has("kkkkkkkkkkkkkkkx"), 1334)
+            int sum = 0
+            int lengths = 0
+            for e in m {
+                sum = sum + e.value
+                lengths = lengths + str.len(e.key)
+            }
+            assert.assertEqI(sum, 820, 1335)
+            assert.assertEqI(lengths, 820, 1336)
+            delete m
+        }
+        case "keys of 15 and 16 bytes taken out and put again, through the growth": {
+            Map<string, int> m = new Map<string, int>()
+            for i in 0..1999 {
+                m.put("fifteen-{10000 + i}!!", i)
+                m.put("sixteen--{10000 + i}!!", i)
+            }
+            for i in 0..1999 {
+                if i % 2 == 0 {
+                    m.remove("fifteen-{10000 + i}!!")
+                    m.remove("sixteen--{10000 + i}!!")
+                }
+            }
+            assert.assertEqI((int)m.size(), 2000, 1337)
+            for i in 0..1999 {
+                if i % 4 == 0 {
+                    m.put("fifteen-{10000 + i}!!", 0 - i)
+                }
+            }
+            int wrong = 0
+            for i in 0..1999 {
+                bool found = false
+                int v = 0
+                found, v = m.find("fifteen-{10000 + i}!!")
+                if i % 4 == 0 {
+                    if found == false || v != 0 - i {
+                        wrong++
+                    }
+                } elsif i % 2 == 0 {
+                    if found {
+                        wrong++
+                    }
+                } elsif found == false || v != i {
+                    wrong++
+                }
+                found, v = m.find("sixteen--{10000 + i}!!")
+                if found != (i % 2 != 0) {
+                    wrong++
+                }
+            }
+            assert.assertEqI(wrong, 0, 1338)
+            delete m
+        }
+        case "the keys of a map of short keys, as a list": {
+            Map<string, int> m = new Map<string, int>()
+            m.put("a", 1)
+            m.put("", 2)
+            m.put("exactly15bytes!", 3)
+            List<string> keys = m.keys()
+            int lengths = 0
+            for k in keys {
+                lengths = lengths + str.len(k)
+            }
+            assert.assertEqI((int)keys.size(), 3, 1339)
+            assert.assertEqI(lengths, 16, 1340)
+            delete keys
+            delete m
+        }
+    }
+
+    // fly-lang/fly#574: a value changed with one lookup
+    void updateTest() {
+        case "update counts: a new key starts from the zero value": {
+            Map<string, int> counts = new Map<string, int>()
+            for word in {"to", "be", "or", "not", "to", "be"} {
+                counts.update(word, (const int n) {
+                    return n + 1
+                })
+            }
+            assert.assertEqI((int)counts.size(), 4, 1313)
+            assert.assertEqI(counts.get("to"), 2, 1314)
+            assert.assertEqI(counts.get("be"), 2, 1315)
+            assert.assertEqI(counts.get("or"), 1, 1316)
+            assert.assertEqI(counts.get("not"), 1, 1317)
+            delete counts
+        }
+        case "update of a string value: the old one is let go, the new one is kept": {
+            Map<int, string> names = new Map<int, string>()
+            names.put(1, "a")
+            for i in 1..3 {
+                names.update(1, (const string old) {
+                    return "{old}{old}"
+                })
+            }
+            names.update(2, (const string old) {
+                return "new{old}"
+            })
+            assert.assertStr(names.get(1), "aaaaaaaa", 1318)
+            assert.assertStr(names.get(2), "new", 1319)
+            delete names
+        }
+        case "many keys through the growth, each updated twice": {
+            Map<int, long> m = new Map<int, long>()
+            for round in 1..2 {
+                for i in 0..4999 {
+                    m.update(i, (const long old) {
+                        return old + i
+                    })
+                }
+            }
+            assert.assertEqI((int)m.size(), 5000, 1320)
+            int wrong = 0
+            for i in 0..4999 {
+                if m.get(i) != 2 * (long)i {
+                    wrong++
+                }
+            }
+            assert.assertEqI(wrong, 0, 1321)
+            delete m
+        }
+        case "a change that fails leaves the map as it was": {
+            Map<string, int> m = new Map<string, int>()
+            m.put("a", 5)
+            handle {
+                m.update("a", (const int old) {
+                    fail 77, "no"
+                })
+            }
+            assert.assertTrue(error, 1322)
+            handle {
+                m.update("b", (const int old) {
+                    fail 78, "no"
+                })
+            }
+            assert.assertTrue(error, 1323)
+            assert.assertEqI(m.get("a"), 5, 1324)
+            assert.assertFalse(m.has("b"), 1325)
+            assert.assertEqI((int)m.size(), 1, 1326)
+            delete m
+        }
+        case "a change that puts a key in the map fails the update": {
+            Map<string, int> m = new Map<string, int>()
+            m.put("a", 1)
+            int code = 0
+            handle {
+                m.update("a", (const int old) {
+                    m.put("other", 9)
+                    return old + 1
+                })
+            }
+            if error {
+                code = error.code
+            }
+            assert.assertEqI(code, 2988, 1327)
+            assert.assertEqI(m.get("a"), 1, 1328)
+            delete m
+        }
+        case "an update is a change for a walk only when the key is new": {
+            Map<string, int> m = new Map<string, int>()
+            m.put("a", 1)
+            m.put("b", 2)
+            int sum = 0
+            for e in m {
+                m.update(e.key, (const int old) {
+                    return old * 10
+                })
+                sum = sum + e.value
+            }
+            assert.assertEqI(sum, 3, 1329)
+            assert.assertEqI(m.get("a") + m.get("b"), 30, 1330)
+            delete m
+        }
+    }
 }

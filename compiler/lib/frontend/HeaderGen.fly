@@ -919,14 +919,15 @@ public class HeaderGen {
     // goes back to the runtime (arr_free, fly-lang/fly#534), not to the system's free(),
     // and so does the buffer of a container (buf_free, fly-lang/fly#552).
     // The number of an interface holds its type arguments too (CodeGenClass.ifaceId,
-    // fly-lang/fly#527).
+    // fly-lang/fly#527). 6: a hash table has one block of buckets, and a string key
+    // of up to 15 bytes is in its bucket itself (fly-lang/fly#574).
     public static string abiMark() {
         return "// fly-abi {HeaderGen.abiVersion()}"
     }
 
     // abiVersion — the version of the headers this Fly writes and reads.
     public static int abiVersion() {
-        return 5
+        return 6
     }
 
     // abiOf — the version the first line of the header text `src` gives, -1 when

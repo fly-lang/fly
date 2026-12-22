@@ -153,7 +153,8 @@ ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 # From release/0.25.X the seed is the 0.24.0 self-host release: it gives static fields
 # their values before `main`, refuses what the Language Reference forbids, gives every
 # diagnostic its name, and has a release for Linux aarch64. The header ABI is 5,
-# the tree's; LLVM 22.1.8 and the layout are those of 0.23.0.
+# where the tree's is 6 (a string key in the bucket of a map, fly-lang/fly#574); LLVM
+# 22.1.8 and the layout are those of 0.23.0.
 # Chain from scratch: 0.13.19 → release/0.14.X → 0.14.9 → release/0.15.X →
 # 0.15.2 → release/0.16.X → 0.16.0 → release/0.17.X → 0.17.0 →
 # release/0.18.X → 0.18.0 → release/0.19.X → 0.19.0 → release/0.20.X →

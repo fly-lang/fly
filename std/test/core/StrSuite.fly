@@ -647,6 +647,57 @@ suite StrSuite {
 
     // ── split / join / compare / findFrom / replaceFirst ─────────────────
     void splitJoinTest() {
+        // fly-lang/fly#574: the parts one at a time, with no list
+        case "pieces gives the parts of split, in order": {
+            for text in {"a,,b", "", ",", "a", ",a,", "key=>value"} {
+                for sep in {",", "=>", ""} {
+                    List<string> want = str.split(text, sep)
+                    string got = ""
+                    int count = 0
+                    for part in str.pieces(text, sep) {
+                        got = "{got}[{part}]"
+                        count++
+                    }
+                    string expected = ""
+                    for part in want {
+                        expected = "{expected}[{part}]"
+                    }
+                    assert.assertStr(got, expected, 1489)
+                    assert.assertEqI(count, (int)want.size(), 1490)
+                    delete want
+                }
+            }
+        }
+        case "pieces of characters of several bytes, and a loop left early": {
+            string got = ""
+            for part in str.pieces("aèz", "") {
+                got = "{got}<{part}>"
+            }
+            assert.assertStr(got, "<a><è><z>", 1491)
+            int seen = 0
+            for word in str.pieces("one two three four", " ") {
+                seen++
+                if str.equals(word, "two") {
+                    break
+                }
+            }
+            assert.assertEqI(seen, 2, 1492)
+        }
+        case "next after the last part fails": {
+            str.Pieces p = str.pieces("x", ",")
+            assert.assertTrue(p.hasNext(), 1493)
+            assert.assertStr(p.next(), "x", 1494)
+            assert.assertFalse(p.hasNext(), 1495)
+            int code = 0
+            handle {
+                string none = p.next()
+            }
+            if error {
+                code = error.code
+            }
+            assert.assertEqI(code, 2, 1496)
+            delete p
+        }
         case "split keeps empty parts": {
             List<string> p = str.split("a,,b", ",")
             assert.assertEqI((int)p.size(), 3, 1001)

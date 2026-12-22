@@ -350,6 +350,12 @@ public class SemaClassType : SemaType {
         this.pendingBodies.add(m)
         this.pendingReg = reg
     }
+    // knowsRegistry — an instance of a generic knows the registry from its birth, with
+    // or without a body held back: an interface has none, and the body a header ships
+    // must still not be its first use (`markUsed`, fly-lang/fly#574).
+    public void knowsRegistry(const Registry reg) {
+        this.pendingReg = reg
+    }
     // `d` is used when this class is: a specialization its fields need.
     public void addPendingDep(const SemaClassType d) {
         this.pendingDeps.add(d)

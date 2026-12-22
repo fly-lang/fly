@@ -240,6 +240,11 @@ public class CodeGenIntrinsics {
             pointer bp = CodeGenIntrinsics.slotAddr(cge, args.get(0), args.get(1))
             SemaExpr ve = args.get(2)
             pointer vv = cge.gen(ve)
+            // a string key of a hash table goes in its bucket itself when it is short
+            if CodeGenIntrinsics.keySlot(cge, ve.getType()) {
+                CodeGenIntrinsics.keyCall(cge, "str_key_put", bp, vv, false)
+                return
+            }
             // the container lives as long as the object whose method writes
             // its slot: an object created by a wipe call it outlives stops
             // there (fly-lang/fly#431)
@@ -264,6 +269,35 @@ public class CodeGenIntrinsics {
         if str.equals(bn, "slotReadT") {
             pointer bp2 = CodeGenIntrinsics.slotAddr(cge, args.get(0), args.get(1))
             SemaExpr oe = args.get(2)
+            // a string key read out of its bucket: a short one is a string made now
+            if CodeGenIntrinsics.keySlot(cge, oe.getType()) {
+                CodeGenModule kcgm = cge.getCgm()
+                pointer i64k
+                llvm.int64TypeInContext(kcgm.getCtx(), i64k)
+                pointer i32k
+                llvm.int32TypeInContext(kcgm.getCtx(), i32k)
+                pointer slotK
+                llvm.buildPtrToInt(b, bp2, i64k, "key.slot", slotK)
+                List<pointer> ktys = new List<pointer>()
+                ktys.add(i64k)
+                List<pointer> kargs = new List<pointer>()
+                kargs.add(slotK)
+                pointer bytesK = kcgm.callRt("str_key_get", i64k, ktys, kargs)
+                pointer sizeK = kcgm.callRt("str_key_size", i32k, ktys, kargs)
+                delete kargs
+                delete ktys
+                pointer bytesP
+                llvm.buildIntToPtr(b, bytesK, cge.ptrType(), "key.bytes", bytesP)
+                pointer outK = cge.genAddr(oe)
+                pointer strTyK = kcgm.getStringTy()
+                pointer k0
+                llvm.buildStructGEP2(b, strTyK, outK, 0, "key.p", k0)
+                llvm.buildStore(b, bytesP, k0)
+                pointer k1
+                llvm.buildStructGEP2(b, strTyK, outK, 1, "key.n", k1)
+                llvm.buildStore(b, sizeK, k1)
+                return
+            }
             // a struct: the out local's storage gets its own copy of the element,
             // after what it held is released
             SemaClassType rsc = CodeGenOwn.structOf(oe.getType())
@@ -327,6 +361,13 @@ public class CodeGenIntrinsics {
             SemaExpr cke = args.get(2)
             pointer ckv = cge.gen(cke)
             pointer cmpv = 0
+            // a string key is compared where it is in its bucket, short or not
+            if CodeGenIntrinsics.keySlot(cge, cke.getType()) {
+                cmpv = CodeGenIntrinsics.keyCall(cge, "str_key_cmp", cp, ckv, true)
+                pointer keyOut = cge.genAddr(args.get(3))
+                llvm.buildStore(b, cmpv, keyOut)
+                return
+            }
             SemaClassType csc = CodeGenOwn.structOf(cke.getType())
             if csc != null {
                 cmpv = CodeGenIntrinsics.structCmp(cge, csc, cp, ckv)
@@ -344,6 +385,24 @@ public class CodeGenIntrinsics {
         if str.equals(bn, "slotFreeT") {
             SemaExpr se = args.get(2)
             SemaType st = se.getType()
+            // a string key of a hash table: a short one holds no buffer
+            if CodeGenIntrinsics.keySlot(cge, st) {
+                cge.getCgm().getEffects().touch(cge.getFailNode())
+                pointer dropAt = CodeGenIntrinsics.slotAddr(cge, args.get(0), args.get(1))
+                CodeGenModule dcgm = cge.getCgm()
+                pointer i64d
+                llvm.int64TypeInContext(dcgm.getCtx(), i64d)
+                pointer dropSlot
+                llvm.buildPtrToInt(b, dropAt, i64d, "key.slot", dropSlot)
+                List<pointer> dtys = new List<pointer>()
+                dtys.add(i64d)
+                List<pointer> dargs = new List<pointer>()
+                dargs.add(dropSlot)
+                dcgm.callVoidRt("str_key_drop", dtys, dargs)
+                delete dargs
+                delete dtys
+                return
+            }
             if CodeGenOwn.owns(st) {
                 cge.getCgm().getEffects().touch(cge.getFailNode())
             }
@@ -1740,6 +1799,72 @@ public class CodeGenIntrinsics {
             CodeGenClass.declareStruct(cge.getCgm(), sc)
         }
         return sc.getLlvmStructType()
+    }
+
+    // keySlot — is the slot intrinsic being lowered one that touches a STRING KEY
+    // of a hash table (fly-lang/fly#574): one in `keyPut`, `keyGet`, `keyIs` or
+    // `keyDrop` of an instance of `fly.data.RawTable`, the only code that touches
+    // the key of a bucket. Such a bucket holds a key of up to 15 bytes itself, and
+    // the runtime's str_key_* read and write it; any other key, and every value, is
+    // a slot like another. Tied to that class by name, as hash_seeded is to the
+    // first type argument: the standard library is compiled by the seed too, which
+    // knows no intrinsic of ours that it does not have.
+    public static bool keySlot(const CodeGenExpr cge, const SemaType t) {
+        if t == null || t.isString() == false {
+            return false
+        }
+        SemaClassMethod m = cge.getFunction().asClassMethod()
+        if m == null {
+            return false
+        }
+        SemaClassType tpl = m.getClass().getGenericTemplate()
+        if tpl == null || str.equals(tpl.getName(), "RawTable") == false {
+            return false
+        }
+        if str.equals(SemaBuilder.classNsFlat(tpl), "fly.data") == false {
+            return false
+        }
+        string name = m.getName()
+        return str.equals(name, "keyPut") || str.equals(name, "keyGet") || str.equals(name, "keyIs") ||
+               str.equals(name, "keyDrop")
+    }
+
+    // keyCall — `name(slot, bytes, size)` of the runtime for the bucket at `slot` and
+    // the string value `key`; its i32 result when `answers`, else 0.
+    public static pointer keyCall(const CodeGenExpr cge, const string name, const pointer slot, const pointer key,
+                                  const bool answers) {
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        CodeGenModule cgm = cge.getCgm()
+        pointer i64t
+        llvm.int64TypeInContext(cgm.getCtx(), i64t)
+        pointer i32t
+        llvm.int32TypeInContext(cgm.getCtx(), i32t)
+        pointer slotI
+        llvm.buildPtrToInt(b, slot, i64t, "key.slot", slotI)
+        pointer bytesP
+        llvm.buildExtractValue(b, key, 0, "key.p", bytesP)
+        pointer bytesI
+        llvm.buildPtrToInt(b, bytesP, i64t, "key.bytes", bytesI)
+        pointer size
+        llvm.buildExtractValue(b, key, 1, "key.n", size)
+        List<pointer> tys = new List<pointer>()
+        tys.add(i64t)
+        tys.add(i64t)
+        tys.add(i32t)
+        List<pointer> args = new List<pointer>()
+        args.add(slotI)
+        args.add(bytesI)
+        args.add(size)
+        pointer r = 0
+        if answers {
+            r = cgm.callRt(name, i32t, tys, args)
+        } else {
+            cgm.callVoidRt(name, tys, args)
+        }
+        delete args
+        delete tys
+        return r
     }
 
     // retainIfString — a %string value about to be stored in a second place

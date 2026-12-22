@@ -385,6 +385,7 @@ public class ResolverType {
                 tscope.getParent(), template.getModule())
         }
         SemaClassType spec = SemaBuilder.CreateSpecialization(template, typeArgs, r.getCurrentScope())
+        spec.knowsRegistry(r.getReg())
         ResolverClass.resolveClassTypeIsolated(r, spec)
         // Named inside a body (a local, a `new`, a cast): a use. Named only in a
         // signature or a field of an unused specialization: not yet. A refused

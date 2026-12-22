@@ -211,8 +211,8 @@ suite SharedStringsSuite {
             delete xs
             assert.assertEqL(countOf(a), 2, 404)
         }
-        case "a Map shares its keys and values": {
-            string k = "ke" + "y"
+        case "a Map shares its values and its keys of 16 bytes or more": {
+            string k = "a key of 16 " + "bytes or more"
             string v = "va" + "lue"
             Map<string, string> m = new Map<string, string>()
             m.put(k, v)
@@ -222,6 +222,20 @@ suite SharedStringsSuite {
             delete m
             assert.assertEqL(countOf(k), 1, 408)
             assert.assertEqL(countOf(v), 1, 409)
+        }
+        // fly-lang/fly#574: a key of up to 15 bytes is kept in its bucket, with no buffer
+        case "a Map keeps a short key itself: the string given is not shared": {
+            string k = "ke" + "y"
+            Map<string, int> m = new Map<string, int>()
+            m.put(k, 1)
+            assert.assertEqL(countOf(k), 1, 410)
+            assert.assertEqI(m.get("key"), 1, 411)
+            for e in m {
+                assert.assertStr(e.key, "key", 412)
+                assert.assertEqL(countOf(e.key), 1, 413)
+            }
+            delete m
+            assert.assertEqL(countOf(k), 1, 414)
         }
     }
 

@@ -1,10 +1,13 @@
 namespace fly.data
 
+import fly.error.RuntimeError
+
 // The hash table under Map and Set (fly-lang/fly#387): open addressing with linear probing and
 // tombstones, a power-of-two number of buckets, rebuilt when three quarters are not empty: with
 // twice the buckets when keys fill it, with the same number when tombstones do (fly-lang/fly#515),
-// so a search always ends soon at an empty bucket. A Set's table has no block of values
-// (RawTable(false)). flags: 0 empty, 1 taken, 2 tombstone.
+// so a search always ends soon at an empty bucket. The buckets are one block, each a key and then
+// its value (fly-lang/fly#574); a Set's table has keys alone (RawTable(false)). flags: 0 empty,
+// 1 taken, 2 tombstone.
 //
 // Where a key lands, and the order of the buckets, changes from one run to the next: the hash of
 // a number, a string or a struct holds the random seed of the process (fly-lang/fly#327), and the
@@ -21,8 +24,8 @@ namespace fly.data
 // It holds its keys and values as every container of the module does: strings and arrays by one
 // more reference, structs by copy, objects by a reference it never deletes.
 public final class RawTable<K : Hashable<K>, V> {
-    pointer keys
-    pointer vals
+    pointer keys            // the block of the buckets: key, value, key, value
+    pointer vals            // the first value: `keys + kstride`
     pointer flags
     pointer count
     pointer used            // buckets that are not empty: the keys and the tombstones
@@ -74,12 +77,12 @@ public final class RawTable<K : Hashable<K>, V> {
         pointer b = this.lookup(key)
         if b < this.cap {
             V vprobe
-            fly.llvm.slotFreeT(this.vals, b * this.vstride, vprobe)
-            fly.llvm.slotPokeT(this.vals, b * this.vstride, val)
+            fly.llvm.slotFreeT(this.vals, b * this.step(), vprobe)
+            fly.llvm.slotPokeT(this.vals, b * this.step(), val)
             return false
         }
         b = this.insert(key)
-        fly.llvm.slotPokeT(this.vals, b * this.vstride, val)
+        fly.llvm.slotPokeT(this.vals, b * this.step(), val)
         return true
     }
 
@@ -100,7 +103,7 @@ public final class RawTable<K : Hashable<K>, V> {
             fail DataError.NO_KEY, "no such key"
         }
         V res
-        fly.llvm.slotReadT(this.vals, b * this.vstride, res)
+        fly.llvm.slotReadT(this.vals, b * this.step(), res)
         return res
     }
 
@@ -115,10 +118,45 @@ public final class RawTable<K : Hashable<K>, V> {
         V res
         pointer b = this.lookup(key)
         if b < this.cap {
-            fly.llvm.slotReadT(this.vals, b * this.vstride, res)
+            fly.llvm.slotReadT(this.vals, b * this.step(), res)
             return true, res
         }
         return false, res
+    }
+
+    // Gives `key` the value `change` makes of the one it has, with one lookup: `change` gets the
+    // value of the key, or the zero value of `V` when the key is not there, and what it returns is
+    // stored. True when the key is new. When `change` fails the table is as it was. `change` may
+    // not put a key in the table or take one out: the update then fails with
+    // `RuntimeError.CONTAINER_CHANGED`.
+    public bool update(const K key, const (V)(const V) change) {
+        V old
+        if this.vstride == 0 {
+            int vs = 0
+            fly.llvm.slotSizeT(old, vs)
+            this.vstride = vs
+        }
+        pointer b = this.lookup(key)
+        const bool there = b < this.cap
+        if there {
+            fly.llvm.slotReadT(this.vals, b * this.step(), old)
+        }
+        const pointer blockBefore = this.keys
+        const pointer usedBefore = this.used
+        const pointer countBefore = this.count
+        V fresh = change(old)
+        if this.keys != blockBefore || this.used != usedBefore || this.count != countBefore {
+            fail RuntimeError.CONTAINER_CHANGED, "container changed during update"
+        }
+        if there {
+            V vprobe
+            fly.llvm.slotFreeT(this.vals, b * this.step(), vprobe)
+            fly.llvm.slotPokeT(this.vals, b * this.step(), fresh)
+            return false
+        }
+        b = this.insert(key)
+        fly.llvm.slotPokeT(this.vals, b * this.step(), fresh)
+        return true
     }
 
     // Takes `key` and its value out. True when the key was there.
@@ -127,11 +165,10 @@ public final class RawTable<K : Hashable<K>, V> {
         if b >= this.cap {
             return false
         }
-        K kprobe
-        fly.llvm.slotFreeT(this.keys, b * this.kstride, kprobe)
+        this.keyDrop(this.keys, b)
         if this.values {
             V vprobe
-            fly.llvm.slotFreeT(this.vals, b * this.vstride, vprobe)
+            fly.llvm.slotFreeT(this.vals, b * this.step(), vprobe)
         }
         fly.llvm.ptrPokeByte(this.flags, b, 2)
         this.count = this.count - 1
@@ -149,7 +186,7 @@ public final class RawTable<K : Hashable<K>, V> {
             byte fl = 0
             fly.llvm.ptrByteAt(this.flags, i, fl)
             if fl == 1 {
-                fly.llvm.slotReadT(this.keys, i * this.kstride, k)
+                k = this.keyGet(this.keys, i)
                 out.add(k)
             }
             i = i + 1
@@ -166,7 +203,7 @@ public final class RawTable<K : Hashable<K>, V> {
             byte fl = 0
             fly.llvm.ptrByteAt(this.flags, i, fl)
             if fl == 1 {
-                fly.llvm.slotReadT(this.vals, i * this.vstride, v)
+                fly.llvm.slotReadT(this.vals, i * this.step(), v)
                 out.add(v)
             }
             i = i + 1
@@ -177,21 +214,20 @@ public final class RawTable<K : Hashable<K>, V> {
     // Takes every key and value out and gives the storage back: the table is empty, as a new one.
     public void clear() {
         if this.keys != 0 {
-            K kprobe
             V vprobe
             pointer i = 0
             while i < this.cap {
                 byte fl = 0
                 fly.llvm.ptrByteAt(this.flags, i, fl)
                 if fl == 1 {
-                    fly.llvm.slotFreeT(this.keys, i * this.kstride, kprobe)
+                    this.keyDrop(this.keys, i)
                     if this.values {
-                        fly.llvm.slotFreeT(this.vals, i * this.vstride, vprobe)
+                        fly.llvm.slotFreeT(this.vals, i * this.step(), vprobe)
                     }
                 }
                 i = i + 1
             }
-            this.freeBlocks(this.keys, this.vals, this.flags, this.cap)
+            this.freeBlocks(this.keys, this.flags)
         }
         this.keys = 0
         this.vals = 0
@@ -216,9 +252,9 @@ public final class RawTable<K : Hashable<K>, V> {
             byte fl = 0
             fly.llvm.ptrByteAt(this.flags, i, fl)
             if fl == 1 {
-                fly.runtime.obj_mark_slot(walk, this.keys + i * this.kstride, 0)
+                fly.runtime.obj_mark_slot(walk, this.keys + i * this.step(), 0)
                 if this.values {
-                    fly.runtime.obj_mark_slot(walk, this.vals + i * this.vstride, 1)
+                    fly.runtime.obj_mark_slot(walk, this.vals + i * this.step(), 1)
                 }
             }
             i = i + 1
@@ -242,6 +278,52 @@ public final class RawTable<K : Hashable<K>, V> {
         return m & (this.cap - 1)
     }
 
+    // ── the key of a bucket ──────────────────────────────────────────────────
+    // The four methods below are the only code that touches the key of a bucket, in
+    // the block `block` of this table or of the one it replaces. For a string key the
+    // compiler gives them another body (CodeGenIntrinsics.keySlot, fly-lang/fly#574):
+    // a key of up to 15 bytes is kept in the 16 bytes of its bucket, where a lookup
+    // compares it, and no buffer is held for it. For every other key they are what
+    // is written here.
+
+    // keyPut — `key` goes in bucket `b`, which holds none.
+    private void keyPut(const pointer block, const pointer b, const K key) {
+        fly.llvm.slotPokeT(block, b * this.step(), key)
+    }
+
+    // keyGet — the key of bucket `b`.
+    private K keyGet(const pointer block, const pointer b) {
+        K k
+        fly.llvm.slotReadT(block, b * this.step(), k)
+        return k
+    }
+
+    // keyIs — is `key` the key of bucket `b`: for a key that is compared where it is
+    // (lookup).
+    private bool keyIs(const pointer block, const pointer b, const K key) {
+        int c = 1
+        fly.llvm.slotCmpT(block, b * this.step(), key, c)
+        return c == 0
+    }
+
+    // keyDrop — the key of bucket `b` is let go.
+    private void keyDrop(const pointer block, const pointer b) {
+        K probe
+        fly.llvm.slotFreeT(block, b * this.step(), probe)
+    }
+
+    // The key of bucket `b`, which holds one: for the iterators of `Map` and `Set`.
+    public K keyAt(const pointer b) {
+        return this.keyGet(this.keys, b)
+    }
+
+    // step — the bytes from a bucket to the next: its key, then its value, to a
+    // multiple of 8. A lookup that finds its key has the value in the same line of
+    // the processor's cache, where two blocks cost a second miss (fly-lang/fly#574).
+    pointer step() {
+        return (this.kstride + this.vstride + 7) & (0 - 8)
+    }
+
     // lookup — the bucket that holds `key`; `cap` when it is not there.
     private pointer lookup(const K key) {
         if this.keys == 0 {
@@ -263,14 +345,12 @@ public final class RawTable<K : Hashable<K>, V> {
             }
             if fl == 1 {
                 if inPlace {
-                    int c = 1
-                    fly.llvm.slotCmpT(this.keys, b * this.kstride, key, c)
-                    if c == 0 {
+                    if this.keyIs(this.keys, b, key) {
                         return b
                     }
                 } else {
                     K e
-                    fly.llvm.slotReadT(this.keys, b * this.kstride, e)
+                    e = this.keyGet(this.keys, b)
                     if e.equals(key) {
                         return b
                     }
@@ -307,7 +387,7 @@ public final class RawTable<K : Hashable<K>, V> {
         if fl == 0 {
             this.used = this.used + 1
         }
-        fly.llvm.slotPokeT(this.keys, b * this.kstride, key)
+        this.keyPut(this.keys, b, key)
         fly.llvm.ptrPokeByte(this.flags, b, 1)
         this.count = this.count + 1
         return b
@@ -327,12 +407,10 @@ public final class RawTable<K : Hashable<K>, V> {
 
     // allocate — empty blocks of `n` buckets.
     private void allocate(const pointer n) {
+        // one block of buckets: a value is beside its key (fly-lang/fly#574)
         pointer nk = 0
-        fly.runtime.buf_alloc(n * this.kstride, nk)
-        pointer nv = 0
-        if this.values {
-            fly.runtime.buf_alloc(n * this.vstride, nv)
-        }
+        fly.runtime.buf_alloc(n * this.step(), nk)
+        pointer nv = nk + this.kstride
         pointer nf = 0
         fly.runtime.buf_alloc(n, nf)
         fly.llvm.memset(nf, 0, n)
@@ -357,15 +435,15 @@ public final class RawTable<K : Hashable<K>, V> {
             byte fl = 0
             fly.llvm.ptrByteAt(oflags, i, fl)
             if fl == 1 {
-                fly.llvm.slotReadT(okeys, i * this.kstride, k)
+                k = this.keyGet(okeys, i)
                 pointer b = this.freeBucket(k)
-                pointer ksrc = okeys + i * this.kstride
-                pointer kdst = this.keys + b * this.kstride
+                pointer ksrc = okeys + i * this.step()
+                pointer kdst = this.keys + b * this.step()
                 pointer knb = this.kstride
                 fly.llvm.memcpy(kdst, ksrc, knb)
                 if this.values {
-                    pointer vsrc = ovals + i * this.vstride
-                    pointer vdst = this.vals + b * this.vstride
+                    pointer vsrc = ovals + i * this.step()
+                    pointer vdst = this.vals + b * this.step()
                     pointer vnb = this.vstride
                     fly.llvm.memcpy(vdst, vsrc, vnb)
                 }
@@ -373,15 +451,13 @@ public final class RawTable<K : Hashable<K>, V> {
             }
             i = i + 1
         }
-        this.freeBlocks(okeys, ovals, oflags, ocap)
+        this.freeBlocks(okeys, oflags)
     }
 
-    // freeBlocks — the blocks of `n` buckets go, not what they hold.
-    private void freeBlocks(const pointer k, const pointer v, const pointer f, const pointer n) {
+    // freeBlocks — the block of the buckets and the block of their flags go, not what
+    // the buckets hold.
+    private void freeBlocks(const pointer k, const pointer f) {
         fly.runtime.buf_free(k)
-        if this.values {
-            fly.runtime.buf_free(v)
-        }
         fly.runtime.buf_free(f)
     }
 
@@ -420,7 +496,7 @@ public final class RawTable<K : Hashable<K>, V> {
             byte fl = 0
             fly.llvm.ptrByteAt(this.flags, i, fl)
             if fl == 1 {
-                fly.llvm.slotReadT(this.keys, i * this.kstride, k)
+                k = this.keyGet(this.keys, i)
                 pointer dist = (i + this.cap - this.home(k)) & (this.cap - 1)
                 if dist > most {
                     most = dist

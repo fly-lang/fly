@@ -109,7 +109,7 @@ public class SetIterator<T : Hashable<T>> : Iterator<T> {
         if this.at >= t.cap {
             fail DataError.EMPTY, "no more elements"
         }
-        fly.llvm.slotReadT(t.keys, this.at * t.kstride, res)
+        res = t.keyAt(this.at)
         this.at = this.at + 1
         this.seek()
         return res
