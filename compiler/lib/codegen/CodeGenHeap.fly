@@ -15,6 +15,20 @@ import fly.data.List
 //   void @__fly_heap_free(ptr object)             obj_free
 //   ptr  @__fly_heap_array(i64 size)              arr_alloc
 //   void @__fly_heap_array_free(ptr buffer)       arr_free
+//   ptr  @__fly_heap_buf(i64 size)                buf_alloc
+//   void @__fly_heap_buf_free(ptr buffer)         arr_free
+//   void @__fly_str_drop(ptr bytes)               str_release
+//
+// The last three are for a string's buffer (fly-lang/fly#567), on a target where
+// each thread has its own words: word 0 is the thread's data blocks, word 1 + c
+// the slot of size class c the thread gave back last and takes again first. A
+// module asks the runtime where a thread's words are once for each thread
+// (thread_words) and keeps the answer (CodeGenModule.threadBlockUse); a runtime
+// that has none answers 1, and every buffer then goes through its calls. The runtime's buf_alloc and arr_free do the same;
+// here it is done where the string is made and let go, with no call. A slot is
+// kept when the gate says a thread may (16), the buffer is in the heap (below
+// 24) and its span is the thread's (104 of the span within the thread's 960
+// bytes of states).
 //
 // They are internal, so the optimizer merges them where it pays and keeps one
 // copy elsewhere. Every check the runtime makes is made here too: the object is
@@ -25,6 +39,7 @@ import fly.data.List
 // program (obj_heap_gate, fetched once into `@__fly_heap_gate`):
 //
 //   0 quick (i32)   4 quick and small arrays in the heap (i32)   8 control block
+//   16 a thread may keep a slot it gives back (i32)   24 the end of the heap
 //
 // The layouts read here are the runtime's (runtime/lib/ObjHeapState.fly): of a
 // small span, 0 kind, 8 slot size, 12 slot count, 16 live, 20 bump index, 24
@@ -42,6 +57,9 @@ public class CodeGenHeap {
     public static const int FREE = 2
     public static const int ARRAY = 3
     public static const int ARRAY_FREE = 4
+    public static const int BUF = 5
+    public static const int BUF_FREE = 6
+    public static const int STR_DROP = 7
 
     // LLVM's integer comparisons
     public static const int EQ = 32
@@ -94,6 +112,15 @@ public class CodeGenHeap {
         if which == CodeGenHeap.ARRAY {
             return "__fly_heap_array"
         }
+        if which == CodeGenHeap.BUF {
+            return "__fly_heap_buf"
+        }
+        if which == CodeGenHeap.BUF_FREE {
+            return "__fly_heap_buf_free"
+        }
+        if which == CodeGenHeap.STR_DROP {
+            return "__fly_str_drop"
+        }
         return "__fly_heap_array_free"
     }
 
@@ -104,6 +131,13 @@ public class CodeGenHeap {
         llvm.getNamedFunction(cgm.getModule(), CodeGenHeap.name(which), known)
         if known != 0 {
             return known
+        }
+        // the function a string is let go with calls the one that gives the
+        // buffer back: that one is built first, not in the middle of this one
+        if which == CodeGenHeap.STR_DROP {
+            if CodeGenHeap.get(cgm, CodeGenHeap.BUF_FREE) == 0 {
+                return 0
+            }
         }
         CodeGenHeap h = new CodeGenHeap(cgm)
         pointer made = h.build(which)
@@ -130,7 +164,7 @@ public class CodeGenHeap {
         } elsif which == CodeGenHeap.BEGIN {
             ps.add(ptrTy)
             ret = i32Ty
-        } elsif which == CodeGenHeap.ARRAY {
+        } elsif which == CodeGenHeap.ARRAY || which == CodeGenHeap.BUF {
             ps.add(i64Ty)
             ret = ptrTy
         } else {
@@ -147,6 +181,9 @@ public class CodeGenHeap {
         pointer f = CodeGenHeap.get(cgm, which)
         string label = ""
         if which == CodeGenHeap.NEW || which == CodeGenHeap.BEGIN || which == CodeGenHeap.ARRAY {
+            label = "heap"
+        }
+        if which == CodeGenHeap.BUF {
             label = "heap"
         }
         pointer v
@@ -472,6 +509,153 @@ public class CodeGenHeap {
     // ── the functions ────────────────────────────────────────────────────────
 
     // build — the function `which`, its body written away from the caller's block.
+    // words — the calling thread's words: asked of the runtime the first time the
+    // thread comes here. To `no` when the runtime has none.
+    pointer words(const pointer no) {
+        pointer cache = this.cgm.threadBlockUse()
+        pointer askBB = this.block("words.ask")
+        pointer haveBB = this.block("words.have")
+        pointer okBB = this.block("words.ok")
+        pointer w0
+        this.llvm.buildLoad2(this.b, this.i64Ty, cache, "", w0)
+        this.branch(this.cmp(CodeGenHeap.EQ, w0, this.c64(0)), askBB, haveBB)
+        this.at(askBB)
+        List<pointer> noTys = new List<pointer>()
+        List<pointer> noArgs = new List<pointer>()
+        pointer w1 = this.runtime("thread_words", this.i64Ty, noTys, noArgs)
+        this.llvm.buildStore(this.b, w1, cache)
+        this.go(haveBB)
+        delete noArgs
+        delete noTys
+        this.at(haveBB)
+        pointer w
+        this.llvm.buildLoad2(this.b, this.i64Ty, cache, "", w)
+        this.branch(this.cmp(CodeGenHeap.EQ, w, this.c64(1)), no, okBB)
+        this.at(okBB)
+        pointer found
+        this.llvm.buildIntToPtr(this.b, w, this.ptrTy, "words", found)
+        return found
+    }
+
+    // buildData — the body of one of the three functions of a string's buffer.
+    void buildData(const int which) {
+        pointer entryBB = this.block("entry")
+        this.at(entryBB)
+        pointer r
+        pointer cast
+        List<pointer> tys = new List<pointer>()
+        List<pointer> args = new List<pointer>()
+        if which == CodeGenHeap.STR_DROP {
+            pointer liveBB = this.block("live")
+            pointer oneBB = this.block("one")
+            pointer manyBB = this.block("many")
+            pointer outBB = this.block("out")
+            pointer bytes = this.param(0)
+            this.branch(this.isNull(bytes), outBB, liveBB)
+            this.at(liveBB)
+            pointer buffer = this.addr(bytes, this.c64(-8))
+            // a count of 1 is the caller's own reference and the only one
+            pointer count = this.load(this.i64Ty, buffer, 0)
+            this.branch(this.cmp(CodeGenHeap.EQ, count, this.c64(1)), oneBB, manyBB)
+            this.at(oneBB)
+            pointer give
+            this.llvm.getNamedFunction(this.cgm.getModule(), CodeGenHeap.name(CodeGenHeap.BUF_FREE), give)
+            args.add(buffer)
+            pointer giveTy = CodeGenHeap.typeOf(this.cgm, CodeGenHeap.BUF_FREE)
+            this.cgm.getCg().buildCallN(this.b, giveTy, give, args, "", cast)
+            this.llvm.buildRetVoid(this.b, r)
+            this.at(manyBB)
+            args.clear()
+            tys.add(this.ptrTy)
+            args.add(bytes)
+            this.cgm.callVoidRt("str_release", tys, args)
+            this.llvm.buildRetVoid(this.b, r)
+            this.at(outBB)
+            this.llvm.buildRetVoid(this.b, r)
+        } elsif which == CodeGenHeap.BUF {
+            pointer sizeBB = this.block("size")
+            pointer lookBB = this.block("look")
+            pointer haveBB = this.block("have")
+            pointer slowBB = this.block("slow")
+            pointer size = this.param(0)
+            pointer g = this.gate()
+            this.branch(this.cmp(CodeGenHeap.UGE, size, this.c64(2049)), slowBB, sizeBB)
+            this.at(sizeBB)
+            pointer cb = this.load(this.ptrTy, g, 8)
+            this.branch(this.isNull(cb), slowBB, lookBB)
+            this.at(lookBB)
+            pointer words = this.words(slowBB)
+            pointer units = this.shr(this.add(size, this.c64(15)), 4)
+            pointer cbyte
+            this.llvm.buildLoad2(this.b, this.i8Ty, this.addr(cb, this.add(units, this.c64(1280))), "", cbyte)
+            pointer c
+            this.llvm.buildZExt(this.b, cbyte, this.i64Ty, "", c)
+            pointer cell = this.addr(words, this.add(this.shl(c, 3), this.c64(8)))
+            pointer kept
+            this.llvm.buildLoad2(this.b, this.i64Ty, cell, "", kept)
+            this.branch(this.cmp(CodeGenHeap.EQ, kept, this.c64(0)), slowBB, haveBB)
+            this.at(haveBB)
+            this.llvm.buildStore(this.b, this.c64(0), cell)
+            this.llvm.buildIntToPtr(this.b, kept, this.ptrTy, "", cast)
+            this.llvm.buildRet(this.b, cast, r)
+            this.at(slowBB)
+            tys.add(this.i64Ty)
+            args.add(size)
+            // a Fly `pointer` is an integer: the types of the runtime's own definition
+            pointer raw = this.cgm.callRt("buf_alloc", this.i64Ty, tys, args)
+            this.llvm.buildIntToPtr(this.b, raw, this.ptrTy, "", cast)
+            this.llvm.buildRet(this.b, cast, r)
+        } else {
+            pointer mayBB = this.block("may")
+            pointer inBB = this.block("in")
+            pointer mineBB = this.block("mine")
+            pointer freeBB = this.block("free")
+            pointer keepBB = this.block("keep")
+            pointer slowBB = this.block("slow")
+            pointer buffer = this.param(0)
+            // the words first: a runtime that has none has a gate of 16 bytes
+            pointer words = this.words(slowBB)
+            pointer g = this.gate()
+            this.branch(this.cmp(CodeGenHeap.EQ, this.load32(g, 16), this.c64(0)), slowBB, mayBB)
+            this.at(mayBB)
+            pointer cb = this.load(this.ptrTy, g, 8)
+            pointer top = this.load(this.i64Ty, g, 24)
+            pointer bufferAt
+            this.llvm.buildPtrToInt(this.b, buffer, this.i64Ty, "", bufferAt)
+            pointer heapAt
+            this.llvm.buildPtrToInt(this.b, cb, this.i64Ty, "", heapAt)
+            pointer inside = this.both(this.cmp(CodeGenHeap.UGE, bufferAt, heapAt),
+                                       this.cmp(CodeGenHeap.ULT, bufferAt, top))
+            this.branch(inside, inBB, slowBB)
+            this.at(inBB)
+            pointer mine
+            this.llvm.buildLoad2(this.b, this.i64Ty, words, "", mine)
+            this.branch(this.cmp(CodeGenHeap.EQ, mine, this.c64(0)), slowBB, mineBB)
+            this.at(mineBB)
+            pointer spanAt = this.both(bufferAt, this.c64(-65536))
+            pointer span
+            this.llvm.buildIntToPtr(this.b, spanAt, this.ptrTy, "", span)
+            pointer state = this.load(this.i64Ty, span, 104)
+            this.branch(this.cmp(CodeGenHeap.ULT, this.sub(state, mine), this.c64(960)), freeBB, slowBB)
+            this.at(freeBB)
+            pointer c = this.load32(span, 4)
+            pointer cell = this.addr(words, this.add(this.shl(c, 3), this.c64(8)))
+            pointer kept
+            this.llvm.buildLoad2(this.b, this.i64Ty, cell, "", kept)
+            this.branch(this.cmp(CodeGenHeap.EQ, kept, this.c64(0)), keepBB, slowBB)
+            this.at(keepBB)
+            this.llvm.buildStore(this.b, bufferAt, cell)
+            this.llvm.buildRetVoid(this.b, r)
+            this.at(slowBB)
+            tys.add(this.ptrTy)
+            args.add(buffer)
+            this.cgm.callVoidRt("arr_free", tys, args)
+            this.llvm.buildRetVoid(this.b, r)
+        }
+        delete args
+        delete tys
+    }
+
     pointer build(const int which) {
         pointer fty = CodeGenHeap.typeOf(this.cgm, which)
         pointer f
@@ -480,6 +664,19 @@ public class CodeGenHeap {
         this.fn = f
         pointer savedLoc = this.cgm.helperEnter()
         pointer callerBB = this.cgm.helperCaller()
+        if which == CodeGenHeap.BUF || which == CodeGenHeap.BUF_FREE || which == CodeGenHeap.STR_DROP {
+            if which == CodeGenHeap.BUF_FREE {
+                // a function of its own: put inside the one that lets a string go,
+                // its only caller, it would make that one too long to go where a
+                // string is let go
+                pointer apart
+                this.llvm.createEnumAttr(this.cgm.getCtx(), "noinline", apart)
+                this.llvm.addFnAttr(f, apart)
+            }
+            this.buildData(which)
+            this.cgm.helperLeave(callerBB, savedLoc)
+            return f
+        }
         pointer entryBB = this.block("entry")
         pointer slowBB = this.block("slow")
         this.at(entryBB)

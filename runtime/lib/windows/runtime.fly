@@ -158,6 +158,7 @@ public void QueryFullProcessImageNameW(const pointer process, const int flags, c
         int out) {}
 public void GetCommandLineW(pointer out) {}
 public void strlen(const pointer s, ulong out) {}
+public void memchr(const pointer s, const int c, const ulong n, pointer out) {}
 // math (libm) — declaration-only externs
 // text <-> double (libc): strtod parses, _gcvt formats with N significant digits.
 // Declaration-only; fly.str goes through the num_* primitives below.

@@ -904,16 +904,16 @@ public bool, string bufReadLine(const BufReader r) {
         if done == false {
             pointer at = r.bufAt()
             pointer n = r.available()
-            pointer k = 0
-            byte b = 0
+            // the C library looks for the end of the line several bytes at a time
+            // (fly-lang/fly#567)
+            ulong size = n
+            pointer hit = 0
+            runtime.memchr(at, 10, size, hit)
+            pointer k = n
             bool found = false
-            while k < n && found == false {
-                llvm.ptrByteAt(at, k, b)
-                if b == 10 {
-                    found = true
-                } else {
-                    k = k + 1
-                }
+            if hit != 0 {
+                k = hit - at
+                found = true
             }
             if k > 0 {
                 if acc == 0 {

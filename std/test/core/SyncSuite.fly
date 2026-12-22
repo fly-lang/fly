@@ -1,6 +1,7 @@
 import fly.sync
 import fly.data.DataError
 import fly.data.Iterator
+import fly.data.Map
 import fly.str
 import fly.os.proc
 import fly.os.time
@@ -1272,6 +1273,69 @@ suite SyncSuite {
             delete g
             assert.assertTrue(sum.get() == 2 * 200 * 125250, 1215)
             delete sum
+        }
+        // fly-lang/fly#567: a thread keeps the slot of each size it gave back last, and
+        // gives them all back when it ends
+        case "threads that end while they keep slots, round after round": {
+            sync.AtomicLong total = new sync.AtomicLong(0)
+            for round in 1..40 {
+                sync.Group g = new sync.Group()
+                for t in 1..4 {
+                    g.spawn(() {
+                        for i in 1..200 {
+                            string small = "s{i}"
+                            string middle = "{small}-{small}-{small}-{small}-{small}-{small}"
+                            string large = "{middle}{middle}{middle}{middle}"
+                            total.add(str.len(small) + str.len(middle) + str.len(large))
+                        }
+                    })
+                }
+                g.wait()
+                delete g
+            }
+            // i from 1 to 200: 9 of 2 bytes, 90 of 3, 101 of 4, each counted 1 + 6 + 24
+            // times, and the 5 and 20 hyphens of the two longer strings
+            long bytes = (9 * 2 + 90 * 3 + 101 * 4) * 31 + 200 * 25
+            assert.assertTrue(total.get() == 40 * 4 * bytes, 1218)
+            delete total
+        }
+        // fly-lang/fly#567: a lookup compares the keys where they are, and counts no
+        // reference of the strings the threads share
+        case "a map of strings looked up by four threads at once": {
+            Map<string, int> m = new Map<string, int>()
+            for i in 0..1999 {
+                m.put("key {i}", i)
+            }
+            sync.AtomicLong sum = new sync.AtomicLong(0)
+            sync.AtomicInt missed = new sync.AtomicInt(0)
+            sync.Group g = new sync.Group()
+            for t in 1..4 {
+                g.spawn(() {
+                    for round in 1..20 {
+                        for i in 0..1999 {
+                            bool found = false
+                            int v = 0
+                            found, v = m.find("key {i}")
+                            if found {
+                                sum.add(v)
+                            } else {
+                                missed.add(1)
+                            }
+                            found, v = m.find("no {i}")
+                            if found {
+                                missed.add(1)
+                            }
+                        }
+                    }
+                })
+            }
+            g.wait()
+            delete g
+            assert.assertEqI(missed.get(), 0, 1216)
+            assert.assertTrue(sum.get() == 4 * 20 * 1999000, 1217)
+            delete sum
+            delete missed
+            delete m
         }
         case "an object deleted by main after another thread deleted it": {
             SyncBox box = new SyncBox()

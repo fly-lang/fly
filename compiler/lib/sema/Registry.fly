@@ -44,8 +44,31 @@ public class Registry {
     Map<string, SemaNameSpace> nsByPath   // dotted path → namespace (avoids ref downcast)
     string packageName                    // the package compiled ("" outside fly build)
     string indirectNs                     // ";ns=pkg;": namespaces it cannot import (fly-lang/fly#416)
+    bool shipping                         // the body of a header's function is being resolved (fly-lang/fly#567)
+    bool shippedUse                       // that body needed an instance nothing else uses
 
     // The default namespace is made here, a child of the global scope, entered there as `default`.
+    // setShipping, isShipping — while the body a header ships for a function is
+    // resolved (fly-lang/fly#567), an instance of a generic that only that body
+    // needs is not made here (SemaClassType.markUsed): the body is then left to
+    // the library, and the program holds the instances its own code uses.
+    public void setShipping(const bool on) {
+        this.shipping = on
+        if on {
+            this.shippedUse = false
+        }
+    }
+    public bool isShipping() {
+        return this.shipping
+    }
+    // noteShippedUse — the body being resolved needed such an instance.
+    public void noteShippedUse() {
+        this.shippedUse = true
+    }
+    public bool hadShippedUse() {
+        return this.shippedUse
+    }
+
     public Registry(const DiagnosticsEngine diags) {
         this.diags = diags
         this.builtinScope = this.createBuiltinScope()
@@ -60,6 +83,8 @@ public class Registry {
         this.nsByPath = new Map<string, SemaNameSpace>()
         this.packageName = ""
         this.indirectNs = ";"
+        this.shipping = false
+        this.shippedUse = false
     }
 
     // setImportRules — see FrontendOptions.setImportRules (fly-lang/fly#416).

@@ -760,6 +760,10 @@ public class CodeGenIntrinsics {
     //                         one, which holds the key of the process already
     //                         (fly-lang/fly#545); false for a class or an
     //                         interface, whose hash() is the program's
+    //   tls_peek(key, out, done)  the calling thread's word `key`, one of its first
+    //                         64, read where the system keeps it, with no call
+    //                         (fly-lang/fly#567): Windows on x86-64, done = true.
+    //                         On every other target nothing is read, done = false.
     //   err_raise(src, out)   the failure in the slot `src` joins the failure
     //                         slot of the function being generated (err_attach);
     //                         out = true. The caller returns right after, and
@@ -772,7 +776,9 @@ public class CodeGenIntrinsics {
         bool isRun = str.equals(fname, "fn_run")
         bool isHeap = str.equals(fname, "arr_heap")
         bool isSeeded = str.equals(fname, "hash_seeded")
-        bool known = isEntry || isRaise || isHeap || isSeeded
+        bool isPeek = str.equals(fname, "tls_peek")
+        bool isBlock = str.equals(fname, "tls_block")
+        bool known = isEntry || isRaise || isHeap || isSeeded || isPeek || isBlock
         if isRun {
             known = true
         }
@@ -825,6 +831,63 @@ public class CodeGenIntrinsics {
             SemaParam seededP = params.get(0)
             pointer seededA = cge.genAddr(args.get(0))
             llvm.buildStore(b, cge.coerce(answer, SemaBuiltin.getBoolType(), seededP.getType()), seededA)
+            return true
+        }
+        if isBlock {
+            // tls_block(out, done): the address of the thread's own 32 words
+            // (CodeGenModule.threadBlock), done = true; nothing and false where
+            // the target has none
+            int have = 0
+            pointer blockG = cgm.threadBlock()
+            if blockG != 0 {
+                have = 1
+                pointer i64b
+                llvm.int64TypeInContext(cgm.getCtx(), i64b)
+                pointer blockV
+                llvm.buildPtrToInt(b, blockG, i64b, "tls.block", blockV)
+                pointer blockA = cge.genAddr(args.get(0))
+                llvm.buildStore(b, blockV, blockA)
+            }
+            pointer i1b
+            llvm.int1TypeInContext(cgm.getCtx(), i1b)
+            pointer haveV
+            llvm.constInt(i1b, have, false, haveV)
+            SemaParam haveP = params.get(1)
+            pointer haveA = cge.genAddr(args.get(1))
+            llvm.buildStore(b, cge.coerce(haveV, SemaBuiltin.getBoolType(), haveP.getType()), haveA)
+            return true
+        }
+        if isPeek {
+            int read = 0
+            if cgm.threadWordsInGs() {
+                read = 1
+                pointer i64w
+                llvm.int64TypeInContext(cgm.getCtx(), i64w)
+                pointer keyV = cge.gen(args.get(0))
+                pointer eight
+                llvm.constInt(i64w, 8, false, eight)
+                pointer scaled
+                llvm.buildMul(b, keyV, eight, "tls.scaled", scaled)
+                pointer first
+                llvm.constInt(i64w, 5248, false, first)             // 0x1480: TlsSlots
+                pointer off
+                llvm.buildAdd(b, scaled, first, "tls.off", off)
+                pointer gsTy
+                llvm.pointerType(i64w, 256, gsTy)                   // address space 256 is GS
+                pointer at
+                llvm.buildIntToPtr(b, off, gsTy, "tls.at", at)
+                pointer word
+                llvm.buildLoad2(b, i64w, at, "tls.word", word)
+                pointer wordA = cge.genAddr(args.get(1))
+                llvm.buildStore(b, word, wordA)
+            }
+            pointer i1p
+            llvm.int1TypeInContext(cgm.getCtx(), i1p)
+            pointer done
+            llvm.constInt(i1p, read, false, done)
+            SemaParam doneP = params.get(2)
+            pointer doneA = cge.genAddr(args.get(2))
+            llvm.buildStore(b, cge.coerce(done, SemaBuiltin.getBoolType(), doneP.getType()), doneA)
             return true
         }
         if isRun {

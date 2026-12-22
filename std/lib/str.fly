@@ -263,8 +263,34 @@ private int indexFrom(const string src, const string sub, const int from) {
     if i < 0 {
         i = 0
     }
+    if ns == 0 {
+        if i <= ss {
+            return i
+        }
+        return -1
+    }
+    // the C library looks for the first byte of `sub` several bytes at a time, and the
+    // rest is compared only where that byte is (fly-lang/fly#567)
+    pointer base = 0
+    llvm.strGetPtr(src, base)
+    pointer rest = 0
+    llvm.strGetPtr(sub, rest)
+    byte firstByte = 0
+    llvm.strByteAt(sub, 0, firstByte)
+    const int first = (int)firstByte & 255
     while i <= ss - ns {
-        if matchesAt(src, sub, ns, i) {
+        pointer hit = 0
+        runtime.memchr(base + i, first, (ulong)(ss - ns - i + 1), hit)
+        if hit == 0 {
+            return -1
+        }
+        i = (int)(hit - base)
+        if ns == 1 {
+            return i
+        }
+        int c = 0
+        llvm.memcmp(hit + 1, rest + 1, (pointer)(ns - 1), c)
+        if c == 0 {
             return i
         }
         i = i + 1
@@ -500,15 +526,19 @@ public string substring(const string src, const int start, const int end) {
         fail RuntimeError.INDEX, "string index out of range"
     }
     int len = end - start
+    // the whole string is the string itself: a string never changes, so it is shared
+    // (fly-lang/fly#567)
+    if len == size {
+        return src
+    }
+    if len == 0 {
+        return res
+    }
     pointer buf = 0
     runtime.str_alloc((ulong)len, buf)
-    byte b = 0
-    int i = 0
-    while i < len {
-        llvm.strByteAt(src, start + i, b)
-        llvm.strPoke(buf, i, b)
-        i = i + 1
-    }
+    pointer from = 0
+    llvm.strGetPtr(src, from)
+    llvm.memcpy(buf, from + start, (pointer)len)
     llvm.strMake(buf, len, res)
     return res
 }

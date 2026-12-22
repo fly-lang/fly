@@ -240,6 +240,36 @@ suite CodeGenSpeedSuite {
         }
     }
 
+    // fly-lang/fly#567: a string's buffer is taken, given back and let go by functions of
+    // the module, which keep for the thread the slot it gave back last
+    void stringTest() {
+        const string src = "
+            string label(const int n) \{ return \"n=\{n\}\" \}
+            void main() \{
+                string t = label(7)
+                fail 1, t
+            \}
+        "
+        case "an optimized module takes and lets go a string's buffer itself": {
+            string ir = speedIR(src, 2)
+            assert.assertTrue(str.contains(ir, "define internal ptr @__fly_heap_buf(i64"), 95)
+            assert.assertTrue(str.contains(ir, "define internal void @__fly_heap_buf_free(ptr"), 96)
+            assert.assertTrue(str.contains(ir, "define internal void @__fly_str_drop(ptr"), 97)
+            // where a thread's words are is asked of the runtime once for each thread
+            assert.assertTrue(str.contains(ir, "@__fly_thread_words = internal thread_local global i64 0"), 98)
+            assert.assertEqI(count(ir, "call i64 @thread_words("), 2, 104)
+            // each calls the runtime for the case it does not do
+            assert.assertEqI(count(ir, "@buf_alloc("), 2, 99)
+            assert.assertEqI(count(ir, "call void @str_release("), 1, 100)
+        }
+        case "without the optimizer the runtime is called each time": {
+            string ir = speedIR(src, 0)
+            assert.assertFalse(str.contains(ir, "__fly_str_drop"), 101)
+            assert.assertFalse(str.contains(ir, "__fly_thread_words"), 102)
+            assert.assertTrue(str.contains(ir, "call void @str_release("), 103)
+        }
+    }
+
     // fly-lang/fly#544: a tag on what the types place: a field by its number, the address
     // and the length of an array, an element of an array of numbers
     void aliasTest() {

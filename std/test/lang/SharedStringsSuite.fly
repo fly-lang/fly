@@ -29,6 +29,18 @@ import fly.data.Map
 // 7xx strings the std builds.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// sharedPair, sharedBoth — a local string returned as the last of two values, and
+// as both of them.
+bool, string sharedPair(const string a) {
+    string made = "{a}{a}"
+    return true, made
+}
+
+string, string sharedBoth(const string a) {
+    string made = "{a}!"
+    return made, made
+}
+
 // countOf — the count of the buffer `s` points at; 0 for the empty {null, 0}.
 // `s` is borrowed: reading it takes no reference.
 long countOf(const string s) {
@@ -418,6 +430,29 @@ suite SharedStringsSuite {
             int[] s = sharedRows(false)
             assert.assertEqI(r[1], 2, 837)
             assert.assertEqI(s[0], 3, 838)
+        }
+        // fly-lang/fly#567: the last value of a return of several values moves too
+        case "the last value of a return of several values is the local itself": {
+            bool ok = false
+            string made = ""
+            ok, made = sharedPair("ab")
+            assert.assertTrue(ok, 869)
+            assert.assertStr(made, "abab", 870)
+            assert.assertEqL(countOf(made), 1, 871)
+            string left = ""
+            string right = ""
+            left, right = sharedBoth("x")
+            assert.assertStr(left, "x!", 872)
+            assert.assertStr(right, "x!", 873)
+            assert.assertEqL(countOf(left), 2, 874)
+            int wrong = 0
+            for i in 1..2000 {
+                ok, made = sharedPair("{i}")
+                if str.equals(made, "{i}{i}") == false {
+                    wrong++
+                }
+            }
+            assert.assertEqI(wrong, 0, 875)
         }
         case "an interpolated literal is one owned buffer": {
             // built in one buffer of its own (fly-lang/fly#390): one owner, so

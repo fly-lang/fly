@@ -78,6 +78,8 @@ public class CodeGenModule {
     CodeGenDebug dbg              // DWARF line tables (--debug-symbols); null otherwise
     bool machO                    // the target emits Mach-O (set by configureTarget)
     bool windowsTarget            // the target is Windows (set by configureTarget)
+    bool gsWords                  // a thread's words are read through GS: Windows on x86-64
+    bool runtimeHere              // this module holds functions of the runtime (set by generate)
     // fly-lang/fly#317: the failure check after each call to a known Fly function,
     // one entry per check: the function holding it (null in a module helper), the
     // callee, the branch on the code, and whether its failing side returns.
@@ -183,6 +185,8 @@ public class CodeGenModule {
         this.coverage = null
         this.machO = false
         this.windowsTarget = false
+        this.gsWords = false
+        this.runtimeHere = false
         this.name = name
         this.itableFn = 0
         this.itableFnTy = 0
@@ -436,12 +440,18 @@ public class CodeGenModule {
         btys.add(i64t)
         List<pointer> bargs = new List<pointer>()
         bargs.add(total)
-        // a Fly `pointer` is an integer: the types of the runtime's own definition
-        pointer rawI = this.callRt("buf_alloc", i64t, btys, bargs)
+        pointer raw
+        if this.optimized() && this.runtimeHere == false && this.threadBlockUse() != 0 {
+            // the slot of that size the thread gave back last, taken with no call
+            // (fly-lang/fly#567)
+            raw = CodeGenHeap.call(this, CodeGenHeap.BUF, bargs)
+        } else {
+            // a Fly `pointer` is an integer: the types of the runtime's own definition
+            pointer rawI = this.callRt("buf_alloc", i64t, btys, bargs)
+            llvm.buildIntToPtr(this.builder, rawI, this.types.ptrType(), "sbuf.raw", raw)
+        }
         delete bargs
         delete btys
-        pointer raw
-        llvm.buildIntToPtr(this.builder, rawI, this.types.ptrType(), "sbuf.raw", raw)
         pointer one
         llvm.constInt(i64t, 1, false, one)
         llvm.buildStore(this.builder, one, raw)
@@ -801,7 +811,13 @@ public class CodeGenModule {
         tys.add(this.types.ptrType())
         List<pointer> args = new List<pointer>()
         args.add(dataPtr)
-        this.callVoidRt("str_release", tys, args)
+        if this.optimized() && this.runtimeHere == false && this.threadBlockUse() != 0 {
+            // the last reference gives the buffer back with no call when the thread
+            // can keep it (fly-lang/fly#567)
+            CodeGenHeap.call(this, CodeGenHeap.STR_DROP, args)
+        } else {
+            this.callVoidRt("str_release", tys, args)
+        }
         delete args
         delete tys
     }
@@ -1094,6 +1110,14 @@ public class CodeGenModule {
     // non-METHOD entries of getBodies() (methods are in bodies too).
     public void generate(const Registry reg) {
         List<SemaFunctionBase> bodies = reg.getBodies()
+        // the runtime's own module defines what the short ways of a string's buffer
+        // call, with the types of its own definitions: it calls them as before
+        this.runtimeHere = false
+        for known in bodies {
+            if this.isRuntimeCABIDef(known) {
+                this.runtimeHere = true
+            }
+        }
         // the stores the wipe calls check (fly-lang/fly#431): a library cannot
         // know its program, a program checks when it has a `wipe` of its own;
         // known before the first routine that stores (the static initializers)
@@ -1268,6 +1292,32 @@ public class CodeGenModule {
         while gb < tplClasses.size() {
             CodeGenClass.emitGenericStaticMethods(this, tplClasses.get(gb))
             gb = gb + 1
+        }
+
+        // 2d) the functions a header ships with their bodies (fly-lang/fly#567): the
+        // body of each one this module calls is compiled for the optimizer to put
+        // where the call is, and no code of it stays in this object (available
+        // externally): every call left is to the library's function. One whose
+        // body calls another brings that one in, at the next turn.
+        bool shippedMore = true
+        while shippedMore {
+            shippedMore = false
+            int sj = 0
+            while sj < bodies.size() {
+                SemaFunctionBase sf = bodies.get(sj)
+                if this.shippedBody(sf) {
+                    pointer used
+                    this.cg.getLLVM().getFirstUse(sf.getLlvmFn(), used)
+                    pointer made
+                    this.cg.getLLVM().getFirstBasicBlock(sf.getLlvmFn(), made)
+                    if used != 0 && made == 0 {
+                        this.genBody(sf)
+                        this.cg.getLLVM().setLinkage(sf.getLlvmFn(), 1)
+                        shippedMore = true
+                    }
+                }
+                sj = sj + 1
+            }
         }
 
         // what the static fields need before `main`: every body is there, so the
@@ -6326,12 +6376,97 @@ public class CodeGenModule {
     // from `ti`, and record what the rest of the codegen asks about the target
     // (Mach-O, Windows, pointer width). After this the emitted .ll carries
     // `target triple` and `target datalayout` lines; before, the module had neither.
+    // shippedBody — is `fn` a function of a header that comes with its body, to be
+    // compiled here for the optimizer alone: a plain function (not a method, not a
+    // template, not one of the runtime), in an optimized build with no coverage
+    // marks and no debug information, which belong to the library's own code.
+    public bool shippedBody(const SemaFunctionBase fn) {
+        if fn.isFromHeader() == false || fn.getBody() == null || this.isMethod(fn) || fn.isBodyLeft() {
+            return false
+        }
+        if this.hasTypeParamSignature(fn) || this.isRuntimeCABIDef(fn) || fn.isWipe() || fn.isWait() {
+            return false
+        }
+        if fn.getLlvmFn() == 0 {
+            return false
+        }
+        return this.optimized() && this.coverage == null && this.dbg == null
+    }
+
+    // threadBlock — 32 words of the calling thread's own, all zero when the thread
+    // starts, for the runtime's heap (tls_block, fly-lang/fly#567): a thread-local
+    // variable of this module, reached with one instruction through the thread's
+    // register (initial exec). 0 on a target where the runtime keeps the system's
+    // word: Windows and macOS for now.
+    public pointer threadBlock() {
+        if this.machO || this.windowsTarget {
+            return 0
+        }
+        LLVM llvm = this.cg.getLLVM()
+        pointer existing
+        llvm.getNamedGlobal(this.module, "fly.thread.block", existing)
+        if existing != 0 {
+            return existing
+        }
+        pointer i64t
+        llvm.int64TypeInContext(this.ctx, i64t)
+        pointer blockTy
+        llvm.arrayType(i64t, 32, blockTy)
+        pointer g
+        llvm.addGlobal(this.module, blockTy, "fly.thread.block", g)
+        llvm.setThreadLocal(g, true)
+        llvm.setThreadLocalMode(g, 3)
+        pointer zeros
+        llvm.constNull(blockTy, zeros)
+        llvm.setInitializer(g, zeros)
+        llvm.setLinkage(g, 8)                                   // internal
+        llvm.setAlignment(g, 8)
+        return g
+    }
+
+    // threadBlockUse — where a module other than the runtime's keeps, for each
+    // thread, the address of that thread's 32 words: `@__fly_thread_words`, a
+    // thread-local i64 of the module, 0 until the thread asked the runtime
+    // (thread_words), then the address, or 1 when the runtime has no such words
+    // (one built by a compiler that does not make them: the seed's). The short
+    // ways of a string's buffer read the words through it (CodeGenHeap). 0 on a
+    // target that has none.
+    public pointer threadBlockUse() {
+        if this.machO || this.windowsTarget {
+            return 0
+        }
+        LLVM llvm = this.cg.getLLVM()
+        pointer existing
+        llvm.getNamedGlobal(this.module, "__fly_thread_words", existing)
+        if existing != 0 {
+            return existing
+        }
+        pointer i64t
+        llvm.int64TypeInContext(this.ctx, i64t)
+        pointer g
+        llvm.addGlobal(this.module, i64t, "__fly_thread_words", g)
+        llvm.setThreadLocal(g, true)
+        pointer none
+        llvm.constInt(i64t, 0, false, none)
+        llvm.setInitializer(g, none)
+        llvm.setLinkage(g, 8)                                   // internal
+        llvm.setAlignment(g, 8)
+        return g
+    }
+
+    // threadWordsInGs — on this target the first 64 words of a thread (TlsAlloc) are in
+    // the block of the thread that GS points to, at 0x1480: tls_peek reads them there.
+    public bool threadWordsInGs() {
+        return this.gsWords
+    }
+
     public void configureTarget(const TargetInfo ti) {
         LLVM llvm = this.cg.getLLVM()
         llvm.setTarget(this.module, ti.getTripleStr())
         Triple tt = tripleParse(ti.getTripleStr())
         this.machO = tt.isOSBinFormatMachO()
         this.windowsTarget = tt.isOSWindows()
+        this.gsWords = tt.isOSWindows() && str.equals(tt.getArchName(), "x86_64")
         delete tt
         llvm.setDataLayout(this.module, ti.getDataLayout())
         // Make pointer lowering follow this target's pointer width.

@@ -177,6 +177,47 @@ suite HeaderGenTypeSuite {
             assert.assertTrue(str.contains(h, "public int get() nofail"), 503)
             assert.assertFalse(str.contains(h, "put() nofail"), 504)
         }
+        // fly-lang/fly#567: a short public function of a module of Fly's own goes with
+        // its body, for a program's optimizer to put it where it is called
+        case "a short function of a fly module goes with its body": {
+            string src = "namespace fly.hgshort\n\npublic int twice(const int n) \{\n    return n + n\n\}\n"
+            string h = genHeader("hg_fx_short", src)
+            assert.assertTrue(str.contains(h, "public int twice(const int n)"), 601)
+            assert.assertTrue(str.contains(h, "return n + n"), 602)
+        }
+        case "a function that names something private goes without its body": {
+            string src = "namespace fly.hgpriv\n\nprivate int half(const int n) \{\n    return n / 2\n\}\n\npublic int quarter(const int n) \{\n    return half(half(n))\n\}\n"
+            string h = genHeader("hg_fx_priv", src)
+            assert.assertTrue(str.contains(h, "public int quarter(const int n)"), 603)
+            assert.assertFalse(str.contains(h, "half(half(n))"), 604)
+        }
+        case "a module of a program's own library keeps its declarations alone": {
+            string src = "namespace hg.own\n\npublic int twice(const int n) \{\n    return n + n\n\}\n"
+            string h = genHeader("hg_fx_own", src)
+            assert.assertTrue(str.contains(h, "public int twice(const int n)"), 605)
+            assert.assertFalse(str.contains(h, "return n + n"), 606)
+        }
+        case "the prefix of an import of fly.llvm is written in full": {
+            string src = "namespace fly.hgfull\n\nimport fly.llvm\n\npublic int size(const string s) \{\n    int n = 0\n    llvm.strSize(s, n)\n    return n\n\}\n"
+            string h = genHeader("hg_fx_full", src)
+            assert.assertTrue(str.contains(h, "    fly.llvm.strSize(s, n)"), 607)
+        }
+        case "a function that names a generic with its arguments goes without its body": {
+            string src = "namespace fly.hginst\n\nimport fly.data.List\n\npublic int none() \{\n    List<int> l = new List<int>()\n    delete l\n    return 0\n\}\n\npublic bool less(const int a, const int b) \{\n    return a < b\n\}\n"
+            string h = genHeader("hg_fx_inst", src)
+            assert.assertFalse(str.contains(h, "new List<int>()"), 610)
+            assert.assertTrue(str.contains(h, "return a < b"), 611)
+        }
+        case "a function of more than 24 lines goes without its body": {
+            string body = ""
+            for i in 1..30 {
+                body = str.concat(body, "    n = n + {i}\n")
+            }
+            string src = "namespace fly.hglong\n\npublic int sum(int n) \{\n{body}    return n\n\}\n"
+            string h = genHeader("hg_fx_long", src)
+            assert.assertTrue(str.contains(h, "public int sum(int n)"), 608)
+            assert.assertFalse(str.contains(h, "n = n + 7"), 609)
+        }
         case "a module with generics still ships ONE .fly.h, bodies inside": {
             // The template bodies must travel for monomorphization, but they
             // travel INSIDE the header: `.fly.h` is the only textual file a lib

@@ -249,6 +249,12 @@ public final class RawTable<K : Hashable<K>, V> {
         }
         pointer b = this.home(key)
         pointer probed = 0
+        // a number, a string or a struct is compared where it is in its bucket: reading
+        // a string out of the bucket to call equals() would count a reference and give
+        // it back at every bucket on the way (fly-lang/fly#567). The compiler answers
+        // as in home(); the equals() of a class is the program's and is called.
+        bool inPlace = false
+        fly.runtime.hash_seeded(inPlace)
         while probed < this.cap {
             byte fl = 0
             fly.llvm.ptrByteAt(this.flags, b, fl)
@@ -256,10 +262,18 @@ public final class RawTable<K : Hashable<K>, V> {
                 return this.cap
             }
             if fl == 1 {
-                K e
-                fly.llvm.slotReadT(this.keys, b * this.kstride, e)
-                if e.equals(key) {
-                    return b
+                if inPlace {
+                    int c = 1
+                    fly.llvm.slotCmpT(this.keys, b * this.kstride, key, c)
+                    if c == 0 {
+                        return b
+                    }
+                } else {
+                    K e
+                    fly.llvm.slotReadT(this.keys, b * this.kstride, e)
+                    if e.equals(key) {
+                        return b
+                    }
                 }
             }
             b = (b + 1) & (this.cap - 1)

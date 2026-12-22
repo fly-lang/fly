@@ -5507,6 +5507,13 @@ util.fly:2:13: warning[header-private]: private 'helper' is shipped as readable 
 
 Its symbol carries the file name.
 
+The headers of the standard library also carry the body of each short public
+function that names nothing private (`str.len`, `str.byteAt`): an optimized
+program compiles the body to put it where the function is called, as it does
+a generic's, and calls the library's function everywhere else. Nothing a
+program does changes with it. The headers of other libraries declare their
+functions without a body.
+
 **No modifier, checked by the compiler.** A function or a type (class, struct,
 interface, enum) declared outside a class without a modifier is visible in its
 **namespace**: every file of that namespace can use it, with no import

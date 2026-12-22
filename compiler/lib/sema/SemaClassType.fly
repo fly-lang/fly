@@ -361,6 +361,11 @@ public class SemaClassType : SemaType {
         if this.usedFlag {
             return
         }
+        // only the body a header ships needs it: not a use (Registry.setShipping)
+        if this.pendingReg != null && this.pendingReg.isShipping() {
+            this.pendingReg.noteShippedUse()
+            return
+        }
         // an instance named in a template's body on its abstract T (`new
         // Node<T>()` in List<T>, fly-lang/fly#383) is never used: it has no code
         int ai = 0

@@ -479,6 +479,40 @@ suite OsIoSuite {
             delete br
             delete r
         }
+        // fly-lang/fly#567: the end of a line is looked for several bytes at a time
+        case "bufReadLine finds a line end at every place, in a small buffer and in a large one": {
+            string p = "fly_io_brl4.txt"
+            string text = ""
+            for n in 0..40 {
+                text += str.repeat("x", n)
+                text += "\n"
+            }
+            fs.writeBytes(p, text, 420)
+            ulong[] sizes = {16, 4096}
+            for size in sizes {
+                File file = fs.open(p)
+                Reader r = io.fileReader(file)
+                BufReader br = io.readerNew(r, size)
+                bool more = false
+                string line = ""
+                int wrong = 0
+                for n in 0..40 {
+                    more, line = io.bufReadLine(br)
+                    if more == false || str.equals(line, str.repeat("x", n)) == false {
+                        wrong++
+                    }
+                }
+                assert.assertEqI(wrong, 0, 652)
+                more, line = io.bufReadLine(br)
+                assert.assertFalse(more, 653)
+                assert.assertEmpty(line, 654)
+                io.bufClose(br)
+                delete file
+                delete br
+                delete r
+            }
+            fs.del(p)
+        }
     }
 
     // ── copy / copyN between a Reader and a Writer ───────────────────────────

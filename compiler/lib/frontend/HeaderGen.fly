@@ -556,7 +556,15 @@ public class HeaderGen {
             ei = ei + 1
         }
 
-        // public free functions
+        // public free functions. A short one goes with its body (fly-lang/fly#567):
+        // a program that calls it compiles the body too and its optimizer puts it
+        // where the call is, as it does a generic's; the library keeps the function
+        // for every other caller. Not in a module with generics, whose templates
+        // already bring their own private helpers.
+        string shortSrc = ""
+        if HeaderGen.hasGenericDecl(m) == false && HeaderGen.shipsBodies(m) {
+            shortSrc = quiet.readStr(str.concat(stem, ".fly"))
+        }
         int fi = 0
         while fi < nodes.size() {
             ASTNode nd = nodes.get(fi)
@@ -568,6 +576,10 @@ public class HeaderGen {
                 if f.getFunctionKind() == ASTFunctionKind.F_FUNCTION && f.getTypeParams().size() == 0 {
                     if HeaderGen.hasModifier(f.getModifiers(), ASTModifierKind.MOD_PUBLIC) {
                         h = str.concat(h, HeaderGen.funcSig(f))
+                        string shortBody = HeaderGen.shortBody(m, f, shortSrc)
+                        if str.isEmpty(shortBody) == false {
+                            h = "{h} {shortBody}"
+                        }
                         h = str.concat(h, lf)
                     }
                 }
@@ -1034,6 +1046,140 @@ public class HeaderGen {
             h = str.concat(h, lf)
         }
         return h
+    }
+
+    // shipsBodies — may the short functions of `m` go into its header with their
+    // bodies. Not those of the runtime and of the bridges: their names are the C
+    // names of what they call.
+    static bool shipsBodies(const ASTModule m) {
+        ASTNameSpace ns = m.getNameSpace()
+        if ns == null {
+            return false
+        }
+        string name = ""
+        for part in ns.getNames() {
+            if str.isEmpty(name) == false {
+                name = str.concat(name, ".")
+            }
+            name = str.concat(name, part.getName())
+        }
+        if str.equals(name, "fly.runtime") || str.equals(name, "fly.llvm") || str.startsWith(name, "fly.bridge") {
+            return false
+        }
+        // the compiler and the driver are libraries of Fly's own programs alone
+        if str.startsWith(name, "fly.compiler") || str.startsWith(name, "fly.driver") {
+            return false
+        }
+        return str.startsWith(name, "fly.")
+    }
+
+    // importsPlain — does `m` import the namespace `first.second` itself, with no
+    // alias: its last name is then the prefix of the calls.
+    static bool importsPlain(const ASTModule m, const string first, const string second) {
+        for imp in m.getImports() {
+            List<ASTName> names = imp.getNames()
+            if names.size() == 2 && imp.isWildcard() == false && imp.getAlias().size() == 0 {
+                if str.equals(names.get(0).getName(), first) && str.equals(names.get(1).getName(), second) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    // shortBody — the body of `f` as its source `src` writes it, braces included,
+    // when it can go into the header: 24 lines at most, no `wipe` and no `wait`,
+    // nothing in it named like a declaration of the module that is not public
+    // (a private helper, a private type), which a program could not reach, and no
+    // generic named with its arguments (`List<string>`): the program that reads
+    // the header would make that instance for itself, called or not. The
+    // prefixes `llvm.` and `runtime.` are written in full: the program that
+    // compiles the body may have a namespace of that name. "" otherwise, and when
+    // the source is not at hand.
+    static string shortBody(const ASTModule m, const ASTFunction f, const string src) {
+        ASTBlockStmt body = f.getBody()
+        if body == null || str.isEmpty(src) || f.isWipe() || f.isWait() {
+            return ""
+        }
+        const int from = body.getLoc().getOffset()
+        const int to = f.getEndLoc().getOffset()
+        if from <= 0 || to <= from || to >= str.len(src) {
+            return ""
+        }
+        if HeaderGen.charAt(src, from) != 123 || HeaderGen.charAt(src, to) != 125 {
+            return ""
+        }
+        string text = str.substring(src, from, to + 1)
+        if str.count(text, "\n") > 24 {
+            return ""
+        }
+        if HeaderGen.namesInstance(text) {
+            return ""
+        }
+        for nd in m.getNodes() {
+            string name = HeaderGen.declName(nd)
+            if str.isEmpty(name) == false && HeaderGen.isPublicDecl(nd) == false {
+                if HeaderGen.containsWord(text, name) {
+                    return ""
+                }
+            }
+        }
+        // `llvm` and `runtime` in the body are the two imports, or the body stays
+        for prefix in {"llvm", "runtime"} {
+            if HeaderGen.containsWord(text, prefix) {
+                if HeaderGen.importsPlain(m, "fly", prefix) == false {
+                    return ""
+                }
+                text = HeaderGen.fullPrefix(text, "{prefix}.", "fly.{prefix}.")
+            }
+        }
+        return text
+    }
+
+    // namesInstance — does `text` name a generic with its arguments: a `<` right
+    // after a name and right before a name or a `(` (`List<string>`,
+    // `Map<(int)(int), T>`). A comparison is written with spaces around it.
+    static bool namesInstance(const string text) {
+        const int n = str.len(text)
+        int i = 1
+        while i < n - 1 {
+            if HeaderGen.charAt(text, i) == 60 {
+                const int after = HeaderGen.charAt(text, i + 1)
+                if charinfo.isIdentifierBody(HeaderGen.charAt(text, i - 1)) {
+                    if charinfo.isIdentifierBody(after) || after == 40 {
+                        return true
+                    }
+                }
+            }
+            i = i + 1
+        }
+        return false
+    }
+
+    // fullPrefix — `text` with every `brief` that starts a name (nothing of a name
+    // and no dot before it) written as `full`.
+    static string fullPrefix(const string text, const string brief, const string full) {
+        string out = ""
+        int from = 0
+        bool found = false
+        int at = 0
+        found, at = str.findFrom(text, brief, from)
+        while found {
+            bool starts = at == 0
+            if starts == false {
+                const int before = HeaderGen.charAt(text, at - 1)
+                starts = charinfo.isIdentifierBody(before) == false && before != 46
+            }
+            out = str.concat(out, str.substring(text, from, at))
+            if starts {
+                out = str.concat(out, full)
+            } else {
+                out = str.concat(out, brief)
+            }
+            from = at + str.len(brief)
+            found, at = str.findFrom(text, brief, from)
+        }
+        return str.concat(out, str.substring(text, from, str.len(text)))
     }
 
     // templatesText — the template half of the header: every generic declaration

@@ -72,6 +72,7 @@ public void mmap(const pointer addr, const ulong len, const int prot, const int 
 public void mprotect(const pointer addr, const ulong len, const int prot, int out) {}
 public void munmap(const pointer addr, const ulong len, int out) {}
 public void strlen(const pointer s, ulong out) {}
+public void memchr(const pointer s, const int c, const ulong n, pointer out) {}
 public void __error(pointer out) {}         // the address of this thread's errno
 public void _NSGetExecutablePath(const pointer buf, const pointer bufsize, int out) {}
 public void _NSGetArgc(pointer out) {}

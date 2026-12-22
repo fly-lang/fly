@@ -25,6 +25,7 @@ public class SemaFunctionBase : SemaNode {
     string namespaceName
     List<SemaLocalVar> localVars
     bool fromHeader          // declared in a preloaded .fly.h (external — no body emitted)
+    bool bodyLeft            // its header ships a body that is left to the library (fly-lang/fly#567)
     Symbol declSymbol        // the module-scope FUNCTION symbol (param types filled in the signature phase)
     SemaBlockStmt body
     pointer llvmFn       // CodeGen back-pointer: the LLVM function (null until codegen'd)
@@ -52,6 +53,7 @@ public class SemaFunctionBase : SemaNode {
         this.localVars = new List<SemaLocalVar>()
         this.namespaceName = ""
         this.fromHeader = false
+        this.bodyLeft = false
         this.llvmFn = 0
         this.llvmFnType = 0
         this.outParamCount = 0
@@ -200,6 +202,14 @@ public class SemaFunctionBase : SemaNode {
     }
     public bool isFromHeader() {
         return this.fromHeader
+    }
+    // isBodyLeft — the body its header ships is not compiled by this program: it
+    // needs an instance of a generic that nothing of the program uses.
+    public bool isBodyLeft() {
+        return this.bodyLeft
+    }
+    public void setBodyLeft(const bool left) {
+        this.bodyLeft = left
     }
 
     // asClassMethod — narrow to SemaClassMethod (null on the base; the method

@@ -57,6 +57,7 @@ public void munmap(const pointer addr, const ulong len, int out) {}
 public void sigaction(const int sig, const pointer act, const pointer old, int out) {}
 public void sigaltstack(const pointer ss, const pointer old, int out) {}
 public void strlen(const pointer s, ulong out) {}
+public void memchr(const pointer s, const int c, const ulong n, pointer out) {}
 public void __errno_location(pointer out) {}         // the address of this thread's errno
 // process / threads
 public void fork(int out) {}

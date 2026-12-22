@@ -2546,6 +2546,18 @@ public class LLVM {
         delete lib
     }
 
+    // How a thread-local variable is reached: 1 general dynamic, 2 local dynamic,
+    // 3 initial exec, 4 local exec.
+    public void setThreadLocalMode(const pointer global, const int mode) {
+        // LLVMSetThreadLocalMode(GlobalVar, LLVMThreadLocalMode) = (ptr, int)
+        PtrIntArgs a = new PtrIntArgs()
+        a.a = global
+        a.n = mode
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMSetThreadLocalMode", a)
+        delete lib
+    }
+
     // constIntToPtr — LLVMConstIntToPtr(ConstantVal, ToType): a constant pointer
     // from an integer constant (the test-context sentinel `inttoptr(i64 1)`).
     public void constIntToPtr(const pointer constVal, const pointer toType, pointer v) {
