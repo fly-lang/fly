@@ -6396,12 +6396,9 @@ public class CodeGenModule {
     // threadBlock — 32 words of the calling thread's own, all zero when the thread
     // starts, for the runtime's heap (tls_block, fly-lang/fly#567): a thread-local
     // variable of this module, reached with one instruction through the thread's
-    // register (initial exec). 0 on a target where the runtime keeps the system's
-    // word: Windows and macOS for now.
+    // register (initial exec on ELF; on Windows through the thread's own table of
+    // such variables; on macOS through the function the system gives for each).
     public pointer threadBlock() {
-        if this.machO || this.windowsTarget {
-            return 0
-        }
         LLVM llvm = this.cg.getLLVM()
         pointer existing
         llvm.getNamedGlobal(this.module, "fly.thread.block", existing)
@@ -6429,12 +6426,8 @@ public class CodeGenModule {
     // thread-local i64 of the module, 0 until the thread asked the runtime
     // (thread_words), then the address, or 1 when the runtime has no such words
     // (one built by a compiler that does not make them: the seed's). The short
-    // ways of a string's buffer read the words through it (CodeGenHeap). 0 on a
-    // target that has none.
+    // ways of a string's buffer read the words through it (CodeGenHeap).
     public pointer threadBlockUse() {
-        if this.machO || this.windowsTarget {
-            return 0
-        }
         LLVM llvm = this.cg.getLLVM()
         pointer existing
         llvm.getNamedGlobal(this.module, "__fly_thread_words", existing)
