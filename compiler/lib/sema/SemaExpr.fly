@@ -7,6 +7,7 @@ import fly.compiler.sema.SemaType
 import fly.compiler.sema.SemaCall
 import fly.compiler.sema.SemaBinary
 import fly.compiler.sema.SemaUnary
+import fly.compiler.sema.SemaTernary
 import fly.compiler.sema.SemaFuncRef
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -129,6 +130,11 @@ public class SemaExpr : SemaNode {
         return null
     }
     public SemaUnary asUnary() {
+        return null
+    }
+    // asTernary — the narrowing check looks into the branches of `c ? a : b`
+    // (fly-lang/fly#570)
+    public SemaTernary asTernary() {
         return null
     }
 

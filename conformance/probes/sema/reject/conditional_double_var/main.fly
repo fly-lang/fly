@@ -1,0 +1,7 @@
+float pick(const bool c, const double d) {
+    float f = c ? 1.5 : d
+    return f
+}
+
+void main() {
+}

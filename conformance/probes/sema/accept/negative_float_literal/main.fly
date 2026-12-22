@@ -1,0 +1,46 @@
+// A negated floating-point literal goes into a `float` with no cast, in every place
+// a value is stored (fly-lang/fly#569).
+struct P {
+    float x
+}
+
+class C {
+    float v = -1.5
+}
+
+float half(const float x) {
+    return x / (float)2.0
+}
+
+float minus() {
+    return -2.5
+}
+
+float paren() {
+    return (-(2.5))
+}
+
+float twice() {
+    return - -2.5
+}
+
+float big() {
+    return -1e3
+}
+
+void main() {
+    float g = -3.5
+    P p = {x = -0.5}
+    float[2] arr
+    arr[0] = -0.25
+    C o = new C()
+    float sum = g + p.x + arr[0] + o.v + half(-1.5) + minus() + paren() + twice() + big()
+    delete o
+    if sum != -1009.0 {
+        fail 1, "negated float literals"
+    }
+    short s = - -5
+    if s != 5 {
+        fail 2, "a literal negated twice"
+    }
+}

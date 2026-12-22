@@ -673,13 +673,19 @@ bool any = !items     // items == 0
 `!` gives a `bool` whatever its operand: `!n` on an `int` is a `bool`, not an `int`.
 
 The rule is the same wherever a value is stored: a declaration, an assignment,
-a field, a `return`, and every **argument** of a call, which is stored into its
-parameter. A variable passed to a non-`const` (out) parameter is checked the
+a compound assignment (`b += n` stores `n` into `b` as `b = n` would: with a
+`byte b` and an `int n` it needs `b = (byte)(b + n)`; the count of `<<=` and `>>=`
+is not stored and takes any integer), a field, a `return`, and every **argument**
+of a call, which is stored into its parameter. A variable passed to a non-`const` (out) parameter is checked the
 other way round, since the callee writes the parameter back into it.
 
 A **literal** needs no cast when its value fits the target: `byte b = 200`,
-`uint u = 5`, `take(4096)` for a `ulong` parameter, `float f = 1.5`.
-`uint u = -1` and `byte c = 300` are errors.
+`uint u = 5`, `take(4096)` for a `ulong` parameter, `float f = 1.5`. A negated
+literal is a literal: `short s = -5`, `float g = -1.5`, `half(-0.5)` for a `float`
+parameter. So is a conditional whose two branches go into the target with no
+cast: `byte b = c ? 1 : 2`, `float f = c ? 1.5 : -2.5`. `uint u = -1`,
+`byte c = 300`, `byte b = c ? 1 : 300` and, with a `double d`, `float f = c ? 1.5 : d`
+are errors. A compound assignment takes a literal that fits: `b += 1`, `f += 0.5`.
 
 **Values that are not numbers.** An object or a struct is never a number, and a
 number is never one of them: storing one into the other is an error, a `pointer`

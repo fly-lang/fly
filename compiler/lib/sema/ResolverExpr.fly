@@ -268,9 +268,11 @@ public class ResolverExpr {
                     if right != null {
                         checkNullValue(r, node.getOpLocation(), left.getType(), right)
                         checkAssignTypes(r, node.getOpLocation(), left.getType(), right.getType())
-                        // narrowing applies to a plain `=`; a compound `a += b`
-                        // computes in the assignee's own type by definition
-                        if node.isCompoundAssign() == false {
+                        // a compound `a += b` stores `a + b` into `a`: `b` goes in as with
+                        // `=` (fly-lang/fly#571). A shift count is not stored.
+                        bool shifts = bk == ASTBinaryKind.OP_BINARY_ASSIGN_SHIFT_L
+                            || bk == ASTBinaryKind.OP_BINARY_ASSIGN_SHIFT_R
+                        if shifts == false {
                             checkNarrowing(r, node.getOpLocation(), left.getType(), right)
                         }
                     }
@@ -344,13 +346,11 @@ public class ResolverExpr {
             }
         }
         if inner != null {
-            // `-5` is still a constant for the narrowing check: re-record the
-            // literal under the unary that negates it.
+            // `-5` and `-1.5` are still constants for the narrowing check: re-record
+            // the literal under the unary that negates it (`- -5` is 5 again).
             if uk == ASTUnaryKind.OP_UNARY_NEG {
                 if inner == r.getLitExpr() {
-                    if r.isLitNeg() == false {
-                        r.noteLiteral(u, r.getLitRaw(), true)
-                    }
+                    r.noteLiteral(u, r.getLitRaw(), r.isLitNeg() == false)
                 }
             }
             if uk == ASTUnaryKind.OP_UNARY_NEG {
@@ -527,12 +527,21 @@ public class ResolverExpr {
         SemaExpr trueE = ResolverFunctionValue.arm(r, te)
         bool tLit = trueE != null && trueE == r.getLitExpr()
         bool tNeg = r.isLitNeg()
+        string tRaw = ""
+        if tLit {
+            tRaw = r.getLitRaw()
+        }
         ASTExpr fe = node.getFalseExpr()
         SemaExpr falseE = ResolverFunctionValue.arm(r, fe)
         bool fLit = falseE != null && falseE == r.getLitExpr()
         bool fNeg = r.isLitNeg()
+        string fRaw = ""
+        if fLit {
+            fRaw = r.getLitRaw()
+        }
         ResolverFunctionValue.bindArms(r, trueE, te.getLoc(), falseE, fe.getLoc())
         SemaTernary t = SemaBuilder.CreateTernary(node, cond, trueE, falseE)
+        t.setArmLiterals(tRaw, tNeg, fRaw, fNeg)
         if trueE != null && falseE != null {
             checkTernaryNull(r, node.getLoc(), trueE, falseE)
             checkTernaryTypes(r, node.getLoc(), trueE.getType(), falseE.getType(), tLit, tNeg, fLit, fNeg)
@@ -1324,12 +1333,15 @@ public string qualifiedName(const SemaType t) {
 // stored into a number type of equal or higher rank, never a lower one. Without
 // it `int n = aLong` compiled and silently kept the low 32 bits.
 //
-// Two constants are exempt, because their value is known to fit:
+// Constants are exempt when their value is known to fit:
 //   - an INTEGER LITERAL whose value fits the target (`byte b = 200`,
 //     `short s = -5`, `uint x = 3144134277`) — literals are typed int/long by
 //     default, so every small-typed initializer would otherwise need a cast;
-//   - a FLOAT LITERAL stored into a `float` (`float f = 1.5`): literals are
-//     typed double, and rounding a written constant is not a hidden loss.
+//   - a FLOAT LITERAL stored into a `float` (`float f = 1.5`, `float g = -1.5`,
+//     fly-lang/fly#569): literals are typed double, and rounding a written constant
+//     is not a hidden loss;
+//   - a conditional whose two branches are exempt or fit (`byte b = c ? 1 : 2`,
+//     fly-lang/fly#570).
 // Everything else that loses range needs an explicit cast, which checkCastTypes
 // accepts across the whole numeric group. A `bool` target is not a number and is
 // left to checkAssignTypes.
@@ -1340,16 +1352,59 @@ public void checkNarrowing(const Resolver r, const SourceLocation loc, const Sem
     if rhsExpr == null {
         return
     }
-    SemaType rhs = rhsExpr.getType()
-    if rhs == null {
+    string raw = ""
+    bool neg = false
+    if rhsExpr == r.getLitExpr() {
+        raw = r.getLitRaw()
+        neg = r.isLitNeg()
+    }
+    int v = narrowVerdict(lhs, rhsExpr, raw, neg)
+    if v == 0 {
         return
+    }
+    SemaType rhs = rhsExpr.getType()
+    if v == 2 {
+        r.diagStr2(loc, DiagID.lossy_conversion, rhs.getName(), lhs.getName())
+        return
+    }
+    r.diagStr2(loc, DiagID.narrowing, rhs.getName(), lhs.getName())
+}
+
+// narrowVerdict — what storing `e` into `lhs` gives: 0 nothing, 1 a narrowing error,
+// 2 a lossy-conversion warning. `raw` holds the digits of `e` when it is a literal
+// ("" when it is none), `neg` whether the literal is negated. A conditional gives
+// the worse verdict of its two branches.
+int narrowVerdict(const SemaType lhs, const SemaExpr e, const string raw, const bool neg) {
+    if e == null {
+        return 0
+    }
+    SemaType rhs = e.getType()
+    if rhs == null {
+        return 0
     }
     if lhs.isNumber() == false {
-        return
+        return 0
     }
     if rhs.isNumber() == false {
-        return
+        return 0
     }
+    SemaTernary t = e.asTernary()
+    if t != null {
+        SemaExpr te = t.getTrueExpr()
+        SemaExpr fe = t.getFalseExpr()
+        if te != null && fe != null {
+            int a = narrowVerdict(lhs, te, t.getTrueLit(), t.isTrueNeg())
+            int b = narrowVerdict(lhs, fe, t.getFalseLit(), t.isFalseNeg())
+            if a == 1 || b == 1 {
+                return 1
+            }
+            if a == 2 || b == 2 {
+                return 2
+            }
+            return 0
+        }
+    }
+    bool lit = str.isEmpty(raw) == false
     int lr = lhs.getRank()
     int rr = rhs.getRank()
     // An integer into a floating type is implicit but may round: a float holds 24
@@ -1364,46 +1419,38 @@ public void checkNarrowing(const Resolver r, const SourceLocation loc, const Sem
         if lr > 320 {
             mbits = 53
         }
-        if ibits > mbits && rhsExpr != r.getLitExpr() {
-            r.diagStr2(loc, DiagID.lossy_conversion, rhs.getName(), lhs.getName())
+        if ibits > mbits && lit == false {
+            return 2
         }
-        return
+        return 0
     }
     // A signed value into an unsigned type has no counterpart when it is negative
     // (`uint u = -1` is 4294967295): it needs a cast, whatever the ranks, unless it
     // is a literal that fits. `pointer` is exempt: address arithmetic.
     if lhs.isInteger() && rhs.isInteger() {
         if isSignedInt(rhs) && isPlainUnsignedInt(lhs) {
-            if rhsExpr == r.getLitExpr() {
-                if intLiteralFits(r.getLitRaw(), r.isLitNeg(), lr) {
-                    return
-                }
+            if lit && intLiteralFits(raw, neg, lr) {
+                return 0
             }
-            r.diagStr2(loc, DiagID.narrowing, rhs.getName(), lhs.getName())
-            return
+            return 1
         }
     }
     if lr >= rr {
-        return
+        return 0
     }
-
     bool bothInt = lhs.isInteger() && rhs.isInteger()
     if bothInt {
-        if rhsExpr == r.getLitExpr() {
-            if intLiteralFits(r.getLitRaw(), r.isLitNeg(), lr) {
-                return
-            }
+        if lit && intLiteralFits(raw, neg, lr) {
+            return 0
         }
-    } else {
-        if rhsExpr.getKind() == SemaKind.VALUE {
-            bool lFloat = lhs.isInteger() == false
-            bool rFloat = rhs.isInteger() == false
-            if lFloat && rFloat {
-                return
-            }
+    } elsif e.getKind() == SemaKind.VALUE || lit {
+        bool lFloat = lhs.isInteger() == false
+        bool rFloat = rhs.isInteger() == false
+        if lFloat && rFloat {
+            return 0
         }
     }
-    r.diagStr2(loc, DiagID.narrowing, rhs.getName(), lhs.getName())
+    return 1
 }
 
 // intLiteralFits — does the decimal literal `raw` (negated when `neg`) fit an

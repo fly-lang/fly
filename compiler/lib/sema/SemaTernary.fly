@@ -14,6 +14,13 @@ public class SemaTernary : SemaExpr {
     SemaExpr cond
     SemaExpr trueExpr
     SemaExpr falseExpr
+    // the digits of a branch that is a literal ("" when it is none) and whether it is
+    // negated: the narrowing check takes a branch that fits as a literal does
+    // (fly-lang/fly#570)
+    string trueLit = ""
+    bool trueNeg
+    string falseLit = ""
+    bool falseNeg
 
     public SemaTernary(const ASTTernary ternaryAst, const SemaExpr cond,
                        const SemaExpr trueExpr, const SemaExpr falseExpr, const SemaType type) {
@@ -35,6 +42,27 @@ public class SemaTernary : SemaExpr {
     }
     public SemaExpr getFalseExpr() {
         return this.falseExpr
+    }
+    public void setArmLiterals(const string tLit, const bool tNeg, const string fLit, const bool fNeg) {
+        this.trueLit = tLit
+        this.trueNeg = tNeg
+        this.falseLit = fLit
+        this.falseNeg = fNeg
+    }
+    public string getTrueLit() {
+        return this.trueLit
+    }
+    public bool isTrueNeg() {
+        return this.trueNeg
+    }
+    public string getFalseLit() {
+        return this.falseLit
+    }
+    public bool isFalseNeg() {
+        return this.falseNeg
+    }
+    public SemaTernary asTernary() {
+        return this
     }
     public void accept(const SemaVisitor v) {
         v.visit(this)
