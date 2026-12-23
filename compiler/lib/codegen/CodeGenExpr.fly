@@ -95,6 +95,14 @@ public class CodeGenExpr : SemaVisitor {
                            // the call passes last (fly-lang/fly#378)
     SemaLocalVar movedVar  // `return x`: the local whose reference moves into the
                            // return slot, neither retained nor released (fly-lang/fly#369)
+    SemaCall frameNew      // in the frame twin of a method (CodeGenModule.frameTwin): the `new` it
+                           // returns, built at frameAt and not in the heap (fly-lang/fly#597)
+    pointer frameAt
+    SemaCall frameCall     // the call of iterator() that a for-in makes through such a twin:
+    pointer frameFn        // frameFn, of type frameTy, takes the storage frameSlot as one
+    pointer frameTy        // more argument (CodeGenClass.frameIterator)
+    pointer frameSlot
+    bool frameUsed         // that call was made through the twin
     bool failCleanup       // emitting the cleanup of a failure's exit (emitFailCleanup)
     bool returnCleanup     // emitting the cleanup of a `return` (emitReturnCleanup)
     List<HeldTemp> temps   // the temporary values held here, in the order they were made
@@ -140,6 +148,13 @@ public class CodeGenExpr : SemaVisitor {
         this.lastArray = null
         this.lastArrayLen = 0
         this.callValue = 0
+        this.frameNew = null
+        this.frameAt = 0
+        this.frameCall = null
+        this.frameFn = 0
+        this.frameTy = 0
+        this.frameSlot = 0
+        this.frameUsed = false
         this.failCleanup = false
         this.returnCleanup = false
         this.temps = new List<HeldTemp>()
@@ -439,6 +454,58 @@ public class CodeGenExpr : SemaVisitor {
     // failReturns — does a failure raised here leave the function? Not into a
     // `handle` nor to a suite case's end; through a relay block, when the exit
     // the relay goes on to does (fly-lang/fly#317).
+    public SemaCall getFrameNew() {
+        return this.frameNew
+    }
+
+    public pointer getFrameAt() {
+        return this.frameAt
+    }
+
+    public void setFrameNew(const SemaCall made, const pointer at) {
+        this.frameNew = made
+        this.frameAt = at
+    }
+
+    public SemaCall getFrameCall() {
+        return this.frameCall
+    }
+
+    public pointer getFrameFn() {
+        return this.frameFn
+    }
+
+    public pointer getFrameTy() {
+        return this.frameTy
+    }
+
+    public pointer getFrameSlot() {
+        return this.frameSlot
+    }
+
+    public void setFrameCall(const SemaCall call, const pointer fn, const pointer ty, const pointer slot) {
+        this.frameCall = call
+        this.frameFn = fn
+        this.frameTy = ty
+        this.frameSlot = slot
+        this.frameUsed = false
+    }
+
+    public void markFrameUsed() {
+        this.frameUsed = true
+    }
+
+    // endFrameCall — the call of iterator() is generated: was it made through the twin?
+    public bool endFrameCall() {
+        bool used = this.frameUsed
+        this.frameCall = null
+        this.frameFn = 0
+        this.frameTy = 0
+        this.frameSlot = 0
+        this.frameUsed = false
+        return used
+    }
+
     public bool failReturns() {
         if this.handleSafe != 0 {
             return this.relayReturns
@@ -1062,7 +1129,8 @@ public class CodeGenExpr : SemaVisitor {
             return false
         }
         if v.isDeleteAtExit() {
-            return true
+            // one in this frame has nothing to delete (fly-lang/fly#597)
+            return v.isInFrame() == false
         }
         SemaClassType vsc = CodeGenOwn.structOf(v.getType())
         if vsc != null {
@@ -1105,7 +1173,9 @@ public class CodeGenExpr : SemaVisitor {
                 }
                 // the iterator of a `for … in` goes with its loop (fly-lang/fly#394)
                 if v.isDeleteAtExit() {
-                    this.emitIteratorDelete(v)
+                    if v.isInFrame() == false {
+                        this.emitIteratorDelete(v)
+                    }
                     continue
                 }
                 // A struct local releases what its members own (fly-lang/fly#324).

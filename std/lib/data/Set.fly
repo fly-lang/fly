@@ -82,12 +82,14 @@ public class Set<T : Hashable<T>> : Iterable<T> {
 // one, and `for … in` uses it.
 public class SetIterator<T : Hashable<T>> : Iterator<T> {
     Set<T> set
+    RawTable<T, bool> table // the set's own table, which it keeps for its whole life
     pointer at              // the next occupied bucket, or cap at the end
     pointer seen
 
     // A new iterator at the first element of `set`. It walks the set itself, not a copy.
     public SetIterator(const Set<T> set) {
         this.set = set
+        this.table = set.table
         this.at = 0
         this.seen = set.mods
         this.seek()
@@ -97,7 +99,7 @@ public class SetIterator<T : Hashable<T>> : Iterator<T> {
     // the set changed since the iterator was made.
     public bool hasNext() {
         this.check()
-        return this.at < this.set.table.cap
+        return this.at < this.table.cap
     }
 
     // The next element; the iterator moves past it. Past the end it fails with `DataError.EMPTY`,
@@ -105,7 +107,7 @@ public class SetIterator<T : Hashable<T>> : Iterator<T> {
     public T next() {
         this.check()
         T res
-        RawTable<T, bool> t = this.set.table
+        RawTable<T, bool> t = this.table
         if this.at >= t.cap {
             fail DataError.EMPTY, "no more elements"
         }
@@ -117,7 +119,7 @@ public class SetIterator<T : Hashable<T>> : Iterator<T> {
 
     // seek — move `at` to the first occupied bucket from where it is.
     private void seek() {
-        RawTable<T, bool> t = this.set.table
+        RawTable<T, bool> t = this.table
         while this.at < t.cap {
             byte fl = 0
             fly.llvm.ptrByteAt(t.flags, this.at, fl)

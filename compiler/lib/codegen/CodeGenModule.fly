@@ -95,6 +95,14 @@ public class CodeGenModule {
     List<int> grpLen
     List<int> grpNofail       // 1: every function of the group is `nofail`
     List<SemaFunctionBase> grpFns
+    // the frame twins of the methods a for-in calls for an iterator it keeps in its own
+    // frame (frameTwin, fly-lang/fly#597): by name, and the ones whose body is still to
+    // be generated
+    Map<string, pointer> twinFns
+    List<SemaClassType> twinCls
+    List<SemaClassMethod> twinOf
+    List<SemaCall> twinNew
+    List<pointer> twinInto
     Map<string, pointer> layBase   // the layout of a class's base class, by the address of its own
     Map<string, int> laySlots      // how many of its first fields are the base's
     Map<string, int> grpMemo  // the group of a class's slot or destructors, -1 = open
@@ -162,6 +170,11 @@ public class CodeGenModule {
         this.grpFns = new List<SemaFunctionBase>()
         this.grpNofail = new List<int>()
         this.grpMemo = new Map<string, int>()
+        this.twinFns = new Map<string, pointer>()
+        this.twinCls = new List<SemaClassType>()
+        this.twinOf = new List<SemaClassMethod>()
+        this.twinNew = new List<SemaCall>()
+        this.twinInto = new List<pointer>()
         this.layBase = new Map<string, pointer>()
         this.laySlots = new Map<string, int>()
         this.shpTypes = new List<SemaFunctionType>()
@@ -1333,6 +1346,9 @@ public class CodeGenModule {
             }
         }
 
+        // 2e) the frame twins the bodies asked for (fly-lang/fly#597)
+        this.emitFrameTwins()
+
         // what the static fields need before `main`: every body is there, so the
         // libraries they use and the order of their files are known
         this.statics.noteUsedLibraries(this, reg)
@@ -1756,6 +1772,63 @@ public class CodeGenModule {
             }
         }
         a.setInferredKeeps(keeps)
+    }
+
+    // frameTwinType — the type of the frame twin of `m`: the method's own, and the
+    // address of the storage last.
+    public pointer frameTwinType(const SemaClassMethod m) {
+        LLVM llvm = this.cg.getLLVM()
+        pointer voidTy
+        llvm.voidTypeInContext(this.ctx, voidTy)
+        List<pointer> ps = new List<pointer>()
+        pointer n = m.getParams().size() + 3        // failure slot, this, the storage
+        pointer i = 0
+        while i < n {
+            ps.add(this.types.ptrType())
+            i = i + 1
+        }
+        pointer ty
+        this.cg.functionTypeN(voidTy, ps, false, ty)
+        delete ps
+        return ty
+    }
+
+    // frameTwin — the frame twin of the method `m` of `cls`, whose whole body is
+    // `return made`, a `new X(…)`: the same body in a function of this object alone
+    // that builds the X in the storage its last parameter gives, and returns that
+    // address. A for-in whose iterator nothing else can reach calls it in place of `m`
+    // (CodeGenClass.frameIterator). Declared at the first call, its body generated
+    // after the others (emitFrameTwins).
+    public pointer frameTwin(const SemaClassType cls, const SemaClassMethod m, const SemaCall made,
+            const pointer ty) {
+        string name = str.concat(CodeGenClass.methodMangle(this, cls, m), ".frame")
+        if this.twinFns.has(name) {
+            return this.twinFns.get(name)
+        }
+        pointer f
+        this.cg.getLLVM().addFunction(this.module, name, ty, f)
+        this.cg.getLLVM().setLinkage(f, 8)
+        this.ownSlots(f, m.getParams(), 2)
+        this.twinFns.put(name, f)
+        this.twinCls.add(cls)
+        this.twinOf.add(m)
+        this.twinNew.add(made)
+        this.twinInto.add(f)
+        return f
+    }
+
+    // emitFrameTwins — the bodies of the twins asked for so far.
+    void emitFrameTwins() {
+        pointer i = 0
+        while i < this.twinInto.size() {
+            CodeGenClass.genMethodBodyIn(this, this.twinCls.get(i), this.twinOf.get(i), this.twinInto.get(i),
+                    this.twinNew.get(i))
+            i = i + 1
+        }
+        this.twinCls.clear()
+        this.twinOf.clear()
+        this.twinNew.clear()
+        this.twinInto.clear()
     }
 
     // noteLayout — the layout `ty` of a class starts with the `slots` fields of `base`,
@@ -7185,6 +7258,11 @@ public class CodeGenModule {
         delete this.grpFns
         delete this.grpNofail
         delete this.grpMemo
+        delete this.twinFns
+        delete this.twinCls
+        delete this.twinOf
+        delete this.twinNew
+        delete this.twinInto
         delete this.layBase
         delete this.laySlots
         delete this.shpTypes

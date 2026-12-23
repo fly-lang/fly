@@ -131,6 +131,8 @@ public class Resolver : ASTVisitor {
     // (takeThisReceiver), and what is left is reported (reportThisValues).
     bool thisWatch
     List<ASTIdentifier> thisValues
+    // In any other method the same watch only notes it on the method
+    // (SemaFunctionBase.usesThisAsValue, fly-lang/fly#597).
 
     // Field initializers wait until every class has its members: an initializer
     // may call a method declared after it, in its own class or in another
@@ -275,6 +277,14 @@ public class Resolver : ASTVisitor {
     }
     public void setThisWatch(const bool on) {
         this.thisWatch = on
+    }
+
+    // takeThisValues — were there uses of `this` as a value since the watch began? They
+    // are forgotten.
+    public bool takeThisValues() {
+        bool any = this.thisValues.size() > 0
+        this.thisValues.clear()
+        return any
     }
 
     // noteThis — a `this` just resolved as a name, while watching.

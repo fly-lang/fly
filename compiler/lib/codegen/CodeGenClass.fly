@@ -1331,11 +1331,19 @@ public class CodeGenClass {
     // genMethodBody — entry + prologue (err=param0; this gets its own alloca from
     // param1; params from param2 are by-pointer) + body + ret void.
     public static void genMethodBody(const CodeGenModule cgm, const SemaClassType cls, const SemaClassMethod m) {
+        genMethodBodyIn(cgm, cls, m, m.getLlvmFn(), null)
+    }
+
+    // genMethodBodyIn — the body of `m` in the function `into`: its own, or its frame
+    // twin (CodeGenModule.frameTwin), where the `new` it returns, `frameNew`, is built in
+    // the storage the last parameter gives (fly-lang/fly#597).
+    public static void genMethodBodyIn(const CodeGenModule cgm, const SemaClassType cls, const SemaClassMethod m,
+            const pointer into, const SemaCall frameNew) {
         CodeGenLLVM cg = cgm.getCg()
         LLVM llvm = cg.getLLVM()
         CodeGenType types = cgm.getTypes()
         pointer b = cgm.getBuilder()
-        pointer f = m.getLlvmFn()
+        pointer f = into
 
         // Methods (incl. the constructor) of a GENERIC-CLASS specialization (List<string>,
         // Map<string,int>, …) can be emitted by multiple self-host objects (a program AND
@@ -1344,14 +1352,14 @@ public class CodeGenClass {
         // comdat makes the dedup real on COFF too (no weak defs there).
         // An instance of a generic method (fly-lang/fly#385) is made in every
         // object that calls it, the same way.
-        if cls.getGenericTemplate() != null || m.isGenericInstance() {
+        if frameNew == null && (cls.getGenericTemplate() != null || m.isGenericInstance()) {
             llvm.setLinkage(f, 6)
             cgm.setWeakComdat(f, methodMangle(cgm, cls, m))
         }
         // a `wipe` method (fly-lang/fly#430): the body in an internal function,
         // the method the wrapper around it (CodeGenModule.emitWipeWrapper)
         pointer wipeOuter = 0
-        if (m.isWipe() || m.isWait()) && m.getBody() != null {
+        if frameNew == null && (m.isWipe() || m.isWait()) && m.getBody() != null {
             wipeOuter = f
             string bodyName = str.concat(methodMangle(cgm, cls, m), ".wipe")
             llvm.addFunction(cgm.getModule(), bodyName, m.getLlvmFnType(), f)
@@ -1444,6 +1452,11 @@ public class CodeGenClass {
                 cge.setReturnSlotArg(params.get(ri).getLlvmAlloca())
             }
             ri = ri + 1
+        }
+        if frameNew != null {
+            pointer at
+            llvm.getParam(f, (int)params.size() + 2, at)
+            cge.setFrameNew(frameNew, at)
         }
         CodeGenTrace.emitEnter(cgm, cge, cls, m)
         if cgm.getCoverage() != null {
@@ -1611,9 +1624,14 @@ public class CodeGenClass {
         if isStruct == false {
             headerClass = cls.isFromHeader()
         }
+        // the iterator a for-in keeps in its own frame: the caller's storage
+        // (genMethodBodyIn, fly-lang/fly#597)
+        bool framed = cge.getFrameNew() == node
         pointer obj
         if isStruct {
             llvm.buildAlloca(b, structTy, "sobj", obj)
+        } elsif framed {
+            obj = cge.getFrameAt()
         } else {
             obj = allocObject(cge, cls, structTy)
         }
@@ -1724,7 +1742,7 @@ public class CodeGenClass {
         cge.setHandleDepth(savedDepth)
         cge.setHandleTemps(savedTemps)
         if failBB != 0 {
-            emitFailedNew(cge, cls, obj, isStruct, failBB)
+            emitFailedNew(cge, cls, obj, isStruct || framed, failBB)
         }
         // `new CLang("libm.so")` → register the -lm linker flag (bridge)
         if CodeGenBridge.isCLangClass(cls) {
@@ -1947,9 +1965,19 @@ public class CodeGenClass {
         }
 
         pointer fnTy = fn.getLlvmFnType()
-        if guarded {
-            // every class below `cls` is known here: nothing else can be in the table
-            bool only = looped == false && cls.getClassKind() == SemaClassKind.CLASS && cgm.dynamicBelow(cls) >= 0
+        // every class below `cls` is known here: nothing else can be in the table
+        bool only = looped == false && cls.getClassKind() == SemaClassKind.CLASS && cgm.dynamicBelow(cls) >= 0
+        if cge.getFrameCall() == node && (direct || (guarded && only)) {
+            // the iterator of a for-in, built in this frame: the twin of the method,
+            // which takes the storage last (frameIterator, fly-lang/fly#597)
+            if guarded {
+                frameGuard(cge, fnPtr, likely, argAddrs)
+            }
+            argAddrs.add(cge.getFrameSlot())
+            pointer fv
+            cg.buildCallN(b, cge.getFrameTy(), cge.getFrameFn(), argAddrs, "", fv)
+            cge.markFrameUsed()
+        } elsif guarded {
             pointer tv = CodeGenClass.guardedCall(cge, fnTy, fnPtr, likely, argAddrs, only)
             cgm.ownArgs(tv, mParams, 2)
         } else {
@@ -2046,6 +2074,167 @@ public class CodeGenClass {
         return tv
     }
 
+    // frameGuard — before a call by name that guardedCall does not make: when the table
+    // of the object does not hold `likely`, it holds the stop of a deleted object, which
+    // is called and does not return.
+    static void frameGuard(const CodeGenExpr cge, const pointer found, const pointer likely,
+            const List<pointer> args) {
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        CodeGenLLVM cg = cge.getCgm().getCg()
+        pointer same
+        llvm.buildICmp(b, 32, found, likely, "known", same)
+        pointer knownBB = cge.newBlock("call.known")
+        pointer tableBB = cge.newBlock("call.table")
+        pointer br
+        llvm.buildCondBr(b, same, knownBB, tableBB, br)
+        cge.setTerminated(true)
+        cge.position(tableBB)
+        List<pointer> two = new List<pointer>()
+        two.add(args.get(0))
+        two.add(args.get(1))
+        pointer sv
+        cg.buildCallN(b, cge.getCgm().dropFnTy(), found, two, "", sv)
+        cge.getCgm().markCold(sv)
+        delete two
+        pointer u
+        llvm.buildUnreachable(b, u)
+        cge.setTerminated(true)
+        cge.position(knownBB)
+    }
+
+    // frameIterator — before the call `init` of iterator() that a for-in makes for its
+    // hidden iterator `v`: can the iterator be in the frame of this function, and not
+    // in the heap (fly-lang/fly#597)? It can when
+    //   - the call reaches one method and no other (reachesOnly) whose whole body is
+    //     `return new X(…)` (soleNew);
+    //   - nothing but the loop can reach an X: no method of X or of its base classes
+    //     gives `this` to anything (SemaFunctionBase.usesThisAsValue), and their bodies
+    //     are all here to say so;
+    //   - X has no destructor to run.
+    // Then the storage is a slot of this frame, and the call is made to the method's
+    // frame twin (CodeGenModule.frameTwin), which builds the object there. The loop's
+    // two calls go by name (readIterator), so the optimizer follows the iterator's
+    // fields as values, and nothing is taken from the heap or given back.
+    public static void frameIterator(const CodeGenExpr cge, const SemaLocalVar v, const SemaExpr init) {
+        v.setInFrame(false)
+        CodeGenModule cgm = cge.getCgm()
+        if cgm.optimized() == false || cgm.getCoverage() != null {
+            return
+        }
+        SemaCall made = soleNew(init)
+        if made == null {
+            return
+        }
+        if reachesOnly(cgm, init) == false {
+            return
+        }
+        SemaClassType x = made.getType().asClass()
+        if keepsItself(x) == false {
+            return
+        }
+        SemaClassMethod m = init.asCall().getFunction().asClassMethod()
+        if m.isWipe() || m.isWait() || m.isStatic() {
+            return
+        }
+        if x.getLlvmStructType() == 0 {
+            declareStruct(cgm, x)
+        }
+        pointer slot
+        cge.getLLVM().buildAlloca(cge.getBuilder(), x.getLlvmStructType(), "it.frame", slot)
+        pointer ty = cgm.frameTwinType(m)
+        pointer fn = cgm.frameTwin(m.getClass(), m, made, ty)
+        cge.setFrameCall(init.asCall(), fn, ty, slot)
+    }
+
+    // soleNew — the `new X(…)` that is all the body of the method the call `init` names
+    // does: `return new X(…)` and nothing else. Null for any other body, and for one
+    // that is not here.
+    static SemaCall soleNew(const SemaExpr init) {
+        SemaCall call = init.asCall()
+        if call == null || call.getFunction() == null {
+            return null
+        }
+        SemaBlockStmt body = call.getFunction().getBody()
+        if body == null {
+            return null
+        }
+        // a `return e` is two statements: the value into the return slot, then the return
+        List<SemaStmt> content = body.getContent()
+        if content.size() != 2 {
+            return null
+        }
+        SemaExpr given = content.get(0).returned()
+        if given == null {
+            return null
+        }
+        SemaCall made = given.asCall()
+        if made == null {
+            return null
+        }
+        if made.isNew() == false {
+            return null
+        }
+        SemaClassType c = made.getType().asClass()
+        if c == null {
+            return null
+        }
+        if c.getClassKind() != SemaClassKind.CLASS {
+            return null
+        }
+        return made
+    }
+
+    // keepsItself — can an object of the class `x` be reached only by who made it, and
+    // go without a destructor?
+    static bool keepsItself(const SemaClassType x) {
+        if x.isFromHeader() {
+            return false
+        }
+        List<SemaFunctionBase> ds = new List<SemaFunctionBase>()
+        CodeGenModule.addDestructorChain(x, ds)
+        bool plain = ds.size() == 0
+        delete ds
+        return plain && keepsThis(x)
+    }
+
+    // keepsThis — no method of `c` or of a class above it gives `this` to anything.
+    static bool keepsThis(const SemaClassType c) {
+        if c.isFromHeader() {
+            return false
+        }
+        // a generic method has a body for each instance: not looked at
+        if c.getGenericMethods().size() > 0 {
+            return false
+        }
+        List<SemaClassMethod> ms = c.getMethodList()
+        int i = 0
+        while i < ms.size() {
+            SemaClassMethod m = ms.get(i)
+            i = i + 1
+            // one with no code is never run; a static one has no `this`
+            if m.waitsForCall() || m.isRefused() || m.isStatic() || m.isAbstract() {
+                continue
+            }
+            if m.getBody() == null || m.usesThisAsValue() || m.isWipe() || m.isWait() {
+                return false
+            }
+        }
+        List<SemaClassType> bases = c.getBaseClasses()
+        int k = 0
+        while k < bases.size() {
+            SemaClassType b = bases.get(k)
+            k = k + 1
+            if b.getClassKind() == SemaClassKind.INTERFACE {
+                continue
+            }
+            if keepsThis(b) == false {
+                return false
+            }
+        }
+        return true
+    }
+
     // readIterator — the two methods of the hidden iterator `v` of a for-in, read from
     // its class's table before the loop instead of twice at each turn (fly-lang/fly#534).
     // Nothing but the loop can reach the iterator, so what is read stays true until the
@@ -2100,7 +2289,9 @@ public class CodeGenClass {
         v.setIterator(obj)
         if cgm.optimized() {
             v.setLikely(madeBy(init))
-            v.setExact(v.getLikely() != null && reachesOnly(cgm, init))
+            // by name only when that `new` is all the body does: one more return could
+            // give an object of another class
+            v.setExact(v.getLikely() != null && soleNew(init) != null && reachesOnly(cgm, init))
         }
     }
 

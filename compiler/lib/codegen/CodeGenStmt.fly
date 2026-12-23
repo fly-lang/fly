@@ -159,7 +159,19 @@ public class CodeGenStmt {
             llvm.buildAlloca(b, ty, "lv", alloca)
             SemaExpr init = node.getExpr()
             if init != null {
+                // the iterator of a for-in: in this frame when nothing else can reach
+                // it (fly-lang/fly#597)
+                if v.isDeleteAtExit() {
+                    CodeGenClass.frameIterator(cge, v, init)
+                }
                 pointer iv = cge.gen(init)
+                if v.isDeleteAtExit() {
+                    pointer slot = cge.getFrameSlot()
+                    v.setInFrame(cge.endFrameCall())
+                    if v.isInFrame() {
+                        iv = slot
+                    }
+                }
                 iv = cge.coerce(iv, init.getType(), v.getType())
                 // retain-on-store (fly-lang/fly#319): a borrowed string RHS gives this
                 // local a reference of its own (the invariant that lets each owner give

@@ -59,6 +59,10 @@ public class ResolverExpr {
                 // capture (fly-lang/fly#378)
                 if ResolverLambda.captured(r, node.getName(), sym) {
                     SemaFunction lf = ResolverLambda.currentLambda(r)
+                    // the lambda takes the object with it (fly-lang/fly#597)
+                    if str.equals(node.getName(), "this") {
+                        ResolverLambda.lendsThis(lf)
+                    }
                     if ResolverLambda.isVariable(sym) {
                         r.setCurrentExpr(ResolverLambda.capture(lf, node.getName(), sym, node.getLoc()))
                         return

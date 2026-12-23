@@ -82,13 +82,20 @@ public class Stack<T> : Iterable<T> {
 // it.
 public class StackIterator<T> : Iterator<T> {
     Stack<T> stack
+    // the stack's buffer and element size as they were when the iterator was made: a stack that
+    // changed them has changed `mods` too, and `check` fails before they are used
+    pointer items
+    pointer stride
     pointer left
     pointer seen
 
     // A new iterator at the first element of `stack`. It walks the stack itself, not a copy.
     public StackIterator(const Stack<T> stack) {
         this.stack = stack
-        this.left = stack.slots.len
+        RawList<T> slots = stack.slots
+        this.items = slots.items
+        this.stride = slots.stride
+        this.left = slots.len
         this.seen = stack.mods
     }
 
@@ -108,7 +115,7 @@ public class StackIterator<T> : Iterator<T> {
             fail DataError.EMPTY, "no more elements"
         }
         this.left = this.left - 1
-        res = this.stack.slots.get(this.left)
+        fly.llvm.slotReadT(this.items, this.left * this.stride, res)
         return res
     }
 

@@ -169,12 +169,14 @@ public class Map<K : Hashable<K>, V> : Iterable<Entry<K, V>> {
 // one, and `for … in` uses it.
 public class MapIterator<K : Hashable<K>, V> : Iterator<Entry<K, V>> {
     Map<K, V> map
+    RawTable<K, V> table    // the map's own table, which it keeps for its whole life
     pointer at              // the next occupied bucket, or cap at the end
     pointer seen
 
     // A new iterator at the first entry of `map`. It walks the map itself, not a copy.
     public MapIterator(const Map<K, V> map) {
         this.map = map
+        this.table = map.table
         this.at = 0
         this.seen = map.mods
         this.seek()
@@ -184,7 +186,7 @@ public class MapIterator<K : Hashable<K>, V> : Iterator<Entry<K, V>> {
     // map changed since the iterator was made.
     public bool hasNext() {
         this.check()
-        return this.at < this.map.table.cap
+        return this.at < this.table.cap
     }
 
     // The next entry, a key with its value; the iterator moves past it. Past the end it fails with
@@ -193,7 +195,7 @@ public class MapIterator<K : Hashable<K>, V> : Iterator<Entry<K, V>> {
     public Entry<K, V> next() {
         this.check()
         Entry<K, V> e
-        RawTable<K, V> t = this.map.table
+        RawTable<K, V> t = this.table
         if this.at >= t.cap {
             fail DataError.EMPTY, "no more elements"
         }
@@ -210,7 +212,7 @@ public class MapIterator<K : Hashable<K>, V> : Iterator<Entry<K, V>> {
 
     // seek — move `at` to the first occupied bucket from where it is.
     private void seek() {
-        RawTable<K, V> t = this.map.table
+        RawTable<K, V> t = this.table
         while this.at < t.cap {
             byte fl = 0
             fly.llvm.ptrByteAt(t.flags, this.at, fl)

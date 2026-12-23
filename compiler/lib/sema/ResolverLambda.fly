@@ -354,6 +354,24 @@ public class ResolverLambda {
         return true
     }
 
+    // lendsThis — the lambda `f` captures `this`: the method it is written in gives the
+    // object to it (SemaFunctionBase.usesThisAsValue, fly-lang/fly#597). A lambda's body
+    // is resolved after the method's, so the method is told from here.
+    public static void lendsThis(const SemaFunction f) {
+        SemaFunctionBase cur = f.getLambdaOuter()
+        while cur != null {
+            cur.setThisValue(true)
+            SemaFunction around = cur.asFunction()
+            if around == null {
+                return
+            }
+            if around.isLambda() == false {
+                return
+            }
+            cur = around.getLambdaOuter()
+        }
+    }
+
     // capturesThis — `sc`, a call written without a receiver in a lambda, goes
     // to an instance method of the class around it, or to `super`: it needs the
     // `this` the lambda does not have. Reported as the use of `this`.

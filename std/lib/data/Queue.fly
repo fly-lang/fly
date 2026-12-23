@@ -83,12 +83,18 @@ public class Queue<T> : Iterable<T> {
 // `for … in` uses it.
 public class QueueIterator<T> : Iterator<T> {
     Queue<T> queue
+    // its buffer, which it keeps for its whole life, and the length when the iterator was made:
+    // a queue that changed it has changed `mods` too, and `check` fails before it is used
+    RawRing<T> ring
+    pointer len
     pointer at
     pointer seen
 
     // A new iterator at the first element of `queue`. It walks the queue itself, not a copy.
     public QueueIterator(const Queue<T> queue) {
         this.queue = queue
+        this.ring = queue.ring
+        this.len = this.ring.len
         this.at = 0
         this.seen = queue.mods
     }
@@ -97,17 +103,17 @@ public class QueueIterator<T> : Iterator<T> {
     // the queue changed since the iterator was made.
     public bool hasNext() {
         this.check()
-        return this.at < this.queue.ring.len
+        return this.at < this.len
     }
 
     // The next element; the iterator moves past it. Past the end it fails with `DataError.EMPTY`,
     // and with `RuntimeError.CONTAINER_CHANGED` when the queue changed since the iterator was made.
     public T next() {
         this.check()
-        if this.at >= this.queue.ring.len {
+        if this.at >= this.len {
             fail DataError.EMPTY, "no more elements"
         }
-        T res = this.queue.ring.get(this.at)
+        T res = this.ring.get(this.at)
         this.at = this.at + 1
         return res
     }

@@ -1,5 +1,7 @@
 namespace fly.compiler.test.traps
 
+import fly.data.Iterable
+import fly.data.Iterator
 import fly.data.List
 import fly.mem
 
@@ -166,7 +168,7 @@ suite OptimizedTrapSuite {
             int n = trapCount(2)
             int[n] a
             a[0] = 1
-        } expect fail 2992, "negative array size at compiler/test/traps/OptimizedTrapSuite.fly:167:13"
+        } expect fail 2992, "negative array size at compiler/test/traps/OptimizedTrapSuite.fly:169:13"
         case "an array size that wraps": {
             long n = trapHugeSize(4)
             long[n] a
@@ -189,18 +191,18 @@ suite OptimizedTrapSuite {
         case "a double out of the range of int": {
             int v = trapToInt(1.0e20)
             v = v + 1
-        } expect fail 2991, "conversion out of range at compiler/test/traps/OptimizedTrapSuite.fly:28:5"
+        } expect fail 2991, "conversion out of range at compiler/test/traps/OptimizedTrapSuite.fly:30:5"
         // a shift count negative or not less than the width fails with its
         // position (fly-lang/fly#315)
         case "a shift count past the width": {
             int v = trapShl(1, 40)
             v = v + 1
-        } expect fail 2990, "shift count out of range at compiler/test/traps/OptimizedTrapSuite.fly:44:5"
+        } expect fail 2990, "shift count out of range at compiler/test/traps/OptimizedTrapSuite.fly:46:5"
         case "an index out of range": {
             int[] k = {5, 6, 7}
             int v = trapPick(k, 3)
             v = v + 1
-        } expect fail 2989, "index out of range at compiler/test/traps/OptimizedTrapSuite.fly:40:5"
+        } expect fail 2989, "index out of range at compiler/test/traps/OptimizedTrapSuite.fly:42:5"
     }
 
     void arithmeticTest() {
@@ -209,36 +211,36 @@ suite OptimizedTrapSuite {
         case "a division by zero": {
             int n = trapSplit(10, 0)
             n = n + 1
-        } expect fail 134, "division by zero at compiler/test/traps/OptimizedTrapSuite.fly:32:5"
+        } expect fail 134, "division by zero at compiler/test/traps/OptimizedTrapSuite.fly:34:5"
         case "the minimum int divided by -1": {
             int min = -2147483647 - 1
             int m1 = -1
             int q = min / m1
             q = q + 1
-        } expect fail 134, "the minimum value divided by -1 at compiler/test/traps/OptimizedTrapSuite.fly:216:13"
+        } expect fail 134, "the minimum value divided by -1 at compiler/test/traps/OptimizedTrapSuite.fly:218:13"
         case "a remainder by zero": {
             long x = 17
             long d = 0
             x %= d
-        } expect fail 134, "division by zero at compiler/test/traps/OptimizedTrapSuite.fly:222:13"
+        } expect fail 134, "division by zero at compiler/test/traps/OptimizedTrapSuite.fly:224:13"
         case "an int sum that does not fit": {
             int n = trapTotal(2147483647, 1)
             n = n + 1
-        } expect fail 134, "integer overflow in '+' at compiler/test/traps/OptimizedTrapSuite.fly:36:5"
+        } expect fail 134, "integer overflow in '+' at compiler/test/traps/OptimizedTrapSuite.fly:38:5"
         case "an increment past the maximum": {
             long n = 9223372036854775807
             n++
-        } expect fail 134, "integer overflow in '++' at compiler/test/traps/OptimizedTrapSuite.fly:230:13"
+        } expect fail 134, "integer overflow in '++' at compiler/test/traps/OptimizedTrapSuite.fly:232:13"
         case "a compound assignment that does not fit the variable": {
             short s = 32000
             s += 1000
-        } expect fail 134, "the result does not fit in 'short' at compiler/test/traps/OptimizedTrapSuite.fly:234:13"
+        } expect fail 134, "the result does not fit in 'short' at compiler/test/traps/OptimizedTrapSuite.fly:236:13"
         case "an unsigned subtraction below zero": {
             uint have = 3
             uint take = 5
             uint left = have - take
             left = left + 1
-        } expect fail 134, "integer overflow in '-' at compiler/test/traps/OptimizedTrapSuite.fly:239:13"
+        } expect fail 134, "integer overflow in '-' at compiler/test/traps/OptimizedTrapSuite.fly:241:13"
     }
 
     void nofailTest() {
@@ -262,7 +264,7 @@ suite OptimizedTrapSuite {
             CallBox b = new CallBox()
             int s = trapChain(b, 3)
             s = s + 1
-        } expect fail 2993, "accessing field 'v' of a null 'CallBox' at compiler/test/traps/OptimizedTrapSuite.fly:70:9"
+        } expect fail 2993, "accessing field 'v' of a null 'CallBox' at compiler/test/traps/OptimizedTrapSuite.fly:72:9"
         case "a handle catches a null reference": {
             CallBox b = trapNoBox()
             bool caught = false
@@ -325,12 +327,12 @@ suite OptimizedTrapSuite {
             CallBox b = a
             delete a
             delete b
-        } expect fail 134, "double delete of a 'CallBox' at compiler/test/traps/OptimizedTrapSuite.fly:327:13"
+        } expect fail 134, "double delete of a 'CallBox' at compiler/test/traps/OptimizedTrapSuite.fly:329:13"
         case "a destructor deleting its own object": {
             Link a = new Link()
             a.next = a
             delete a
-        } expect fail 134, "double delete of a 'Link' at compiler/test/traps/OptimizedTrapSuite.fly:612:9"
+        } expect fail 134, "double delete of a 'Link' at compiler/test/traps/OptimizedTrapSuite.fly:719:9"
         // slots and small arrays given back are taken again, and none twice: every
         // object still holds what was written in it
         case "objects and arrays made and deleted in turns": {
@@ -554,6 +556,111 @@ suite OptimizedTrapSuite {
     int bareOuter() {
         return bareInner() + 1
     }
+
+    // fly-lang/fly#597: the iterator of a for-in is in the frame of the function that loops
+    // when nothing else can reach it; any other is in the heap, and is deleted
+    void frameIteratorTest() {
+        case "an iterator() with two returns walks the object it gave": {
+            Both up = new Both(false)
+            Both down = new Both(true)
+            int n = 0
+            for x in up {
+                n = n * 10 + x
+            }
+            for x in down {
+                n = n * 100 + x
+            }
+            delete up
+            delete down
+            if n != 123292827 {
+                fail 11, "the wrong iterator was walked: {n}"
+            }
+        }
+        case "an iterator made with a value of its container": {
+            Countdown c = new Countdown(3)
+            int n = 0
+            for x in c {
+                n = n * 10 + x
+            }
+            delete c
+            if n != 321 {
+                fail 12, "a countdown from 3 gave {n}"
+            }
+        }
+        case "a loop in a loop over the same container, left early": {
+            Countdown c = new Countdown(4)
+            int n = 0
+            for round in 1..50 {
+                for x in c {
+                    for y in c {
+                        if y < x {
+                            break
+                        }
+                        n = n + 1
+                    }
+                }
+            }
+            int first = firstUnder(c, 3)
+            delete c
+            // 4: (4), 3: (4, 3), 2: (4, 3, 2), 1: all four
+            if n != 500 || first != 2 {
+                fail 13, "the loops inside each other counted {n}, the return gave {first}"
+            }
+        }
+        case "a failure in the constructor of an iterator arrives": {
+            Countdown c = new Countdown(0 - 1)
+            int n = 0
+            handle {
+                for x in c {
+                    n = n + 1
+                }
+            }
+            int code = error.code
+            delete c
+            if code != 14 || n != 0 {
+                fail 15, "the failure of the constructor was lost: code {code}, turns {n}"
+            }
+        }
+        case "an iterator with a destructor has it run, at the end and at a failure": {
+            Closing c = new Closing(3)
+            int n = 0
+            for x in c {
+                n = n + x
+            }
+            handle {
+                for x in c {
+                    fail 16, "left in the middle"
+                }
+            }
+            int closed = c.closed
+            delete c
+            if n != 6 || closed != 2 {
+                fail 17, "the destructor ran {closed} times, the sum is {n}"
+            }
+        }
+        case "an iterator that gives itself away is deleted at the end of its loop": {
+            Told t = new Told(3)
+            int n = 0
+            for x in t {
+                n = n + x
+            }
+            bool more = t.last.hasNext()
+            if more {
+                n = n + 1
+            }
+        } expect fail 134, "error 134: use of a deleted 'fly.compiler.test.traps.TellIt'"
+        case "an iterator of a generic class that gives itself away is deleted too": {
+            Kept<int> k = new Kept<int>(7)
+            int n = 0
+            for x in k {
+                n = n + x
+            }
+            bool more = k.last.hasNext()
+            if more {
+                n = n + 1
+            }
+        } expect fail 134, "error 134: use of a deleted 'fly.compiler.test.traps.KeptIt<int>'"
+    }
 }
 
 // trapPadSum — the HMAC key pad (fly-lang/fly#371): a block of 64 or 128 bytes,
@@ -651,5 +758,228 @@ public class Leap : Step {
 
     public int value() {
         return this.n * 10
+    }
+}
+
+// firstUnder — the first value of `c` below `k`: a return from inside a for-in.
+private int firstUnder(const Countdown c, const int k) {
+    for x in c {
+        if x < k {
+            return x
+        }
+    }
+    return 0
+}
+
+// A container whose iterator() has two returns, of two classes.
+public class Both : Iterable<int> {
+
+    bool down
+
+    public Both(const bool down) {
+        this.down = down
+    }
+
+    public Iterator<int> iterator() {
+        if this.down {
+            return new DownIt()
+        }
+        return new UpIt()
+    }
+}
+
+// 1, 2, 3.
+public class UpIt : Iterator<int> {
+
+    int at
+
+    public UpIt() {
+        this.at = 0
+    }
+
+    public bool hasNext() {
+        return this.at < 3
+    }
+
+    public int next() {
+        this.at = this.at + 1
+        return this.at
+    }
+}
+
+// 29, 28, 27. Its fields are not where UpIt has its own.
+public class DownIt : Iterator<int> {
+
+    int pad
+    int at
+
+    public DownIt() {
+        this.pad = 7
+        this.at = 30
+    }
+
+    public bool hasNext() {
+        return this.at > 27
+    }
+
+    public int next() {
+        this.at = this.at - 1
+        return this.at
+    }
+}
+
+// n, n - 1 … 1: its iterator is reached by the loop alone.
+public class Countdown : Iterable<int> {
+
+    int from
+
+    public Countdown(const int from) {
+        this.from = from
+    }
+
+    public Iterator<int> iterator() {
+        return new CountIter(this.from)
+    }
+}
+
+// The iterator of a Countdown. One below zero cannot be made.
+public class CountIter : Iterator<int> {
+
+    int left
+
+    public CountIter(const int from) {
+        if from < 0 {
+            fail 14, "a countdown from below zero"
+        }
+        this.left = from
+    }
+
+    public bool hasNext() {
+        return this.left > 0
+    }
+
+    public int next() {
+        int x = this.left
+        this.left = this.left - 1
+        return x
+    }
+}
+
+// A container that counts the iterators deleted.
+public class Closing : Iterable<int> {
+
+    int n
+    int closed
+
+    public Closing(const int n) {
+        this.n = n
+        this.closed = 0
+    }
+
+    public Iterator<int> iterator() {
+        return new ClosingIt(this)
+    }
+}
+
+// The iterator of a Closing: it has a destructor.
+public class ClosingIt : Iterator<int> {
+
+    Closing owner
+    int left
+
+    public ClosingIt(const Closing owner) {
+        this.owner = owner
+        this.left = owner.n
+    }
+
+    delete() {
+        this.owner.closed = this.owner.closed + 1
+    }
+
+    public bool hasNext() {
+        return this.left > 0
+    }
+
+    public int next() {
+        int x = this.left
+        this.left = this.left - 1
+        return x
+    }
+}
+
+// A container that keeps the last iterator that walked it.
+public class Told : Iterable<int> {
+
+    int n
+    TellIt last
+
+    public Told(const int n) {
+        this.n = n
+        this.last = null
+    }
+
+    public Iterator<int> iterator() {
+        return new TellIt(this)
+    }
+}
+
+// The iterator of a Told: it gives itself to its container.
+public class TellIt : Iterator<int> {
+
+    Told owner
+    int left
+
+    public TellIt(const Told owner) {
+        this.owner = owner
+        this.left = owner.n
+    }
+
+    public bool hasNext() {
+        return this.left > 0
+    }
+
+    public int next() {
+        this.owner.last = this
+        int x = this.left
+        this.left = this.left - 1
+        return x
+    }
+}
+
+// The same with a generic class: one value, once.
+public class Kept<T> : Iterable<T> {
+
+    T one
+    KeptIt<T> last
+
+    public Kept(const T one) {
+        this.one = one
+        this.last = null
+    }
+
+    public Iterator<T> iterator() {
+        return new KeptIt<T>(this)
+    }
+}
+
+// The iterator of a Kept: it gives itself to its container.
+public class KeptIt<T> : Iterator<T> {
+
+    Kept<T> owner
+    bool done
+
+    public KeptIt(const Kept<T> owner) {
+        this.owner = owner
+        this.done = false
+    }
+
+    public bool hasNext() {
+        return this.done == false
+    }
+
+    public T next() {
+        this.owner.last = this
+        this.done = true
+        return this.owner.one
     }
 }

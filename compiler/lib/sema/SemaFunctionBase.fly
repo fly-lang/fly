@@ -26,6 +26,7 @@ public class SemaFunctionBase : SemaNode {
     List<SemaLocalVar> localVars
     bool fromHeader          // declared in a preloaded .fly.h (external — no body emitted)
     bool bodyLeft            // its header ships a body that is left to the library (fly-lang/fly#567)
+    bool thisValue           // its body uses `this` as a value, not only as a receiver (fly-lang/fly#597)
     Symbol declSymbol        // the module-scope FUNCTION symbol (param types filled in the signature phase)
     SemaBlockStmt body
     pointer llvmFn       // CodeGen back-pointer: the LLVM function (null until codegen'd)
@@ -54,6 +55,7 @@ public class SemaFunctionBase : SemaNode {
         this.namespaceName = ""
         this.fromHeader = false
         this.bodyLeft = false
+        this.thisValue = false
         this.llvmFn = 0
         this.llvmFnType = 0
         this.outParamCount = 0
@@ -210,6 +212,16 @@ public class SemaFunctionBase : SemaNode {
     }
     public void setBodyLeft(const bool left) {
         this.bodyLeft = left
+    }
+
+    // usesThisAsValue — the body of this method gives `this` to something: an argument, a
+    // field, a return, a lambda that captures it. Then the object can be reached from
+    // elsewhere after the method ends.
+    public bool usesThisAsValue() {
+        return this.thisValue
+    }
+    public void setThisValue(const bool v) {
+        this.thisValue = v
     }
 
     // asClassMethod — narrow to SemaClassMethod (null on the base; the method

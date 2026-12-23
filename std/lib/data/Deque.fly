@@ -128,12 +128,18 @@ public class Deque<T> : Iterable<T> {
 // `for … in` uses it.
 public class DequeIterator<T> : Iterator<T> {
     Deque<T> deque
+    // its buffer, which it keeps for its whole life, and the length when the iterator was made:
+    // a deque that changed it has changed `mods` too, and `check` fails before it is used
+    RawRing<T> ring
+    pointer len
     pointer at
     pointer seen
 
     // A new iterator at the first element of `deque`. It walks the deque itself, not a copy.
     public DequeIterator(const Deque<T> deque) {
         this.deque = deque
+        this.ring = deque.ring
+        this.len = this.ring.len
         this.at = 0
         this.seen = deque.mods
     }
@@ -142,17 +148,17 @@ public class DequeIterator<T> : Iterator<T> {
     // the deque changed since the iterator was made.
     public bool hasNext() {
         this.check()
-        return this.at < this.deque.ring.len
+        return this.at < this.len
     }
 
     // The next element; the iterator moves past it. Past the end it fails with `DataError.EMPTY`,
     // and with `RuntimeError.CONTAINER_CHANGED` when the deque changed since the iterator was made.
     public T next() {
         this.check()
-        if this.at >= this.deque.ring.len {
+        if this.at >= this.len {
             fail DataError.EMPTY, "no more elements"
         }
-        T res = this.deque.ring.get(this.at)
+        T res = this.ring.get(this.at)
         this.at = this.at + 1
         return res
     }

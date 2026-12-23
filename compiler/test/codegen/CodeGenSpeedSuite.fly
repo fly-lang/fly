@@ -201,6 +201,178 @@ suite CodeGenSpeedSuite {
         }
     }
 
+    // fly-lang/fly#597: the iterator of a for-in that nothing but the loop can reach is in
+    // the frame of the function that loops: iterator() is called through its frame twin,
+    // which builds the object in the storage it is given, and nothing deletes it
+    void frameIteratorTest() {
+        case "an iterator only the loop reaches is in the frame": {
+            string ir = speedIR("
+                namespace fly.data
+                public interface Iterator<T> \{ bool hasNext()
+                    T next()
+                \}
+                public interface Iterable<T> \{ Iterator<T> iterator() \}
+                class SeqIt : Iterator<int> \{ int left
+                    public SeqIt() \{ this.left = 2 \}
+                    public bool hasNext() \{ return this.left > 0 \}
+                    public int next() \{ this.left = this.left - 1
+                        return this.left
+                    \}
+                \}
+                class Seq : Iterable<int> \{
+                    public Iterator<int> iterator() \{ return new SeqIt() \}
+                \}
+                void main() \{ Seq q = new Seq()
+                    int acc = 0
+                    for v in q \{ acc = acc + v \}
+                    fail acc
+                \}
+            ", 2)
+            assert.assertTrue(str.contains(ir, "%it.frame = alloca"), 113)
+            assert.assertTrue(str.contains(ir, "call void @Seq_F8fly.data8iterator.frame(ptr "), 114)
+            assert.assertFalse(str.contains(ir, "__fly_delete."), 115)
+            // the twin is a function of this object alone
+            assert.assertTrue(str.contains(ir, "define internal void @Seq_F8fly.data8iterator.frame(ptr "), 116)
+        }
+        case "without the optimizer it is in the heap": {
+            string ir = speedIR("
+                namespace fly.data
+                public interface Iterator<T> \{ bool hasNext()
+                    T next()
+                \}
+                public interface Iterable<T> \{ Iterator<T> iterator() \}
+                class SeqIt : Iterator<int> \{ int left
+                    public SeqIt() \{ this.left = 2 \}
+                    public bool hasNext() \{ return this.left > 0 \}
+                    public int next() \{ this.left = this.left - 1
+                        return this.left
+                    \}
+                \}
+                class Seq : Iterable<int> \{
+                    public Iterator<int> iterator() \{ return new SeqIt() \}
+                \}
+                void main() \{ Seq q = new Seq()
+                    int acc = 0
+                    for v in q \{ acc = acc + v \}
+                    fail acc
+                \}
+            ", 0)
+            assert.assertFalse(str.contains(ir, "%it.frame"), 117)
+            assert.assertTrue(str.contains(ir, "__fly_delete."), 118)
+        }
+        case "one that gives itself to something is in the heap": {
+            string ir = speedIR("
+                namespace fly.data
+                public interface Iterator<T> \{ bool hasNext()
+                    T next()
+                \}
+                public interface Iterable<T> \{ Iterator<T> iterator() \}
+                class SeqIt : Iterator<int> \{ int left
+                    public SeqIt() \{ this.left = 2 \}
+                    public bool hasNext() \{ return this.left > 0 \}
+                    public int next() \{ this.left = this.left - 1
+                        return this.left
+                    \}
+                    public Iterator<int> same() \{ return this \}
+                \}
+                class Seq : Iterable<int> \{
+                    public Iterator<int> iterator() \{ return new SeqIt() \}
+                \}
+                void main() \{ Seq q = new Seq()
+                    int acc = 0
+                    for v in q \{ acc = acc + v \}
+                    fail acc
+                \}
+            ", 2)
+            assert.assertFalse(str.contains(ir, "%it.frame"), 119)
+            assert.assertTrue(str.contains(ir, "__fly_delete."), 120)
+        }
+        case "one a lambda of its own captures is in the heap": {
+            string ir = speedIR("
+                namespace fly.data
+                public interface Iterator<T> \{ bool hasNext()
+                    T next()
+                \}
+                public interface Iterable<T> \{ Iterator<T> iterator() \}
+                class SeqIt : Iterator<int> \{ int left
+                    public SeqIt() \{ this.left = 2 \}
+                    public bool hasNext() \{ return this.left > 0 \}
+                    public int next() \{ this.left = this.left - 1
+                        return this.left
+                    \}
+                    public (int)() later() \{ return () \{
+                        return this.left
+                    \} \}
+                \}
+                class Seq : Iterable<int> \{
+                    public Iterator<int> iterator() \{ return new SeqIt() \}
+                \}
+                void main() \{ Seq q = new Seq()
+                    int acc = 0
+                    for v in q \{ acc = acc + v \}
+                    fail acc
+                \}
+            ", 2)
+            assert.assertFalse(str.contains(ir, "%it.frame"), 121)
+        }
+        case "one with a destructor is in the heap": {
+            string ir = speedIR("
+                namespace fly.data
+                public interface Iterator<T> \{ bool hasNext()
+                    T next()
+                \}
+                public interface Iterable<T> \{ Iterator<T> iterator() \}
+                class SeqIt : Iterator<int> \{ int left
+                    public SeqIt() \{ this.left = 2 \}
+                    public bool hasNext() \{ return this.left > 0 \}
+                    public int next() \{ this.left = this.left - 1
+                        return this.left
+                    \}
+                    delete() \{ this.left = 0 \}
+                \}
+                class Seq : Iterable<int> \{
+                    public Iterator<int> iterator() \{ return new SeqIt() \}
+                \}
+                void main() \{ Seq q = new Seq()
+                    int acc = 0
+                    for v in q \{ acc = acc + v \}
+                    fail acc
+                \}
+            ", 2)
+            assert.assertFalse(str.contains(ir, "%it.frame"), 122)
+            assert.assertTrue(str.contains(ir, "__fly_delete."), 123)
+        }
+        case "an iterator() that does more than return a new object is called as it is": {
+            string ir = speedIR("
+                namespace fly.data
+                public interface Iterator<T> \{ bool hasNext()
+                    T next()
+                \}
+                public interface Iterable<T> \{ Iterator<T> iterator() \}
+                class SeqIt : Iterator<int> \{ int left
+                    public SeqIt() \{ this.left = 2 \}
+                    public bool hasNext() \{ return this.left > 0 \}
+                    public int next() \{ this.left = this.left - 1
+                        return this.left
+                    \}
+                \}
+                class Seq : Iterable<int> \{
+                    public Iterator<int> iterator() \{ if false \{ return null \}
+                        return new SeqIt() \}
+                \}
+                void main() \{ Seq q = new Seq()
+                    int acc = 0
+                    for v in q \{ acc = acc + v \}
+                    fail acc
+                \}
+            ", 2)
+            assert.assertFalse(str.contains(ir, "%it.frame"), 124)
+            // and its two methods are looked for in the table of what it gave
+            assert.assertTrue(str.contains(ir, "7hasNext(ptr"), 125)
+            assert.assertTrue(str.contains(ir, "icmp eq ptr %vfn"), 126)
+        }
+    }
+
     // fly-lang/fly#539: an optimized module takes and gives back the slots of
     // objects and small arrays itself, and calls the runtime for every other case
     void shortWayTest() {
