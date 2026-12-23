@@ -2583,6 +2583,7 @@ public class CodeGenModule {
         this.emitCrashInit(errSlot)
         this.emitStopInit()
         this.emitTeardownAtExit()
+        this.emitWipeBlocks()
         pointer zero
         llvm.constInt(i32, 0, true, zero)
         pointer nullP
@@ -3089,6 +3090,7 @@ public class CodeGenModule {
         this.emitCrashInit(errSlot)
         this.emitStopInit()
         this.emitTeardownAtExit()
+        this.emitWipeBlocks()
         pointer zero
         llvm.constInt(i32, 0, true, zero)
         pointer nullP
@@ -3642,9 +3644,12 @@ public class CodeGenModule {
                     string rwhere = "returned by '{fname}', which frees it"
                     if wsc != null {
                         this.emitWipeReturnedStruct(rcg, frame, held, wsc, rwhere)
-                    } elsif wt != null && wt.isArray() && CodeGenModule.holdsObjects(wt) {
+                    } elsif wt != null && wt.isArray() && CodeGenModule.wipeOwned(wt) {
                         // the slot holds { data, len }: `held` is its data
-                        string awhere = "returned by '{fname}', which frees the objects it holds"
+                        string awhere = "returned by '{fname}', which frees it"
+                        if CodeGenModule.holdsObjects(wt) {
+                            awhere = "returned by '{fname}', which frees the objects it holds"
+                        }
                         this.emitWipeReturned(rcg, frame, held, 1, CodeGenModule.wipeWhatReturned(wt, awhere))
                     } elsif CodeGenModule.isObjectRef(wt) {
                         this.emitWipeReturned(rcg, frame, held, 0, CodeGenModule.wipeWhatReturned(wt, rwhere))
@@ -3701,8 +3706,110 @@ public class CodeGenModule {
         delete fTys
     }
 
+    // emitWipeBlocks — where `main` starts: a program that checks what its wipe calls
+    // store lets them keep blocks (runtime obj_wipe_blocks, fly-lang/fly#596). Built
+    // with --no-wipe-check, or with no wipe call of its own, it says nothing, and a
+    // wipe call keeps its objects in the spans of their classes.
+    public void emitWipeBlocks() {
+        if this.wipeChecks == false {
+            return
+        }
+        List<pointer> noTys = new List<pointer>()
+        List<pointer> noArgs = new List<pointer>()
+        this.callVoidRt("obj_wipe_blocks", noTys, noArgs)
+        delete noArgs
+        delete noTys
+    }
+
     public bool wipeChecksOn() {
         return this.wipeChecks
+    }
+
+    // wipeOwned — does an array of type `t` belong to the wipe call that creates it
+    // (fly-lang/fly#437, fly-lang/fly#596): every array but one of strings or of
+    // functions, values that leave a call as they please, and an array of such
+    // arrays. It is recorded or kept in the call's block, and checked where it is
+    // stored and returned.
+    public static bool wipeOwned(const SemaType t) {
+        if t == null {
+            return false
+        }
+        if t.isArray() == false {
+            return false
+        }
+        SemaType e = t.asArray().getElementType()
+        int depth = 0
+        while e != null && e.isArray() && depth < 8 {
+            e = e.asArray().getElementType()
+            depth = depth + 1
+        }
+        if e == null {
+            return false
+        }
+        return e.isString() == false && e.isFunction() == false
+    }
+
+    // wipeBlock — is an array of type `t` kept in the block of the wipe call that
+    // creates it (fly-lang/fly#596): one the call owns whose elements need no release,
+    // so nothing has to visit it when the block goes back.
+    public static bool wipeBlock(const SemaType t) {
+        if CodeGenModule.wipeOwned(t) == false {
+            return false
+        }
+        return CodeGenOwn.owns(t.asArray().getElementType()) == false
+    }
+
+    // wipeKeeps — does a slot of type `t` own a value that is never in a block: a
+    // string, a function, an array kept outside the blocks, a struct with such a
+    // member.
+    public static bool wipeKeeps(const SemaType t) {
+        if t == null {
+            return false
+        }
+        if t.isString() || t.isFunction() {
+            return true
+        }
+        if t.isArray() {
+            return CodeGenModule.wipeBlock(t) == false
+        }
+        SemaClassType sc = CodeGenOwn.structOf(t)
+        if sc == null {
+            return false
+        }
+        List<SemaClassAttribute> attrs = CodeGenClass.allAttributes(sc)
+        bool r = false
+        int i = 0
+        while i < attrs.size() && r == false {
+            SemaClassAttribute a = attrs.get(i)
+            if a.isStatic() == false {
+                r = CodeGenModule.wipeKeeps(a.getType())
+            }
+            i = i + 1
+        }
+        delete attrs
+        return r
+    }
+
+    // wipeListed — must an object of `cls` created in a block be released when its
+    // wipe call ends: it has a destructor, or a field that owns a value outside the
+    // blocks. Any other is given back with its block, never visited; one that is
+    // given an array from outside the blocks joins the list then (obj_wipe_held).
+    public static bool wipeListed(const SemaClassType cls) {
+        if CodeGenStmt.hasDestructor(cls) {
+            return true
+        }
+        List<SemaClassAttribute> attrs = CodeGenClass.allAttributes(cls)
+        bool r = false
+        int i = 0
+        while i < attrs.size() && r == false {
+            SemaClassAttribute a = attrs.get(i)
+            if a.isStatic() == false {
+                r = CodeGenModule.wipeKeeps(a.getType())
+            }
+            i = i + 1
+        }
+        delete attrs
+        return r
     }
 
     // holdsObjects — can a value of type `t` lead to an object: an object
@@ -3847,6 +3954,120 @@ public class CodeGenModule {
         pointer r0
         llvm.buildRet(b, zero, r0)
         llvm.positionBuilderAtEnd(b, askBB)
+        // the usual store of a wipe call that keeps blocks (fly-lang/fly#596): the
+        // holder and the value are both in blocks (a span of kind 6) of the same call
+        // (120 of the span). Read here, with no call; the runtime for every other
+        // store. The gate's 8 is the control block of the heap, whose 8 is the end of
+        // the spans in use.
+        pointer i64Ty
+        llvm.int64TypeInContext(this.ctx, i64Ty)
+        pointer heapBB
+        llvm.appendBasicBlockInContext(this.ctx, fn, "heap", heapBB)
+        pointer spansBB
+        llvm.appendBasicBlockInContext(this.ctx, fn, "spans", spansBB)
+        pointer sameBB
+        llvm.appendBasicBlockInContext(this.ctx, fn, "same", sameBB)
+        pointer callBB
+        llvm.appendBasicBlockInContext(this.ctx, fn, "call", callBB)
+        pointer eight
+        llvm.constInt(i64Ty, 8, false, eight)
+        pointer g2At
+        llvm.buildPtrToInt(b, g2, i64Ty, "", g2At)
+        pointer cbSlotAt
+        llvm.buildAdd(b, g2At, eight, "", cbSlotAt)
+        pointer cbSlot
+        llvm.buildIntToPtr(b, cbSlotAt, ptrTy, "", cbSlot)
+        pointer cbAt
+        llvm.buildLoad2(b, i64Ty, cbSlot, "heap", cbAt)
+        pointer zero64
+        llvm.constInt(i64Ty, 0, false, zero64)
+        pointer noHeap
+        llvm.buildICmp(b, 32, cbAt, zero64, "noheap", noHeap)
+        pointer brh
+        llvm.buildCondBr(b, noHeap, callBB, heapBB, brh)
+        llvm.positionBuilderAtEnd(b, heapBB)
+        pointer endSlotAt
+        llvm.buildAdd(b, cbAt, eight, "", endSlotAt)
+        pointer endSlot
+        llvm.buildIntToPtr(b, endSlotAt, ptrTy, "", endSlot)
+        pointer endAt
+        llvm.buildLoad2(b, i64Ty, endSlot, "end", endAt)
+        pointer span64
+        llvm.constInt(i64Ty, 65536, false, span64)
+        pointer firstAt
+        llvm.buildAdd(b, cbAt, span64, "", firstAt)
+        pointer holderP
+        llvm.getParam(fn, 0, holderP)
+        pointer valueP
+        llvm.getParam(fn, 2, valueP)
+        pointer holderAt
+        llvm.buildPtrToInt(b, holderP, i64Ty, "", holderAt)
+        pointer valueAt
+        llvm.buildPtrToInt(b, valueP, i64Ty, "", valueAt)
+        // unsigned: at or after the first span, before the end of those in use
+        pointer h1
+        llvm.buildICmp(b, 35, holderAt, firstAt, "", h1)
+        pointer h2
+        llvm.buildICmp(b, 36, holderAt, endAt, "", h2)
+        pointer v1
+        llvm.buildICmp(b, 35, valueAt, firstAt, "", v1)
+        pointer v2
+        llvm.buildICmp(b, 36, valueAt, endAt, "", v2)
+        pointer hIn
+        llvm.buildAnd(b, h1, h2, "", hIn)
+        pointer vIn
+        llvm.buildAnd(b, v1, v2, "", vIn)
+        pointer bothIn
+        llvm.buildAnd(b, hIn, vIn, "", bothIn)
+        pointer brs
+        llvm.buildCondBr(b, bothIn, spansBB, callBB, brs)
+        llvm.positionBuilderAtEnd(b, spansBB)
+        pointer mask
+        llvm.constInt(i64Ty, 0 - 65536, true, mask)
+        pointer hSpanAt
+        llvm.buildAnd(b, holderAt, mask, "", hSpanAt)
+        pointer vSpanAt
+        llvm.buildAnd(b, valueAt, mask, "", vSpanAt)
+        pointer hSpan
+        llvm.buildIntToPtr(b, hSpanAt, ptrTy, "", hSpan)
+        pointer vSpan
+        llvm.buildIntToPtr(b, vSpanAt, ptrTy, "", vSpan)
+        pointer hKind
+        llvm.buildLoad2(b, i32Ty, hSpan, "", hKind)
+        pointer vKind
+        llvm.buildLoad2(b, i32Ty, vSpan, "", vKind)
+        pointer six
+        llvm.constInt(i32Ty, 6, false, six)
+        pointer hBlock
+        llvm.buildICmp(b, 32, hKind, six, "", hBlock)
+        pointer vBlock
+        llvm.buildICmp(b, 32, vKind, six, "", vBlock)
+        pointer frameOff
+        llvm.constInt(i64Ty, 120, false, frameOff)
+        pointer hFrameAt
+        llvm.buildAdd(b, hSpanAt, frameOff, "", hFrameAt)
+        pointer vFrameAt
+        llvm.buildAdd(b, vSpanAt, frameOff, "", vFrameAt)
+        pointer hFrameP
+        llvm.buildIntToPtr(b, hFrameAt, ptrTy, "", hFrameP)
+        pointer vFrameP
+        llvm.buildIntToPtr(b, vFrameAt, ptrTy, "", vFrameP)
+        pointer hFrame
+        llvm.buildLoad2(b, i64Ty, hFrameP, "", hFrame)
+        pointer vFrame
+        llvm.buildLoad2(b, i64Ty, vFrameP, "", vFrame)
+        pointer sameCall
+        llvm.buildICmp(b, 32, hFrame, vFrame, "", sameCall)
+        pointer blocks
+        llvm.buildAnd(b, hBlock, vBlock, "", blocks)
+        pointer fine
+        llvm.buildAnd(b, blocks, sameCall, "", fine)
+        pointer brf
+        llvm.buildCondBr(b, fine, sameBB, callBB, brf)
+        llvm.positionBuilderAtEnd(b, sameBB)
+        pointer rs
+        llvm.buildRet(b, zero, rs)
+        llvm.positionBuilderAtEnd(b, callBB)
         List<pointer> hTys = new List<pointer>()
         hTys.add(ptrTy)
         hTys.add(i32Ty)
@@ -3925,7 +4146,7 @@ public class CodeGenModule {
             return
         }
         if t.isArray() {
-            if CodeGenModule.holdsObjects(t) == false {
+            if CodeGenModule.wipeOwned(t) == false {
                 return
             }
             pointer data
@@ -4031,6 +4252,22 @@ public class CodeGenModule {
         List<pointer> aArgs = new List<pointer>()
         aArgs.add(data)
         llvm.positionBuilderAtEnd(b, newBB)
+        // 2: an object the end of its wipe call must release (fly-lang/fly#596)
+        pointer listBB
+        llvm.appendBasicBlockInContext(this.ctx, fn, "list", listBB)
+        pointer arrBB
+        llvm.appendBasicBlockInContext(this.ctx, fn, "array", arrBB)
+        pointer two
+        llvm.constInt(i32Ty, 2, false, two)
+        pointer isList
+        llvm.buildICmp(b, 32, made, two, "listed", isList)
+        pointer brl
+        llvm.buildCondBr(b, isList, listBB, arrBB, brl)
+        llvm.positionBuilderAtEnd(b, listBB)
+        this.callVoidRt("obj_wipe_list", aTys, aArgs)
+        pointer brl2
+        llvm.buildBr(b, doneBB, brl2)
+        llvm.positionBuilderAtEnd(b, arrBB)
         this.callVoidRt("obj_wipe_array_new", aTys, aArgs)
         pointer br4
         llvm.buildBr(b, doneBB, br4)
@@ -4057,16 +4294,33 @@ public class CodeGenModule {
         if this.wipeChecks == false {
             return
         }
+        int what = 0
+        if made {
+            what = 1
+        }
+        this.emitWipeNote(data, what)
+    }
+
+    // emitWipeList — the object `obj`, just created, must be released when the wipe
+    // call that creates it ends (fly-lang/fly#596): its class has a destructor or a
+    // field that owns a value (CodeGenModule.wipeListed). Nothing with no wipe call
+    // running.
+    public void emitWipeList(const pointer obj) {
+        if this.wipeChecks == false {
+            return
+        }
+        this.emitWipeNote(obj, 2)
+    }
+
+    // emitWipeNote — `call @__fly_wipe_arr(p, what)`: 1 an array made, 0 an array
+    // about to be freed, 2 an object to list.
+    void emitWipeNote(const pointer data, const int op) {
         LLVM llvm = this.cg.getLLVM()
         pointer ptrTy = this.types.ptrType()
         pointer i32Ty
         llvm.int32TypeInContext(this.ctx, i32Ty)
         pointer voidTy
         llvm.voidTypeInContext(this.ctx, voidTy)
-        int op = 0
-        if made {
-            op = 1
-        }
         pointer opV
         llvm.constInt(i32Ty, op, false, opV)
         List<pointer> ps = new List<pointer>()
@@ -4150,7 +4404,7 @@ public class CodeGenModule {
             SemaType ft = a.getType()
             if a.isStatic() == false && ft != null {
                 SemaClassType fc = ft.asClass()
-                bool isArr = ft.isArray() && CodeGenModule.holdsObjects(ft)
+                bool isArr = ft.isArray() && CodeGenModule.wipeOwned(ft)
                 if fc != null || isArr {
                     int idx = CodeGenClass.fieldIndex(sc, a.getName())
                     pointer fp
@@ -4196,7 +4450,7 @@ public class CodeGenModule {
             SemaType ft = a.getType()
             if a.isStatic() == false && ft != null {
                 SemaClassType fc = ft.asClass()
-                bool isArr = ft.isArray() && CodeGenModule.holdsObjects(ft)
+                bool isArr = ft.isArray() && CodeGenModule.wipeOwned(ft)
                 if fc != null || isArr {
                     int idx = CodeGenClass.fieldIndex(sc, a.getName())
                     pointer fp
@@ -6056,7 +6310,7 @@ public class CodeGenModule {
     //
     // A block the system cannot give stops the program as out of memory
     // (fly-lang/fly#359).
-    public pointer emitRCBufferAlloc(const pointer sizeV) {
+    public pointer emitRCBufferAlloc(const pointer sizeV, const bool block) {
         LLVM llvm = this.cg.getLLVM()
         pointer i64t
         llvm.int64TypeInContext(this.ctx, i64t)
@@ -6071,8 +6325,16 @@ public class CodeGenModule {
         tys.add(i64t)
         List<pointer> args = new List<pointer>()
         args.add(total)
+        // `block`: one whose elements need no release, from the block of the wipe
+        // call that runs, when one does (fly-lang/fly#596)
         pointer raw = 0
-        if this.optimized() {
+        if block {
+            if this.optimized() {
+                raw = CodeGenHeap.call(this, CodeGenHeap.WIPE_ARRAY, args)
+            } else {
+                raw = this.callRt("arr_alloc_wipe", this.types.ptrType(), tys, args)
+            }
+        } elsif this.optimized() {
             raw = CodeGenHeap.call(this, CodeGenHeap.ARRAY, args)
         } else {
             raw = this.callRt("arr_alloc", this.types.ptrType(), tys, args)

@@ -59,10 +59,11 @@ public class CodeGenArray {
             llvm.constInt(i64t, (long)n, false, nConst)
             pointer total
             llvm.buildMul(b, nConst, elemSz, "arrbytes", total)
-            dataPtr = cgm.emitRCBufferAlloc(total)
-            // an array that can hold objects, made while a wipe call runs,
-            // belongs to it (fly-lang/fly#437)
-            if CodeGenModule.holdsObjects(node.getType()) {
+            // an array made while a wipe call runs belongs to it (fly-lang/fly#437): in
+            // its block when its elements need no release (fly-lang/fly#596), else recorded
+            bool inBlock = cgm.wipeChecksOn() && CodeGenModule.wipeBlock(node.getType())
+            dataPtr = cgm.emitRCBufferAlloc(total, inBlock)
+            if inBlock == false && CodeGenModule.wipeOwned(node.getType()) {
                 cgm.emitWipeArray(dataPtr, true)
             }
             llvm.constInt(i64t, (long)n, false, lenV)
@@ -260,10 +261,11 @@ public class CodeGenArray {
         // observable before anything stores to them (a for-in reads all N straight
         // away), the zeroing has simply moved into the allocator. A block the
         // system cannot give stops the program as out of memory.
-        pointer dataPtr = cgm.emitRCBufferAlloc(total)
-        // an array that can hold objects, made while a wipe call runs, belongs
-        // to it (fly-lang/fly#437)
-        if CodeGenModule.holdsObjects(at) {
+        // an array made while a wipe call runs belongs to it (fly-lang/fly#437): in its
+        // block when its elements need no release (fly-lang/fly#596), else recorded
+        bool inBlock = cgm.wipeChecksOn() && CodeGenModule.wipeBlock(at)
+        pointer dataPtr = cgm.emitRCBufferAlloc(total, inBlock)
+        if inBlock == false && CodeGenModule.wipeOwned(at) {
             cgm.emitWipeArray(dataPtr, true)
         }
 
@@ -887,7 +889,7 @@ public class CodeGenArray {
         if CodeGenOwn.owns(elemT) {
             CodeGenArray.releaseElements(cge, slot, dataPtr, elemT)
         }
-        if CodeGenModule.holdsObjects(at) {
+        if CodeGenModule.wipeOwned(at) {
             cgm.emitWipeArray(dataPtr, false)
         }
         cgm.arrFree(hdr)

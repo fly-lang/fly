@@ -134,6 +134,9 @@ class ObjHeapState {
     static int tlsState = 0         // the thread-local word of the wipe calls: 0 none yet, 1 ready, 2 none to have
     static long tlsKey = 0
     static pointer allocClass = 0   // the class's own state while an allocation serves a wipe call
+    static int wipeBlocks = 0       // wipe calls keep blocks: the program checks its stores (obj_wipe_blocks)
+    static pointer blockPool = 0    // the blocks ended wipe calls gave back (fly-lang/fly#596)
+    static long blockPoolN = 0      // how many they are
     static pointer wipeTop = 0      // the innermost wipe call while no thread was spawned
     static pointer wipeGate = 0     // 4 bytes, `wipes` for the generated code (obj_wipe_gate)
     static pointer walkSpare = 0    // a release walk that is over, for the next wipe call to take
@@ -1326,6 +1329,312 @@ private void ohTakeSlot(const pointer s, pointer out) {
     out = s + first + idx * slotSize
 }
 
+// ── the blocks of the wipe calls (fly-lang/fly#596) ─────────────────────────
+//
+// In a program that checks what its wipe calls store (obj_wipe_blocks), a wipe call
+// keeps what it creates in blocks of its own: a block is a span of kind 6, and
+// taking from it is moving the start of its free part forward. Objects of every
+// class and the arrays whose elements need no release share it; nothing in it is
+// given back before the call ends, and then the whole block is (obj_wipe_exit).
+// The start and the end of the free part of the block a thread takes from are
+// two of the thread's own words (tls_block, 30 and 31), which the generated code
+// reads too (CodeGenHeap): each thread has the block of its innermost call.
+//
+// Block header: 0 kind (6)   8 the table of its listed objects (their offsets,
+// i32)   20 how many are listed   24 the room of the table   32 next in the pool
+// 40 where its free part started when a nested call began   48 it is the block
+// its call takes from   64 its pages past the first 16 KiB went back to the system
+// (in the pool)   88 first number in the release walk   112 next span of
+// the call   120 the call's frame   128 one bit for every 16 bytes: an object
+// starts there   640 nothing   648 the first object or array.
+//
+// An object has 8 bytes before it: the mark of a block's object in the high half,
+// its state at bits 16 and 17 (0 live, 1 its destructors are running, 2 deleted,
+// 3 taken by the release of its call), and in the low 16 its place in the table
+// plus one (0: not listed). An array has none.
+//
+// Listed objects are the ones the end of the call must release: those of a class
+// with a destructor or a field that owns a value (obj_wipe_list, called where the
+// object is created), and those given an array that is not in a block
+// (obj_wipe_held). The release passes see them as the slots of the block.
+
+// ohBlockOf — the block the address `a` is in, 0 when it is in none.
+private void ohBlockOf(const long a, pointer out) {
+    out = 0
+    pointer cb = ObjHeapState.base
+    if cb == 0 || ObjHeapState.state != 1 {
+        return
+    }
+    long bump = 0
+    llvm.ptrReadLong(cb, 8, bump)
+    if a < (long)cb + 65536 || a >= bump {
+        return
+    }
+    pointer s = a & (0 - 65536)
+    int kind = 0
+    llvm.ptrReadInt(s, 0, kind)
+    if kind == 6 {
+        out = s
+    }
+}
+
+// ohBlockWords — where the calling thread keeps the start and the end of the free
+// part of its block; 0 in a runtime whose threads have no words of their own.
+private void ohBlockWords(pointer out) {
+    out = 0
+    pointer block = 0
+    bool own = false
+    fly.runtime.tls_block(block, own)
+    if own {
+        out = block + 240
+    }
+}
+
+// ohBlockHead — the 8 bytes before the object at `a` of block `s`; 0 when no
+// object of the block starts there.
+private void ohBlockHead(const pointer s, const long a, long out) {
+    out = 0
+    long off = a - (long)s
+    if off < 656 || (off & 15) != 0 {
+        return
+    }
+    bool starts = false
+    ohBit(s + 128, (int)(off >> 4), starts)
+    if starts == false {
+        return
+    }
+    pointer o = a
+    long head = 0
+    llvm.ptrReadLong(o, 0 - 8, head)
+    if (head >> 32) == 1181514050 {         // "FlyB"
+        out = head
+    }
+}
+
+// ohBlockState — the object at `a`, whose 8 bytes are `head`, is in state `st` from now.
+private void ohBlockState(const long a, const long head, const long st) {
+    pointer o = a
+    long three = 3
+    long kept = head & ((three << 16) ^ (0 - 1))
+    llvm.ptrPokeLong(o, 0 - 8, kept | (st << 16))
+}
+
+// ohBlockNew — a block for the wipe call of `fr`, the one the calling thread takes
+// from now on (its words at `tw`): one an ended call gave back, or a new span. Gives
+// where its free part starts, 0 when the region is full.
+private void ohBlockNew(const pointer fr, const pointer tw, long out) {
+    out = 0
+    bool locked = ObjHeapState.threaded != 0
+    if locked {
+        ohLock()
+    }
+    pointer s = ObjHeapState.blockPool
+    if s != 0 {
+        long back = 0
+        llvm.ptrReadLong(s, 64, back)
+        int ok = 1
+        if back != 0 {
+            fly.runtime.vm_commit(s + 16384, 49152, ok)
+        }
+        if ok == 0 {
+            s = 0                           // it stays pooled for later
+        } else {
+            long nx = 0
+            llvm.ptrReadLong(s, 32, nx)
+            ObjHeapState.blockPool = nx
+            ObjHeapState.blockPoolN = ObjHeapState.blockPoolN - 1
+        }
+    } else {
+        ohBump(1, s)
+    }
+    if locked {
+        ohUnlock()
+    }
+    if s == 0 {
+        return
+    }
+    // one from the pool keeps the table of its listed objects
+    long tab = 0
+    int cap = 0
+    int kind = 0
+    llvm.ptrReadInt(s, 0, kind)
+    if kind == 6 {
+        llvm.ptrReadLong(s, 8, tab)
+        llvm.ptrReadInt(s, 24, cap)
+    }
+    pointer hdr = 648
+    llvm.memset(s, 0, hdr)
+    llvm.ptrPokeInt(s, 0, 6)
+    llvm.ptrPokeLong(s, 8, tab)
+    llvm.ptrPokeInt(s, 24, cap)
+    long lim = 0
+    llvm.ptrReadLong(tw, 8, lim)
+    if lim != 0 {
+        pointer was = (lim - 1) & (0 - 65536)
+        llvm.ptrPokeInt(was, 48, 0)
+    }
+    llvm.ptrPokeInt(s, 48, 1)
+    long head = 0
+    llvm.ptrReadLong(fr, 32, head)
+    llvm.ptrPokeLong(s, 112, head)
+    llvm.ptrPokeLong(s, 120, (long)fr)
+    llvm.ptrPokeLong(fr, 32, (long)s)
+    llvm.ptrPokeLong(tw, 8, (long)s + 65536)
+    out = (long)s + 648
+}
+
+// ohBlockTake — `size` bytes from the block of the calling thread's innermost wipe
+// call: an object when `obj` (its 8 bytes and its start bit written), else an
+// array. 0 when the program keeps no blocks, no wipe call runs in this thread, or
+// the size is more than half a block: the caller then takes them as it did.
+private void ohBlockTake(const ulong size, const bool obj, pointer out) {
+    out = 0
+    if ObjHeapState.wipeBlocks == 0 || ObjHeapState.state != 1 {
+        return
+    }
+    pointer fr = 0
+    ohWipeCur(fr)
+    if fr == 0 {
+        return
+    }
+    pointer tw = 0
+    ohBlockWords(tw)
+    if tw == 0 {
+        return
+    }
+    long n = ((long)size + 15) & (0 - 16)
+    if obj {
+        n = ((long)size + 23) & (0 - 16)
+    }
+    if n > 32768 {
+        return
+    }
+    long cur = 0
+    llvm.ptrReadLong(tw, 0, cur)
+    long lim = 0
+    llvm.ptrReadLong(tw, 8, lim)
+    if cur + n > lim {
+        ohBlockNew(fr, tw, cur)
+        if cur == 0 {
+            return
+        }
+    }
+    llvm.ptrPokeLong(tw, 0, cur + n)
+    if obj == false {
+        out = cur
+        return
+    }
+    pointer at = cur
+    long mark = 1181514050
+    llvm.ptrPokeLong(at, 0, mark << 32)
+    long a = cur + 8
+    pointer s = a & (0 - 65536)
+    ohSetBit(s + 128, (int)((a - (long)s) >> 4), true)
+    out = a
+}
+
+// ohBlockStart — the object of block `s` that the address `a` is inside of: the
+// nearest start before it, when `a` is within its size. 0 when there is none.
+private void ohBlockStart(const pointer s, const long a, long out) {
+    out = 0
+    int i = (int)((a - (long)s) >> 4)
+    long start = 0
+    while i >= 41 && start == 0 {
+        bool starts = false
+        ohBit(s + 128, i, starts)
+        if starts {
+            start = (long)s + i * 16
+        } else {
+            i = i - 1
+        }
+    }
+    if start == 0 {
+        return
+    }
+    long head = 0
+    ohBlockHead(s, start, head)
+    if head == 0 {
+        return
+    }
+    pointer o = start
+    pointer ti = 0
+    ohTypeInfo(o, ti)
+    if ti != 0 {
+        long size = 0
+        llvm.ptrReadLong(ti, 8, size)
+        size = size & 1152921504606846975
+        if a >= start + size {
+            return
+        }
+    }
+    out = start
+}
+
+// obj_wipe_blocks — the program checks what its wipe calls store: they keep blocks
+// (fly-lang/fly#596). Called once, where `main` starts; a program built without the
+// check never calls it, and its wipe calls keep their objects in the spans of their
+// classes.
+public void obj_wipe_blocks() {
+    ObjHeapState.wipeBlocks = 1
+}
+
+// obj_wipe_list — the object `p` must be released when the wipe call it was created
+// by ends: it joins the listed objects of its block. Nothing for an object outside
+// the blocks (its span has it already) and for one listed before.
+public void obj_wipe_list(const pointer p) {
+    if p == 0 {
+        return
+    }
+    pointer s = 0
+    ohBlockOf((long)p, s)
+    if s == 0 {
+        return
+    }
+    bool locked = ObjHeapState.threaded != 0
+    if locked {
+        ohLock()
+    }
+    long head = 0
+    ohBlockHead(s, (long)p, head)
+    if head != 0 && (head & 65535) == 0 {
+        int count = 0
+        llvm.ptrReadInt(s, 20, count)
+        int cap = 0
+        llvm.ptrReadInt(s, 24, cap)
+        long tl = 0
+        llvm.ptrReadLong(s, 8, tl)
+        pointer tab = tl
+        if count == cap {
+            cap = cap * 2
+            if cap == 0 {
+                cap = 64
+            }
+            fly.runtime.realloc(tab, (ulong)(cap * 4), tab)
+            if tab == 0 {
+                fly.runtime.mem_oom()
+            }
+            llvm.ptrPokeLong(s, 8, (long)tab)
+            llvm.ptrPokeInt(s, 24, cap)
+        }
+        llvm.ptrPokeInt(tab, count * 4, (int)((long)p - (long)s))
+        llvm.ptrPokeInt(s, 20, count + 1)
+        llvm.ptrPokeLong(p, 0 - 8, head | (count + 1))
+    }
+    if locked {
+        ohUnlock()
+    }
+}
+
+// ohBlockListed — the listed object number `i` of block `s`, whatever its state.
+private void ohBlockListed(const pointer s, const int i, pointer out) {
+    long tl = 0
+    llvm.ptrReadLong(s, 8, tl)
+    pointer tab = tl
+    int off = 0
+    llvm.ptrReadInt(tab, i * 4, off)
+    out = s + off
+}
+
 // obj_alloc — `size` bytes for a class object, from the per-size lists the
 // classes share: what a program built by an earlier compiler calls. Not zeroed.
 public void obj_alloc(const ulong size, pointer out) {
@@ -1337,6 +1646,14 @@ public void obj_alloc(const ulong size, pointer out) {
 // `st` (fly-lang/fly#314; 0: none, the shared per-size lists). Not zeroed: the
 // compiler clears the object itself.
 public void obj_alloc_in(const ulong size, const pointer st, pointer out) {
+    if ObjHeapState.wipes != 0 {
+        pointer mineB = 0
+        ohBlockTake(size, true, mineB)
+        if mineB != 0 {
+            out = mineB
+            return
+        }
+    }
     if ObjHeapState.quick != 0 && st != 0 {
         long now = 0
         llvm.ptrReadLong(st, 0, now)
@@ -2602,6 +2919,27 @@ public void arr_alloc(const ulong size, pointer out) {
     llvm.memset(out, 0, all)
 }
 
+// arr_alloc_wipe — arr_alloc for an array whose elements need no release: while a
+// wipe call runs it comes from the call's block (fly-lang/fly#596). One that does
+// not fit a block comes as any array does, and is recorded as the call's
+// (obj_wipe_array_new).
+public void arr_alloc_wipe(const ulong size, pointer out) {
+    if ObjHeapState.wipes != 0 {
+        pointer mine = 0
+        ohBlockTake(size, false, mine)
+        if mine != 0 {
+            pointer bytes = size
+            llvm.memset(mine, 0, bytes)
+            out = mine
+            return
+        }
+    }
+    arr_alloc(size, out)
+    if ObjHeapState.wipes != 0 {
+        obj_wipe_array_new(out + 8)
+    }
+}
+
 // buf_alloc — `size` bytes for the buffer of a container (fly-lang/fly#552): up to
 // 2 KiB from the spans of the small arrays, as arr_alloc, but not zeroed; a bigger
 // one from the system. A string's buffer is taken here too (fly-lang/fly#553). No
@@ -2730,6 +3068,12 @@ public void arr_free(const pointer p) {
     // ohArrFree, so that this part is short enough to go where it is called.
     pointer cb = ObjHeapState.base
     if cb != 0 && p >= cb && (long)p < ObjHeapState.top && ObjHeapState.state == 1 {
+        // an array of a wipe call's block goes back with the block (fly-lang/fly#596)
+        pointer ofBlock = 0
+        ohBlockOf((long)p, ofBlock)
+        if ofBlock != 0 {
+            return
+        }
         pointer block = 0
         bool own = false
         fly.runtime.tls_block(block, own)
@@ -2777,6 +3121,11 @@ private void ohArrFree(const pointer p) {
         }
         long a = (long)p
         pointer s = a & (0 - 65536)
+        int skind = 0
+        llvm.ptrReadInt(s, 0, skind)
+        if skind == 6 {
+            return
+        }
         if ObjHeapState.threaded != 0 {
             ohDataGive(s, a)
             return
@@ -3676,6 +4025,15 @@ public void obj_free(const pointer p) {
     pointer s = a & (0 - 65536)
     int kind = 0
     llvm.ptrReadInt(s, 0, kind)
+    if kind == 6 {
+        // of a wipe call's block: deleted from now on, its bytes go back with the block
+        long bhead = 0
+        ohBlockHead(s, a, bhead)
+        if bhead != 0 {
+            ohBlockState(a, bhead, 2)
+        }
+        return
+    }
     if kind == 1 && ObjHeapState.objOn != 0 {
         long owner = 0
         llvm.ptrReadLong(s, 96, owner)
@@ -3740,6 +4098,14 @@ public void obj_dying(const pointer p) {
     }
     int kind = 0
     llvm.ptrReadInt(s, 0, kind)
+    if kind == 6 {
+        long bhead = 0
+        ohBlockHead(s, a, bhead)
+        if bhead != 0 && ((bhead >> 16) & 3) == 0 {
+            ohBlockState(a, bhead, 1)
+        }
+        return
+    }
     if kind == 1 && ObjHeapState.objOn != 0 {
         // a span of a thread: its owner marks the slot as a program with one
         // thread does, any other in the bitmap of the others (fly-lang/fly#553)
@@ -3817,6 +4183,22 @@ public void obj_check(const pointer p, int out) {
     }
     int kind = 0
     llvm.ptrReadInt(s, 0, kind)
+    if kind == 6 {
+        // an object of a wipe call's block: its state is in the 8 bytes before it
+        long bhead = 0
+        ohBlockHead(s, a, bhead)
+        if bhead == 0 {
+            out = 2
+            return
+        }
+        long bst = (bhead >> 16) & 3
+        if bst >= 2 {
+            out = dead
+        } elsif bst == 1 && tearing == 0 {
+            out = 2
+        }
+        return
+    }
     if kind == 1 {
         int idx = 0
         ohSlot(s, a, idx)
@@ -4305,6 +4687,16 @@ private void ohSlotObject(const pointer s, const int i, pointer out) {
         }
         out = s + 128
     }
+    if kind == 6 {
+        // a listed object of a block, while it is live
+        pointer o = 0
+        ohBlockListed(s, i, o)
+        long head = 0
+        llvm.ptrReadLong(o, 0 - 8, head)
+        if ((head >> 16) & 3) == 0 {
+            out = o
+        }
+    }
 }
 
 // ohSlots — how many slot indexes span `s` has (0 for pooled and freed spans).
@@ -4312,7 +4704,7 @@ private void ohSlots(const pointer s, int out) {
     out = 0
     int kind = 0
     llvm.ptrReadInt(s, 0, kind)
-    if kind == 1 {
+    if kind == 1 || kind == 6 {
         llvm.ptrReadInt(s, 20, out)
     } elsif kind == 2 {
         out = 1
@@ -4763,6 +5155,12 @@ private void ohIndex(const pointer s, const long a, int out) {
         ohSlot(s, a, out)
     } elsif kind == 2 && a == (long)s + 128 {
         out = 0
+    } elsif kind == 6 {
+        long head = 0
+        ohBlockHead(s, a, head)
+        if head != 0 {
+            out = (int)(head & 65535) - 1
+        }
     }
 }
 
@@ -5043,6 +5441,12 @@ private void ohTake(const pointer s, const int idx) {
     llvm.ptrReadInt(s, 0, kind)
     if kind == 1 {
         ohClearSlot(s, idx)
+    } elsif kind == 6 {
+        pointer o = 0
+        ohBlockListed(s, idx, o)
+        long head = 0
+        llvm.ptrReadLong(o, 0 - 8, head)
+        ohBlockState((long)o, head, 3)
     } else {
         llvm.ptrPokeInt(s, 16, 0)
     }
@@ -5714,6 +6118,21 @@ public void obj_wipe_enter(const pointer frame) {
         llvm.ptrPokeLong(frame, 56, 1)
         ohWipeSetCur(frame)
         ohWipeCount(1)
+        // the block the thread was taking from waits for this call to end
+        pointer tw = 0
+        ohBlockWords(tw)
+        if tw != 0 {
+            long lim = 0
+            llvm.ptrReadLong(tw, 8, lim)
+            if lim != 0 {
+                pointer was = (lim - 1) & (0 - 65536)
+                long cur = 0
+                llvm.ptrReadLong(tw, 0, cur)
+                llvm.ptrPokeLong(was, 40, cur)
+            }
+            llvm.ptrPokeLong(tw, 0, 0)
+            llvm.ptrPokeLong(tw, 8, 0)
+        }
     }
     if locked {
         ohUnlock()
@@ -5740,6 +6159,33 @@ public void obj_wipe_begin(const pointer frame, long out) {
     pointer pp = parent
     ohWipeSetCur(pp)
     ohWipeCount(0 - 1)
+    // the thread takes again from the block of the call around this one
+    pointer tw = 0
+    ohBlockWords(tw)
+    if tw != 0 {
+        llvm.ptrPokeLong(tw, 0, 0)
+        llvm.ptrPokeLong(tw, 8, 0)
+        long bit = 0
+        if parent != 0 {
+            llvm.ptrReadLong(pp, 32, bit)
+        }
+        while bit != 0 {
+            pointer bs = bit
+            int bkind = 0
+            llvm.ptrReadInt(bs, 0, bkind)
+            int taking = 0
+            llvm.ptrReadInt(bs, 48, taking)
+            if bkind == 6 && taking != 0 {
+                long cur = 0
+                llvm.ptrReadLong(bs, 40, cur)
+                llvm.ptrPokeLong(tw, 0, cur)
+                llvm.ptrPokeLong(tw, 8, bit + 65536)
+                bit = 0
+            } else {
+                llvm.ptrReadLong(bs, 112, bit)
+            }
+        }
+    }
     llvm.ptrPokeLong(frame, 48, 1)
     long it = 0
     llvm.ptrReadLong(frame, 32, it)
@@ -5775,6 +6221,11 @@ public void obj_wipe_begin(const pointer frame, long out) {
             } else {
                 out = out + live
             }
+        } elsif kind == 6 {
+            // a block: only its listed objects are released
+            int listed = 0
+            llvm.ptrReadInt(sp, 20, listed)
+            out = out + listed
         } elsif kind == 2 && live > 0 {
             bool trivial2 = false
             ohWipeTrivial(sp + 128, trivial2)
@@ -5880,7 +6331,7 @@ public void obj_wipe_next(const pointer frame, pointer out) {
     }
 }
 
-// obj_wipe_gate — 4 bytes holding how many wipe calls are running, in every
+// obj_wipe_gate — 16 bytes, the first 4 holding how many wipe calls are running, in every
 // thread: the generated code reads it before each store of an object reference
 // it checks (fly-lang/fly#431), and calls obj_wipe_held only when it is not 0.
 // Made on the first call; the same for every caller.
@@ -5895,11 +6346,19 @@ public void obj_wipe_gate(pointer out) {
         }
         if ObjHeapState.wipeGate == 0 {
             pointer g = 0
-            fly.runtime.malloc(4, g)
+            fly.runtime.malloc(16, g)
             if g == 0 {
                 fly.runtime.mem_oom()
             }
+            llvm.ptrPokeLong(g, 0, 0)
             llvm.ptrPokeInt(g, 0, ObjHeapState.wipes)
+            // 8: the control block of the heap, 0 when the heap is off: the generated
+            // check reads the blocks of the wipe calls itself (fly-lang/fly#596)
+            long heap = 0
+            if ObjHeapState.state == 1 {
+                heap = (long)ObjHeapState.base
+            }
+            llvm.ptrPokeLong(g, 8, heap)
             ObjHeapState.wipeGate = g
         }
         if locked {
@@ -6045,6 +6504,11 @@ public void obj_wipe_array_new(const pointer data) {
     if data == 0 {
         return
     }
+    pointer ofBlock = 0
+    ohBlockOf((long)data, ofBlock)
+    if ofBlock != 0 {
+        return
+    }
     bool locked = ObjHeapState.threaded != 0 && ObjHeapState.state == 1
     if locked {
         ohLock()
@@ -6128,6 +6592,12 @@ private void ohArrDropFrame(const pointer frame) {
 private void ohWipeFrameOfValue(const pointer p, const int kind, long out) {
     long f = 0
     if kind == 1 {
+        pointer ofBlock = 0
+        ohBlockOf((long)p, ofBlock)
+        if ofBlock != 0 {
+            llvm.ptrReadLong(ofBlock, 120, out)
+            return
+        }
         ohArrFrame(p, f)
     } else {
         ohWipeFrameOf(p, f)
@@ -6146,6 +6616,24 @@ private void ohWipeFrameOfValue(const pointer p, const int kind, long out) {
 // the holder belongs to the value's call or to one nested in it.
 public void obj_wipe_held(const pointer holder, const int hkind, const pointer value, const int vkind, int out) {
     out = 0
+    if vkind == 1 && hkind == 0 && holder != 0 && value != 0 && ObjHeapState.wipeBlocks != 0 {
+        // an object of a block is given an array that is not in a block: the array is
+        // counted, so the end of the object's call must let it go (fly-lang/fly#596)
+        pointer hs = 0
+        ohBlockOf((long)holder, hs)
+        if hs != 0 {
+            pointer vs = 0
+            ohBlockOf((long)value, vs)
+            if vs == 0 {
+                long start = 0
+                ohBlockStart(hs, (long)holder, start)
+                if start != 0 {
+                    pointer so = start
+                    obj_wipe_list(so)
+                }
+            }
+        }
+    }
     long vf = 0
     ohWipeFrameOfValue(value, vkind, vf)
     if vf <= 0 {
@@ -6208,6 +6696,25 @@ public void obj_wipe_exit(const pointer frame) {
     while it != 0 {
         pointer s = it
         llvm.ptrReadLong(s, 112, it)
+        int bkind = 0
+        llvm.ptrReadInt(s, 0, bkind)
+        if bkind == 6 {
+            // a block goes back whole, for the next wipe call (fly-lang/fly#596)
+            llvm.ptrPokeInt(s, 20, 0)
+            llvm.ptrPokeInt(s, 48, 0)
+            llvm.ptrPokeLong(s, 112, 0)
+            llvm.ptrPokeLong(s, 120, 0)
+            // past 64 pooled blocks (4 MiB) the pages go back to the system, as the
+            // pooled spans of a class do (ohPoolSpan); the first 16 KiB stay: the header
+            if ObjHeapState.blockPoolN >= 64 {
+                fly.runtime.vm_decommit(s + 16384, 49152)
+                llvm.ptrPokeLong(s, 64, 1)
+            }
+            llvm.ptrPokeLong(s, 32, (long)ObjHeapState.blockPool)
+            ObjHeapState.blockPool = s
+            ObjHeapState.blockPoolN = ObjHeapState.blockPoolN + 1
+            continue
+        }
         long wl = 0
         llvm.ptrReadLong(s, 104, wl)
         pointer w = wl

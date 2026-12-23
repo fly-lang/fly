@@ -10,8 +10,8 @@ import fly.data.List
 // container or an array the call outlives, the call's result or the object
 // of its failure) the program stops with error 134 where it happens, before
 // the call frees the object and leaves a reference to freed memory. An array
-// that can hold objects belongs to the call that made it (fly-lang/fly#437):
-// it may hold the call's objects, and may not outlive the call.
+// belongs to the call that made it, one of strings or of functions excepted
+// (fly-lang/fly#437, fly-lang/fly#596): it may not outlive the call.
 // ─────────────────────────────────────────────────────────────────────────────
 
 private class WNode {
@@ -136,16 +136,84 @@ private int wAllowed(List<int> stats, WBox outer) wipe {
     return a.v
 }
 
-// wValues — an array of values made by a wipe call may leave it
-private int[] wValues() wipe {
+// wValues — an array of strings made by a wipe call may leave it
+private string[] wValues() wipe {
     WNode a = new WNode(5)
-    int[] r = {a.v, a.v + 1}
+    string[] r = {"{a.v}", "{a.v + 1}"}
     return r
 }
 
 // wPass — the call hands back an object it did not create
 private WNode wPass(const WNode outer) wipe {
     return outer
+}
+
+private class WIntBox {
+
+    int[] vals
+
+    public WIntBox() {
+    }
+}
+
+private class WNamed {
+
+    string name
+    int[] vals
+
+    public WNamed(const string name) {
+        this.name = name
+    }
+}
+
+// wNumbers — an array of numbers made by a wipe call is the call's
+private int[] wNumbers() wipe {
+    int[] r = {1, 2}
+    return r
+}
+
+private void wNumbersField(WIntBox b) wipe {
+    int[3] mine
+    b.vals = mine
+}
+
+private void wDeleteTwice() wipe {
+    WNode a = new WNode(3)
+    WNode b = a
+    delete a
+    delete b
+}
+
+private int wInner(const int k) wipe {
+    WNode n = new WNode(k)
+    int[4] pad
+    pad[1] = k
+    return n.v + pad[1]
+}
+
+// wBlocks — what a wipe call creates and drops: objects that hold a string, one
+// given an array made outside the call, one deleted in the call, arrays of
+// numbers and of arrays, calls nested in it, an array larger than a block.
+private int wBlocks(const int[] outside) wipe {
+    int sum = 0
+    WNode kept = new WNode(100)
+    for int i = 0; i < 300; i++ {
+        WNamed x = new WNamed("name {i}")
+        x.vals = outside
+        WNode gone = new WNode(i)
+        delete gone
+        sum = sum + wInner(i) + x.vals[1]
+    }
+    int[8] a
+    int[8] b
+    a[1] = 4
+    b[2] = 5
+    int[][] rows = {a, b}
+    int[20000] big
+    big[19999] = 7
+    WIntBox box = new WIntBox()
+    box.vals = a
+    return sum + rows[0][1] + rows[1][2] + big[19999] + box.vals[1] + kept.v
 }
 
 // spec: wipe-functions
@@ -183,6 +251,18 @@ suite WipeTrapSuite {
             int n = got[0].v
             n = n + 1
         } expect fail 134, "an array created by a wipe call is returned by 'wArrayReturn', which frees the objects it holds"
+        case "an array of numbers made by a wipe call returned by it": {
+            int[] got = wNumbers()
+            int n = got[0]
+            n = n + 1
+        } expect fail 134, "an array created by a wipe call is returned by 'wNumbers', which frees it"
+        case "an array of numbers made by a wipe call stored in a field of the caller's object": {
+            WIntBox b = new WIntBox()
+            wNumbersField(b)
+        } expect fail 134, "an array created by a wipe call is stored in an object that outlives the call at conformance/suites/traps/WipeTrapSuite.fly:177:5"
+        case "an object deleted twice inside a wipe call": {
+            wDeleteTwice()
+        } expect fail 134, "double delete of a 'WNode' at conformance/suites/traps/WipeTrapSuite.fly:184:5"
         case "an object of a wipe call in a struct copied into a field": {
             WPairBox pb = new WPairBox()
             wStruct(pb)
@@ -203,9 +283,19 @@ suite WipeTrapSuite {
             if r != 1 || stats.get(0) != 2 {
                 fail 1, "wipe: allowed stores"
             }
-            int[] vals = wValues()
-            if vals[1] != 6 {
-                fail 3, "wipe: an array of values handed back"
+            string[] vals = wValues()
+            if vals[1] != "6" {
+                fail 3, "wipe: an array of strings handed back"
+            }
+            int[] outside = {5, 6, 7}
+            for int turn = 0; turn < 50; turn++ {
+                int got = wBlocks(outside)
+                if got != 91620 {
+                    fail 4, "wipe: what a call creates and drops, {got}"
+                }
+            }
+            if outside[2] != 7 {
+                fail 5, "wipe: an array made outside a call, after it"
             }
             WNode p = wPass(outer.n)
             if p.v != 9 {

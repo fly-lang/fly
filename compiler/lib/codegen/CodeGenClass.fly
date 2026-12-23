@@ -2334,7 +2334,12 @@ public class CodeGenClass {
         pointer szVal
         cge.getLLVM().sizeOf(structTy, szVal)
         CodeGenModule cgm = cge.getCgm()
-        return cgm.objAlloc(szVal, heapState(cgm, cls))
+        pointer obj = cgm.objAlloc(szVal, heapState(cgm, cls))
+        // one the end of a wipe call must release is listed in its block (fly-lang/fly#596)
+        if CodeGenModule.wipeListed(cls) {
+            cgm.emitWipeList(obj)
+        }
+        return obj
     }
 
     // heapState — `@heapstate.<ns>.<Class>`, the class's state in the object heap
