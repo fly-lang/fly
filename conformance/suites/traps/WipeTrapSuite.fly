@@ -216,6 +216,57 @@ private int wBlocks(const int[] outside) wipe {
     return sum + rows[0][1] + rows[1][2] + big[19999] + box.vals[1] + kept.v
 }
 
+private class WReader {
+
+    (int)() read
+
+    public WReader() {
+    }
+}
+
+// wGetter — a function that holds an object of the call may not leave it (fly-lang/fly#598)
+private (int)() wGetter() wipe {
+    WNode a = new WNode(5)
+    return () {
+        return a.v
+    }
+}
+
+private void wGetterField(WReader r) wipe {
+    WNode a = new WNode(6)
+    r.read = () {
+        return a.v
+    }
+}
+
+private void wGetterList(List<(int)()> keep) wipe {
+    WNode a = new WNode(8)
+    keep.add(() {
+        return a.v
+    })
+}
+
+// wCounter — one that holds a number, or an object made outside the call, leaves it
+private (int)() wCounter(const WNode outer) wipe {
+    WNode mine = new WNode(1)
+    int seen = mine.v + 1
+    return () {
+        return seen + outer.v
+    }
+}
+
+// wFunctions — inside the call a function may hold its objects: in a local, in an
+// object of the call
+private int wFunctions() wipe {
+    WNode a = new WNode(7)
+    (int)() get = () {
+        return a.v
+    }
+    WReader r = new WReader()
+    r.read = get
+    return get() + r.read()
+}
+
 // spec: wipe-functions
 suite WipeTrapSuite {
 
@@ -260,6 +311,19 @@ suite WipeTrapSuite {
             WIntBox b = new WIntBox()
             wNumbersField(b)
         } expect fail 134, "an array created by a wipe call is stored in an object that outlives the call at conformance/suites/traps/WipeTrapSuite.fly:177:5"
+        case "a function that holds an object of a wipe call returned by it": {
+            (int)() g = wGetter()
+            int n = g()
+            n = n + 1
+        } expect fail 134, "a function that holds what a wipe call created is returned by 'wGetter', which frees what it holds"
+        case "a function that holds an object of a wipe call stored in a field of the caller's object": {
+            WReader r = new WReader()
+            wGetterField(r)
+        } expect fail 134, "a function that holds what a wipe call created is stored in an object that outlives the call at conformance/suites/traps/WipeTrapSuite.fly:237:5"
+        case "a function that holds an object of a wipe call added to a container the call outlives": {
+            List<(int)()> keep = new List<(int)()>()
+            wGetterList(keep)
+        } expect fail 134, "a function that holds what 'wGetterList' created outlives the call, which frees it"
         case "an object deleted twice inside a wipe call": {
             wDeleteTwice()
         } expect fail 134, "double delete of a 'WNode' at conformance/suites/traps/WipeTrapSuite.fly:184:5"
@@ -296,6 +360,15 @@ suite WipeTrapSuite {
             }
             if outside[2] != 7 {
                 fail 5, "wipe: an array made outside a call, after it"
+            }
+            (int)() counter = wCounter(outer.n)
+            if counter() != 11 {
+                fail 6, "wipe: a function that holds a number and an outer object, handed back"
+            }
+            for int turn = 0; turn < 1000; turn++ {
+                if wFunctions() != 14 {
+                    fail 7, "wipe: a function that holds an object of the call, inside it"
+                }
             }
             WNode p = wPass(outer.n)
             if p.v != 9 {

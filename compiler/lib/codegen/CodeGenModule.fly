@@ -901,6 +901,13 @@ public class CodeGenModule {
         if f != 0 {
             return f
         }
+        // the helper the release calls is built first, not in the middle of this one
+        if this.wipeChecks {
+            pointer first = this.wipeArrFn()
+            if first == 0 {
+                return 0
+            }
+        }
         pointer fty = this.envDropTy()
         llvm.addFunction(this.module, "fly.env.release", fty, f)
         llvm.setLinkage(f, 8)                       // internal
@@ -960,6 +967,8 @@ public class CodeGenModule {
         pointer brs2
         llvm.buildBr(nb, doneBB, brs2)
         llvm.positionBuilderAtEnd(nb, freeBB)
+        // the record of the wipe call it was of, if any, goes with it (fly-lang/fly#598)
+        this.emitWipeArray(env, false)
         pointer dropAddr
         llvm.buildStructGEP2(nb, this.envHeaderTy(), env, 1, "erel.dropa", dropAddr)
         pointer drop
@@ -3651,6 +3660,14 @@ public class CodeGenModule {
                             awhere = "returned by '{fname}', which frees the objects it holds"
                         }
                         this.emitWipeReturned(rcg, frame, held, 1, CodeGenModule.wipeWhatReturned(wt, awhere))
+                    } elsif wt != null && wt.isFunction() {
+                        // the slot holds { code, environment }
+                        pointer fnv
+                        llvm.buildLoad2(b, this.fnValTy, outArg, "wipe.retfn", fnv)
+                        pointer fenv
+                        llvm.buildExtractValue(b, fnv, 1, "wipe.retenv", fenv)
+                        string fwhere = "returned by '{fname}', which frees what it holds"
+                        this.emitWipeReturned(rcg, frame, fenv, 1, CodeGenModule.wipeWhatReturned(wt, fwhere))
                     } elsif CodeGenModule.isObjectRef(wt) {
                         this.emitWipeReturned(rcg, frame, held, 0, CodeGenModule.wipeWhatReturned(wt, rwhere))
                     }
@@ -3670,6 +3687,30 @@ public class CodeGenModule {
             pointer rv0
             this.cg.buildCallN(b, this.wipeRunFnTy(), this.wipeRunFn(), rArgs, "", rv0)
             this.errMerge(errParam, wipeErr, 0)
+            // a function that holds something the call created and is still kept by
+            // what the call did not free: a slot of a container that outlives the call,
+            // a thread still running (fly-lang/fly#598)
+            if this.wipeChecks {
+                pointer i32l
+                llvm.int32TypeInContext(this.ctx, i32l)
+                List<pointer> lTys2 = new List<pointer>()
+                lTys2.add(ptrTy)
+                List<pointer> lArgs2 = new List<pointer>()
+                lArgs2.add(frame)
+                pointer left = this.callRt("obj_wipe_left", i32l, lTys2, lArgs2)
+                pointer lzero
+                llvm.constInt(i32l, 0, true, lzero)
+                pointer outlives
+                llvm.buildICmp(b, 33, left, lzero, "wipe.fnleft", outlives)
+                CodeGenExpr lcg = new CodeGenExpr(this)
+                lcg.setFunction(fn)
+                lcg.setErrPtr(errParam)
+                lcg.trapIf(outlives, "a function that holds what '{fn.getName()}' created outlives the call, which frees it",
+                    "wipefn")
+                delete lcg
+                delete lArgs2
+                delete lTys2
+            }
         }
         if fn.isNofail() {
             pointer i32
@@ -3868,6 +3909,9 @@ public class CodeGenModule {
         if t != null {
             if t.isArray() {
                 return str.concat("an array created by a wipe call is stored ", where)
+            }
+            if t.isFunction() {
+                return str.concat("a function that holds what a wipe call created is stored ", where)
             }
         }
         string name = "object"
@@ -4154,6 +4198,14 @@ public class CodeGenModule {
             this.emitWipeCheck(cge, holder, hkind, data, 1, CodeGenModule.wipeWhat(t, where))
             return
         }
+        if t.isFunction() {
+            // a function value: the environment of a lambda that captured something
+            // of a wipe call is the call's, recorded as an array (fly-lang/fly#598)
+            pointer env
+            this.cg.getLLVM().buildExtractValue(this.builder, value, 1, "wipe.fenv", env)
+            this.emitWipeCheck(cge, holder, hkind, env, 1, CodeGenModule.wipeWhat(t, where))
+            return
+        }
         SemaClassType sc = CodeGenOwn.structOf(t)
         if sc != null {
             this.emitWipeCheckStruct(cge, holder, hkind, value, sc, where)
@@ -4344,6 +4396,9 @@ public class CodeGenModule {
             if t.isArray() {
                 return str.concat("an array created by a wipe call is ", where)
             }
+            if t.isFunction() {
+                return str.concat("a function that holds what a wipe call created is ", where)
+            }
         }
         string name = "object"
         SemaClassType c = null
@@ -4420,6 +4475,16 @@ public class CodeGenModule {
                         llvm.buildLoad2(this.builder, this.types.ptrType(), fp, "wipe.rv", v)
                         this.emitWipeReturned(cge, frame, v, 0, CodeGenModule.wipeWhatReturned(ft, where))
                     }
+                } elsif ft.isFunction() {
+                    // a member that is a function value: its environment (fly-lang/fly#598)
+                    int fidx = CodeGenClass.fieldIndex(sc, a.getName())
+                    pointer ffp
+                    llvm.buildStructGEP2(this.builder, sty, addr, fidx, "wipe.rff", ffp)
+                    pointer fnv
+                    llvm.buildLoad2(this.builder, this.fnValTy, ffp, "wipe.rfn", fnv)
+                    pointer fenv
+                    llvm.buildExtractValue(this.builder, fnv, 1, "wipe.rfe", fenv)
+                    this.emitWipeReturned(cge, frame, fenv, 1, CodeGenModule.wipeWhatReturned(ft, where))
                 }
             }
             i = i + 1
@@ -4466,6 +4531,14 @@ public class CodeGenModule {
                         llvm.buildLoad2(this.builder, this.types.ptrType(), fp, "wipe.v", v)
                         this.emitWipeCheck(cge, holder, hkind, v, 0, CodeGenModule.wipeWhat(ft, where))
                     }
+                } elsif ft.isFunction() {
+                    // a member that is a function value: its environment (fly-lang/fly#598)
+                    int fidx = CodeGenClass.fieldIndex(sc, a.getName())
+                    pointer ffp
+                    llvm.buildStructGEP2(this.builder, sty, addr, fidx, "wipe.ff", ffp)
+                    pointer fnv
+                    llvm.buildLoad2(this.builder, this.fnValTy, ffp, "wipe.fn", fnv)
+                    this.emitWipeCheckValue(cge, holder, hkind, fnv, ft, where)
                 }
             }
             i = i + 1

@@ -163,6 +163,14 @@ public class CodeGenExprOps {
                     cge.getCgm().emitStrRelease(oldp)
                 }
             } elsif lt.isFunction() {
+                // a function that holds what a wipe call created may not outlive the
+                // call (fly-lang/fly#598)
+                SemaKind fk = left.getKind()
+                if left.isStaticStorage() {
+                    cge.getCgm().emitWipeCheckValue(cge, 0, 0, rhs, lt, "in a static field")
+                } elsif fk == SemaKind.MEMBER || fk == SemaKind.ATTRIBUTE {
+                    cge.getCgm().emitWipeCheckValue(cge, addr, 0, rhs, lt, "in an object that outlives the call")
+                }
                 // the environment of the value it held (fly-lang/fly#378)
                 if CodeGenOwn.ownedSlot(left) {
                     CodeGenOwn.releaseAt(cge, addr, lt)

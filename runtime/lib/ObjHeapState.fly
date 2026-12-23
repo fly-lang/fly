@@ -134,6 +134,7 @@ class ObjHeapState {
     static int tlsState = 0         // the thread-local word of the wipe calls: 0 none yet, 1 ready, 2 none to have
     static long tlsKey = 0
     static pointer allocClass = 0   // the class's own state while an allocation serves a wipe call
+    static int wipesEnding = 0      // wipe calls releasing their objects: still counted in the gate
     static int wipeBlocks = 0       // wipe calls keep blocks: the program checks its stores (obj_wipe_blocks)
     static pointer blockPool = 0    // the blocks ended wipe calls gave back (fly-lang/fly#596)
     static long blockPoolN = 0      // how many they are
@@ -5948,9 +5949,12 @@ private void ohWipeCur(pointer out) {
 private void ohWipeCount(const int delta) {
     ObjHeapState.wipes = ObjHeapState.wipes + delta
     ohQuick()
+    // the generated code still asks while a call releases its objects: an array or
+    // the environment of a lambda freed then leaves the record of the call
+    // (fly-lang/fly#598)
     pointer g = ObjHeapState.wipeGate
     if g != 0 {
-        llvm.ptrPokeInt(g, 0, ObjHeapState.wipes)
+        llvm.ptrPokeInt(g, 0, ObjHeapState.wipes + ObjHeapState.wipesEnding)
     }
 }
 
@@ -6158,6 +6162,7 @@ public void obj_wipe_begin(const pointer frame, long out) {
     llvm.ptrReadLong(frame, 0, parent)
     pointer pp = parent
     ohWipeSetCur(pp)
+    ObjHeapState.wipesEnding = ObjHeapState.wipesEnding + 1
     ohWipeCount(0 - 1)
     // the thread takes again from the block of the call around this one
     pointer tw = 0
@@ -6351,7 +6356,7 @@ public void obj_wipe_gate(pointer out) {
                 fly.runtime.mem_oom()
             }
             llvm.ptrPokeLong(g, 0, 0)
-            llvm.ptrPokeInt(g, 0, ObjHeapState.wipes)
+            llvm.ptrPokeInt(g, 0, ObjHeapState.wipes + ObjHeapState.wipesEnding)
             // 8: the control block of the heap, 0 when the heap is off: the generated
             // check reads the blocks of the wipe calls itself (fly-lang/fly#596)
             long heap = 0
@@ -6494,8 +6499,45 @@ private void ohArrFrame(const pointer data, long out) {
     if k == (long)data {
         long f = 0
         llvm.ptrReadLong(e, 8, f)
-        out = f
+        // bit 0 marks the environment of a lambda (ohEnvHolds)
+        out = f & (0 - 2)
     }
+}
+
+// ohEnvHolds — the environment `env` of a lambda holds something of the wipe call of
+// `vf` (fly-lang/fly#598): the environment is that call's from now on, unless it is
+// already of a call nested in it, which ends first (lock held). Its record is
+// marked with bit 0 of the frame: one still there when the call ends is a function
+// that outlived it (ohArrDropFrame).
+private void ohEnvHolds(const pointer env, const long vf) {
+    long now = 0
+    ohArrFrame(env, now)
+    if now != 0 {
+        pointer nf = now
+        long nd = 0
+        llvm.ptrReadLong(nf, 40, nd)
+        pointer vp = vf
+        long vd = 0
+        llvm.ptrReadLong(vp, 40, vd)
+        if nd >= vd {
+            return
+        }
+    }
+    if (ObjHeapState.arrUsed + 1) * 2 >= ObjHeapState.arrCap {
+        ohArrGrow()
+    }
+    pointer e = 0
+    ohArrSlot((long)env, e)
+    long k = 0
+    llvm.ptrReadLong(e, 0, k)
+    if k != (long)env {
+        if k == 0 {
+            ObjHeapState.arrUsed = ObjHeapState.arrUsed + 1
+        }
+        ObjHeapState.arrLive = ObjHeapState.arrLive + 1
+    }
+    llvm.ptrPokeLong(e, 0, (long)env)
+    llvm.ptrPokeLong(e, 8, vf | 1)
 }
 
 // obj_wipe_array_new — the array at `data` was just created: it belongs to
@@ -6563,11 +6605,16 @@ public void obj_wipe_array_gone(const pointer data) {
 }
 
 // ohArrDropFrame — the wipe call of `frame` ends: what is left of its arrays
-// (held by no one it frees) belongs to no call from now on (lock held).
+// (held by no one it frees) belongs to no call from now on (lock held). An
+// environment of a lambda still recorded is held by something the call did not
+// free, a function that outlives it: how many is left at 72 of the frame, for
+// obj_wipe_left (fly-lang/fly#598).
 private void ohArrDropFrame(const pointer frame) {
+    llvm.ptrPokeLong(frame, 72, 0)
     if ObjHeapState.arrLive == 0 {
         return
     }
+    long left = 0
     pointer tab = ObjHeapState.arrTab
     long i = 0
     while i < ObjHeapState.arrCap {
@@ -6576,7 +6623,10 @@ private void ohArrDropFrame(const pointer frame) {
         if k > 1 {
             long v = 0
             llvm.ptrReadLong(tab, i * 16 + 8, v)
-            if v == (long)frame {
+            if (v & (0 - 2)) == (long)frame {
+                if (v & 1) != 0 {
+                    left = left + 1
+                }
                 llvm.ptrPokeLong(tab, i * 16, 1)
                 llvm.ptrPokeLong(tab, i * 16 + 8, 0)
                 ObjHeapState.arrLive = ObjHeapState.arrLive - 1
@@ -6584,6 +6634,16 @@ private void ohArrDropFrame(const pointer frame) {
         }
         i = i + 1
     }
+    llvm.ptrPokeLong(frame, 72, left)
+}
+
+// obj_wipe_left — after obj_wipe_exit: how many functions that hold something the
+// wipe call of `frame` created are still held by what the call did not free
+// (fly-lang/fly#598). The generated code stops the program when there is one.
+public void obj_wipe_left(const pointer frame, int out) {
+    long left = 0
+    llvm.ptrReadLong(frame, 72, left)
+    out = (int)left
 }
 
 // ohWipeFrameOfValue — the wipe call `p` belongs to, `kind` 0 for an object
@@ -6610,12 +6670,32 @@ private void ohWipeFrameOfValue(const pointer p, const int kind, long out) {
 // `holder` outlives it. `value` is an object (`vkind` 0) or an array's data
 // (1). The holder is the address of a field of an object (`hkind` 0: it
 // lives as long as the object; an address outside the object heap, a struct
-// on the stack, is not judged), an array's data (1: as long as the array's
+// on the stack, is not judged), the environment of a lambda being created (2:
+// nothing is judged, the environment is recorded), an array's data (1: as long as the array's
 // call, or until the end of the program when no call made it), or 0 for what
 // lives until the end of the program (a static field). It may be stored when
 // the holder belongs to the value's call or to one nested in it.
 public void obj_wipe_held(const pointer holder, const int hkind, const pointer value, const int vkind, int out) {
     out = 0
+    if hkind == 2 {
+        // the holder is the environment of a lambda being created, `value` one of
+        // its captures: an environment that holds something of a wipe call is the
+        // call's, recorded as an array is, and a function value that carries it is
+        // judged where it is stored as an array (`vkind` 1) (fly-lang/fly#598)
+        long cf = 0
+        ohWipeFrameOfValue(value, vkind, cf)
+        if cf > 0 && holder != 0 {
+            bool clocked = ObjHeapState.threaded != 0 && ObjHeapState.state == 1
+            if clocked {
+                ohLock()
+            }
+            ohEnvHolds(holder, cf)
+            if clocked {
+                ohUnlock()
+            }
+        }
+        return
+    }
     if vkind == 1 && hkind == 0 && holder != 0 && value != 0 && ObjHeapState.wipeBlocks != 0 {
         // an object of a block is given an array that is not in a block: the array is
         // counted, so the end of the object's call must let it go (fly-lang/fly#596)
@@ -6770,6 +6850,8 @@ public void obj_wipe_exit(const pointer frame) {
         fly.runtime.free(tab)
     }
     ohArrDropFrame(frame)
+    ObjHeapState.wipesEnding = ObjHeapState.wipesEnding - 1
+    ohWipeCount(0)
     llvm.ptrPokeLong(frame, 8, 0)
     llvm.ptrPokeLong(frame, 32, 0)
     llvm.ptrPokeLong(frame, 56, 0)
