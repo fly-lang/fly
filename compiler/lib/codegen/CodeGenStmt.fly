@@ -385,7 +385,7 @@ public class CodeGenStmt {
             // most objects are of the class their reference names: its entry by name,
             // where LLVM can inline it, when the table holds it (fly-lang/fly#534). Not
             // of a library's class: its entry is built with its table, there
-            CodeGenClass.guardedCall(cge, cgm.destroyFnTy(), entry, cgm.destroyFn(cls), args)
+            CodeGenClass.guardedCall(cge, cgm.destroyFnTy(), entry, cgm.destroyFn(cls), args, false)
         } else {
             pointer cv
             cgm.getCg().buildCallN(b, cgm.destroyFnTy(), entry, args, "", cv)

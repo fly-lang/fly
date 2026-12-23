@@ -1809,18 +1809,41 @@ public class CodeGenModule {
     // sealedHere — are all the classes below `cls` in this compilation? It is
     // defined here, and no other compilation can name it: a program's class, a
     // library's class no header declares. A specialization of a generic counts
-    // only in a program whose generic is its own: a header ships a template whole.
+    // only in a program: of its own generic, or of a library's generic over a class
+    // sealed here (overSealed). A library's header ships a template whole.
     public bool sealedHere(const SemaClassType cls) {
         if cls.isFromHeader() {
             return false
         }
         SemaClassType tpl = cls.getGenericTemplate()
         if tpl != null {
-            if tpl.isFromHeader() || this.openWorld {
+            if this.openWorld {
                 return false
+            }
+            if tpl.isFromHeader() {
+                return this.overSealed(cls)
             }
         }
         return this.exported(cls) == false
+    }
+
+    // overSealed — is one of the type arguments of the specialization `cls` a class
+    // sealed here? Then no other compilation can name `cls`, a library's generic or
+    // not: to write `List<Ball>` it would have to name `Ball` (fly-lang/fly#595).
+    public bool overSealed(const SemaClassType cls) {
+        List<SemaType> targs = cls.getTypeArgs()
+        if targs == null {
+            return false
+        }
+        for t in targs {
+            SemaClassType tc = t.asClass()
+            if tc != null {
+                if this.sealedHere(tc) {
+                    return true
+                }
+            }
+        }
+        return false
     }
 
     // buildDynClasses — the classes defined or used here that an object can have

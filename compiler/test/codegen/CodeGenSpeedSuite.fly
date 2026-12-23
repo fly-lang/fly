@@ -172,6 +172,25 @@ suite CodeGenSpeedSuite {
             // the table's own entry is still called when it is another: a deleted object
             assert.assertEqI(count(ir, "call void %vfn"), 2, 44)
         }
+        // fly-lang/fly#595: in a program no other compilation adds a class below Odd, so
+        // what the table holds instead of more() is the stop of a deleted object: it is
+        // called with the failure slot and the object, and nothing comes back from it.
+        // The release of `delete o` still comes back: the other way of the two
+        case "what the table holds instead does not come back in a program": {
+            string ir = speedIR(src, 2)
+            assert.assertEqI(count(ir, "br label %call.done"), 3, 47)
+            assert.assertTrue(str.contains(ir, "call void %vfn(ptr %0, ptr %"), 48)
+        }
+        case "the failure code is written again after the runtime wrote it": {
+            string ir = speedIR("
+                int at(const int[] xs, const int i) \{ return xs[i] \}
+                void main() \{ int[3] xs
+                    fail at(xs, 1)
+                \}
+            ", 2)
+            assert.assertTrue(str.contains(ir, "@err_fail_at("), 49)
+            assert.assertTrue(str.contains(ir, "store i32 2989, ptr %efld"), 50)
+        }
         case "one a class of the program overrides goes through the table alone": {
             string ir = speedIR(src, 2)
             assert.assertFalse(str.contains(ir, "5sides(ptr %"), 45)

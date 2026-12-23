@@ -350,7 +350,16 @@ public class CodeGenFailInfo {
         List<pointer> args = new List<pointer>()
         args.add(slot)
         args.add(fn)
+        // err_trace leaves the code as it is: written again after it, for the optimizer
+        // (fly-lang/fly#595)
+        LLVM tl = cgm.getCg().getLLVM()
+        pointer ti32
+        tl.int32TypeInContext(cgm.getCtx(), ti32)
+        pointer tfp = cgm.errField(slot, 0, "tfld")
+        pointer tkept
+        tl.buildLoad2(cgm.getBuilder(), ti32, tfp, "tcode", tkept)
         cgm.callColdRt("err_trace", tys, args)
+        tl.buildStore(cgm.getBuilder(), tkept, tfp)
         delete args
         delete tys
     }

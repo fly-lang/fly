@@ -1829,6 +1829,11 @@ public class CodeGenClass {
                 fnPtr = held.getHasNextFn()
             }
             guarded = likely != 0
+            if guarded && held.isExact() {
+                // the loop made the iterator, of that class and no other: by name
+                guarded = false
+                fnPtr = likely
+            }
         } else {
             pointer vtSlot
             llvm.buildStructGEP2(b, structTy, objPtr, 0, "vtslot", vtSlot)
@@ -1928,7 +1933,9 @@ public class CodeGenClass {
 
         pointer fnTy = fn.getLlvmFnType()
         if guarded {
-            pointer tv = CodeGenClass.guardedCall(cge, fnTy, fnPtr, likely, argAddrs)
+            // every class below `cls` is known here: nothing else can be in the table
+            bool only = looped == false && cls.getClassKind() == SemaClassKind.CLASS && cgm.dynamicBelow(cls) >= 0
+            pointer tv = CodeGenClass.guardedCall(cge, fnTy, fnPtr, likely, argAddrs, only)
             cgm.ownArgs(tv, mParams, 2)
         } else {
             pointer cv
@@ -1979,8 +1986,12 @@ public class CodeGenClass {
     // table. Any other is called as found: the override of a class this module never
     // saw, or the stop in the table of a deleted object (deadVTable), which a call
     // made without looking would lose. Gives the call through the table.
+    // With `only`, no class another compilation adds can be there (fly-lang/fly#595): what
+    // is found is that stop, which does not return, so nothing comes back from the table
+    // into the code after the call, and the optimizer follows the values across it. Gives
+    // the call by name then.
     public static pointer guardedCall(const CodeGenExpr cge, const pointer fnTy, const pointer found,
-            const pointer likely, const List<pointer> args) {
+            const pointer likely, const List<pointer> args, const bool only) {
         LLVM llvm = cge.getLLVM()
         pointer b = cge.getBuilder()
         CodeGenLLVM cg = cge.getCgm().getCg()
@@ -1997,6 +2008,21 @@ public class CodeGenClass {
         cg.buildCallN(b, fnTy, likely, args, "", cv)
         cge.br(doneBB)
         cge.position(tableBB)
+        if only {
+            // the stop of a deleted object: it takes the failure slot and the object
+            List<pointer> two = new List<pointer>()
+            two.add(args.get(0))
+            two.add(args.get(1))
+            pointer sv
+            cg.buildCallN(b, cge.getCgm().dropFnTy(), found, two, "", sv)
+            cge.getCgm().markCold(sv)
+            delete two
+            pointer u
+            llvm.buildUnreachable(b, u)
+            cge.setTerminated(true)
+            cge.position(doneBB)
+            return cv
+        }
         pointer tv
         cg.buildCallN(b, fnTy, found, args, "", tv)
         cge.getCgm().markCold(tv)
@@ -2009,7 +2035,8 @@ public class CodeGenClass {
     // its class's table before the loop instead of twice at each turn (fly-lang/fly#534).
     // Nothing but the loop can reach the iterator, so what is read stays true until the
     // loop deletes it. When the body of iterator(), `init`, is known and makes a `new X`,
-    // the two calls are guarded ones (guardedCall) of X's methods. A null iterator fails
+    // the two calls are guarded ones (guardedCall) of X's methods, or calls by name when
+    // the call of iterator() reaches that body and no other (reachesOnly). A null iterator fails
     // here as it did at the first call.
     public static void readIterator(const CodeGenExpr cge, const SemaLocalVar v, const SemaExpr init,
             const pointer obj) {
@@ -2058,7 +2085,30 @@ public class CodeGenClass {
         v.setIterator(obj)
         if cgm.optimized() {
             v.setLikely(madeBy(init))
+            v.setExact(v.getLikely() != null && reachesOnly(cgm, init))
         }
+    }
+
+    // reachesOnly — does the call `init` reach the method it names and no other? It is a
+    // method of a class every class below which is known here, and none of them puts
+    // another method in its place (fly-lang/fly#595).
+    static bool reachesOnly(const CodeGenModule cgm, const SemaExpr init) {
+        SemaCall call = init.asCall()
+        if call == null || call.getFunction() == null {
+            return false
+        }
+        SemaClassMethod m = call.getFunction().asClassMethod()
+        if m == null {
+            return false
+        }
+        SemaClassType c = m.getClass()
+        if c == null {
+            return false
+        }
+        if c.getClassKind() != SemaClassKind.CLASS || cgm.dynamicBelow(c) < 0 {
+            return false
+        }
+        return cgm.likelyDirect(c, m, methodSlot(c, m) - 1)
     }
 
     // madeBy — the class of the object the call `init` gives: the one its method's body

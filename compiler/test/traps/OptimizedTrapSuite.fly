@@ -1,5 +1,6 @@
 namespace fly.compiler.test.traps
 
+import fly.data.List
 import fly.mem
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -165,7 +166,7 @@ suite OptimizedTrapSuite {
             int n = trapCount(2)
             int[n] a
             a[0] = 1
-        } expect fail 2992, "negative array size at compiler/test/traps/OptimizedTrapSuite.fly:166:13"
+        } expect fail 2992, "negative array size at compiler/test/traps/OptimizedTrapSuite.fly:167:13"
         case "an array size that wraps": {
             long n = trapHugeSize(4)
             long[n] a
@@ -188,18 +189,18 @@ suite OptimizedTrapSuite {
         case "a double out of the range of int": {
             int v = trapToInt(1.0e20)
             v = v + 1
-        } expect fail 2991, "conversion out of range at compiler/test/traps/OptimizedTrapSuite.fly:27:5"
+        } expect fail 2991, "conversion out of range at compiler/test/traps/OptimizedTrapSuite.fly:28:5"
         // a shift count negative or not less than the width fails with its
         // position (fly-lang/fly#315)
         case "a shift count past the width": {
             int v = trapShl(1, 40)
             v = v + 1
-        } expect fail 2990, "shift count out of range at compiler/test/traps/OptimizedTrapSuite.fly:43:5"
+        } expect fail 2990, "shift count out of range at compiler/test/traps/OptimizedTrapSuite.fly:44:5"
         case "an index out of range": {
             int[] k = {5, 6, 7}
             int v = trapPick(k, 3)
             v = v + 1
-        } expect fail 2989, "index out of range at compiler/test/traps/OptimizedTrapSuite.fly:39:5"
+        } expect fail 2989, "index out of range at compiler/test/traps/OptimizedTrapSuite.fly:40:5"
     }
 
     void arithmeticTest() {
@@ -208,36 +209,36 @@ suite OptimizedTrapSuite {
         case "a division by zero": {
             int n = trapSplit(10, 0)
             n = n + 1
-        } expect fail 134, "division by zero at compiler/test/traps/OptimizedTrapSuite.fly:31:5"
+        } expect fail 134, "division by zero at compiler/test/traps/OptimizedTrapSuite.fly:32:5"
         case "the minimum int divided by -1": {
             int min = -2147483647 - 1
             int m1 = -1
             int q = min / m1
             q = q + 1
-        } expect fail 134, "the minimum value divided by -1 at compiler/test/traps/OptimizedTrapSuite.fly:215:13"
+        } expect fail 134, "the minimum value divided by -1 at compiler/test/traps/OptimizedTrapSuite.fly:216:13"
         case "a remainder by zero": {
             long x = 17
             long d = 0
             x %= d
-        } expect fail 134, "division by zero at compiler/test/traps/OptimizedTrapSuite.fly:221:13"
+        } expect fail 134, "division by zero at compiler/test/traps/OptimizedTrapSuite.fly:222:13"
         case "an int sum that does not fit": {
             int n = trapTotal(2147483647, 1)
             n = n + 1
-        } expect fail 134, "integer overflow in '+' at compiler/test/traps/OptimizedTrapSuite.fly:35:5"
+        } expect fail 134, "integer overflow in '+' at compiler/test/traps/OptimizedTrapSuite.fly:36:5"
         case "an increment past the maximum": {
             long n = 9223372036854775807
             n++
-        } expect fail 134, "integer overflow in '++' at compiler/test/traps/OptimizedTrapSuite.fly:229:13"
+        } expect fail 134, "integer overflow in '++' at compiler/test/traps/OptimizedTrapSuite.fly:230:13"
         case "a compound assignment that does not fit the variable": {
             short s = 32000
             s += 1000
-        } expect fail 134, "the result does not fit in 'short' at compiler/test/traps/OptimizedTrapSuite.fly:233:13"
+        } expect fail 134, "the result does not fit in 'short' at compiler/test/traps/OptimizedTrapSuite.fly:234:13"
         case "an unsigned subtraction below zero": {
             uint have = 3
             uint take = 5
             uint left = have - take
             left = left + 1
-        } expect fail 134, "integer overflow in '-' at compiler/test/traps/OptimizedTrapSuite.fly:238:13"
+        } expect fail 134, "integer overflow in '-' at compiler/test/traps/OptimizedTrapSuite.fly:239:13"
     }
 
     void nofailTest() {
@@ -261,7 +262,7 @@ suite OptimizedTrapSuite {
             CallBox b = new CallBox()
             int s = trapChain(b, 3)
             s = s + 1
-        } expect fail 2993, "accessing field 'v' of a null 'CallBox' at compiler/test/traps/OptimizedTrapSuite.fly:69:9"
+        } expect fail 2993, "accessing field 'v' of a null 'CallBox' at compiler/test/traps/OptimizedTrapSuite.fly:70:9"
         case "a handle catches a null reference": {
             CallBox b = trapNoBox()
             bool caught = false
@@ -324,12 +325,12 @@ suite OptimizedTrapSuite {
             CallBox b = a
             delete a
             delete b
-        } expect fail 134, "double delete of a 'CallBox' at compiler/test/traps/OptimizedTrapSuite.fly:326:13"
+        } expect fail 134, "double delete of a 'CallBox' at compiler/test/traps/OptimizedTrapSuite.fly:327:13"
         case "a destructor deleting its own object": {
             Link a = new Link()
             a.next = a
             delete a
-        } expect fail 134, "double delete of a 'Link' at compiler/test/traps/OptimizedTrapSuite.fly:550:9"
+        } expect fail 134, "double delete of a 'Link' at compiler/test/traps/OptimizedTrapSuite.fly:612:9"
         // slots and small arrays given back are taken again, and none twice: every
         // object still holds what was written in it
         case "objects and arrays made and deleted in turns": {
@@ -455,6 +456,67 @@ suite OptimizedTrapSuite {
         }
     }
 
+    // fly-lang/fly#595: a method of a class only this program can name is called by name,
+    // and the failure of an inlined call is followed by the optimizer. What the call
+    // through the table was for still holds: a deleted object stops, an override is
+    // reached, a failure in a loop arrives with its code after the turns before it.
+    void directCallTest() {
+        case "a deleted list of the program's objects stops a call": {
+            List<CallBox> boxes = new List<CallBox>()
+            List<CallBox> alias = boxes
+            delete boxes
+            pointer n = alias.size()
+            n = n + 1
+        } expect fail 134, "error 134: use of a deleted 'fly.data.List<fly.compiler.test.traps.CallBox>'"
+        case "a list changed inside its for-in fails": {
+            List<CallBox> boxes = new List<CallBox>()
+            boxes.add(new CallBox())
+            boxes.add(new CallBox())
+            for b in boxes {
+                boxes.add(b)
+            }
+        } expect fail 2988, "container changed during iteration"
+        case "a failure in a for-in arrives after the turns before it": {
+            List<Step> steps = new List<Step>()
+            for i in 1..5 {
+                steps.add(new Step(i))
+            }
+            int sum = 0
+            handle {
+                for s in steps {
+                    sum = sum + s.value()
+                }
+            }
+            int code = error.code
+            for s in steps {
+                delete s
+            }
+            delete steps
+            if code != 7 || sum != 3 {
+                fail 9, "the failure or the turns before it were lost: code {code}, sum {sum}"
+            }
+        }
+        case "a method a class of the program overrides is reached in a for-in": {
+            List<Step> steps = new List<Step>()
+            steps.add(new Step(1))
+            steps.add(new Leap(2))
+            steps.add(new Step(4))
+            int sum = 0
+            for round in 1..100 {
+                for s in steps {
+                    sum = sum + s.value()
+                }
+            }
+            for s in steps {
+                delete s
+            }
+            delete steps
+            if sum != 2500 {
+                fail 10, "an override was not reached: {sum}"
+            }
+        }
+    }
+
     // fly-lang/fly#371: a read guarded by an `if` in a loop stays under its guard
     // after the optimizer: a key with no data at all, and a one-byte key
     void guardedReadTest() {
@@ -561,4 +623,33 @@ public class Narrow {
 public class Wide : Narrow {
 
     public int extra
+}
+
+// A step that fails at its third: `value` is called in a loop, where it is inlined.
+public class Step {
+
+    int n
+
+    public Step(const int n) {
+        this.n = n
+    }
+
+    public int value() {
+        if this.n == 3 {
+            fail 7, "the third step"
+        }
+        return this.n
+    }
+}
+
+// A step that counts ten times itself.
+public class Leap : Step {
+
+    public Leap(const int n) {
+        super(n)
+    }
+
+    public int value() {
+        return this.n * 10
+    }
 }

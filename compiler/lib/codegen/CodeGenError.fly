@@ -242,6 +242,9 @@ public class CodeGenError {
         atArgs.add(CodeGenFailInfo.infoOf(cge, CodeGenFailInfo.runtimeMark(), place))
         atArgs.add(cgm.trapStr(what))
         cgm.callColdRt("err_fail_at", atTys, atArgs)
+        // the runtime wrote this code: written again here, where the optimizer sees it, so
+        // the caller that has this function inlined knows what its check reads (fly-lang/fly#595)
+        llvm.buildStore(cge.getBuilder(), cv, cgm.errField(errPtr, 0, "efld"))
         delete atArgs
         delete atTys
         CodeGenError.failExit(cge)
@@ -524,7 +527,13 @@ public class CodeGenError {
             args.add(errPtr)
             args.add(srcP)
             args.add(szV)
+            // err_keep leaves the code as it is: written again after it, for the optimizer
+            // (fly-lang/fly#595)
+            pointer kfp = cgm.errField(errPtr, 0, "kfld")
+            pointer kept
+            llvm.buildLoad2(b, i32, kfp, "kcode", kept)
             cgm.callColdRt("err_keep", tys, args)
+            llvm.buildStore(b, kept, kfp)
             delete args
             delete tys
         }
