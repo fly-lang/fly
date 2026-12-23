@@ -699,7 +699,8 @@ public class ToolChain {
     public string ltoFlyLib(const string lib, const string what) {
         this.ltoSaid = false
         string pick = this.ltoPick(lib)
-        if this.codeGenOpts.getLto() && str.equals(pick, lib) && this.ltoSaid == false {
+        bool asked = this.codeGenOpts.getLto() && this.codeGenOpts.getLtoAsked()
+        if asked && str.equals(pick, lib) && this.ltoSaid == false {
             diagReport(DiagID.lto_library_closed, lib, what)
         }
         return pick

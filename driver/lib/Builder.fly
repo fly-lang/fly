@@ -52,6 +52,7 @@ public class Builder {
     bool coverage           // --coverage: every compile marks what runs (fly-lang/fly#223)
     bool fuzz               // fly test --fuzz: the suites are built for the fuzzer (fly-lang/fly#533)
     bool ltoAsked           // --lto on the command line (fly-lang/fly#547)
+    bool ltoRefused         // --no-lto on the command line (fly-lang/fly#588)
     bool ltoDep             // a dependency of a build with lto: its library is written in both forms
     bool ownsManifest       // delete deletes the manifest too
 
@@ -75,6 +76,7 @@ public class Builder {
         this.coverage = false
         this.fuzz = false
         this.ltoAsked = false
+        this.ltoRefused = false
         this.ltoDep = false
         this.ownsManifest = false
     }
@@ -362,13 +364,19 @@ public class Builder {
     // ── lto (fly-lang/fly#547) ───────────────────────────────────────────────
     //
     // A build with lto optimizes each program together with the runtime, the
-    // standard library and the libraries of the project: the profile says so
-    // (`lto = true`), or --lto on the command line. Every compile is then given
-    // --lto: a program is linked that way, a library is written in both forms.
+    // standard library and the libraries of the project: a program is linked that
+    // way, a library is written in both forms. It is one from `optLevel` 2 by
+    // itself (fly-lang/fly#588); the profile (`lto = true` or `false`) says
+    // otherwise, and --lto or --no-lto on the command line over the profile.
 
     // setLtoAsked — --lto was given on the command line.
     public void setLtoAsked(const bool on) {
         this.ltoAsked = on
+    }
+
+    // setLtoRefused — --no-lto was given on the command line.
+    public void setLtoRefused(const bool on) {
+        this.ltoRefused = on
     }
 
     // setLtoDep — the package is a dependency of a build with lto.
@@ -383,7 +391,33 @@ public class Builder {
         if this.ltoDep {
             return bp.getOptLevel() > 0
         }
-        return this.ltoAsked || bp.getLto()
+        if this.ltoRefused {
+            return false
+        }
+        if this.ltoAsked {
+            return true
+        }
+        if bp.getLtoSet() {
+            return bp.getLto()
+        }
+        return bp.getOptLevel() >= 2
+    }
+
+    // ltoFlag — what a compile is told about lto: "--lto" when the command line, the profile
+    // or the project of a dependency asks for it, "--no-lto" when it is off at an `optLevel`
+    // that turns it on, "" when the `optLevel` decides.
+    public string ltoFlag() {
+        BuildProfile bp = this.activeProfile()
+        if this.lto() {
+            if this.ltoDep || this.ltoAsked || bp.getLtoSet() || bp.getOptLevel() < 2 {
+                return "--lto"
+            }
+            return ""
+        }
+        if bp.getOptLevel() >= 2 {
+            return "--no-lto"
+        }
+        return ""
     }
 
     // ltoError — "" when the build can be one with lto or is not one, else the
@@ -420,8 +454,8 @@ public class Builder {
         if this.fuzz {
             f = str.concat(f, " --fuzz")
         }
-        if this.lto() {
-            f = str.concat(f, " --lto")
+        if str.isEmpty(this.ltoFlag()) == false {
+            f += " {this.ltoFlag()}"
         }
         if str.isEmpty(bp.getDebugPrefixMap()) == false {
             f += " --debug-prefix-map={bp.getDebugPrefixMap()}"
@@ -561,8 +595,8 @@ public class Builder {
         if this.fuzz {
             h.add("--fuzz")
         }
-        if this.lto() {
-            h.add("--lto")
+        if str.isEmpty(this.ltoFlag()) == false {
+            h.add(this.ltoFlag())
         }
         List<string> pairs = this.prefixMapPairs(bp.getDebugPrefixMap())
         int pk = 0

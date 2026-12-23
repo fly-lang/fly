@@ -94,6 +94,7 @@ public class BuildProfile {
     bool debugInfo
     bool assertions
     bool lto
+    bool ltoSet              // the profile has an `lto` entry; without one the optLevel decides (fly-lang/fly#588)
     bool strip
     bool warningsAsErrors    // a warning fails the build (--warnings-as-errors)
     bool errorTrace          // a failure keeps its trace (off: --no-error-trace)
@@ -105,6 +106,7 @@ public class BuildProfile {
         this.debugInfo = true
         this.assertions = true
         this.lto = false
+        this.ltoSet = false
         this.strip = false
         this.warningsAsErrors = false
         this.errorTrace = true
@@ -124,6 +126,9 @@ public class BuildProfile {
     public bool getLto() {
         return this.lto
     }
+    public bool getLtoSet() {
+        return this.ltoSet
+    }
     public bool getStrip() {
         return this.strip
     }
@@ -138,6 +143,7 @@ public class BuildProfile {
     }
     public void setLto(const bool v) {
         this.lto = v
+        this.ltoSet = true
     }
     public void setStrip(const bool v) {
         this.strip = v

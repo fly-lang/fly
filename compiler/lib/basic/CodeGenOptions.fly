@@ -66,6 +66,9 @@ public class CodeGenOptions {
     // in that form, and the link takes the open form out of a library that has
     // one. A library is written as one file with both forms.
     bool lto
+    // ltoAsked — lto is on because --lto or the profile says so, not by itself at -O2 or above
+    // (fly-lang/fly#588): only then a library that has no open form is reported
+    bool ltoAsked
     // wipeCheck (on unless --no-wipe-check) — stop the program when an object
     // created by a `wipe` call would outlive it (fly-lang/fly#431)
     bool wipeCheck
@@ -121,6 +124,7 @@ public class CodeGenOptions {
         this.cfProtection = true
         this.gcSections = true
         this.lto = false
+        this.ltoAsked = false
         this.wipeCheck = true
         this.library = false
         this.optLevel = 0
@@ -242,6 +246,12 @@ public class CodeGenOptions {
     }
     public void setLto(const bool b) {
         this.lto = b
+    }
+    public bool getLtoAsked() {
+        return this.ltoAsked
+    }
+    public void setLtoAsked(const bool b) {
+        this.ltoAsked = b
     }
 
     public bool getWipeCheck() {
