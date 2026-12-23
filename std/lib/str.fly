@@ -557,10 +557,19 @@ public string substring(const string src, const int start, const int end) {
     if len == 0 {
         return res
     }
-    pointer buf = 0
-    runtime.str_alloc((ulong)len, buf)
     pointer from = 0
     llvm.strGetPtr(src, from)
+    // a part that starts at the first byte shares the buffer: the count is in front of the
+    // same bytes, and the size is in the value. Only when little is wasted, since the part
+    // keeps the whole buffer: a string of 64 bytes or less, or a part of at least half of it
+    // (fly-lang/fly#587)
+    if start == 0 && (size <= 64 || len >= size - len) {
+        runtime.str_retain(from)
+        llvm.strMake(from, len, res)
+        return res
+    }
+    pointer buf = 0
+    runtime.str_alloc((ulong)len, buf)
     llvm.memcpy(buf, from + start, (pointer)len)
     llvm.strMake(buf, len, res)
     return res

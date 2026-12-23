@@ -52,6 +52,13 @@ long countOf(const string s) {
     return mem.readLong(p - 8, 0)
 }
 
+// addrOf — where the bytes of `s` are.
+pointer addrOf(const string s) {
+    pointer p = 0
+    llvm.strGetPtr(s, p)
+    return p
+}
+
 // immortal — a literal's count.
 long immortal() {
     return 4611686018427387904
@@ -297,6 +304,72 @@ suite SharedStringsSuite {
             string n = "{-42}"
             assert.assertEqL(countOf(n), 1, 704)
             assert.assertStr(n, "-42", 705)
+        }
+        case "a part from the first byte shares the buffer": {
+            // fly-lang/fly#587
+            int n = 123
+            string line = "Hamburg;{n}"
+            assert.assertEqL(countOf(line), 1, 880)
+            string name = str.substring(line, 0, 7)
+            assert.assertStr(name, "Hamburg", 881)
+            assert.assertEqL(countOf(line), 2, 882)
+            assert.assertTrue(addrOf(name) == addrOf(line), 883)
+            // the string goes first: the part keeps the buffer
+            line = "other {n}"
+            assert.assertEqL(countOf(name), 1, 884)
+            assert.assertStr(name, "Hamburg", 885)
+            // the part is the only holder now: an append writes after its own bytes
+            name += "!"
+            assert.assertStr(name, "Hamburg!", 886)
+        }
+        case "a part that shares never changes the string, and gives its reference back": {
+            int n = 123
+            string a = "abcdefgh{n}"
+            string b = str.substring(a, 0, 8)
+            b += "X"
+            assert.assertStr(a, "abcdefgh123", 887)
+            assert.assertStr(b, "abcdefghX", 888)
+            assert.assertEqL(countOf(a), 1, 889)
+            string c = str.substring(a, 0, 6)
+            assert.assertEqL(countOf(a), 2, 890)
+            c = ""
+            assert.assertEqL(countOf(a), 1, 891)
+        }
+        case "a part from the first byte is a copy when it would waste much": {
+            string text = str.repeat("x", 200)
+            string half = str.substring(text, 0, 100)
+            assert.assertEqL(countOf(text), 2, 892)
+            assert.assertEqI(str.len(half), 100, 893)
+            string less = str.substring(text, 0, 99)
+            assert.assertEqL(countOf(text), 2, 894)
+            assert.assertEqL(countOf(less), 1, 895)
+            assert.assertStr(less, str.repeat("x", 99), 896)
+            // up to 64 bytes every part shares; one byte of 65 is a copy
+            string small = str.repeat("y", 64)
+            string one = str.substring(small, 0, 1)
+            assert.assertEqL(countOf(small), 2, 897)
+            assert.assertStr(one, "y", 898)
+            string above = str.repeat("y", 65)
+            string first = str.substring(above, 0, 1)
+            assert.assertEqL(countOf(above), 1, 899)
+            assert.assertEqL(countOf(first), 1, 900)
+            // a part of a literal is the literal's bytes: its count never comes down to 0
+            string lit = str.substring("abcdef", 0, 2)
+            assert.assertStr(lit, "ab", 901)
+            assert.assertTrue(countOf(lit) >= immortal(), 902)
+        }
+        case "a part that shares is a key of a Map": {
+            int n = 123
+            string row = "a station with a long name;{n}"
+            string key = str.substring(row, 0, 26)
+            Map<string, int> m = new Map<string, int>()
+            m.put(key, 1)
+            assert.assertEqL(countOf(row), 3, 903)
+            row = ""
+            key = ""
+            assert.assertTrue(m.has("a station with a long name"), 904)
+            assert.assertEqI(m.get("a station with a long name"), 1, 905)
+            delete m
         }
         case "every kind of std builder gives one counted buffer": {
             // the buffer the std writes is the string's own (fly-lang/fly#368):
