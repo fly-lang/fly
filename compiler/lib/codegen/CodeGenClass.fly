@@ -76,6 +76,21 @@ public class CodeGenClass {
             i = i + 1
         }
         cg.structSetBodyN(st, fieldTys, false)
+        // the first fields are the ones of the base class, at the same numbers
+        List<SemaClassType> bases = cls.getBaseClasses()
+        if bases.size() > 0 {
+            SemaClassType base = bases.get(0)
+            if base.getClassKind() != SemaClassKind.INTERFACE {
+                declareStruct(cgm, base)
+                List<SemaClassAttribute> inherited = allAttributes(base)
+                int slots = (int)inherited.size()
+                if isStruct == false {
+                    slots = slots + 1
+                }
+                delete inherited
+                cgm.noteLayout(st, base.getLlvmStructType(), slots)
+            }
+        }
 
         declareStatics(cgm, cls)
         delete attrs

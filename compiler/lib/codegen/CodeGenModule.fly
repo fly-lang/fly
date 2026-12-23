@@ -95,6 +95,8 @@ public class CodeGenModule {
     List<int> grpLen
     List<int> grpNofail       // 1: every function of the group is `nofail`
     List<SemaFunctionBase> grpFns
+    Map<string, pointer> layBase   // the layout of a class's base class, by the address of its own
+    Map<string, int> laySlots      // how many of its first fields are the base's
     Map<string, int> grpMemo  // the group of a class's slot or destructors, -1 = open
     // fly-lang/fly#389: the shapes of the function values of a program (a
     // function type, `nofail` aside), whether one can hold a function from
@@ -160,6 +162,8 @@ public class CodeGenModule {
         this.grpFns = new List<SemaFunctionBase>()
         this.grpNofail = new List<int>()
         this.grpMemo = new Map<string, int>()
+        this.layBase = new Map<string, pointer>()
+        this.laySlots = new Map<string, int>()
         this.shpTypes = new List<SemaFunctionType>()
         this.shpOpen = new List<int>()
         this.valShape = new List<int>()
@@ -1752,6 +1756,38 @@ public class CodeGenModule {
             }
         }
         a.setInferredKeeps(keeps)
+    }
+
+    // noteLayout — the layout `ty` of a class starts with the `slots` fields of `base`,
+    // the layout of its base class (CodeGenClass.declareStruct).
+    public void noteLayout(const pointer ty, const pointer base, const int slots) {
+        string key = "{(long)ty}"
+        this.layBase.put(key, base)
+        this.laySlots.put(key, slots)
+    }
+
+    // fieldOwner — the layout of the class that declares field number `field` of the
+    // layout `ty`: `ty` itself, or the base class the field is inherited from. One
+    // answer for a field, through whichever class of its line it is reached.
+    public pointer fieldOwner(const pointer ty, const int field) {
+        pointer t = ty
+        bool more = true
+        while more {
+            string key = "{(long)t}"
+            pointer base = 0
+            bool has = false
+            has, base = this.layBase.find(key)
+            more = false
+            if has && base != 0 {
+                int slots = 0
+                _, slots = this.laySlots.find(key)
+                if field < slots {
+                    t = base
+                    more = true
+                }
+            }
+        }
+        return t
     }
 
     // overridable — can a call to `m` reach another method, an override in a
@@ -7149,6 +7185,8 @@ public class CodeGenModule {
         delete this.grpFns
         delete this.grpNofail
         delete this.grpMemo
+        delete this.layBase
+        delete this.laySlots
         delete this.shpTypes
         delete this.shpOpen
         delete this.valShape

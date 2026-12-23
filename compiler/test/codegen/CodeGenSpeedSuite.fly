@@ -289,8 +289,9 @@ suite CodeGenSpeedSuite {
         }
     }
 
-    // fly-lang/fly#544: a tag on what the types place: a field by its number, the address
-    // and the length of an array, an element of an array of numbers
+    // fly-lang/fly#544: a tag on what the types place: a field of a class, the address
+    // and the length of an array, an element of an array of numbers; fly-lang/fly#599:
+    // one tag for each field of each class, and for each field of a failure slot
     void aliasTest() {
         const string src = "
             public class Cell \{ int n
@@ -309,16 +310,42 @@ suite CodeGenSpeedSuite {
         "
         case "a field, an array and its elements are tagged": {
             string ir = speedIR(src, -1)
-            assert.assertTrue(str.contains(ir, "!\"field 1\""), 81)            // n, after the table
+            assert.assertTrue(str.contains(ir, "!\"field 1 of class "), 81)    // n, after the table
             assert.assertTrue(str.contains(ir, "!\"array data\""), 82)
             assert.assertTrue(str.contains(ir, "!\"array length\""), 83)
             assert.assertTrue(str.contains(ir, "!\"element 64\""), 84)
             assert.assertTrue(str.contains(ir, "!\"element bool\""), 85)
         }
+        case "a field has one tag through its class and the ones that inherit it": {
+            string ir = speedIR("
+                public class Base \{ int n \}
+                public class More : Base \{ int m \}
+                public class Other \{ int k \}
+                void set(const Base b, const More m, const Other o) \{
+                    b.n = 1
+                    m.n = 2
+                    m.m = 3
+                    o.k = 4
+                \}
+                void main() \{ \}
+            ", -1)
+            // n of Base, through Base and through More, and k of Other; m of More
+            assert.assertEqI(count(ir, "!\"field 1 of class "), 2, 110)
+            assert.assertEqI(count(ir, "!\"field 2 of class "), 1, 111)
+        }
+        case "the code of a failure slot is tagged": {
+            string ir = speedIR("
+                int at(const int[] xs, const int i) \{ return xs[i] \}
+                void main() \{ int[3] xs
+                    fail at(xs, 1)
+                \}
+            ", -1)
+            assert.assertTrue(str.contains(ir, "!\"failure 0\""), 112)
+        }
         case "bytes, which a pointer may read anywhere, and a string are not": {
             string ir = speedIR(src, -1)
             assert.assertFalse(str.contains(ir, "!\"element 8\""), 86)
-            assert.assertFalse(str.contains(ir, "!\"field 5\""), 87)           // name: a string, set whole
+            assert.assertFalse(str.contains(ir, "!\"field 5 of class "), 87)   // name: a string, set whole
             assert.assertEqI(count(ir, "store i8 1, ptr %arr.elem"), 1, 88)
             assert.assertFalse(str.contains(ir, "store i8 1, ptr %arr.elem, align 1, !tbaa"), 89)
         }
