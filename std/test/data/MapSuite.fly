@@ -1282,6 +1282,50 @@ suite MapSuite {
             assert.assertEqI(wrong, 0, 1338)
             delete m
         }
+        case "keys of 1 to 16 bytes that differ in one byte, at every place": {
+            // fly-lang/fly#586: a short key is compared with reads that overlap
+            Map<string, int> m = new Map<string, int>()
+            for n in 1..16 {
+                m.put(str.repeat("a", n), n)
+            }
+            int wrong = 0
+            for n in 1..16 {
+                const string base = str.repeat("a", n)
+                for p in 0..n - 1 {
+                    const string other = str.substring(base, 0, p) + "b" + str.substring(base, p + 1, n)
+                    if m.has(other) {
+                        wrong++
+                    }
+                }
+            }
+            assert.assertEqI(wrong, 0, 1341)
+            int count = 0
+            for n in 1..16 {
+                const string base = str.repeat("a", n)
+                for p in 0..n - 1 {
+                    m.put(str.substring(base, 0, p) + "b" + str.substring(base, p + 1, n), n * 100 + p)
+                    count++
+                }
+            }
+            assert.assertEqI((int)m.size(), 16 + count, 1342)
+            for n in 1..16 {
+                const string base = str.repeat("a", n)
+                bool found = false
+                int v = 0
+                found, v = m.find(base)
+                if found == false || v != n {
+                    wrong++
+                }
+                for p in 0..n - 1 {
+                    found, v = m.find(str.substring(base, 0, p) + "b" + str.substring(base, p + 1, n))
+                    if found == false || v != n * 100 + p {
+                        wrong++
+                    }
+                }
+            }
+            assert.assertEqI(wrong, 0, 1343)
+            delete m
+        }
         case "the keys of a map of short keys, as a list": {
             Map<string, int> m = new Map<string, int>()
             m.put("a", 1)

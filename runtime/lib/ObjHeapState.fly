@@ -1645,6 +1645,38 @@ public void str_key_cmp(const pointer slot, const pointer bytes, const int size,
         if (int)tag != 64 + size {
             return
         }
+        // a short key is compared with two reads that overlap, never past its `size` bytes:
+        // no call to the C library for at most 15 bytes
+        long a = 0
+        long b = 0
+        if size >= 8 {
+            llvm.ptrReadLong(slot, 0, a)
+            llvm.ptrReadLong(bytes, 0, b)
+            if a != b {
+                return
+            }
+            llvm.ptrReadLong(slot, size - 8, a)
+            llvm.ptrReadLong(bytes, size - 8, b)
+            if a == b {
+                out = 0
+            }
+            return
+        }
+        if size >= 4 {
+            int x = 0
+            int y = 0
+            llvm.ptrReadInt(slot, 0, x)
+            llvm.ptrReadInt(bytes, 0, y)
+            if x != y {
+                return
+            }
+            llvm.ptrReadInt(slot, size - 4, x)
+            llvm.ptrReadInt(bytes, size - 4, y)
+            if x == y {
+                out = 0
+            }
+            return
+        }
         if size > 0 {
             llvm.memcmp(slot, bytes, n, c)
         }

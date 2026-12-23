@@ -185,6 +185,16 @@ suite StrSuite {
             assert.assertEqI(foundAt("", "a"), 0 - 1, 222)
             assert.assertEqI(foundAt("aaab", "aac"), 0 - 1, 223)  // near-miss
         }
+        case "find of one byte: at each end, not there, in the empty string, a byte above 127": {
+            assert.assertEqI(foundAt("Station 001;-12.3", ";"), 11, 2601)
+            assert.assertEqI(foundAt(";abc", ";"), 0, 2602)
+            assert.assertEqI(foundAt("abc;", ";"), 3, 2603)
+            assert.assertEqI(foundAt("a;b;c", ";"), 1, 2604)       // the first of two
+            assert.assertEqI(foundAt("abc", ";"), 0 - 1, 2605)
+            assert.assertEqI(foundAt("", ";"), 0 - 1, 2606)
+            assert.assertEqI(foundAt("a\xFFb", "\xFF"), 1, 2607)
+            assert.assertEqI(foundAt(str.repeat("a", 300) + ";", ";"), 300, 2608)
+        }
         case "find with an empty needle is 0": {
             assert.assertEqI(foundAt("hello", ""), 0, 224)
             assert.assertEqI(foundAt("", ""), 0, 225)

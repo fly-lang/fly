@@ -220,6 +220,26 @@ public bool endsWith(const string src, const string suffix) {
 // found, at = str.find("key", "=")         // false, 0
 // ```
 public bool, int find(const string src, const string sub) {
+    // one byte to look for, the usual separator: the C library finds it, with nothing around
+    int one = 0
+    llvm.strSize(sub, one)
+    if one == 1 {
+        int size = 0
+        llvm.strSize(src, size)
+        if size == 0 {
+            return false, 0
+        }
+        pointer base = 0
+        llvm.strGetPtr(src, base)
+        byte b = 0
+        llvm.strByteAt(sub, 0, b)
+        pointer hit = 0
+        runtime.memchr(base, (int)b & 255, (ulong)size, hit)
+        if hit == 0 {
+            return false, 0
+        }
+        return true, (int)(hit - base)
+    }
     int at = indexFrom(src, sub, 0)
     if at < 0 {
         return false, 0
