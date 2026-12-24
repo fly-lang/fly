@@ -263,6 +263,15 @@ suite TrapSuite {
             int n = z.get()
             n = n + 1
         } expect fail 134, "error 134: use of a deleted 'conformance.traps.Reused'"
+        // a method of a final class is called by name, without the method table: the
+        // call looks at the object first (fly-lang/fly#602)
+        case "a method of a final class on a deleted object": {
+            Sealed x = new Sealed()
+            Sealed y = x
+            delete x
+            int n = y.get()
+            n = n + 1
+        } expect fail 134, "error 134: use of a deleted 'conformance.traps.Sealed'"
     }
 
     // faults the language does not check: the system ends the process, after the
@@ -277,5 +286,18 @@ suite TrapSuite {
             int r = trapForever(0)
             r = r + 1
         } expect crash
+    }
+}
+
+public final class Sealed {
+
+    int v
+
+    public Sealed() {
+        this.v = 1
+    }
+
+    public int get() {
+        return this.v
     }
 }

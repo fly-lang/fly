@@ -332,7 +332,7 @@ suite OptimizedTrapSuite {
             Link a = new Link()
             a.next = a
             delete a
-        } expect fail 134, "double delete of a 'Link' at compiler/test/traps/OptimizedTrapSuite.fly:719:9"
+        } expect fail 134, "double delete of a 'Link' at compiler/test/traps/OptimizedTrapSuite.fly:762:9"
         // slots and small arrays given back are taken again, and none twice: every
         // object still holds what was written in it
         case "objects and arrays made and deleted in turns": {
@@ -661,6 +661,49 @@ suite OptimizedTrapSuite {
             }
         } expect fail 134, "error 134: use of a deleted 'fly.compiler.test.traps.KeptIt<int>'"
     }
+
+    // fly-lang/fly#602: a method called by name reads no method table, where a deleted
+    // object has its stop: the call looks at the table first, and stops as a call through
+    // the table does, naming the class of the object.
+    void byNameCallTest() {
+        case "a method of a final class on a deleted object": {
+            SealedBox b = new SealedBox()
+            SealedBox alias = b
+            delete b
+            int n = alias.size()
+            n = n + 1
+        } expect fail 134, "error 134: use of a deleted 'fly.compiler.test.traps.SealedBox'"
+        case "a final method on a deleted object of a class below": {
+            LowBox b = new LowBox()
+            TopBox alias = b
+            delete b
+            int n = alias.fixed()
+            n = n + 1
+        } expect fail 134, "error 134: use of a deleted 'fly.compiler.test.traps.LowBox'"
+        case "a private method on another, deleted object of the class": {
+            TopBox a = new TopBox()
+            TopBox b = new TopBox()
+            TopBox alias = b
+            delete b
+            int n = a.peek(alias)
+            delete a
+            n = n + 1
+        } expect fail 134, "error 134: use of a deleted 'fly.compiler.test.traps.TopBox'"
+        // nothing stops a live object, before and after another of its class is deleted
+        case "the same calls on live objects": {
+            SealedBox s = new SealedBox()
+            SealedBox gone = new SealedBox()
+            TopBox top = new TopBox()
+            int n = s.size() + top.fixed() + top.peek(top)
+            delete gone
+            n = n + s.size() + top.fixed() + top.peek(top)
+            delete s
+            delete top
+            if n != 16 {
+                fail 1, "a call by name gave {n}"
+            }
+        }
+    }
 }
 
 // trapPadSum — the HMAC key pad (fly-lang/fly#371): a block of 64 or 128 bytes,
@@ -982,4 +1025,45 @@ public class KeptIt<T> : Iterator<T> {
         this.done = true
         return this.owner.one
     }
+}
+
+// fly-lang/fly#602: methods called by name, of a final class, final in a class that is
+// not, and private.
+public final class SealedBox {
+
+    int v
+
+    public SealedBox() {
+        this.v = 2
+    }
+
+    public int size() {
+        return this.v
+    }
+}
+
+public class TopBox {
+
+    int v
+
+    public TopBox() {
+        this.v = 3
+    }
+
+    public final int fixed() {
+        return this.v
+    }
+
+    private int hidden() {
+        return this.v
+    }
+
+    public int peek(const TopBox other) {
+        return other.hidden()
+    }
+}
+
+public class LowBox : TopBox {
+
+    int w
 }

@@ -1846,6 +1846,12 @@ public class CodeGenClass {
                 direct = true
             }
         }
+        // a call by name reads no method table, where a deleted object has its stop: look
+        // at the table first (fly-lang/fly#602). Not through `this` or `super`, as for null:
+        // the object was looked at by the call that brought it here.
+        if direct && looped == false && node.isSuper() == false && needsDeletedCheck(parent, cls) {
+            deletedCheck(cge, structTy, objPtr)
+        }
         pointer fnPtr
         int vslot = 0 - 1      // the method's place: in the interface's own order, or in
                                // the class's methods (CodeGenClass.vmethods); -1: none
@@ -2746,6 +2752,73 @@ public class CodeGenClass {
         pointer cv
         cg.buildCallN(b, m.getLlvmFnType(), fnPtr, args, "", cv)
         delete args
+    }
+
+    // needsDeletedCheck — does a call by name through this receiver look for a deleted
+    // object first? As needsNullCheck: every reference to an object but `this`.
+    public static bool needsDeletedCheck(const SemaExpr receiver, const SemaClassType cls) {
+        return cls.getClassKind() == SemaClassKind.CLASS && receiver.getKind() != SemaKind.INSTANCE_VAR
+    }
+
+    // deletedCheck — stop with "error 134: use of a deleted '<Class>'" when the object
+    // `obj` was deleted, before a call that reads no method table (fly-lang/fly#602).
+    // `delete` left the object its class's dead table (deadVTable), which has no magic
+    // word where a live one has it; the stop is the release entry of that table, so it
+    // names the class of the object, not the one the reference is declared with.
+    public static void deletedCheck(const CodeGenExpr cge, const pointer structTy, const pointer obj) {
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        CodeGenModule cgm = cge.getCgm()
+        CodeGenLLVM cg = cgm.getCg()
+        pointer ptrTy = cgm.getTypes().ptrType()
+        pointer i64Ty
+        llvm.int64TypeInContext(cgm.getCtx(), i64Ty)
+        pointer vtSlot
+        llvm.buildStructGEP2(b, structTy, obj, 0, "vtslot", vtSlot)
+        pointer vt
+        llvm.buildLoad2(b, ptrTy, vtSlot, "vt", vt)
+        pointer back3
+        llvm.constInt(i64Ty, 0 - 3, true, back3)
+        List<pointer> idx = new List<pointer>()
+        idx.add(back3)
+        pointer magicSlot
+        cg.buildGEP2N(b, ptrTy, vt, idx, "magicslot", magicSlot)
+        pointer magic
+        llvm.buildLoad2(b, ptrTy, magicSlot, "magic", magic)
+        pointer nul
+        llvm.constPointerNull(ptrTy, nul)
+        pointer dead
+        llvm.buildICmp(b, 32, magic, nul, "isdead", dead)
+        pointer deadBB = cge.newBlock("deleted.stop")
+        pointer okBB = cge.newBlock("deleted.ok")
+        pointer br
+        llvm.buildCondBr(b, dead, deadBB, okBB, br)
+        cge.setTerminated(true)
+        cge.position(deadBB)
+        pointer back1
+        llvm.constInt(i64Ty, 0 - 1, true, back1)
+        idx.clear()
+        idx.add(back1)
+        pointer stopSlot
+        cg.buildGEP2N(b, ptrTy, vt, idx, "stopslot", stopSlot)
+        pointer stop
+        llvm.buildLoad2(b, ptrTy, stopSlot, "stop", stop)
+        List<pointer> two = new List<pointer>()
+        pointer err = cge.getErrPtr()
+        if err == 0 {
+            err = nul
+        }
+        two.add(err)
+        two.add(obj)
+        pointer sv
+        cg.buildCallN(b, cgm.dropFnTy(), stop, two, "", sv)
+        cgm.markCold(sv)
+        delete two
+        delete idx
+        pointer u
+        llvm.buildUnreachable(b, u)
+        cge.setTerminated(true)
+        cge.position(okBB)
     }
 
     // needsNullCheck — does reading through this receiver need the null trap?

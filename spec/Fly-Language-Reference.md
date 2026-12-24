@@ -2246,9 +2246,9 @@ After the destructor, `delete` releases the **values** the object's fields hold:
 
 **Another reference to a deleted object** (`Node b = a`, `delete a`, then `b`) is not `null`, and using it is an error the program must not make. The object heap limits what it can do:
 
-- **A method call** through it stops the program: `delete` gives the object its class's *dead* method table, and every entry stops with `error 134: use of a deleted 'Node'` (exit code 134), also through an interface.
+- **A method call** through it stops the program: `delete` gives the object its class's *dead* method table, and every entry stops with `error 134: use of a deleted 'Node'` (exit code 134), also through an interface. A method that is called by name, without the table — a method of a `final` class, a `final` method, a `private` one, a generic method — looks at the object's table before the call and stops in the same way. Through `this` and `super` such a call is not checked: the call that reached the method already was.
 - **A field** read or written through it is not checked: it reads what the object held, or writes into the freed slot. A freed slot is only ever reused by an object of the **same class**, so it can reach an object of its own class, never one of another: no `Account` is reached through a deleted `Box`. The heap keeps none of its own data in a freed slot either.
-- These cost nothing on a call or a field access: one store at each `delete`, and the memory of keeping each class's spans apart (about 1% for the compiler compiling itself).
+- These cost nothing on a call through the method table or on a field access: one store at each `delete`, and the memory of keeping each class's spans apart (about 1% for the compiler compiling itself). A call by name pays one look at the object's table.
 
 Deleting through **another** reference an object that is already gone — `Node b = a`, `delete a`, `delete b` — stops the program: `error 134: double delete of a 'Node' at main.fly:4:5`, exit code 134. The object heap no longer counts the object as live, so the second `delete` is caught before it runs anything.
 
