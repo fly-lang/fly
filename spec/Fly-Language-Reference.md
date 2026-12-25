@@ -2250,6 +2250,31 @@ After the destructor, `delete` releases the **values** the object's fields hold:
 - **A field** read or written through it is not checked: it reads what the object held, or writes into the freed slot. A freed slot is only ever reused by an object of the **same class**, so it can reach an object of its own class, never one of another: no `Account` is reached through a deleted `Box`. The heap keeps none of its own data in a freed slot either.
 - These cost nothing on a call through the method table or on a field access: one store at each `delete`, and the memory of keeping each class's spans apart (about 1% for the compiler compiling itself). A call by name pays one look at the object's table.
 
+**Reach the fields of an object through its methods.** Since a method call on a deleted object stops and a field access does not, a field that other code reads or writes directly is the one place where a use after `delete` goes unseen. Declare the fields `private` (a field without a modifier is reachable from anywhere, [11.1](#modifiers-visibility)) and give the class the methods that read and change them: the object then also keeps to itself how it holds its data. A method this short is called by name or inlined: what it adds to the field access is the look at the object.
+
+```fly fragment
+public class Counter {
+
+    private int n
+
+    public int count() {
+        return this.n
+    }
+
+    public void add(const int k) {
+        this.n = this.n + k
+    }
+}
+
+Counter a = new Counter()
+Counter b = a
+delete a
+int k = b.count()     // error 134: use of a deleted 'Counter'
+                      // with a field `public int n`, `b.n` would read the deleted object
+```
+
+Inside the methods of the class, `this.n` is not checked: the call that reached the method was. A method that reads a field of **another** object of its class (`other.n`) reads it as any field access does.
+
 Deleting through **another** reference an object that is already gone — `Node b = a`, `delete a`, `delete b` — stops the program: `error 134: double delete of a 'Node' at main.fly:4:5`, exit code 134. The object heap no longer counts the object as live, so the second `delete` is caught before it runs anything.
 
 The check holds **until the freed slot is reused**. A reference is an address, nothing more: once a `new` of the same class takes the slot (the next one usually does), the old reference points at the new object, and a second `delete` through it deletes that object, with no error. A freed slot goes to the same class only, so such a `delete` never reaches an object of another class, and the next method call on the object it deleted stops with `use of a deleted …`:
