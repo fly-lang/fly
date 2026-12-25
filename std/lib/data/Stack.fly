@@ -2,7 +2,7 @@ namespace fly.data
 
 import fly.error.RuntimeError
 
-// A Stack is a RawList with an iterator and a change count (fly-lang/fly#387).
+// A Stack is a growable block with an iterator and a change count (fly-lang/fly#387).
 
 // A stack: the last element pushed is the first popped.
 //
@@ -19,39 +19,65 @@ import fly.error.RuntimeError
 // delete s
 // ```
 public class Stack<T> : Iterable<T> {
-    RawList<T> slots
+    // the elements, in one block, the top last: the stack is one object (fly-lang/fly#603)
+    pointer items
+    pointer len
+    pointer cap
+    pointer stride
     pointer mods            // structural changes so far: what an iterator checks (fly-lang/fly#395)
 
     // A new empty stack.
     public Stack() {
-        this.slots = new RawList<T>()
+        this.items = 0
+        this.len = 0
+        this.cap = 0
+        this.stride = 0
         this.mods = 0
     }
 
     // Puts `val` on the top.
     public void push(const T val) {
-        this.slots.add(val)
+        if this.stride == 0 {
+            int s = 0
+            fly.llvm.slotSizeT(val, s)
+            this.stride = s
+        }
+        if this.len >= this.cap {
+            this.grow()
+        }
+        fly.llvm.slotPokeT(this.items, this.len * this.stride, val)
+        this.len = this.len + 1
         this.mods = this.mods + 1
     }
 
     // Takes the top element off and returns it. An empty stack fails with `DataError.EMPTY`.
     public T pop() {
-        T res = this.slots.removeLast()
+        if this.len == 0 {
+            fail DataError.EMPTY, "empty container"
+        }
+        T res
+        pointer last = this.len - 1
+        fly.llvm.slotReadT(this.items, last * this.stride, res)
+        T probe
+        fly.llvm.slotFreeT(this.items, last * this.stride, probe)
+        this.len = last
         this.mods = this.mods + 1
         return res
     }
 
     // The top element, left on. An empty stack fails with `DataError.EMPTY`.
     public T peek() {
-        if this.slots.len == 0 {
+        if this.len == 0 {
             fail DataError.EMPTY, "empty container"
         }
-        return this.slots.get(this.slots.len - 1)
+        T res
+        fly.llvm.slotReadT(this.items, (this.len - 1) * this.stride, res)
+        return res
     }
 
     // True when the stack has no element.
     public bool isEmpty() {
-        return this.slots.len == 0
+        return this.len == 0
     }
 
     // A new iterator over the elements, the top first, the order `pop` gives them: what `for … in`
@@ -62,19 +88,63 @@ public class Stack<T> : Iterable<T> {
 
     // The number of elements.
     public pointer size() {
-        return this.slots.len
+        return this.len
     }
 
     // Takes every element out and gives the storage back: the stack is empty, as a new one, and may
     // be filled again. Objects (class instances) that were in it are not deleted.
     public void clear() {
         this.mods = this.mods + 1
-        this.slots.release()
+        this.release()
     }
 
     // delete() — the elements and the storage go with the container.
     delete() {
-        delete this.slots
+        this.release()
+    }
+
+    // markElements — the release at the end of `main` and of a `wipe` call asks
+    // which objects the elements hold, to release them after the stack (fly-lang/fly#508):
+    // each one is handed to the runtime's walk. The compiler calls it, and only when
+    // an element can hold an object.
+    final void markElements(const pointer walk) {
+        pointer i = 0
+        while i < this.len {
+            fly.runtime.obj_mark_slot(walk, this.items + i * this.stride, 0)
+            i = i + 1
+        }
+    }
+
+    // release — every element taken out and the storage given back.
+    private void release() {
+        T probe
+        pointer i = 0
+        while i < this.len {
+            fly.llvm.slotFreeT(this.items, i * this.stride, probe)
+            i = i + 1
+        }
+        this.len = 0
+        if this.items != 0 {
+            fly.runtime.buf_free(this.items)
+        }
+        this.items = 0
+        this.cap = 0
+    }
+
+    // grow — a block twice as large, 8 elements the first time.
+    private void grow() {
+        pointer newcap = this.cap * 2
+        if newcap == 0 {
+            newcap = 8
+        }
+        pointer ni = 0
+        if this.items == 0 {
+            fly.runtime.buf_alloc(newcap * this.stride, ni)
+        } else {
+            fly.runtime.buf_realloc(this.items, newcap * this.stride, ni)
+        }
+        this.items = ni
+        this.cap = newcap
     }
 }
 
@@ -82,7 +152,7 @@ public class Stack<T> : Iterable<T> {
 // it.
 public class StackIterator<T> : Iterator<T> {
     Stack<T> stack
-    // the stack's buffer and element size as they were when the iterator was made: a stack that
+    // the stack's block and element size as they were when the iterator was made: a stack that
     // changed them has changed `mods` too, and `check` fails before they are used
     pointer items
     pointer stride
@@ -92,10 +162,9 @@ public class StackIterator<T> : Iterator<T> {
     // A new iterator at the first element of `stack`. It walks the stack itself, not a copy.
     public StackIterator(const Stack<T> stack) {
         this.stack = stack
-        RawList<T> slots = stack.slots
-        this.items = slots.items
-        this.stride = slots.stride
-        this.left = slots.len
+        this.items = stack.items
+        this.stride = stack.stride
+        this.left = stack.len
         this.seen = stack.mods
     }
 

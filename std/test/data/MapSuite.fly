@@ -684,7 +684,7 @@ suite MapSuite {
                 i = i + 1
             }
             assert.assertEqI((int)m.size(), 1000, 950)
-            assert.assertTrue(m.table.longestProbe() < 64, 951)
+            assert.assertTrue(m.longestProbe() < 64, 951)
             assert.assertEqL(m.get(1000 * 4294967296), 1000, 952)
             assert.assertTrue(m.has(4294967296), 953)
             delete m
@@ -698,7 +698,7 @@ suite MapSuite {
                 m.put(i * 1024, i)
                 i = i + 1
             }
-            assert.assertTrue(m.table.longestProbe() < 64, 954)
+            assert.assertTrue(m.longestProbe() < 64, 954)
             assert.assertEqI(m.get(999 * 1024), 999, 955)
             delete m
         }
@@ -709,7 +709,7 @@ suite MapSuite {
                 m.put("a-rather-long-shared-prefix-{i}", i)
                 i = i + 1
             }
-            assert.assertTrue(m.table.longestProbe() < 64, 956)
+            assert.assertTrue(m.longestProbe() < 64, 956)
             assert.assertEqI(m.get("a-rather-long-shared-prefix-777"), 777, 957)
             assert.assertFalse(m.has("a-rather-long-shared-prefix-1000"), 958)
             delete m

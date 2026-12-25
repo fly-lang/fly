@@ -494,7 +494,7 @@ suite SetSuite {
                 i = i + 1
             }
             assert.assertEqI((int)s.size(), 1000, 901)
-            assert.assertTrue(s.table.longestProbe() < 64, 902)
+            assert.assertTrue(s.longestProbe() < 64, 902)
             assert.assertTrue(s.has(1000 * 4294967296), 903)
             delete s
         }
@@ -505,7 +505,7 @@ suite SetSuite {
                 s.add(i * 1024)
                 i = i + 1
             }
-            assert.assertTrue(s.table.longestProbe() < 64, 904)
+            assert.assertTrue(s.longestProbe() < 64, 904)
             assert.assertTrue(s.has(999 * 1024), 905)
             assert.assertFalse(s.has(999 * 1024 + 1), 906)
             delete s

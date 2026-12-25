@@ -1810,7 +1810,7 @@ public class CodeGenIntrinsics {
 
     // keySlot — is the slot intrinsic being lowered one that touches a STRING KEY
     // of a hash table (fly-lang/fly#574): one in `keyPut`, `keyGet`, `keyIs` or
-    // `keyDrop` of an instance of `fly.data.RawTable`, the only code that touches
+    // `keyDrop` of an instance of `fly.data.Map` or `fly.data.Set`, the only code that touches
     // the key of a bucket. Such a bucket holds a key of up to 15 bytes itself, and
     // the runtime's str_key_* read and write it; any other key, and every value, is
     // a slot like another. Tied to that class by name, as hash_seeded is to the
@@ -1825,7 +1825,12 @@ public class CodeGenIntrinsics {
             return false
         }
         SemaClassType tpl = m.getClass().getGenericTemplate()
-        if tpl == null || str.equals(tpl.getName(), "RawTable") == false {
+        if tpl == null {
+            return false
+        }
+        // the two containers that hold a hash table (fly-lang/fly#603)
+        string owner = tpl.getName()
+        if str.equals(owner, "Map") == false && str.equals(owner, "Set") == false {
             return false
         }
         if str.equals(SemaBuilder.classNsFlat(tpl), "fly.data") == false {

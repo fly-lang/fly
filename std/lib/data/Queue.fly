@@ -2,7 +2,8 @@ namespace fly.data
 
 import fly.error.RuntimeError
 
-// A Queue is a RawRing with an iterator and a change count (fly-lang/fly#387).
+// A Queue is a ring buffer with an iterator and a change count (fly-lang/fly#387): a power-of-two
+// block where the element at position i sits at slot (head + i) & (cap - 1).
 
 // A queue: the first element put in is the first taken out.
 //
@@ -20,39 +21,61 @@ import fly.error.RuntimeError
 // delete jobs
 // ```
 public class Queue<T> : Iterable<T> {
-    RawRing<T> ring
+    // the elements, in a ring the queue keeps itself, one object (fly-lang/fly#603): a power-of-two
+    // block where the element at position i from the front is at slot (head + i) & (cap - 1)
+    pointer items
+    pointer head
+    pointer len
+    pointer cap
+    pointer stride
     pointer mods            // structural changes so far: what an iterator checks (fly-lang/fly#395)
 
     // A new empty queue.
     public Queue() {
-        this.ring = new RawRing<T>()
+        this.items = 0
+        this.head = 0
+        this.len = 0
+        this.cap = 0
+        this.stride = 0
         this.mods = 0
     }
 
     // Puts `val` at the back.
     public void enqueue(const T val) {
-        this.ring.addLast(val)
+        this.room(val)
+        fly.llvm.slotPokeT(this.items, this.slot(this.len) * this.stride, val)
+        this.len = this.len + 1
         this.mods = this.mods + 1
     }
 
     // Takes the front element out and returns it. An empty queue fails with `DataError.EMPTY`.
     public T dequeue() {
-        T res = this.ring.removeFirst()
+        if this.len == 0 {
+            fail DataError.EMPTY, "empty container"
+        }
+        T res
+        fly.llvm.slotReadT(this.items, this.head * this.stride, res)
+        T probe
+        fly.llvm.slotFreeT(this.items, this.head * this.stride, probe)
+        this.head = (this.head + 1) & (this.cap - 1)
+        this.len = this.len - 1
         this.mods = this.mods + 1
         return res
     }
 
     // The front element, left in. An empty queue fails with `DataError.EMPTY`.
     public T peek() {
-        if this.ring.len == 0 {
+        if this.len == 0 {
             fail DataError.EMPTY, "empty container"
         }
-        return this.ring.get(0)
+        T res
+        fly.llvm.slotReadT(this.items, this.head * this.stride, res)
+        return res
     }
 
     // True when the queue has no element.
     public bool isEmpty() {
-        return this.ring.len == 0
+        return this.len == 0
     }
 
     // A new iterator over the elements, the front first, the order `dequeue` gives them: what
@@ -63,19 +86,94 @@ public class Queue<T> : Iterable<T> {
 
     // The number of elements.
     public pointer size() {
-        return this.ring.len
+        return this.len
     }
 
     // Takes every element out and gives the storage back: the queue is empty, as a new one, and may
     // be filled again. Objects (class instances) that were in it are not deleted.
     public void clear() {
         this.mods = this.mods + 1
-        this.ring.release()
+        this.release()
     }
 
     // delete() — the elements and the storage go with the container.
     delete() {
-        delete this.ring
+        this.release()
+    }
+
+    // markElements — the release at the end of `main` and of a `wipe` call asks
+    // which objects the elements hold, to release them after the queue (fly-lang/fly#508):
+    // each one is handed to the runtime's walk. The compiler calls it, and only when
+    // an element can hold an object.
+    final void markElements(const pointer walk) {
+        pointer i = 0
+        while i < this.len {
+            fly.runtime.obj_mark_slot(walk, this.items + this.slot(i) * this.stride, 0)
+            i = i + 1
+        }
+    }
+
+    // ── internals ────────────────────────────────────────────────────────────
+
+    // slot — the slot of position `i` from the front.
+    private pointer slot(const pointer i) {
+        return (this.head + i) & (this.cap - 1)
+    }
+
+    // release — every element taken out and the storage given back.
+    private void release() {
+        T probe
+        pointer i = 0
+        while i < this.len {
+            fly.llvm.slotFreeT(this.items, this.slot(i) * this.stride, probe)
+            i = i + 1
+        }
+        this.head = 0
+        this.len = 0
+        if this.items != 0 {
+            fly.runtime.buf_free(this.items)
+        }
+        this.items = 0
+        this.cap = 0
+    }
+
+    // room — room for one element more: the first block holds 8, each next one
+    // twice the last. `val` gives the size of an element on the first call.
+    private void room(const T val) {
+        if this.stride == 0 {
+            int s = 0
+            fly.llvm.slotSizeT(val, s)
+            this.stride = s
+        }
+        if this.len < this.cap {
+            return
+        }
+        pointer newcap = this.cap * 2
+        if newcap == 0 {
+            newcap = 8
+        }
+        this.moveTo(newcap)
+    }
+
+    // moveTo — the elements move to a new block of `newcap` slots, the front at
+    // slot 0.
+    private void moveTo(const pointer newcap) {
+        pointer ni = 0
+        fly.runtime.buf_alloc(newcap * this.stride, ni)
+        pointer i = 0
+        while i < this.len {
+            pointer src = this.items + this.slot(i) * this.stride
+            pointer dst = ni + i * this.stride
+            pointer nb = this.stride
+            fly.llvm.memcpy(dst, src, nb)
+            i = i + 1
+        }
+        if this.items != 0 {
+            fly.runtime.buf_free(this.items)
+        }
+        this.items = ni
+        this.head = 0
+        this.cap = newcap
     }
 }
 
@@ -83,9 +181,8 @@ public class Queue<T> : Iterable<T> {
 // `for … in` uses it.
 public class QueueIterator<T> : Iterator<T> {
     Queue<T> queue
-    // its buffer, which it keeps for its whole life, and the length when the iterator was made:
-    // a queue that changed it has changed `mods` too, and `check` fails before it is used
-    RawRing<T> ring
+    // the length when the iterator was made: a queue that changed it has changed `mods` too, and
+    // `check` fails before it is used
     pointer len
     pointer at
     pointer seen
@@ -93,8 +190,7 @@ public class QueueIterator<T> : Iterator<T> {
     // A new iterator at the first element of `queue`. It walks the queue itself, not a copy.
     public QueueIterator(const Queue<T> queue) {
         this.queue = queue
-        this.ring = queue.ring
-        this.len = this.ring.len
+        this.len = queue.len
         this.at = 0
         this.seen = queue.mods
     }
@@ -113,7 +209,9 @@ public class QueueIterator<T> : Iterator<T> {
         if this.at >= this.len {
             fail DataError.EMPTY, "no more elements"
         }
-        T res = this.ring.get(this.at)
+        Queue<T> q = this.queue
+        T res
+        fly.llvm.slotReadT(q.items, ((q.head + this.at) & (q.cap - 1)) * q.stride, res)
         this.at = this.at + 1
         return res
     }

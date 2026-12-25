@@ -1927,7 +1927,7 @@ public void str_retain(const pointer p) {
 }
 
 // ── a string key of a hash table (fly-lang/fly#574) ──────────────────────────
-// The 16 bytes of a bucket of `fly.data.RawTable` whose key is a string. A key of
+// The 16 bytes of a bucket of `fly.data.Map` or `fly.data.Set` whose key is a string. A key of
 // up to 15 bytes is there itself: its bytes, zeros, and in the last byte 64 + its
 // length; no buffer is held for it, and a lookup that compares it reads no other
 // memory. A longer key is as a string value is: the address of its bytes (one

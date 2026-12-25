@@ -66,7 +66,7 @@ suite HashSeedSuite {
             m.put(i * step, i)
             i = i + 1
         }
-        pointer most = m.table.longestProbe()
+        pointer most = m.longestProbe()
         delete m
         runtime.hash_set_seed(old)
         return most
@@ -86,7 +86,7 @@ suite HashSeedSuite {
             m.put(k, i)
             i = i + 1
         }
-        pointer most = m.table.longestProbe()
+        pointer most = m.longestProbe()
         delete m
         for k in keys {
             SeedKey gone = k
@@ -108,7 +108,7 @@ suite HashSeedSuite {
             m.put("{i}", i)
             i = i + 1
         }
-        pointer most = m.table.longestProbe()
+        pointer most = m.longestProbe()
         delete m
         runtime.hash_set_seed(old)
         return most
@@ -125,7 +125,7 @@ suite HashSeedSuite {
             s.add(i * 1024)
             i = i + 1
         }
-        pointer most = s.table.longestProbe()
+        pointer most = s.longestProbe()
         delete s
         runtime.hash_set_seed(old)
         return most
@@ -155,8 +155,8 @@ suite HashSeedSuite {
                 whole = false
             }
         }
-        pointer most = m.table.longestMiss()
-        pointer cap = m.table.cap
+        pointer most = m.longestMiss()
+        pointer cap = m.cap
         delete m
         runtime.hash_set_seed(old)
         assert.assertTrue(whole, 600)
@@ -177,8 +177,8 @@ suite HashSeedSuite {
             s.remove(live + i)
         }
         bool whole = (int)s.size() == live
-        pointer most = s.table.longestMiss()
-        pointer cap = s.table.cap
+        pointer most = s.longestMiss()
+        pointer cap = s.cap
         delete s
         runtime.hash_set_seed(old)
         assert.assertTrue(whole, 601)

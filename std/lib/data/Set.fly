@@ -2,7 +2,7 @@ namespace fly.data
 
 import fly.error.RuntimeError
 
-// A Set is a RawTable of keys alone with an iterator and a change count (fly-lang/fly#387). The
+// A Set is a hash table of keys alone with an iterator and a change count (fly-lang/fly#387). The
 // order changes between runs because the hash is seeded per process (fly-lang/fly#327).
 
 // A set: each element is in it at most once, in no order. Elements are hashed and compared as the
@@ -19,33 +19,51 @@ import fly.error.RuntimeError
 // delete seen
 // ```
 public class Set<T : Hashable<T>> : Iterable<T> {
-    RawTable<T, bool> table
+    // the hash table of the elements, which the set keeps itself, one object (fly-lang/fly#603)
+    pointer buckets         // the block of the buckets, a key each
+    pointer flags           // a byte for each bucket: 0 empty, 1 a key, 2 a key taken out
+    pointer count
+    pointer used            // buckets that are not empty: the keys and the tombstones
+    pointer cap
+    pointer kstride
     pointer mods            // structural changes so far: what an iterator checks (fly-lang/fly#395)
 
     // A new empty set.
     public Set() {
-        this.table = new RawTable<T, bool>(false)
+        this.buckets = 0
+        this.flags = 0
+        this.count = 0
+        this.used = 0
+        this.cap = 0
+        this.kstride = 0
         this.mods = 0
     }
 
     // Puts `key` in the set. When an equal element is already there the set is unchanged, and keeps
     // the one it has.
     public void add(const T key) {
-        if this.table.add(key) {
-            this.mods = this.mods + 1
+        if this.lookup(key) < this.cap {
+            return
         }
+        this.insert(key)
+        this.mods = this.mods + 1
     }
 
     // True when an element equal to `key` is in the set.
     public bool has(const T key) {
-        return this.table.has(key)
+        return this.lookup(key) < this.cap
     }
 
     // Takes `key` out; does nothing when it is not there. An object taken out is not deleted.
     public void remove(const T key) {
-        if this.table.remove(key) {
-            this.mods = this.mods + 1
+        pointer b = this.lookup(key)
+        if b >= this.cap {
+            return
         }
+        this.keyDrop(this.buckets, b)
+        fly.llvm.ptrPokeByte(this.flags, b, 2)
+        this.count = this.count - 1
+        this.mods = this.mods + 1
     }
 
     // A new iterator over the elements, in the order of `values`, which is unspecified: what
@@ -56,25 +74,308 @@ public class Set<T : Hashable<T>> : Iterable<T> {
 
     // The number of elements.
     public pointer size() {
-        return this.table.count
+        return this.count
     }
 
     // The elements, in a new list that the caller deletes. Their order is unspecified and changes
     // from one run of the program to the next.
     public List<T> values() {
-        return this.table.keys()
+        List<T> out = new List<T>()
+        T k
+        pointer i = 0
+        while i < this.cap {
+            byte fl = 0
+            fly.llvm.ptrByteAt(this.flags, i, fl)
+            if fl == 1 {
+                k = this.keyGet(this.buckets, i)
+                out.add(k)
+            }
+            i = i + 1
+        }
+        return out
     }
 
     // Takes every element out and gives the storage back: the set is empty, as a new one, and may
     // be filled again. Objects (class instances) that were in it are not deleted.
     public void clear() {
         this.mods = this.mods + 1
-        this.table.clear()
+        this.release()
     }
 
     // delete() — the elements and the storage go with the container.
     delete() {
-        delete this.table
+        this.release()
+    }
+
+    // markElements — the release at the end of `main` and of a `wipe` call asks
+    // which objects the elements hold, to release them after the set (fly-lang/fly#508):
+    // each one is handed to the runtime's walk. The compiler calls it, and only when
+    // an element can hold an object.
+    final void markElements(const pointer walk) {
+        pointer i = 0
+        while i < this.cap {
+            byte fl = 0
+            fly.llvm.ptrByteAt(this.flags, i, fl)
+            if fl == 1 {
+                fly.runtime.obj_mark_slot(walk, this.buckets + i * this.step(), 0)
+            }
+            i = i + 1
+        }
+    }
+
+    // release — every element taken out and the storage given back.
+    private void release() {
+        if this.buckets != 0 {
+            pointer i = 0
+            while i < this.cap {
+                byte fl = 0
+                fly.llvm.ptrByteAt(this.flags, i, fl)
+                if fl == 1 {
+                    this.keyDrop(this.buckets, i)
+                }
+                i = i + 1
+            }
+            this.freeBlocks(this.buckets, this.flags)
+        }
+        this.buckets = 0
+        this.flags = 0
+        this.count = 0
+        this.used = 0
+        this.cap = 0
+    }
+
+    // ── internals ────────────────────────────────────────────────────────────
+
+    // home — the bucket where the probe for `key` starts: its hash(), mixed with
+    // the seed of the process, masked by the number of buckets.
+    private pointer home(const T key) {
+        int m = key.hash()
+        // the built-in hash of a number, a string or a struct holds the seed already;
+        // the hash() a class writes does not, and is mixed with it here
+        bool seeded = false
+        fly.runtime.hash_seeded(seeded)
+        if seeded == false {
+            m = m.hash()
+        }
+        m = m & 2147483647
+        return m & (this.cap - 1)
+    }
+
+    // ── the key of a bucket ──────────────────────────────────────────────────
+    // The four methods below are the only code that touches the key of a bucket, in
+    // the block `block` of the table or of the one it replaces. For a string key the
+    // compiler gives them another body (CodeGenIntrinsics.keySlot, fly-lang/fly#574):
+    // a key of up to 15 bytes is kept in the 16 bytes of its bucket, where a lookup
+    // compares it, and no buffer is held for it. For every other key they are what
+    // is written here.
+
+    // keyPut — `key` goes in bucket `b`, which holds none.
+    private void keyPut(const pointer block, const pointer b, const T key) {
+        fly.llvm.slotPokeT(block, b * this.step(), key)
+    }
+
+    // keyGet — the key of bucket `b`.
+    private T keyGet(const pointer block, const pointer b) {
+        T k
+        fly.llvm.slotReadT(block, b * this.step(), k)
+        return k
+    }
+
+    // keyIs — is `key` the key of bucket `b`: for a key that is compared where it is
+    // (lookup).
+    private bool keyIs(const pointer block, const pointer b, const T key) {
+        int c = 1
+        fly.llvm.slotCmpT(block, b * this.step(), key, c)
+        return c == 0
+    }
+
+    // keyDrop — the key of bucket `b` is let go.
+    private void keyDrop(const pointer block, const pointer b) {
+        T probe
+        fly.llvm.slotFreeT(block, b * this.step(), probe)
+    }
+
+    // keyAt — the key of bucket `b`, which holds one: for the iterator.
+    final T keyAt(const pointer b) {
+        return this.keyGet(this.buckets, b)
+    }
+
+    // step — the bytes from a bucket to the next: its key, to a multiple of 8.
+    final pointer step() {
+        return (this.kstride + 7) & (0 - 8)
+    }
+
+    // lookup — the bucket that holds `key`; `cap` when it is not there.
+    private pointer lookup(const T key) {
+        if this.buckets == 0 {
+            return this.cap
+        }
+        pointer b = this.home(key)
+        pointer probed = 0
+        // a number, a string or a struct is compared where it is in its bucket: reading
+        // a string out of the bucket to call equals() would count a reference and give
+        // it back at every bucket on the way (fly-lang/fly#567). The compiler answers
+        // as in home(); the equals() of a class is the program's and is called.
+        bool inPlace = false
+        fly.runtime.hash_seeded(inPlace)
+        while probed < this.cap {
+            byte fl = 0
+            fly.llvm.ptrByteAt(this.flags, b, fl)
+            if fl == 0 {
+                return this.cap
+            }
+            if fl == 1 {
+                if inPlace {
+                    if this.keyIs(this.buckets, b, key) {
+                        return b
+                    }
+                } else {
+                    T e
+                    e = this.keyGet(this.buckets, b)
+                    if e.equals(key) {
+                        return b
+                    }
+                }
+            }
+            b = (b + 1) & (this.cap - 1)
+            probed = probed + 1
+        }
+        return this.cap
+    }
+
+    // insert — `key`, which is not there, goes in the first free bucket of its
+    // probe (empty or a tombstone).
+    private pointer insert(const T key) {
+        if this.kstride == 0 {
+            int ks = 0
+            fly.llvm.slotSizeT(key, ks)
+            this.kstride = ks
+        }
+        if this.buckets == 0 {
+            this.allocate(8)
+        } elsif this.used * 4 >= this.cap * 3 {
+            // With keys in more than half of the buckets the same size would be
+            // full again at once; otherwise a quarter of them at least comes free.
+            if this.count * 2 > this.cap {
+                this.rebuild(this.cap * 2)
+            } else {
+                this.rebuild(this.cap)
+            }
+        }
+        pointer b = this.freeBucket(key)
+        byte fl = 0
+        fly.llvm.ptrByteAt(this.flags, b, fl)
+        if fl == 0 {
+            this.used = this.used + 1
+        }
+        this.keyPut(this.buckets, b, key)
+        fly.llvm.ptrPokeByte(this.flags, b, 1)
+        this.count = this.count + 1
+        return b
+    }
+
+    // freeBucket — the first bucket of the probe for `key` that holds no key.
+    private pointer freeBucket(const T key) {
+        pointer b = this.home(key)
+        byte fl = 0
+        fly.llvm.ptrByteAt(this.flags, b, fl)
+        while fl == 1 {
+            b = (b + 1) & (this.cap - 1)
+            fly.llvm.ptrByteAt(this.flags, b, fl)
+        }
+        return b
+    }
+
+    // allocate — empty blocks of `n` buckets.
+    private void allocate(const pointer n) {
+        pointer nk = 0
+        fly.runtime.buf_alloc(n * this.step(), nk)
+        pointer nf = 0
+        fly.runtime.buf_alloc(n, nf)
+        fly.llvm.memset(nf, 0, n)
+        this.buckets = nk
+        this.flags = nf
+        this.cap = n
+    }
+
+    // rebuild — `n` buckets in place of those there are: every key moves, as raw
+    // bytes, to its bucket in the new blocks; the tombstones go.
+    private void rebuild(const pointer n) {
+        pointer okeys = this.buckets
+        pointer oflags = this.flags
+        pointer ocap = this.cap
+        this.allocate(n)
+        this.used = this.count
+        T k
+        pointer i = 0
+        while i < ocap {
+            byte fl = 0
+            fly.llvm.ptrByteAt(oflags, i, fl)
+            if fl == 1 {
+                k = this.keyGet(okeys, i)
+                pointer b = this.freeBucket(k)
+                pointer ksrc = okeys + i * this.step()
+                pointer kdst = this.buckets + b * this.step()
+                pointer knb = this.kstride
+                fly.llvm.memcpy(kdst, ksrc, knb)
+                fly.llvm.ptrPokeByte(this.flags, b, 1)
+            }
+            i = i + 1
+        }
+        this.freeBlocks(okeys, oflags)
+    }
+
+    // freeBlocks — the block of the buckets and the block of their flags go, not what
+    // the buckets hold.
+    private void freeBlocks(const pointer k, const pointer f) {
+        fly.runtime.buf_free(k)
+        fly.runtime.buf_free(f)
+    }
+
+    // longestMiss — the most buckets a search for a key that is not there visits:
+    // the longest run of buckets that are not empty, the table being a ring. For
+    // the suites, as longestProbe (fly-lang/fly#515).
+    private pointer longestMiss() {
+        pointer most = 0
+        pointer run = 0
+        pointer i = 0
+        while i < this.cap * 2 && run < this.cap {
+            byte fl = 0
+            fly.llvm.ptrByteAt(this.flags, i & (this.cap - 1), fl)
+            if fl == 0 {
+                run = 0
+            } else {
+                run = run + 1
+            }
+            if run > most {
+                most = run
+            }
+            i = i + 1
+        }
+        return most
+    }
+
+    // longestProbe — the longest distance, in buckets, from a key's home bucket
+    // to the bucket that holds it (0 when every key sits at home). For the
+    // suites (a suite may call a private method, fly-lang/fly#291): the seeded
+    // hash keeps it short for keys spaced by a power of two (fly-lang/fly#327).
+    private pointer longestProbe() {
+        pointer most = 0
+        T k
+        pointer i = 0
+        while i < this.cap {
+            byte fl = 0
+            fly.llvm.ptrByteAt(this.flags, i, fl)
+            if fl == 1 {
+                k = this.keyGet(this.buckets, i)
+                pointer dist = (i + this.cap - this.home(k)) & (this.cap - 1)
+                if dist > most {
+                    most = dist
+                }
+            }
+            i = i + 1
+        }
+        return most
     }
 }
 
@@ -82,14 +383,12 @@ public class Set<T : Hashable<T>> : Iterable<T> {
 // one, and `for … in` uses it.
 public class SetIterator<T : Hashable<T>> : Iterator<T> {
     Set<T> set
-    RawTable<T, bool> table // the set's own table, which it keeps for its whole life
     pointer at              // the next occupied bucket, or cap at the end
     pointer seen
 
     // A new iterator at the first element of `set`. It walks the set itself, not a copy.
     public SetIterator(const Set<T> set) {
         this.set = set
-        this.table = set.table
         this.at = 0
         this.seen = set.mods
         this.seek()
@@ -99,7 +398,7 @@ public class SetIterator<T : Hashable<T>> : Iterator<T> {
     // the set changed since the iterator was made.
     public bool hasNext() {
         this.check()
-        return this.at < this.table.cap
+        return this.at < this.set.cap
     }
 
     // The next element; the iterator moves past it. Past the end it fails with `DataError.EMPTY`,
@@ -107,7 +406,7 @@ public class SetIterator<T : Hashable<T>> : Iterator<T> {
     public T next() {
         this.check()
         T res
-        RawTable<T, bool> t = this.table
+        Set<T> t = this.set
         if this.at >= t.cap {
             fail DataError.EMPTY, "no more elements"
         }
@@ -119,7 +418,7 @@ public class SetIterator<T : Hashable<T>> : Iterator<T> {
 
     // seek — move `at` to the first occupied bucket from where it is.
     private void seek() {
-        RawTable<T, bool> t = this.table
+        Set<T> t = this.set
         while this.at < t.cap {
             byte fl = 0
             fly.llvm.ptrByteAt(t.flags, this.at, fl)
