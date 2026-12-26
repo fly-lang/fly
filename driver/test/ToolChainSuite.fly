@@ -141,6 +141,40 @@ suite ToolChainSuite {
         }
     }
 
+    void jumpsTest() {
+        case "the link that generates code keeps the jumps off the boundaries on x86-64 only": {
+            CodeGenOptions o = new CodeGenOptions()
+            o.setOptLevel(2)
+            o.setLto(true)
+            Triple x86 = tripleParse("x86_64-unknown-linux-gnu")
+            ToolChain a = new ToolChain(x86, o)
+            List<string> h = new List<string>()
+            a.addLtoFlags(h)
+            assert.assertEqI((int)h.size(), 3, 156)
+            assert.assertStr(h.get(0), "--lto-O2", 157)
+            assert.assertStr(h.get(1), "-mllvm", 158)
+            assert.assertStr(h.get(2), "-x86-branches-within-32B-boundaries", 159)
+            Triple arm = tripleParse("aarch64-unknown-linux-gnu")
+            ToolChain b = new ToolChain(arm, o)
+            List<string> g = new List<string>()
+            b.addLtoFlags(g)
+            assert.assertEqI((int)g.size(), 1, 160)
+            // a link that generates no code takes neither option
+            o.setLto(false)
+            List<string> none = new List<string>()
+            a.addLtoFlags(none)
+            assert.assertEqI((int)none.size(), 0, 161)
+            delete none
+            delete g
+            delete h
+            delete b
+            delete a
+            delete arm
+            delete x86
+            delete o
+        }
+    }
+
     void segTest() {
         case "segCount / segAt iterate a ';'-delimited list": {
             string lst = ";crt1.o;libfly_runtime.a;"

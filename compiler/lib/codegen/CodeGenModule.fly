@@ -56,6 +56,7 @@ public class CodeGenModule {
     pointer nullTrapFn     // `@__fly_null_trap`, the null-reference trap; null until first use
     pointer nullTrapFnTy   // its function type
     pointer inlineAttr     // `alwaysinline`, of the call a runtime entry makes of its body
+    static bool jumpsKept = false   // LLVM was told to keep the jumps off the boundaries (fly-lang/fly#607)
     pointer keptAttr       // `captures(none)`: the function keeps no copy of the address (ownSlots)
     pointer noaliasAttr    // of the slots a caller makes for one call (ownSlots); null until first use
     pointer coldAttr       // the two attributes of a call made only when something failed
@@ -6962,6 +6963,13 @@ public class CodeGenModule {
         // Register the backend for the requested arch (dispatch on the triple).
         Triple tr = ti.getTriple()
         initTargetForArch(llvm, tr.getArch())
+        // x86-64: no jump crosses or ends at a boundary of 32 bytes, where the processors of
+        // the Skylake family run it slowly; the code of Fly has a jump for each check, so it
+        // meets those boundaries often (fly-lang/fly#607). Once: the option is of the process.
+        if tr.getArch() == Arch.X86_64 && CodeGenModule.jumpsKept == false {
+            llvm.setOption("-x86-branches-within-32B-boundaries")
+            CodeGenModule.jumpsKept = true
+        }
 
         string triple = ti.getTripleStr()
 

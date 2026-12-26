@@ -706,10 +706,16 @@ public class ToolChain {
         return pick
     }
 
-    // addLtoFlags — the level the link optimizes at under --lto: the one of -O.
+    // addLtoFlags — the level the link optimizes at under --lto: the one of -O. On x86-64 the
+    // code it generates keeps its jumps off the boundaries of 32 bytes, as the code of the
+    // compiler does (CodeGenModule, fly-lang/fly#607).
     public void addLtoFlags(const List<string> h) {
         if this.codeGenOpts.getLto() {
             h.add("--lto-O{this.codeGenOpts.getOptLevel()}")
+            if this.t.getArch() == Arch.X86_64 {
+                h.add("-mllvm")
+                h.add("-x86-branches-within-32B-boundaries")
+            }
         }
     }
 

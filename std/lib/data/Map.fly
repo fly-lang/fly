@@ -355,8 +355,16 @@ public class Map<K : Hashable<K>, V> : Iterable<Entry<K, V>> {
     // step — the bytes from a bucket to the next: its key, then its value, to a
     // multiple of 8. A lookup that finds its key has the value in the same line of
     // the processor's cache, where two blocks cost a second miss (fly-lang/fly#574).
+    // From the types, not from the fields: it is a constant of each Map<K, V>, so a
+    // probe moves by a shift instead of two reads and a product.
     final pointer step() {
-        return (this.kstride + this.vstride + 7) & (0 - 8)
+        K key
+        V val
+        int ks = 0
+        int vs = 0
+        fly.llvm.slotSizeT(key, ks)
+        fly.llvm.slotSizeT(val, vs)
+        return (pointer)((ks + vs + 7) & (0 - 8))
     }
 
     // lookup — the bucket that holds `key`; `cap` when it is not there.

@@ -138,6 +138,13 @@ struct PtrIntPtr2StrArgs : Args {
     string s
 }
 
+// LLVMParseCommandLineOptions(argc, argv, Overview).
+struct IntPtr2Args : Args {
+    int n
+    pointer a
+    pointer b
+}
+
 // LLVMVerifyModule(M, Action, OutMessage).
 struct PtrIntPtrArgs : Args {
     pointer a
@@ -531,6 +538,22 @@ public class LLVM {
     // present in libLLVM-22.so are wrapped — referencing a missing LLVMInitialize*
     // symbol would break linking. `initTargetForArch` (target/initTargetForArch.fly)
     // dispatches the right one per arch.
+
+    // setOption — one option of LLVM's own command line, as `llc` takes it (`-name` or
+    // `-name=value`): for what the C interface has no call for. Once for each option in a
+    // process: LLVM stops at one given twice.
+    public void setOption(const string option) {
+        pointer argv = mem.alloc(16)
+        mem.writePtr(argv, 0, cbuf("fly"))
+        mem.writePtr(argv, 8, cbuf(option))
+        IntPtr2Args a = new IntPtr2Args()
+        a.n = 2
+        a.a = argv
+        a.b = cbuf("")
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMParseCommandLineOptions", a)
+        delete lib
+    }
 
     // x86, 32 and 64 bits.
     public void initX86() {
