@@ -345,6 +345,8 @@ public class HeaderGen {
                 s = str.concat(s, "abstract ")
             } elsif k == ASTModifierKind.MOD_FINAL {
                 s = str.concat(s, "final ")
+            } elsif k == ASTModifierKind.MOD_INLINE {
+                s = str.concat(s, "inline ")
             }
             i = i + 1
         }
@@ -1556,6 +1558,9 @@ public class HeaderGen {
         if str.equals(w, "final") {
             return true
         }
+        if str.equals(w, "inline") {
+            return true
+        }
         if str.equals(w, "abstract") {
             return true
         }
@@ -1593,6 +1598,9 @@ public class HeaderGen {
         }
         if HeaderGen.hasModifier(mods, ASTModifierKind.MOD_FINAL) {
             s = str.concat(s, "final ")
+        }
+        if HeaderGen.hasModifier(mods, ASTModifierKind.MOD_INLINE) {
+            s = str.concat(s, "inline ")
         }
         if HeaderGen.hasModifier(mods, ASTModifierKind.MOD_ABSTRACT) {
             s = str.concat(s, "abstract ")

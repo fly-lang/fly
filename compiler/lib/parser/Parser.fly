@@ -1777,6 +1777,9 @@ public class Parser {
             } elsif this.curIsKw("final") {
                 mods.add(ASTBuilder.CreateModifier(loc,ASTModifierKind.MOD_FINAL))
                 this.bump()
+            } elsif this.curIsKw("inline") {
+                mods.add(ASTBuilder.CreateModifier(loc,ASTModifierKind.MOD_INLINE))
+                this.bump()
             } else {
                 go = false
             }
@@ -1802,6 +1805,8 @@ public class Parser {
             k = ASTModifierKind.MOD_ABSTRACT
         } elsif this.curIsKw("final") {
             k = ASTModifierKind.MOD_FINAL
+        } elsif this.curIsKw("inline") {
+            k = ASTModifierKind.MOD_INLINE
         } else {
             return
         }
@@ -1822,6 +1827,16 @@ public class Parser {
         }
     }
 
+    // noInline — `inline` among `mods`, the modifiers of `what`, which is no function and
+    // no method (fly-lang/fly#605): an error at the word.
+    public void noInline(const List<ASTModifier> mods, const string what) {
+        for m in mods {
+            if m.getModifierKind() == ASTModifierKind.MOD_INLINE {
+                this.reportErrAt(m.getLoc(), DiagID.inline_not_function, what)
+            }
+        }
+    }
+
     // isVisibility — public, private or protected.
     public bool isVisibility(const ASTModifierKind k) {
         return k == ASTModifierKind.MOD_PUBLIC || k == ASTModifierKind.MOD_PRIVATE || k == ASTModifierKind.MOD_PROTECTED
@@ -1838,10 +1853,12 @@ public class Parser {
         }
         List<ASTModifier> mods = this.parseModifiers()
         if this.curIsKw("class") || this.curIsKw("interface") || this.curIsKw("struct") || this.curIsKw("suite") {
+            this.noInline(mods, "a type")
             ASTClass _c = this.parseClass(mods)
             return
         }
         if this.curIsKw("enum") {
+            this.noInline(mods, "a type")
             ASTEnum _e = this.parseEnum(mods)
             return
         }

@@ -27,6 +27,7 @@ public class SemaFunctionBase : SemaNode {
     bool fromHeader          // declared in a preloaded .fly.h (external — no body emitted)
     bool bodyLeft            // its header ships a body that is left to the library (fly-lang/fly#567)
     bool thisValue           // its body uses `this` as a value, not only as a receiver (fly-lang/fly#597)
+    bool inlineFlag          // `inline`: its body goes in every call that names it (fly-lang/fly#605)
     Symbol declSymbol        // the module-scope FUNCTION symbol (param types filled in the signature phase)
     SemaBlockStmt body
     pointer llvmFn       // CodeGen back-pointer: the LLVM function (null until codegen'd)
@@ -56,6 +57,7 @@ public class SemaFunctionBase : SemaNode {
         this.fromHeader = false
         this.bodyLeft = false
         this.thisValue = false
+        this.inlineFlag = false
         this.llvmFn = 0
         this.llvmFnType = 0
         this.outParamCount = 0
@@ -204,6 +206,13 @@ public class SemaFunctionBase : SemaNode {
     }
     public bool isFromHeader() {
         return this.fromHeader
+    }
+    // isInline — declared `inline`: the optimizer puts its body in every call that names it.
+    public bool isInline() {
+        return this.inlineFlag
+    }
+    public void setInline(const bool inlineFlag) {
+        this.inlineFlag = inlineFlag
     }
     // isBodyLeft — the body its header ships is not compiled by this program: it
     // needs an instance of a generic that nothing of the program uses.

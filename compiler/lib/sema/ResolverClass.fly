@@ -1411,6 +1411,12 @@ public class ResolverClass {
             } elsif body == null && ResolverClass.needsBody(cls) {
                 r.diagStr2(node.getNameLoc(), DiagID.missing_method_body, node.getName(), cls.getName())
             }
+            // `inline` on a method with no body to put in a call: an abstract one, or one of
+            // an interface (fly-lang/fly#605). A class of a header declares the methods of a
+            // library, whose bodies are in the library.
+            if body == null && bmods.isInline() && cls.isFromHeader() == false {
+                r.diagStr(node.getNameLoc(), DiagID.inline_no_body, node.getName())
+            }
         }
         if body == null {
             bool external = cls.isFromHeader()

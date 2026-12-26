@@ -77,6 +77,7 @@ Every diagnostic `fly`, `fly-lsp` and `fly-registry` report, with its name, its 
 | `range-outside-for` | error | `a range 'a..b' is written only after 'for x in': it is not a value` | `conformance/probes/sema/reject/number_dots` |
 | `lambda-parameter-type` | error | `the lambda parameter '%0' has no type: write it as the parameter of a function, '(const int %0) {'` | `conformance/probes/sema/reject/lambda_untyped_param_field` |
 | `modifier-twice` | error | `modifier '%0' is written twice` | `conformance/probes/sema/reject/modifier_twice` |
+| `inline-not-function` | error | `'inline' is for a function or a method, not for %0` | `conformance/probes/sema/reject/inline_field` |
 | `visibility-twice` | error | `modifier '%0': a declaration has one of 'public', 'private' and 'protected' at most` | `conformance/probes/sema/reject/modifier_two_visibilities` |
 | `duplicate-enum-constant` | error | `constant '%0' is already declared in enum '%1'` | `conformance/probes/sema/reject/dup_enum_const` |
 | `constraint-twice` | error | `a type parameter has one constraint at most: write 'T : A', not 'T : A & B'` | `conformance/probes/sema/reject/bound_two` |
@@ -238,6 +239,8 @@ Every diagnostic `fly`, `fly-lsp` and `fly-registry` report, with its name, its 
 | `interface-method-body` | error | `method '%0' has a body: a method of an interface declares only its signature` | `conformance/probes/sema/reject/iface_body` |
 | `abstract-method-body` | error | `abstract method '%0' has a body: an abstract method has none` | `conformance/probes/sema/reject/abstract_body` |
 | `missing-method-body` | error | `method '%0' has no body: only an abstract class declares a method without one, so declare '%1' 'abstract' or give the method a body` | `conformance/probes/sema/reject/abstract_in_concrete` |
+| `inline-no-body` | error | `method '%0' is 'inline' and has no body: 'inline' puts the body of a method in its calls` | `conformance/probes/sema/reject/inline_abstract` |
+| `inline-calls-itself` | error | `'%0' is 'inline' and calls itself: a body cannot be put inside itself` | `conformance/probes/sema/reject/inline_calls_itself` |
 | `struct-method` | error | `'%0' is a method: a struct declares only fields` | `conformance/probes/sema/reject/struct_method` |
 | `struct-constructor` | error | `'%0' is a constructor: a struct declares only fields` | `conformance/probes/sema/reject/struct_constructor` |
 | `suite-constructor` | error | `'%0' is a constructor: a suite has none, its fields start at their initializers` | `conformance/probes/sema/reject/suite_constructor` |

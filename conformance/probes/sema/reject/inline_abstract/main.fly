@@ -1,0 +1,7 @@
+// fly-lang/fly#605: `inline` on a method with no body to put in a call.
+abstract class Shape {
+    public abstract inline int area()
+}
+
+void main() {
+}

@@ -1,0 +1,2 @@
+main.fly:3:32: error[inline-no-body]
+'area'

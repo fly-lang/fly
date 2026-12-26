@@ -13,7 +13,8 @@ public enum ASTModifierKind {
     MOD_PRIVATE,
     MOD_PROTECTED,
     MOD_ABSTRACT,
-    MOD_FINAL
+    MOD_FINAL,
+    MOD_INLINE
 }
 
 // One modifier, with the place where it is written.

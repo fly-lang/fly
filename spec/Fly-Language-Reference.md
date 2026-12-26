@@ -81,6 +81,7 @@ weight = 1
    - [11.3 Static Modifier](#static-modifier)
    - [11.4 Combining Modifiers](#combining-modifiers)
    - [11.5 Abstract and Final Modifiers](#abstract-and-final)
+   - [11.6 Inline Modifier](#inline-modifier)
 - [12. Concurrency](#concurrency)
    - [12.1 Starting and Ending a Thread](#thread-start)
    - [12.2 Failures of a Thread](#thread-failures)
@@ -188,11 +189,12 @@ case        class       complex     const       continue
 default     delete      double      else        elsif
 enum        error       fail        false       final
 float       for         handle      if          import
-in          int         interface   long        namespace
-new         null        pointer     private     protected
-public      return      short       static      string
-struct      suite       switch      test        true
-uint        ulong       ushort      void        while
+in          inline      int         interface   long
+namespace   new         null        pointer     private
+protected   public      return      short       static
+string      struct      suite       switch      test
+true        uint        ulong       ushort      void
+while
 ```
 
 **No reserved word can be used as a declared name**: a variable, a parameter, a
@@ -5982,6 +5984,88 @@ void main() {
 }
 ```
 
+### 11.6 Inline Modifier {#inline-modifier}
+
+`inline` on a function or a method tells the compiler to put its body in every call that names it, in place of the call:
+
+```fly
+class Counter {
+    int n
+
+    public Counter() {
+        this.n = 0
+    }
+
+    public inline void add(const int by) {
+        this.n = this.n + by
+    }
+
+    public int value() {
+        return this.n
+    }
+}
+
+inline int twice(const int n) {
+    return n + n
+}
+
+void main() {
+    Counter c = new Counter()
+    for int i = 0; i < 1000; i++ {
+        c.add(twice(i))         // no call is made here: the two bodies are in the loop
+    }
+    int total = c.value()
+    delete c
+}
+```
+
+It is an order, not a hint. Without the word the compiler decides by the size of the body, and a body it judges too large stays a call; with it the size is not looked at. What a program does never changes: only its speed and its size do, since the body is copied in every place that calls it. It is for a small function called in a loop that was measured; on a large one called from many places it makes the program larger and may make it slower. A program built without optimization (`-O0`) keeps the calls.
+
+The word applies where the compiler knows which function is called. A method reached through a reference of a base class or of an interface is found in the object when the program runs ([6.8](#inheritance)), and that call stays a call:
+
+```fly
+abstract class Shape {
+    public abstract int area()
+}
+
+class Square : Shape {
+    int side
+
+    public Square(const int side) {
+        this.side = side
+    }
+
+    public inline int area() {
+        return this.side * this.side
+    }
+}
+
+void main() {
+    Square q = new Square(3)
+    int a = q.area()            // the body of Square.area is put here
+    Shape s = q
+    int b = s.area()            // a call: which area() runs is known only when the program runs
+    delete q
+}
+```
+
+A lambda given to an `inline` method goes in the caller with it, so it needs no word of its own.
+
+An order that cannot be carried out is an error. A function or method that calls itself cannot have its body inside itself (`'fact' is 'inline' and calls itself: a body cannot be put inside itself`); a method with no body, abstract or of an interface, has nothing to put in a call (`method 'area' is 'inline' and has no body: 'inline' puts the body of a method in its calls`); and the word is for a function or a method only (`'inline' is for a function or a method, not for a field`):
+
+```fly compile_fail
+inline int fact(const int n) {
+    if n <= 1 {
+        return 1
+    }
+    return n * fact(n - 1)      // error: 'fact' is 'inline' and calls itself
+}
+
+void main() {
+    int f = fact(5)
+}
+```
+
 ---
 
 
@@ -6658,7 +6742,7 @@ Import        ::= 'import' QualName [ '.' '*' | 'as' Name ]
 TopDecl       ::= Modifiers ( ClassDecl | EnumDecl | FunctionDecl )
 
 Modifiers     ::= { 'public' | 'private' | 'protected'
-                  | 'const' | 'static' | 'abstract' | 'final' }
+                  | 'const' | 'static' | 'abstract' | 'final' | 'inline' }
                   (* each at most once; at most one of public, private, protected *)
 ```
 
@@ -7134,11 +7218,12 @@ case        class       complex     const       continue
 default     delete      double      else        elsif
 enum        error       fail        false       final
 float       for         handle      if          import
-in          int         interface   long        namespace
-new         null        pointer     private     protected
-public      return      short       static      string
-struct      suite       switch      test        true
-uint        ulong       ushort      void        while
+in          inline      int         interface   long
+namespace   new         null        pointer     private
+protected   public      return      short       static
+string      struct      suite       switch      test
+true        uint        ulong       ushort      void
+while
 ```
 
 > `this` is **not** a reserved keyword (see [Section 2.1](#keywords)), and neither is `out`. `nofail`, `wipe` and `wait` are modifiers after a parameter list and names everywhere else. `unique`, `shared` and `weak` are ordinary names; `new unique C()`, `new shared C()` and `weak h` are errors that name the replacement (`'new unique' was removed from the language: create the object with 'new' and delete it with 'delete'`; see [Releasing is written by the program](#explicit-release)).

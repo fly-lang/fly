@@ -78,6 +78,7 @@ public class ParserFunction {
             } else {
                 p.reportErr(DiagID.expected_parameter)
             }
+            p.noInline(pmods, "a parameter")
             ASTParam param = ASTBuilder.CreateParam(loc, ty, nm, pmods, null)
             param.setNameLoc(nloc)
             params.add(param)

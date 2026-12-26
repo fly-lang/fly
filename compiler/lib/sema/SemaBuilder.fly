@@ -26,6 +26,7 @@ public class SemaBuilder {
         SemaFunction function = new SemaFunction(ast, symbols)
         SemaBuilderModifiers mods = SemaBuilderModifiers.Build(ast.getModifiers())
         function.setVisibility(mods.getVisibility())
+        function.setInline(mods.isInline())
         function.setModule(module)
         module.addNode(function)
         return function
@@ -433,6 +434,7 @@ public class SemaBuilder {
         meth.setVisibility(mods.getVisibility())
         meth.setStatic(mods.isStatic())
         meth.setFinal(mods.isFinal())
+        meth.setInline(mods.isInline())
         return meth
     }
 

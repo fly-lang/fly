@@ -1356,6 +1356,10 @@ public class CodeGenClass {
             llvm.setLinkage(f, 6)
             cgm.setWeakComdat(f, methodMangle(cgm, cls, m))
         }
+        // an `inline` method: its body goes in every call that names it (fly-lang/fly#605)
+        if frameNew == null && m.isInline() {
+            cgm.markInline(f)
+        }
         // a `wipe` method (fly-lang/fly#430): the body in an internal function,
         // the method the wrapper around it (CodeGenModule.emitWipeWrapper)
         pointer wipeOuter = 0

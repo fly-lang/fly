@@ -1,0 +1,65 @@
+// fly-lang/fly#605: `inline` on a function, a method, a method of a generic class and a
+// method called through its base: the program does the same with and without the word.
+inline int twice(const int n) {
+    return n + n
+}
+
+abstract class Shape {
+    public abstract int area()
+}
+
+class Square : Shape {
+    int side
+
+    public Square(const int side) {
+        this.side = side
+    }
+
+    public inline int area() {
+        return this.side * this.side
+    }
+
+    public inline void grow(const int by) {
+        this.side = this.side + by
+    }
+}
+
+class Cell<T> {
+    T held
+
+    public Cell(const T held) {
+        this.held = held
+    }
+
+    public inline T get() {
+        return this.held
+    }
+}
+
+void main() {
+    if twice(21) != 42 {
+        fail 1, "an inline function"
+    }
+    Square q = new Square(3)
+    q.grow(1)
+    if q.area() != 16 {
+        fail 2, "an inline method"
+    }
+    Shape s = q
+    if s.area() != 16 {
+        fail 3, "an inline method through its base"
+    }
+    delete q
+    Cell<int> c = new Cell<int>(7)
+    if c.get() != 7 {
+        fail 4, "an inline method of a generic class"
+    }
+    delete c
+    int total = 0
+    for int i = 0; i < 10; i++ {
+        total = total + twice(i)
+    }
+    if total != 90 {
+        fail 5, "an inline function in a loop"
+    }
+}

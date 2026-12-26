@@ -520,6 +520,17 @@ public class ResolverCall {
             sema.setParent(parentExpr)
         }
 
+        // an `inline` function that calls itself (fly-lang/fly#605): its body cannot go
+        // inside itself. The declaration tells: a method is found again through the class
+        // of its receiver, another object for the same method.
+        SemaFunctionBase called = sema.getFunction()
+        SemaFunctionBase caller = r.getCurrentFunction()
+        if called != null && caller != null && called.isInline() {
+            ASTFunction calledAst = called.getAST()
+            if calledAst != null && calledAst == caller.getAST() {
+                r.diagStr(node.getLoc(), DiagID.inline_calls_itself, calledAst.getName())
+            }
+        }
         ResolverCall.synthOutVar(r, node, sema)
         r.setCurrentScope(savedScope)
         r.setCurrentExpr(sema)

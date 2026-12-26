@@ -1,0 +1,17 @@
+// fly-lang/fly#605: an `inline` method that calls itself.
+class Calc {
+    public inline int fact(const int n) {
+        if n <= 1 {
+            return 1
+        }
+        return n * this.fact(n - 1)
+    }
+}
+
+void main() {
+    Calc c = new Calc()
+    if c.fact(5) != 120 {
+        fail 1
+    }
+    delete c
+}

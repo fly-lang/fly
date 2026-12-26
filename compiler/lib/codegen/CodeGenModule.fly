@@ -2102,6 +2102,22 @@ public class CodeGenModule {
         return g
     }
 
+    // markInline — the function `fn` of an `inline` method: the optimizer puts its body in
+    // every call that names it, whatever its size. Without optimization it stays a call
+    // (fly-lang/fly#605).
+    public void markInline(const pointer fn) {
+        if this.optimized() == false {
+            return
+        }
+        LLVM llvm = this.cg.getLLVM()
+        if this.inlineAttr == 0 {
+            pointer made
+            llvm.createEnumAttr(this.ctx, "alwaysinline", made)
+            this.inlineAttr = made
+        }
+        llvm.addFnAttr(fn, this.inlineAttr)
+    }
+
     // optimized — does LLVM's optimizer run over the module.
     public bool optimized() {
         return this.codeGenOpts != null && this.codeGenOpts.getOptLevel() > 0
@@ -3500,6 +3516,10 @@ public class CodeGenModule {
     public void genBody(const SemaFunctionBase fn) {
         LLVM llvm = this.cg.getLLVM()
         pointer f = fn.getLlvmFn()
+        // an `inline` function: its body goes in every call that names it
+        if fn.isInline() {
+            this.markInline(f)
+        }
         // a `wipe` function (fly-lang/fly#430): the body goes into an internal
         // function of the same type, and the function itself becomes the
         // wrapper that frees what a call to the body created (emitWipeWrapper)

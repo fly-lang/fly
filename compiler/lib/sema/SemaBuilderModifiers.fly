@@ -20,6 +20,7 @@ public class SemaBuilderModifiers : Pooled {
     bool staticFlag
     bool abstractFlag
     bool finalFlag
+    bool inlineFlag
 
     public SemaBuilderModifiers() {
         super()
@@ -28,6 +29,7 @@ public class SemaBuilderModifiers : Pooled {
         this.staticFlag = false
         this.abstractFlag = false
         this.finalFlag = false
+        this.inlineFlag = false
     }
 
     // The flags of a modifier list. It checks nothing: a repeated modifier is harmless, and of
@@ -52,6 +54,8 @@ public class SemaBuilderModifiers : Pooled {
                 m.setAbstract(true)
             } elsif k == ASTModifierKind.MOD_FINAL {
                 m.setFinal(true)
+            } elsif k == ASTModifierKind.MOD_INLINE {
+                m.setInline(true)
             }
             i = i + 1
         }
@@ -87,5 +91,11 @@ public class SemaBuilderModifiers : Pooled {
     }
     public void setFinal(const bool finalFlag) {
         this.finalFlag = finalFlag
+    }
+    public bool isInline() {
+        return this.inlineFlag
+    }
+    public void setInline(const bool inlineFlag) {
+        this.inlineFlag = inlineFlag
     }
 }

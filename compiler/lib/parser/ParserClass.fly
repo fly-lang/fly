@@ -202,6 +202,7 @@ public class ParserClass {
                 p.bump()
                 init = p.parseExpr()
             }
+            p.noInline(mmods, "a field")
             ASTAttribute attr = ASTBuilder.CreateClassAttribute(loc, c, ty, nm, mmods, init)
             attr.setNameLoc(nloc)
         }

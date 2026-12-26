@@ -229,6 +229,7 @@ public string modifierWords(const List<ASTModifier> ms) {
     bool isStatic = false
     bool isAbstract = false
     bool isFinal = false
+    bool isInline = false
     bool isConst = false
     int i = 0
     while i < ms.size() {
@@ -245,6 +246,8 @@ public string modifierWords(const List<ASTModifier> ms) {
             isAbstract = true
         } elsif k == ASTModifierKind.MOD_FINAL {
             isFinal = true
+        } elsif k == ASTModifierKind.MOD_INLINE {
+            isInline = true
         } elsif k == ASTModifierKind.MOD_CONSTANT {
             isConst = true
         }
@@ -258,6 +261,9 @@ public string modifierWords(const List<ASTModifier> ms) {
     }
     if isFinal {
         rest = str.concat(rest, "final ")
+    }
+    if isInline {
+        rest = str.concat(rest, "inline ")
     }
     if isConst {
         rest = str.concat(rest, "const ")
@@ -399,6 +405,7 @@ public List<string> declarationKeywords() {
     k.add("const")
     k.add("abstract")
     k.add("final")
+    k.add("inline")
     k.add("nofail")
     k.add("wipe")
     k.add("wait")

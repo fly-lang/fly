@@ -18,7 +18,7 @@ import fly.str
 // the runtime; a method nothing overrides is called by name behind a comparison; the
 // usual `new`, `delete` and small array are functions of the module (fly-lang/fly#539); the
 // key of the hashes is read without a call (fly-lang/fly#545); the reads and writes that cannot
-// overlap are told to LLVM (fly-lang/fly#544).
+// overlap are told to LLVM (fly-lang/fly#544); an `inline` function is always inlined (fly-lang/fly#605).
 // ─────────────────────────────────────────────────────────────────────────────
 
 // speedIR — the code of `src` as it is before LLVM's optimizer, generated for -O`level`; with a
@@ -93,6 +93,37 @@ suite CodeGenSpeedSuite {
             ", 0)
             assert.assertTrue(str.contains(ir, "call void @err_keep("), 14)
             assert.assertFalse(str.contains(ir, "@malloc"), 15)
+        }
+    }
+
+    void inlineTest() {
+        case "an inline function and an inline method are always inlined when the module is optimized": {
+            string src = "
+                inline int twice(const int n) \{ return n + n \}
+                int thrice(const int n) \{ return n + n + n \}
+                class Box \{
+                    int n
+                    public Box() \{ this.n = 0 \}
+                    public inline void add(const int by) \{ this.n = this.n + by \}
+                    public int value() \{ return this.n \}
+                \}
+                void main() \{ Box b = new Box()
+                    b.add(twice(thrice(2)))
+                    int v = b.value()
+                    delete b
+                \}
+            "
+            string ir = speedIR(src, 2)
+            // twice and Box.add, and no other function
+            assert.assertEqI(count(ir, " alwaysinline "), 1, 127)
+            assert.assertEqI(count(ir, "; Function Attrs: alwaysinline"), 2, 128)
+        }
+        case "without optimization the word changes nothing": {
+            string ir = speedIR("
+                inline int twice(const int n) \{ return n + n \}
+                void main() \{ int r = twice(21) \}
+            ", 0)
+            assert.assertFalse(str.contains(ir, "alwaysinline"), 129)
         }
     }
 

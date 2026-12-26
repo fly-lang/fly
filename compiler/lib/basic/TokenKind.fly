@@ -109,6 +109,7 @@ public enum TokenKind {
     kw_handle,
     kw_if,
     kw_import,
+    kw_inline,
     kw_interface,
     kw_in,
     kw_int,
@@ -232,6 +233,9 @@ public TokenKind getKeywordKind(const string w) {
     }
     if w == "interface" {
         return TokenKind.kw_interface
+    }
+    if w == "inline" {
+        return TokenKind.kw_inline
     }
     if w == "in" {
         return TokenKind.kw_in

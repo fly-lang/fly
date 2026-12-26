@@ -1,0 +1,7 @@
+// fly-lang/fly#605: `inline` is for a function or a method.
+inline class Box {
+    int n
+}
+
+void main() {
+}
