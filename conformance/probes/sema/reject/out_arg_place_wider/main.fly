@@ -1,0 +1,16 @@
+// What the function writes goes back into the field or the element: a long does not fit an int.
+class Box {
+    public int size
+}
+
+void fill(long n) {
+    n = 5000000000
+}
+
+void main() {
+    Box b = new Box()
+    fill(b.size)
+    int[] w = {1}
+    fill(w[0])
+    delete b
+}

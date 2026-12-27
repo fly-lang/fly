@@ -871,10 +871,18 @@ public class ResolverCall {
                 ASTArg a = astArgs.get(i)
                 ASTNode ae = a.getExpr()
                 checkNullValue(r, ae.getLoc(), p.getType(), ax)
-                if p.isConstant() || ax.isVarExpr() == false {
-                    // a const parameter, or any value that is not a variable: an input
+                bool place = ax.isPlaceFor(fn)
+                if p.isConstant() || (ax.isVarExpr() == false && place == false) {
+                    // a const parameter, or any value that has no place: an input
                     checkNarrowing(r, ae.getLoc(), p.getType(), ax)
                 } else {
+                    // a field or an element is read and written through the parameter:
+                    // its value goes in, and what the callee writes comes out
+                    // (fly-lang/fly#610)
+                    if place {
+                        checkNarrowing(r, ae.getLoc(), p.getType(), ax)
+                        checkAssignTypes(r, ae.getLoc(), ax.getType(), p.getType())
+                    }
                     // a variable for a non-const parameter is an OUT argument: the callee
                     // writes it back into the caller's variable, so the value flows the
                     // other way (`ptrReadLong(p, i, aPointer)` stores a long into a pointer)
@@ -893,6 +901,9 @@ public class ResolverCall {
                     }
                     if cid != null {
                         cname = cid.getName()
+                    }
+                    if oe != null && oe.asMember() != null {
+                        cname = oe.asMember().getName()
                     }
                     if ax.isCaptured() {
                         r.diagStr(ae.getLoc(), DiagID.capture_assign, cname)

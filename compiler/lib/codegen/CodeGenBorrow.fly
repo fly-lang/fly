@@ -178,6 +178,12 @@ public class CodeGenBorrow : SemaVisitor {
             int _w = CodeGenBorrow.keep(cge, a, v, call, null)
             return
         }
+        CodeGenBorrow.keepArray(cge, a, call)
+    }
+
+    // keepArray — the argument `a` of `call` was just passed by its address: when it is an
+    // element, or in a struct that is one, the array stays until the end of the call.
+    public static void keepArray(const CodeGenExpr cge, const SemaExpr a, const SemaExpr call) {
         SemaExpr held = a
         while held.getKind() == SemaKind.MEMBER && held.isStaticStorage() == false {
             held = held.getParent()
@@ -392,7 +398,7 @@ public class CodeGenBorrow : SemaVisitor {
                 SemaParam p = ps.get(i)
                 lent = p.isConstant()
             }
-            if lent == false && a.isVarExpr() {
+            if lent == false && (a.isVarExpr() || a.getKind() == SemaKind.MEMBER) {
                 this.write(a)
             }
             this.walk(a)

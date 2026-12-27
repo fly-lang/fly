@@ -267,7 +267,32 @@ private int wFunctions() wipe {
     return get() + r.read()
 }
 
-// spec: wipe-functions
+// wMake — fills what the caller gives it (fly-lang/fly#610)
+private void wMake(WNode n) {
+    n = new WNode(12)
+}
+
+private void wMakeField(WBox b) wipe {
+    wMake(b.n)
+}
+
+private void wMakeElement(WNode[] xs) wipe {
+    wMake(xs[0])
+}
+
+private void wMakeStatic() wipe {
+    wMake(WCache.last)
+}
+
+private int wMakeLocal() wipe {
+    WBox b = new WBox()
+    wMake(b.n)
+    WNode[] mine = {null}
+    wMake(mine[0])
+    return b.n.v + mine[0].v
+}
+
+// spec: wipe-functions, function-parameters
 suite WipeTrapSuite {
 
     void escapeTest() {
@@ -331,6 +356,17 @@ suite WipeTrapSuite {
             WPairBox pb = new WPairBox()
             wStruct(pb)
         } expect fail 134, "a 'WNode' created by a wipe call is stored in an object that outlives the call at conformance/suites/traps/WipeTrapSuite.fly:113:5"
+        case "an object of a wipe call left in a field given to a function that fills it": {
+            WBox b = new WBox()
+            wMakeField(b)
+        } expect fail 134, "a 'WNode' created by a wipe call is stored in an object that outlives the call"
+        case "an object of a wipe call left in an element given to a function that fills it": {
+            WNode[] keep = {new WNode(0)}
+            wMakeElement(keep)
+        } expect fail 134, "a 'WNode' created by a wipe call is stored in an array that outlives the call"
+        case "an object of a wipe call left in a static field given to a function that fills it": {
+            wMakeStatic()
+        } expect fail 134, "a 'WNode' created by a wipe call is stored in a static field"
     }
 
     void allowedTest() {
@@ -369,6 +405,9 @@ suite WipeTrapSuite {
                 if wFunctions() != 14 {
                     fail 7, "wipe: a function that holds an object of the call, inside it"
                 }
+            }
+            if wMakeLocal() != 24 {
+                fail 8, "wipe: a field and an element of the call given to a function that fills them"
             }
             WNode p = wPass(outer.n)
             if p.v != 9 {

@@ -1,0 +1,377 @@
+namespace conformance.lang
+
+import fly.assert
+
+// ─────────────────────────────────────────────────────────────────────────────
+// OutArgSuite — what a function writes into a parameter that is not `const` reaches
+// the variable, the field or the array element of the call (fly-lang/fly#610).
+//
+// Assert codes: 1xx a variable and what has no place, 2xx fields of a struct,
+// 3xx fields of a class, 4xx static fields, 5xx elements of an array, 6xx the
+// ways to call, 7xx a place that changes during the call, 8xx a failure.
+// ─────────────────────────────────────────────────────────────────────────────
+
+private enum OaMode { SLOW, FAST }
+
+private class OaNode {
+
+    int v
+
+    public OaNode(const int v) {
+        this.v = v
+    }
+}
+
+private struct OaPoint {
+    long size
+    int x
+}
+
+private struct OaRec {
+    string name
+    int[] nums
+    OaNode node
+    OaPoint at
+}
+
+private class OaBox {
+
+    public static long total = 1
+    public static string label = "old"
+
+    long size
+    byte small
+    double ratio
+    bool on
+    OaMode mode
+    string name
+    int[] nums
+    OaNode node
+    OaRec rec
+    (int)() ask
+
+    public OaBox() {
+        this.size = 1
+        this.name = "old"
+        this.nums = {1}
+        this.node = new OaNode(1)
+        this.ask = () {
+            return 1
+        }
+    }
+
+    delete() {
+        delete this.node
+    }
+
+    public void ownSize() {
+        oaLong(this.size)
+    }
+
+    // through — writes its parameter, then reads the field given for it
+    public long through(long n) {
+        n = 7
+        return this.size
+    }
+
+    public static void bare() {
+        oaLong(total)
+    }
+}
+
+private class OaCell<T> {
+
+    T v
+
+    public void take(T into) {
+        into = this.v
+    }
+}
+
+private void oaLong(long n) {
+    n = 3000000000000
+}
+
+private void oaByte(byte n) {
+    n = 200
+}
+
+private void oaDouble(double n) {
+    n = 2.5
+}
+
+private void oaBool(bool b) {
+    b = true
+}
+
+private void oaMode(OaMode m) {
+    m = OaMode.FAST
+}
+
+private void oaText(string s) {
+    s += "+new"
+}
+
+private void oaNums(int[] a) {
+    a = {4, 5, 6}
+}
+
+private void oaNode(OaNode n) {
+    delete n
+    n = new OaNode(9)
+}
+
+private void oaAsk((int)() f) {
+    int k = 40
+    f = () {
+        return k + 2
+    }
+}
+
+private void oaPoint(OaPoint p) {
+    OaPoint q = {size = 8, x = 9}
+    p = q
+}
+
+private void oaTwo(int a, const int b, int c) {
+    a = b + 1
+    c = b + 2
+}
+
+// oaOn — gives its parameter on to another function
+private void oaOn(long n) {
+    oaLong(n)
+}
+
+private void oaSwap<T>(T a, T b) {
+    T c = a
+    a = b
+    b = c
+}
+
+// oaReplace — replaces the array, then writes the element it was given
+private void oaReplace(const OaRec r, int n) {
+    int[] other = {70, 71}
+    r.nums = other
+    n = 5
+}
+
+private int oaAt(const int i) {
+    return i
+}
+
+private void oaFail(string s) {
+    s = "written"
+    fail 3, "after the write"
+}
+
+// spec: function-parameters
+suite OutArgSuite {
+
+    void inputTest() {
+        case "a variable": {
+            long n = 1
+            oaLong(n)
+            assert.assertEqL(n, 3000000000000, 101)
+            string s = "old"
+            oaText(s)
+            assert.assertStr(s, "old+new", 102)
+        }
+
+        case "what has no place is a copy": {
+            long n = 1
+            oaLong(n + 0)
+            oaLong(5)
+            assert.assertEqL(n, 1, 111)
+            OaRec r = {name = "old"}
+            oaText(r.name + "")
+            assert.assertStr(r.name, "old", 112)
+        }
+    }
+
+    void structTest() {
+        case "a number, a string, an array": {
+            OaPoint p = {size = 1, x = 2}
+            oaLong(p.size)
+            assert.assertEqL(p.size, 3000000000000, 201)
+            assert.assertEqI(p.x, 2, 202)
+            OaRec r = {name = "old", nums = {1}}
+            string before = r.name
+            oaText(r.name)
+            assert.assertStr(r.name, "old+new", 203)
+            assert.assertStr(before, "old", 204)
+            oaNums(r.nums)
+            assert.assertEqI(r.nums[2], 6, 205)
+        }
+
+        case "an object, a struct, a field of a struct in a struct": {
+            OaRec r = {node = new OaNode(1)}
+            oaNode(r.node)
+            assert.assertEqI(r.node.v, 9, 211)
+            oaPoint(r.at)
+            assert.assertEqI(r.at.x, 9, 212)
+            oaLong(r.at.size)
+            assert.assertEqL(r.at.size, 3000000000000, 213)
+            assert.assertEqI(r.at.x, 9, 214)
+            delete r.node
+        }
+    }
+
+    void classTest() {
+        case "each type": {
+            OaBox b = new OaBox()
+            oaLong(b.size)
+            assert.assertEqL(b.size, 3000000000000, 301)
+            oaByte(b.small)
+            assert.assertEqI((int)b.small, 200, 302)
+            oaDouble(b.ratio)
+            assert.assertTrue(b.ratio == 2.5, 303)
+            oaBool(b.on)
+            assert.assertTrue(b.on, 304)
+            oaMode(b.mode)
+            assert.assertTrue(b.mode == OaMode.FAST, 305)
+            oaText(b.name)
+            assert.assertStr(b.name, "old+new", 306)
+            oaNums(b.nums)
+            assert.assertEqI(b.nums[2], 6, 307)
+            oaNode(b.node)
+            assert.assertEqI(b.node.v, 9, 308)
+            oaAsk(b.ask)
+            assert.assertEqI(b.ask(), 42, 309)
+            oaText(b.rec.name)
+            assert.assertStr(b.rec.name, "+new", 310)
+            delete b
+        }
+
+        case "through `this`, and read by the method while it writes": {
+            OaBox b = new OaBox()
+            b.ownSize()
+            assert.assertEqL(b.size, 3000000000000, 321)
+            assert.assertEqL(b.through(b.size), 7, 322)
+            delete b
+        }
+    }
+
+    void staticTest() {
+        case "named through the class, and bare inside it": {
+            oaLong(OaBox.total)
+            assert.assertEqL(OaBox.total, 3000000000000, 401)
+            OaBox.total = 1
+            OaBox.bare()
+            assert.assertEqL(OaBox.total, 3000000000000, 402)
+            oaText(OaBox.label)
+            assert.assertStr(OaBox.label, "old+new", 403)
+        }
+    }
+
+    void elementTest() {
+        case "numbers, and only the one given": {
+            long[] w = {1, 1, 1}
+            oaLong(w[1])
+            assert.assertEqL(w[0], 1, 501)
+            assert.assertEqL(w[1], 3000000000000, 502)
+            assert.assertEqL(w[2], 1, 503)
+            byte[] b = {1, 1, 1}
+            oaByte(b[1])
+            assert.assertEqI((int)b[0], 1, 504)
+            assert.assertEqI((int)b[1], 200, 505)
+            assert.assertEqI((int)b[2], 1, 506)
+        }
+
+        case "strings, arrays, objects, a field of a struct": {
+            string[] s = {"old", "old"}
+            oaText(s[1])
+            assert.assertStr(s[0], "old", 511)
+            assert.assertStr(s[1], "old+new", 512)
+            int[][] rows = {{1}, {2, 3}}
+            oaNums(rows[1])
+            assert.assertEqI(rows[0][0], 1, 513)
+            assert.assertEqI(rows[1][2], 6, 514)
+            OaNode[] n = {new OaNode(1), new OaNode(2)}
+            oaNode(n[1])
+            assert.assertEqI(n[0].v, 1, 515)
+            assert.assertEqI(n[1].v, 9, 516)
+            for x in n {
+                delete x
+            }
+            OaPoint[] p = {{size = 1, x = 1}, {size = 2, x = 2}}
+            oaLong(p[1].size)
+            assert.assertEqL(p[0].size, 1, 517)
+            assert.assertEqL(p[1].size, 3000000000000, 518)
+        }
+
+        case "the index is computed once, and checked": {
+            int[] a = {1, 1, 1}
+            int i = 0
+            oaTwo(a[i++], 5, a[i])
+            assert.assertEqI(a[0], 6, 521)
+            assert.assertEqI(a[1], 7, 522)
+            assert.assertEqI(i, 1, 523)
+            handle {
+                oaTwo(a[oaAt(3)], 5, i)
+            }
+            assert.assertTrue(error, 524)
+            assert.assertEqI(i, 1, 525)
+        }
+    }
+
+    void callTest() {
+        case "given on, a method, a generic, a function value": {
+            OaBox b = new OaBox()
+            oaOn(b.size)
+            assert.assertEqL(b.size, 3000000000000, 601)
+            OaCell<string> c = new OaCell<string>()
+            c.v = "cell"
+            c.take(b.name)
+            assert.assertStr(b.name, "cell", 602)
+            int[] a = {1, 2, 3}
+            oaSwap(a[0], a[2])
+            assert.assertEqI(a[0] * 100 + a[1] * 10 + a[2], 321, 603)
+            string[] s = {"left", "right"}
+            oaSwap(s[0], s[1])
+            assert.assertStr(s[0] + s[1], "rightleft", 604)
+            (void)(string) f = oaText
+            f(b.name)
+            assert.assertStr(b.name, "cell+new", 605)
+            delete c
+            delete b
+        }
+    }
+
+    void changingTest() {
+        case "the array of the element is replaced during the call": {
+            OaRec r = {nums = {1, 2}}
+            int[] first = r.nums
+            oaReplace(r, r.nums[1])
+            assert.assertEqI(first[1], 5, 701)
+            assert.assertEqI(r.nums[1], 71, 702)
+            OaRec only = {nums = {1, 2}}
+            oaReplace(only, only.nums[1])
+            assert.assertEqI(only.nums[1], 71, 703)
+        }
+
+        case "the same field given twice": {
+            OaBox b = new OaBox()
+            oaSwap(b.name, b.name)
+            assert.assertStr(b.name, "old", 711)
+            delete b
+        }
+    }
+
+    void failureTest() {
+        case "what was written before the failure stays": {
+            OaBox b = new OaBox()
+            string[] s = {"old"}
+            handle {
+                oaFail(b.name)
+            }
+            assert.assertEqI(error.code, 3, 801)
+            assert.assertStr(b.name, "written", 802)
+            handle {
+                oaFail(s[0])
+            }
+            assert.assertStr(s[0], "written", 803)
+            delete b
+        }
+    }
+}

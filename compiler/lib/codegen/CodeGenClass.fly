@@ -3,6 +3,7 @@ namespace fly.compiler.codegen
 import fly.compiler.basic.*
 import fly.compiler.sema.*
 import fly.compiler.ast.*
+import fly.compiler.codegen.CodeGenOutArgs
 import fly.compiler.codegen.CodeGenOwn
 import fly.compiler.codegen.CodeGenModule
 import fly.compiler.codegen.CodeGenExpr
@@ -1937,6 +1938,7 @@ public class CodeGenClass {
         int wins = cgm.getEffects().count()
         List<pointer> recvCells = new List<pointer>()
         List<SemaExpr> recvExprs = new List<SemaExpr>()
+        CodeGenOutArgs outs = new CodeGenOutArgs()
         int i = 0
         while i < realCount {
             SemaExpr a = args.get(i)
@@ -1951,18 +1953,10 @@ public class CodeGenClass {
                 recvExprs.add(a)
                 passedDirect = true
             }
-            // writable (non-const) param + variable arg → pass the original
-            // storage address (out-params); otherwise copy + numeric coercion
-            // to the param's type (audit V4 — mirrors CodeGenCall)
+            // what the method writes reaches the variable, the field or the
+            // element; any other argument is a copy (as in CodeGenCall.emit)
             if passedDirect == false && i < mParams.size() {
-                SemaParam mp = mParams.get(i)
-                if mp.isConstant() == false {
-                    if a.isVarExpr() {
-                        pointer addr = cge.genAddr(a)
-                        argAddrs.add(addr)
-                        passedDirect = true
-                    }
-                }
+                passedDirect = outs.pass(cge, a, fn, mParams.get(i), argAddrs, node)
             }
             if passedDirect == false {
                 CodeGenEscape.markArg(cge, node, i, a)
@@ -2002,6 +1996,8 @@ public class CodeGenClass {
                 cgm.ownArgs(cv, mParams, 2)
             }
         }
+        outs.check(cge)
+        delete outs
         cge.releaseTemps(mark)
         // the method the call reaches: the one named, unless an override can
         // stand for it — then only a `nofail` one promises no failure (fly-lang/fly#317),

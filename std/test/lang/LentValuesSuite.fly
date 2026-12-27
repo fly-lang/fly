@@ -583,13 +583,16 @@ suite LentValuesSuite {
             assert.assertEqI(lentSet("literal", 3), 3, 522)
             assert.assertEqI(lentSet(b.text, 4), 4, 523)
             assert.assertEqI(lentSet(b.tags[0], 5), 5, 524)
-            assert.assertStr(b.text, s, 525)
-            assert.assertStr(b.tags[0], s, 526)
+            // the field and the element are written (fly-lang/fly#610)
+            assert.assertStr(b.text, lentNew(5), 525)
+            assert.assertStr(b.tags[0], lentNew(6), 526)
+            assert.assertEqL(lentCount(s), before - 2, 533)
             assert.assertEqI(lentSetTags(b.tags, "x"), 2, 527)
+            assert.assertStr(b.tags[1], "x", 534)
             assert.assertEqI(lentSetTags({s, s}, "x"), 2, 528)
-            assert.assertEqL(lentCount(s), before, 529)
-            assert.assertStr(b.replace(b.text), s, 530)
-            assert.assertEqL(lentCount(s), before, 531)
+            assert.assertEqL(lentCount(s), before - 2, 529)
+            assert.assertStr(b.replace(b.text), lentNew(5), 530)
+            assert.assertStr(b.text, lentNew(6) + "!", 531)
             delete b
             assert.assertEqL(lentCount(s), 1, 532)
         }
@@ -669,13 +672,14 @@ suite LentValuesSuite {
             code = error.code
             assert.assertEqI(code, 6, 701)
             assert.assertStr(error.message, lentNew(40), 702)
-            assert.assertEqL(lentCount(s), before, 703)
+            assert.assertStr(b.text, lentNew(40), 708)
+            assert.assertEqL(lentCount(s), before - 1, 703)
             handle {
                 lentFail(t, 7)
             }
             assert.assertEqI(error.code, 7, 704)
             assert.assertStr(t, lentNew(40), 705)
-            assert.assertEqL(lentCount(s), before - 1, 706)
+            assert.assertEqL(lentCount(s), before - 2, 706)
             delete b
             assert.assertEqL(lentCount(s), 1, 707)
         }

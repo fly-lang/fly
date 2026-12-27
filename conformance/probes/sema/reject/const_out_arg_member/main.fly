@@ -1,0 +1,15 @@
+class Limits {
+    public static const int MOST = 9
+    public const int k = 3
+}
+
+void bump(int x) {
+    x = x + 1
+}
+
+void main() {
+    Limits l = new Limits()
+    bump(l.k)
+    bump(Limits.MOST)
+    delete l
+}

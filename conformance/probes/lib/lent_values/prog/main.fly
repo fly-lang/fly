@@ -40,7 +40,7 @@ void main() {
     if lent.put(t) != 5 || t != "put 2" {
         fail 6
     }
-    if lent.put(d.text) != 5 || d.text != s {
+    if lent.put(d.text) != 5 || d.text != "put 2" {
         fail 7
     }
     if lent.put(lent.same(s)) != 5 || lent.put("literal") != 5 {

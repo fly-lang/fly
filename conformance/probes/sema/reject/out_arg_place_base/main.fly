@@ -1,0 +1,22 @@
+// The function may write an Animal, which the field of a Dog cannot hold.
+class Animal {
+    public int legs
+}
+
+class Dog : Animal {
+    public int bark
+}
+
+class Owner {
+    public Dog dog
+}
+
+void swapIn(Animal a) {
+    a = new Animal()
+}
+
+void main() {
+    Owner o = new Owner()
+    swapIn(o.dog)
+    delete o
+}

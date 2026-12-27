@@ -9,6 +9,8 @@ import fly.compiler.sema.SemaBinary
 import fly.compiler.sema.SemaUnary
 import fly.compiler.sema.SemaTernary
 import fly.compiler.sema.SemaFuncRef
+import fly.compiler.sema.SemaFunctionBase
+import fly.compiler.sema.SemaClassMethod
 
 // ─────────────────────────────────────────────────────────────────────────────
 // SemaExpr — base of every resolved expression. Carries the resolved Type, a
@@ -187,6 +189,18 @@ public class SemaExpr : SemaNode {
             return true
         }
         return false
+    }
+
+    // isPlaceFor — a field or an array element, which the function `fn` writes when it is given
+    // to a parameter that is not `const`, as it writes a variable (fly-lang/fly#610). Not a
+    // constructor: its arguments are copies.
+    public bool isPlaceFor(const SemaFunctionBase fn) {
+        SemaKind k = this.getKind()
+        if k != SemaKind.MEMBER && k != SemaKind.ARRAY_ACCESS {
+            return false
+        }
+        SemaClassMethod m = fn.asClassMethod()
+        return m == null || m.isConstructor() == false
     }
 
     public pointer getLlvmValue() {

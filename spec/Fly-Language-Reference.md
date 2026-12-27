@@ -1327,7 +1327,30 @@ The three words may come in any order, each at most once.
 
 The `const` modifier on a parameter is **optional**. A `const` parameter is read-only inside the body (an input); a non-`const` parameter may be written and is the mechanism used for output parameters (including the hidden parameter generated for return values). A parameter may also declare a **default value** (see [Default values](#default-values) below). A call gives one argument for each parameter, in order, a parameter with a default value excepted, each of a type that goes to the parameter; any other call is an error ([8.6](#call-expressions)).
 
-A variable passed to a non-`const` parameter is passed itself, not a copy, so a write in the callee reaches the caller's variable. A `const` variable therefore cannot be passed there: `bump(k)` with `void bump(int x)` and `const int k` is `cannot assign to 'k': it is declared 'const'`, as `k = 4` is, with a note on the parameter (`declare it 'const' or pass a copy`). Pass it to a `const` parameter, or pass a copy (`int c = k` then `bump(c)`).
+A variable, a field (`o.f`, `this.f`, `C.f`) or an array element (`a[i]`) passed to a non-`const` parameter is passed itself, not a copy, so a write in the callee reaches it. Any other argument (`n + 1`, `3`, the result of a call) has no place to write to: the callee writes a copy.
+
+```fly
+class Player {
+    public int points
+}
+
+void addTen(int n) {
+    n += 10
+}
+
+void main() {
+    int[] scores = {1, 1}
+    Player p = new Player()
+    addTen(p.points)        // p.points is 10
+    addTen(scores[0])       // scores[0] is 11
+    addTen(scores[1] + 0)   // scores[1] is still 1
+    delete p
+}
+```
+
+The object and the index are evaluated once, with the arguments, before the call; an index out of range fails there. If the callee replaces the array meanwhile, it still writes into the array the element was in. The value goes both ways, so the types of a field or an element and of the parameter must each go to the other: an `int` field for a `long` parameter, or a field of type `Dog` for a parameter of its base class `Animal`, is an error; copy it into a variable first, and back after the call. What a [`wipe`](#wipe-functions) call leaves in a field or an element this way follows the rule of an assignment.
+
+A `const` variable therefore cannot be passed there: `bump(k)` with `void bump(int x)` and `const int k` is `cannot assign to 'k': it is declared 'const'`, as `k = 4` is, with a note on the parameter (`declare it 'const' or pass a copy`); so is a `const` field. Pass it to a `const` parameter, or pass a copy (`int c = k` then `bump(c)`).
 
 A parameter without `const` that the body never writes is reported by the `missing-const` warning (see [CLI — Warnings](@/docs/Fly-CLI.md)): the callee could write the caller's variable, so a parameter it only reads belongs as `const`. `const` protects the parameter itself, so writing a field or an element through it (`p.x = 1`) is allowed and does not count as a write.
 
