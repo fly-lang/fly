@@ -29,6 +29,145 @@ public struct __bf16 {
     short bits
 }
 
+// _tile1024i — the 1024 bytes of a tile register of AMX.
+public struct _tile1024i {
+    long l0
+    long l1
+    long l2
+    long l3
+    long l4
+    long l5
+    long l6
+    long l7
+    long l8
+    long l9
+    long l10
+    long l11
+    long l12
+    long l13
+    long l14
+    long l15
+    long l16
+    long l17
+    long l18
+    long l19
+    long l20
+    long l21
+    long l22
+    long l23
+    long l24
+    long l25
+    long l26
+    long l27
+    long l28
+    long l29
+    long l30
+    long l31
+    long l32
+    long l33
+    long l34
+    long l35
+    long l36
+    long l37
+    long l38
+    long l39
+    long l40
+    long l41
+    long l42
+    long l43
+    long l44
+    long l45
+    long l46
+    long l47
+    long l48
+    long l49
+    long l50
+    long l51
+    long l52
+    long l53
+    long l54
+    long l55
+    long l56
+    long l57
+    long l58
+    long l59
+    long l60
+    long l61
+    long l62
+    long l63
+    long l64
+    long l65
+    long l66
+    long l67
+    long l68
+    long l69
+    long l70
+    long l71
+    long l72
+    long l73
+    long l74
+    long l75
+    long l76
+    long l77
+    long l78
+    long l79
+    long l80
+    long l81
+    long l82
+    long l83
+    long l84
+    long l85
+    long l86
+    long l87
+    long l88
+    long l89
+    long l90
+    long l91
+    long l92
+    long l93
+    long l94
+    long l95
+    long l96
+    long l97
+    long l98
+    long l99
+    long l100
+    long l101
+    long l102
+    long l103
+    long l104
+    long l105
+    long l106
+    long l107
+    long l108
+    long l109
+    long l110
+    long l111
+    long l112
+    long l113
+    long l114
+    long l115
+    long l116
+    long l117
+    long l118
+    long l119
+    long l120
+    long l121
+    long l122
+    long l123
+    long l124
+    long l125
+    long l126
+    long l127
+}
+
+// __tile1024i — a tile with its rows and the bytes of a row, for the functions named `__tile_...`.
+public struct __tile1024i {
+    ushort row
+    ushort col
+    _tile1024i tile
+}
+
 public struct __m128i {
     long l0
     long l1
@@ -800,6 +939,42 @@ public inline long __bswapq(const long a0) {
     return fly.llvm.vec.convert_u64_i64(fly.llvm.vec.bswap_u64(fly.llvm.vec.convert_i64_u64(a0)))
 }
 
+public inline void __cpuid(const uint a0, uint a1, uint a2, uint a3, uint a4) {
+    int a = 0
+    int b = 0
+    int c = 0
+    int d = 0
+    a, b, c, d = fly.llvm.x86.asm_i32_i32_i32_i32("  xchg$(q$|$)  $(%$|$)rbx,$\{1:q\}\n  cpuid\n  xchg$(q$|$)  $(%$|$)rbx,$\{1:q\}", "=\{ax\},=r,=\{cx\},=\{dx\},0,~\{dirflag\},~\{fpsr\},~\{flags\}", fly.llvm.vec.convert_u32_i32(a0))
+    a1 = fly.llvm.vec.convert_i32_u32(a)
+    a2 = fly.llvm.vec.convert_i32_u32(b)
+    a3 = fly.llvm.vec.convert_i32_u32(c)
+    a4 = fly.llvm.vec.convert_i32_u32(d)
+}
+
+public inline void __cpuid_count(const uint a0, const uint a1, uint a2, uint a3, uint a4, uint a5) {
+    int a = 0
+    int b = 0
+    int c = 0
+    int d = 0
+    a, b, c, d = fly.llvm.x86.asm_i32_i32_i32_i32("  xchg$(q$|$)  $(%$|$)rbx,$\{1:q\}\n  cpuid\n  xchg$(q$|$)  $(%$|$)rbx,$\{1:q\}", "=\{ax\},=r,=\{cx\},=\{dx\},0,2,~\{dirflag\},~\{fpsr\},~\{flags\}", fly.llvm.vec.convert_u32_i32(a0), fly.llvm.vec.convert_u32_i32(a1))
+    a2 = fly.llvm.vec.convert_i32_u32(a)
+    a3 = fly.llvm.vec.convert_i32_u32(b)
+    a4 = fly.llvm.vec.convert_i32_u32(c)
+    a5 = fly.llvm.vec.convert_i32_u32(d)
+}
+
+public inline void __cpuidex(const pointer a0, const int a1, const int a2) {
+    uint a = 0
+    uint b = 0
+    uint c = 0
+    uint d = 0
+    __cpuid_count(fly.llvm.vec.convert_i32_u32(a1), fly.llvm.vec.convert_i32_u32(a2), a, b, c, d)
+    fly.llvm.vec.store_uint(a0, a)
+    fly.llvm.vec.store_uint(a0 + 4, b)
+    fly.llvm.vec.store_uint(a0 + 8, c)
+    fly.llvm.vec.store_uint(a0 + 12, d)
+}
+
 public inline uint __crc32b(const uint a0, const byte a1) {
     fly.llvm.x86.needs("crc32")
     return fly.llvm.vec.convert_i32_u32(fly.llvm.x86.crc32qi(fly.llvm.vec.convert_u32_i32(a0), a1))
@@ -821,6 +996,53 @@ public inline uint __crc32w(const uint a0, const ushort a1) {
     fly.llvm.x86.needs("crc32")
     return fly.llvm.vec.convert_i32_u32(fly.llvm.x86.crc32hi(fly.llvm.vec.convert_u32_i32(a0),
             fly.llvm.vec.convert_u16_i16(a1)))
+}
+
+public inline int __get_cpuid(const uint a0, const pointer a1, const pointer a2, const pointer a3, const pointer a4) {
+    uint most = __get_cpuid_max(fly.llvm.vec.and_u32(a0, (uint)2147483648), 0)
+    if most == 0 || most < a0 {
+        return 0
+    }
+    uint a = 0
+    uint b = 0
+    uint c = 0
+    uint d = 0
+    __cpuid(a0, a, b, c, d)
+    fly.llvm.vec.store_uint(a1, a)
+    fly.llvm.vec.store_uint(a2, b)
+    fly.llvm.vec.store_uint(a3, c)
+    fly.llvm.vec.store_uint(a4, d)
+    return 1
+}
+
+public inline int __get_cpuid_count(const uint a0, const uint a1, const pointer a2, const pointer a3, const pointer a4,
+            const pointer a5) {
+    uint most = __get_cpuid_max(fly.llvm.vec.and_u32(a0, (uint)2147483648), 0)
+    if most == 0 || most < a0 {
+        return 0
+    }
+    uint a = 0
+    uint b = 0
+    uint c = 0
+    uint d = 0
+    __cpuid_count(a0, a1, a, b, c, d)
+    fly.llvm.vec.store_uint(a2, a)
+    fly.llvm.vec.store_uint(a3, b)
+    fly.llvm.vec.store_uint(a4, c)
+    fly.llvm.vec.store_uint(a5, d)
+    return 1
+}
+
+public inline uint __get_cpuid_max(const uint a0, const pointer a1) {
+    uint a = 0
+    uint b = 0
+    uint c = 0
+    uint d = 0
+    __cpuid(a0, a, b, c, d)
+    if a1 != 0 {
+        fly.llvm.vec.store_uint(a1, b)
+    }
+    return a
 }
 
 public inline void __llwpcb(const pointer a0) {
@@ -938,6 +1160,174 @@ public inline uint __t1mskc_u32(const uint a0) {
 public inline ulong __t1mskc_u64(const ulong a0) {
     fly.llvm.x86.needs("tbm")
     return ((a0 ^ 18446744073709551615) | fly.llvm.vec.add_u64(a0, (ulong)1))
+}
+
+public inline void __tile_cmmimfp16ps(const __tile1024i a0, const __tile1024i a1, const __tile1024i a2) {
+    fly.llvm.x86.needs("amx-complex")
+    _tile1024i r = fly.llvm.x86.tcmmimfp16ps_internal(fly.llvm.vec.convert_u16_i16(a1.row),
+            fly.llvm.vec.convert_u16_i16(a2.col), fly.llvm.vec.convert_u16_i16(a1.col), a0.tile, a1.tile, a2.tile)
+    a0.tile = r
+}
+
+public inline void __tile_cmmrlfp16ps(const __tile1024i a0, const __tile1024i a1, const __tile1024i a2) {
+    fly.llvm.x86.needs("amx-complex")
+    _tile1024i r = fly.llvm.x86.tcmmrlfp16ps_internal(fly.llvm.vec.convert_u16_i16(a1.row),
+            fly.llvm.vec.convert_u16_i16(a2.col), fly.llvm.vec.convert_u16_i16(a1.col), a0.tile, a1.tile, a2.tile)
+    a0.tile = r
+}
+
+public inline __m512 __tile_cvtrowd2ps(const __tile1024i a0, const uint a1) {
+    fly.llvm.x86.needs("amx-avx512,avx10.2")
+    return fly.llvm.x86.tcvtrowd2ps_internal(fly.llvm.vec.convert_u16_i16(a0.row),
+            fly.llvm.vec.convert_u16_i16(a0.col), a0.tile, fly.llvm.vec.convert_u32_i32(a1))
+}
+
+public inline __m512bh __tile_cvtrowps2bf16h(const __tile1024i a0, const uint a1) {
+    fly.llvm.x86.needs("amx-avx512,avx10.2")
+    return fly.llvm.x86.tcvtrowps2bf16h_internal(fly.llvm.vec.convert_u16_i16(a0.row),
+            fly.llvm.vec.convert_u16_i16(a0.col), a0.tile, fly.llvm.vec.convert_u32_i32(a1))
+}
+
+public inline __m512bh __tile_cvtrowps2bf16l(const __tile1024i a0, const uint a1) {
+    fly.llvm.x86.needs("amx-avx512,avx10.2")
+    return fly.llvm.x86.tcvtrowps2bf16l_internal(fly.llvm.vec.convert_u16_i16(a0.row),
+            fly.llvm.vec.convert_u16_i16(a0.col), a0.tile, fly.llvm.vec.convert_u32_i32(a1))
+}
+
+public inline __m512h __tile_cvtrowps2phh(const __tile1024i a0, const uint a1) {
+    fly.llvm.x86.needs("amx-avx512,avx10.2")
+    return fly.llvm.x86.tcvtrowps2phh_internal(fly.llvm.vec.convert_u16_i16(a0.row),
+            fly.llvm.vec.convert_u16_i16(a0.col), a0.tile, fly.llvm.vec.convert_u32_i32(a1))
+}
+
+public inline __m512h __tile_cvtrowps2phl(const __tile1024i a0, const uint a1) {
+    fly.llvm.x86.needs("amx-avx512,avx10.2")
+    return fly.llvm.x86.tcvtrowps2phl_internal(fly.llvm.vec.convert_u16_i16(a0.row),
+            fly.llvm.vec.convert_u16_i16(a0.col), a0.tile, fly.llvm.vec.convert_u32_i32(a1))
+}
+
+public inline void __tile_dpbf16ps(const __tile1024i a0, const __tile1024i a1, const __tile1024i a2) {
+    fly.llvm.x86.needs("amx-bf16")
+    _tile1024i r = fly.llvm.x86.tdpbf16ps_internal(fly.llvm.vec.convert_u16_i16(a1.row),
+            fly.llvm.vec.convert_u16_i16(a2.col), fly.llvm.vec.convert_u16_i16(a1.col), a0.tile, a1.tile, a2.tile)
+    a0.tile = r
+}
+
+public inline void __tile_dpbf8ps(const __tile1024i a0, const __tile1024i a1, const __tile1024i a2) {
+    fly.llvm.x86.needs("amx-fp8")
+    _tile1024i r = fly.llvm.x86.tdpbf8ps_internal(fly.llvm.vec.convert_u16_i16(a1.row),
+            fly.llvm.vec.convert_u16_i16(a2.col), fly.llvm.vec.convert_u16_i16(a1.col), a0.tile, a1.tile, a2.tile)
+    a0.tile = r
+}
+
+public inline void __tile_dpbhf8ps(const __tile1024i a0, const __tile1024i a1, const __tile1024i a2) {
+    fly.llvm.x86.needs("amx-fp8")
+    _tile1024i r = fly.llvm.x86.tdpbhf8ps_internal(fly.llvm.vec.convert_u16_i16(a1.row),
+            fly.llvm.vec.convert_u16_i16(a2.col), fly.llvm.vec.convert_u16_i16(a1.col), a0.tile, a1.tile, a2.tile)
+    a0.tile = r
+}
+
+public inline void __tile_dpbssd(const __tile1024i a0, const __tile1024i a1, const __tile1024i a2) {
+    fly.llvm.x86.needs("amx-int8")
+    _tile1024i r = fly.llvm.x86.tdpbssd_internal(fly.llvm.vec.convert_u16_i16(a1.row),
+            fly.llvm.vec.convert_u16_i16(a2.col), fly.llvm.vec.convert_u16_i16(a1.col), a0.tile, a1.tile, a2.tile)
+    a0.tile = r
+}
+
+public inline void __tile_dpbsud(const __tile1024i a0, const __tile1024i a1, const __tile1024i a2) {
+    fly.llvm.x86.needs("amx-int8")
+    _tile1024i r = fly.llvm.x86.tdpbsud_internal(fly.llvm.vec.convert_u16_i16(a1.row),
+            fly.llvm.vec.convert_u16_i16(a2.col), fly.llvm.vec.convert_u16_i16(a1.col), a0.tile, a1.tile, a2.tile)
+    a0.tile = r
+}
+
+public inline void __tile_dpbusd(const __tile1024i a0, const __tile1024i a1, const __tile1024i a2) {
+    fly.llvm.x86.needs("amx-int8")
+    _tile1024i r = fly.llvm.x86.tdpbusd_internal(fly.llvm.vec.convert_u16_i16(a1.row),
+            fly.llvm.vec.convert_u16_i16(a2.col), fly.llvm.vec.convert_u16_i16(a1.col), a0.tile, a1.tile, a2.tile)
+    a0.tile = r
+}
+
+public inline void __tile_dpbuud(const __tile1024i a0, const __tile1024i a1, const __tile1024i a2) {
+    fly.llvm.x86.needs("amx-int8")
+    _tile1024i r = fly.llvm.x86.tdpbuud_internal(fly.llvm.vec.convert_u16_i16(a1.row),
+            fly.llvm.vec.convert_u16_i16(a2.col), fly.llvm.vec.convert_u16_i16(a1.col), a0.tile, a1.tile, a2.tile)
+    a0.tile = r
+}
+
+public inline void __tile_dpfp16ps(const __tile1024i a0, const __tile1024i a1, const __tile1024i a2) {
+    fly.llvm.x86.needs("amx-fp16")
+    _tile1024i r = fly.llvm.x86.tdpfp16ps_internal(fly.llvm.vec.convert_u16_i16(a1.row),
+            fly.llvm.vec.convert_u16_i16(a2.col), fly.llvm.vec.convert_u16_i16(a1.col), a0.tile, a1.tile, a2.tile)
+    a0.tile = r
+}
+
+public inline void __tile_dphbf8ps(const __tile1024i a0, const __tile1024i a1, const __tile1024i a2) {
+    fly.llvm.x86.needs("amx-fp8")
+    _tile1024i r = fly.llvm.x86.tdphbf8ps_internal(fly.llvm.vec.convert_u16_i16(a1.row),
+            fly.llvm.vec.convert_u16_i16(a2.col), fly.llvm.vec.convert_u16_i16(a1.col), a0.tile, a1.tile, a2.tile)
+    a0.tile = r
+}
+
+public inline void __tile_dphf8ps(const __tile1024i a0, const __tile1024i a1, const __tile1024i a2) {
+    fly.llvm.x86.needs("amx-fp8")
+    _tile1024i r = fly.llvm.x86.tdphf8ps_internal(fly.llvm.vec.convert_u16_i16(a1.row),
+            fly.llvm.vec.convert_u16_i16(a2.col), fly.llvm.vec.convert_u16_i16(a1.col), a0.tile, a1.tile, a2.tile)
+    a0.tile = r
+}
+
+public inline void __tile_loadd(const __tile1024i a0, const pointer a1, const ulong a2) {
+    fly.llvm.x86.needs("amx-tile")
+    _tile1024i r = fly.llvm.x86.tileloadd64_internal(fly.llvm.vec.convert_u16_i16(a0.row),
+            fly.llvm.vec.convert_u16_i16(a0.col), a1, fly.llvm.vec.convert_u64_i64(a2))
+    a0.tile = r
+}
+
+public inline void __tile_loaddrs(const __tile1024i a0, const pointer a1, const ulong a2) {
+    fly.llvm.x86.needs("amx-movrs")
+    _tile1024i r = fly.llvm.x86.tileloaddrs64_internal(fly.llvm.vec.convert_u16_i16(a0.row),
+            fly.llvm.vec.convert_u16_i16(a0.col), a1, fly.llvm.vec.convert_u64_i64(a2))
+    a0.tile = r
+}
+
+public inline void __tile_mmultf32ps(const __tile1024i a0, const __tile1024i a1, const __tile1024i a2) {
+    fly.llvm.x86.needs("amx-tf32")
+    _tile1024i r = fly.llvm.x86.tmmultf32ps_internal(fly.llvm.vec.convert_u16_i16(a1.row),
+            fly.llvm.vec.convert_u16_i16(a2.col), fly.llvm.vec.convert_u16_i16(a1.col), a0.tile, a1.tile, a2.tile)
+    a0.tile = r
+}
+
+public inline __m512i __tile_movrow(const __tile1024i a0, const uint a1) {
+    fly.llvm.x86.needs("amx-avx512,avx10.2")
+    return fly.llvm.x86.tilemovrow_internal(fly.llvm.vec.convert_u16_i16(a0.row), fly.llvm.vec.convert_u16_i16(a0.col),
+            a0.tile, fly.llvm.vec.convert_u32_i32(a1))
+}
+
+public inline void __tile_stored(const pointer a0, const ulong a1, const __tile1024i a2) {
+    fly.llvm.x86.needs("amx-tile")
+    fly.llvm.x86.tilestored64_internal(fly.llvm.vec.convert_u16_i16(a2.row), fly.llvm.vec.convert_u16_i16(a2.col), a0,
+            fly.llvm.vec.convert_u64_i64(a1), a2.tile)
+}
+
+public inline void __tile_stream_loadd(const __tile1024i a0, const pointer a1, const ulong a2) {
+    fly.llvm.x86.needs("amx-tile")
+    _tile1024i r = fly.llvm.x86.tileloaddt164_internal(fly.llvm.vec.convert_u16_i16(a0.row),
+            fly.llvm.vec.convert_u16_i16(a0.col), a1, fly.llvm.vec.convert_u64_i64(a2))
+    a0.tile = r
+}
+
+public inline void __tile_stream_loaddrs(const __tile1024i a0, const pointer a1, const ulong a2) {
+    fly.llvm.x86.needs("amx-movrs")
+    _tile1024i r = fly.llvm.x86.tileloaddrst164_internal(fly.llvm.vec.convert_u16_i16(a0.row),
+            fly.llvm.vec.convert_u16_i16(a0.col), a1, fly.llvm.vec.convert_u64_i64(a2))
+    a0.tile = r
+}
+
+public inline void __tile_zero(const __tile1024i a0) {
+    fly.llvm.x86.needs("amx-tile")
+    _tile1024i r = fly.llvm.x86.tilezero_internal(fly.llvm.vec.convert_u16_i16(a0.row),
+            fly.llvm.vec.convert_u16_i16(a0.col))
+    a0.tile = r
 }
 
 public inline __m64 __trunc64(const __m128i a0) {
@@ -1076,6 +1466,46 @@ public inline int _bit_scan_forward(const int a0) {
 
 public inline int _bit_scan_reverse(const int a0) {
     return __bsrd(a0)
+}
+
+public inline byte _bittest(const pointer a0, const int a1) {
+    return fly.llvm.x86.asm_effect_i8("btl $2, ($1)",
+            "=\{@ccc\},r,r,~\{cc\},~\{memory\},~\{dirflag\},~\{fpsr\},~\{flags\}", a0, a1)
+}
+
+public inline byte _bittest64(const pointer a0, const long a1) {
+    return fly.llvm.x86.asm_effect_i8("btq $2, ($1)",
+            "=\{@ccc\},r,r,~\{cc\},~\{memory\},~\{dirflag\},~\{fpsr\},~\{flags\}", a0, a1)
+}
+
+public inline byte _bittestandcomplement(const pointer a0, const int a1) {
+    return fly.llvm.x86.asm_effect_i8("btcl $2, ($1)",
+            "=\{@ccc\},r,r,~\{cc\},~\{memory\},~\{dirflag\},~\{fpsr\},~\{flags\}", a0, a1)
+}
+
+public inline byte _bittestandcomplement64(const pointer a0, const long a1) {
+    return fly.llvm.x86.asm_effect_i8("btcq $2, ($1)",
+            "=\{@ccc\},r,r,~\{cc\},~\{memory\},~\{dirflag\},~\{fpsr\},~\{flags\}", a0, a1)
+}
+
+public inline byte _bittestandreset(const pointer a0, const int a1) {
+    return fly.llvm.x86.asm_effect_i8("btrl $2, ($1)",
+            "=\{@ccc\},r,r,~\{cc\},~\{memory\},~\{dirflag\},~\{fpsr\},~\{flags\}", a0, a1)
+}
+
+public inline byte _bittestandreset64(const pointer a0, const long a1) {
+    return fly.llvm.x86.asm_effect_i8("btrq $2, ($1)",
+            "=\{@ccc\},r,r,~\{cc\},~\{memory\},~\{dirflag\},~\{fpsr\},~\{flags\}", a0, a1)
+}
+
+public inline byte _bittestandset(const pointer a0, const int a1) {
+    return fly.llvm.x86.asm_effect_i8("btsl $2, ($1)",
+            "=\{@ccc\},r,r,~\{cc\},~\{memory\},~\{dirflag\},~\{fpsr\},~\{flags\}", a0, a1)
+}
+
+public inline byte _bittestandset64(const pointer a0, const long a1) {
+    return fly.llvm.x86.asm_effect_i8("btsq $2, ($1)",
+            "=\{@ccc\},r,r,~\{cc\},~\{memory\},~\{dirflag\},~\{fpsr\},~\{flags\}", a0, a1)
 }
 
 public inline uint _blsi_u32(const uint a0) {
@@ -1233,6 +1663,48 @@ public inline void _directstoreu_u64(const pointer a0, const ulong a1) {
     fly.llvm.x86.directstore_u64(a0, fly.llvm.vec.convert_u64_i64(a1))
 }
 
+public inline uint _encls_u32(const uint a0, const pointer a1) {
+    fly.llvm.x86.needs("sgx")
+    int a = 0
+    long b = 0
+    long c = 0
+    long d = 0
+    a, b, c, d = fly.llvm.x86.asm_i32_i64_i64_i64("encls",
+            "=\{ax\},=\{bx\},=\{cx\},=\{dx\},\{ax\},\{bx\},\{cx\},\{dx\},~\{cc\},~\{dirflag\},~\{fpsr\},~\{flags\}", fly.llvm.vec.convert_u32_i32(a0), fly.llvm.vec.load_long(a1), fly.llvm.vec.load_long(a1 + 8), fly.llvm.vec.load_long(a1 + 16))
+    fly.llvm.vec.store_long(a1, b)
+    fly.llvm.vec.store_long(a1 + 8, c)
+    fly.llvm.vec.store_long(a1 + 16, d)
+    return fly.llvm.vec.convert_i32_u32(a)
+}
+
+public inline uint _enclu_u32(const uint a0, const pointer a1) {
+    fly.llvm.x86.needs("sgx")
+    int a = 0
+    long b = 0
+    long c = 0
+    long d = 0
+    a, b, c, d = fly.llvm.x86.asm_i32_i64_i64_i64("enclu",
+            "=\{ax\},=\{bx\},=\{cx\},=\{dx\},\{ax\},\{bx\},\{cx\},\{dx\},~\{cc\},~\{dirflag\},~\{fpsr\},~\{flags\}", fly.llvm.vec.convert_u32_i32(a0), fly.llvm.vec.load_long(a1), fly.llvm.vec.load_long(a1 + 8), fly.llvm.vec.load_long(a1 + 16))
+    fly.llvm.vec.store_long(a1, b)
+    fly.llvm.vec.store_long(a1 + 8, c)
+    fly.llvm.vec.store_long(a1 + 16, d)
+    return fly.llvm.vec.convert_i32_u32(a)
+}
+
+public inline uint _enclv_u32(const uint a0, const pointer a1) {
+    fly.llvm.x86.needs("sgx")
+    int a = 0
+    long b = 0
+    long c = 0
+    long d = 0
+    a, b, c, d = fly.llvm.x86.asm_i32_i64_i64_i64("enclv",
+            "=\{ax\},=\{bx\},=\{cx\},=\{dx\},\{ax\},\{bx\},\{cx\},\{dx\},~\{cc\},~\{dirflag\},~\{fpsr\},~\{flags\}", fly.llvm.vec.convert_u32_i32(a0), fly.llvm.vec.load_long(a1), fly.llvm.vec.load_long(a1 + 8), fly.llvm.vec.load_long(a1 + 16))
+    fly.llvm.vec.store_long(a1, b)
+    fly.llvm.vec.store_long(a1 + 8, c)
+    fly.llvm.vec.store_long(a1 + 16, d)
+    return fly.llvm.vec.convert_i32_u32(a)
+}
+
 public inline int _enqcmd(const pointer a0, const pointer a1) {
     fly.llvm.x86.needs("enqcmd")
     return (int)fly.llvm.x86.enqcmd(a0, a1)
@@ -1266,6 +1738,11 @@ public inline void _fxsave64(const pointer a0) {
 public inline ulong _get_ssp() {
     fly.llvm.x86.needs("shstk")
     return fly.llvm.vec.convert_i64_u64(fly.llvm.x86.rdsspq((long)0))
+}
+
+public inline void _hreset(const int a0) {
+    fly.llvm.x86.needs("hreset")
+    fly.llvm.x86.asm_effect_void("hreset $$0", "\{ax\},~\{dirflag\},~\{fpsr\},~\{flags\}", a0)
 }
 
 public inline void _inc_ssp(const uint a0) {
@@ -41362,6 +41839,20 @@ public inline ulong _mulx_u64(const ulong a0, const ulong a1, const pointer a2) 
     fly.llvm.x86.needs("bmi2")
     fly.llvm.vec.store_ulong(a2, fly.llvm.vec.mulhi_u64(a0, a1))
     return fly.llvm.vec.mul_u64(a0, a1)
+}
+
+public inline uint _pconfig_u32(const uint a0, const pointer a1) {
+    fly.llvm.x86.needs("pconfig")
+    int a = 0
+    long b = 0
+    long c = 0
+    long d = 0
+    a, b, c, d = fly.llvm.x86.asm_i32_i64_i64_i64("pconfig",
+            "=\{ax\},=\{bx\},=\{cx\},=\{dx\},\{ax\},\{bx\},\{cx\},\{dx\},~\{cc\},~\{dirflag\},~\{fpsr\},~\{flags\}", fly.llvm.vec.convert_u32_i32(a0), fly.llvm.vec.load_long(a1), fly.llvm.vec.load_long(a1 + 8), fly.llvm.vec.load_long(a1 + 16))
+    fly.llvm.vec.store_long(a1, b)
+    fly.llvm.vec.store_long(a1 + 8, c)
+    fly.llvm.vec.store_long(a1 + 16, d)
+    return fly.llvm.vec.convert_i32_u32(a)
 }
 
 public inline uint _pdep_u32(const uint a0, const uint a1) {

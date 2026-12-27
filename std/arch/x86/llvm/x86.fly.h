@@ -1938,6 +1938,12 @@ public void xsetbv(const int a, const long b) nofail keeps
 public void xsusldtrk() nofail keeps
 public byte addcarryx_u32(const byte a, const int b, const int c, const pointer d) nofail keeps
 public byte addcarryx_u64(const byte a, const long b, const long c, const pointer d) nofail keeps
+public byte asm_effect_i8(const string a, const string b, const pointer c, const int d) nofail keeps
+public byte asm_effect_i8(const string a, const string b, const pointer c, const long d) nofail keeps
+public void asm_effect_void(const string a, const string b, const int c) nofail keeps
+public int, int, int, int asm_i32_i32_i32_i32(const string a, const string b, const int c) nofail keeps
+public int, int, int, int asm_i32_i32_i32_i32(const string a, const string b, const int c, const int d) nofail keeps
+public int, long, long, long asm_i32_i64_i64_i64(const string a, const string b, const int c, const long d, const long e, const long f) nofail keeps
 public void directstore_u32(const pointer a, const int b) nofail keeps
 public void directstore_u64(const pointer a, const long b) nofail keeps
 public void emms() nofail keeps
@@ -1970,6 +1976,31 @@ public x86.__m128bh selectsbf_128(const byte a, const x86.__m128bh b, const x86.
 public void serialize() nofail keeps
 public byte subborrow_u32(const byte a, const int b, const int c, const pointer d) nofail keeps
 public byte subborrow_u64(const byte a, const long b, const long c, const pointer d) nofail keeps
+public x86._tile1024i tcmmimfp16ps_internal(const short a, const short b, const short c, const x86._tile1024i d, const x86._tile1024i e, const x86._tile1024i f) nofail keeps
+public x86._tile1024i tcmmrlfp16ps_internal(const short a, const short b, const short c, const x86._tile1024i d, const x86._tile1024i e, const x86._tile1024i f) nofail keeps
+public x86.__m512 tcvtrowd2ps_internal(const short a, const short b, const x86._tile1024i c, const int d) nofail keeps
+public x86.__m512bh tcvtrowps2bf16h_internal(const short a, const short b, const x86._tile1024i c, const int d) nofail keeps
+public x86.__m512bh tcvtrowps2bf16l_internal(const short a, const short b, const x86._tile1024i c, const int d) nofail keeps
+public x86.__m512h tcvtrowps2phh_internal(const short a, const short b, const x86._tile1024i c, const int d) nofail keeps
+public x86.__m512h tcvtrowps2phl_internal(const short a, const short b, const x86._tile1024i c, const int d) nofail keeps
+public x86._tile1024i tdpbf16ps_internal(const short a, const short b, const short c, const x86._tile1024i d, const x86._tile1024i e, const x86._tile1024i f) nofail keeps
+public x86._tile1024i tdpbf8ps_internal(const short a, const short b, const short c, const x86._tile1024i d, const x86._tile1024i e, const x86._tile1024i f) nofail keeps
+public x86._tile1024i tdpbhf8ps_internal(const short a, const short b, const short c, const x86._tile1024i d, const x86._tile1024i e, const x86._tile1024i f) nofail keeps
+public x86._tile1024i tdpbssd_internal(const short a, const short b, const short c, const x86._tile1024i d, const x86._tile1024i e, const x86._tile1024i f) nofail keeps
+public x86._tile1024i tdpbsud_internal(const short a, const short b, const short c, const x86._tile1024i d, const x86._tile1024i e, const x86._tile1024i f) nofail keeps
+public x86._tile1024i tdpbusd_internal(const short a, const short b, const short c, const x86._tile1024i d, const x86._tile1024i e, const x86._tile1024i f) nofail keeps
+public x86._tile1024i tdpbuud_internal(const short a, const short b, const short c, const x86._tile1024i d, const x86._tile1024i e, const x86._tile1024i f) nofail keeps
+public x86._tile1024i tdpfp16ps_internal(const short a, const short b, const short c, const x86._tile1024i d, const x86._tile1024i e, const x86._tile1024i f) nofail keeps
+public x86._tile1024i tdphbf8ps_internal(const short a, const short b, const short c, const x86._tile1024i d, const x86._tile1024i e, const x86._tile1024i f) nofail keeps
+public x86._tile1024i tdphf8ps_internal(const short a, const short b, const short c, const x86._tile1024i d, const x86._tile1024i e, const x86._tile1024i f) nofail keeps
+public x86._tile1024i tileloadd64_internal(const short a, const short b, const pointer c, const long d) nofail keeps
+public x86._tile1024i tileloaddrs64_internal(const short a, const short b, const pointer c, const long d) nofail keeps
+public x86._tile1024i tileloaddrst164_internal(const short a, const short b, const pointer c, const long d) nofail keeps
+public x86._tile1024i tileloaddt164_internal(const short a, const short b, const pointer c, const long d) nofail keeps
+public x86.__m512i tilemovrow_internal(const short a, const short b, const x86._tile1024i c, const int d) nofail keeps
+public void tilestored64_internal(const short a, const short b, const pointer c, const long d, const x86._tile1024i e) nofail keeps
+public x86._tile1024i tilezero_internal(const short a, const short b) nofail keeps
+public x86._tile1024i tmmultf32ps_internal(const short a, const short b, const short c, const x86._tile1024i d, const x86._tile1024i e, const x86._tile1024i f) nofail keeps
 public x86.__m128 vbcstnebf162ps128(const pointer a) nofail keeps
 public x86.__m256 vbcstnebf162ps256(const pointer a) nofail keeps
 public x86.__m128 vbcstnesh2ps128(const pointer a) nofail keeps

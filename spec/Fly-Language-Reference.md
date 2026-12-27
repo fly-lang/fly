@@ -5524,6 +5524,8 @@ void main() {
   on ARM.
 - A macro of Qualcomm that writes two variables of the caller, `Q6_circ_load_update_W(v, p, ...)`,
   is a function that writes two parameters.
+  So is a function of Intel that writes a struct through a pointer, or the registers of the
+  processor into variables: `x86.__tile_loadd(t, base, stride)`, `x86.__cpuid(1, a, b, c, d)`.
 
 ---
 

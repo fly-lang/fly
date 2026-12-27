@@ -86,6 +86,7 @@ public byte andAll_v16i8(const x86.__m128i a) nofail keeps
 public byte andAll_v32i8(const x86.__m256i a) nofail keeps
 public short andAll_v8i16(const x86.__m128i a) nofail keeps
 public long andAll_v8i64(const x86.__m512i a) nofail keeps
+public uint and_u32(const uint a, const uint b) nofail keeps
 public x86.__m512i and_v16u32(const x86.__m512i a, const x86.__m512i b) nofail keeps
 public x86.__m64 and_v1u64(const x86.__m64 a, const x86.__m64 b) nofail keeps
 public x86.__m128i and_v2u64(const x86.__m128i a, const x86.__m128i b) nofail keeps

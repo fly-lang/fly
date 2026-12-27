@@ -350,6 +350,19 @@ public class VectorBuilder {
         return v
     }
 
+    // tile — the 1024 bytes `v` as a tile register of AMX when `entering`, a tile register as its bytes
+    // otherwise: LLVM keeps a tile in a type of its own, that is never in memory.
+    public pointer tile(const pointer v, const bool entering) {
+        List<pointer> types = new List<pointer>()
+        types.add(this.type("v256i32"))
+        List<pointer> args = new List<pointer>()
+        args.add(v)
+        pointer r = this.call(entering ? "x86.cast.vector.to.tile" : "x86.cast.tile.to.vector", types, args)
+        delete types
+        delete args
+        return r
+    }
+
     // inside — the address `bytes` after `at`, in the same struct.
     public pointer inside(const pointer at, const int bytes) {
         if bytes == 0 {

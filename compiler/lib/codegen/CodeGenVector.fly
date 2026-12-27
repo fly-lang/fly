@@ -51,6 +51,8 @@ public class CodeGenVector {
             done = CodeGenVector.has(cge, node, vb)
         } elsif str.equals(fn.getName(), "needs") {
             done = CodeGenVector.needs(cge, node)
+        } elsif str.startsWith(fn.getName(), "asm_") {
+            done = CodeGenVector.assembly(cge, node, vb, fn.getName())
         } elsif str.contains(fn.getName(), "_register") {
             done = CodeGenVector.register(cge, node, vb, str.startsWith(fn.getName(), "read"))
         } else {
@@ -74,10 +76,82 @@ public class CodeGenVector {
         return true
     }
 
+    // assembly — `asm_i32_i64(text, how, a, b)`: the instructions `text`, as the assembler reads
+    // them, with the values that follow; `how` says where each goes in and comes out, as LLVM writes
+    // it. The name says what comes out, `asm_void` nothing; `asm_effect_...` when the instructions do
+    // more than give their results. A few functions of a processor are written so by its maker.
+    static bool assembly(const CodeGenExpr cge, const SemaCall node, const VectorBuilder vb, const string name) {
+        bool known = false
+        string text = ""
+        string how = ""
+        known, text = CodeGenVector.textAt(node, 0)
+        if known {
+            known, how = CodeGenVector.textAt(node, 1)
+        }
+        if known == false {
+            return false
+        }
+        bool effect = str.startsWith(name, "asm_effect_")
+        List<string> out = str.split(str.substring(name, effect ? 11 : 4, str.len(name)), "_")
+        // what goes in: every place of `how` that is not a result nor something the instructions spoil
+        int ins = 0
+        for place in str.pieces(how, ",") {
+            if str.startsWith(place, "=") == false && str.startsWith(place, "~") == false {
+                ins++
+            }
+        }
+        LLVM llvm = cge.getLLVM()
+        CodeGenLLVM cg = cge.getCgm().getCg()
+        List<pointer> types = new List<pointer>()
+        List<pointer> vals = new List<pointer>()
+        int i = 0
+        while i < ins {
+            SemaExpr e = node.getArgs().get(i + 2)
+            pointer v = cge.coerce(cge.gen(e), e.getType(), node.getFunction().getParams().get(i + 2).getType())
+            types.add(vb.typeOf(v))
+            vals.add(v)
+            i++
+        }
+        pointer result = 0
+        if str.equals(out.get(0), "void") {
+            llvm.voidTypeInContext(cge.getCgm().getCtx(), result)
+        } elsif out.size() == 1 {
+            result = vb.type(out.get(0))
+        } else {
+            List<pointer> each = new List<pointer>()
+            for t in out {
+                each.add(vb.type(t))
+            }
+            cg.structTypeN(cge.getCgm().getCtx(), each, result)
+            delete each
+        }
+        pointer fnTy = 0
+        cg.functionTypeN(result, types, false, fnTy)
+        pointer code = 0
+        llvm.inlineAsm(fnTy, text, how, effect, code)
+        pointer v = 0
+        cg.buildCallN(cge.getBuilder(), fnTy, code, vals, "", v)
+        if str.equals(out.get(0), "void") == false {
+            CodeGenVector.resultOf(cge, node, vb, v, out.get(0))
+        }
+        delete out
+        delete types
+        delete vals
+        return true
+    }
+
     // text — the first argument of the call, a string known now.
     static bool, string text(const SemaCall node) {
+        bool known = false
+        string s = ""
+        known, s = CodeGenVector.textAt(node, 0)
+        return known, s
+    }
+
+    // textAt — the argument `i` of the call, a string known now.
+    static bool, string textAt(const SemaCall node, const int i) {
         SemaConstFold f = new SemaConstFold()
-        SemaConstValue v = f.fold(node.getArgs().get(0))
+        SemaConstValue v = f.fold(node.getArgs().get(i))
         delete f
         if v == null || v.getKind() != SemaConstKind.CONST_STRING {
             return false, ""
@@ -155,7 +229,12 @@ public class CodeGenVector {
         List<pointer> vals = new List<pointer>()
         int i = 1
         while i < types.size() {
-            vals.add(CodeGenVector.argument(cge, node, vb, i - 1, types.get(i)))
+            if str.equals(types.get(i), "x86amx") {
+                // a tile of AMX is kept as its 1024 bytes, and is a register for the instruction
+                vals.add(vb.tile(CodeGenVector.argument(cge, node, vb, i - 1, "v256i32"), true))
+            } else {
+                vals.add(CodeGenVector.argument(cge, node, vb, i - 1, types.get(i)))
+            }
             i++
         }
         pointer v = 0
@@ -177,6 +256,10 @@ public class CodeGenVector {
             group, star = str.find(t, "*")
             if group {
                 t = str.substring(t, star + 1, str.len(t))
+            }
+            if str.equals(t, "x86amx") {
+                v = vb.tile(v, false)
+                t = "v256i32"
             }
             CodeGenVector.resultOf(cge, node, vb, v, t)
         }

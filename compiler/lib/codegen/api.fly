@@ -87,6 +87,20 @@ struct PtrStrIntStrIntArgs : Args {
     int m
 }
 
+// LLVMGetInlineAsm(Ty, AsmString, AsmStringSize, Constraints, ConstraintsSize, HasSideEffects,
+// IsAlignStack, Dialect, CanThrow).
+struct InlineAsmArgs : Args {
+    pointer ty
+    string text
+    long textLen
+    string constraints
+    long constraintsLen
+    int sideEffects
+    int alignStack
+    int dialect
+    int canThrow
+}
+
 // LLVMGetEnumAttributeKindForName(Name, NameLen).
 struct StrLongArgs : Args {
     string s
@@ -727,6 +741,8 @@ public class LLVM {
         lib.call("LLVMInitializeX86Target", new NoArgs())
         lib.call("LLVMInitializeX86TargetMC", new NoArgs())
         lib.call("LLVMInitializeX86AsmPrinter", new NoArgs())
+        // the functions of the processor that are written in assembly (`asm_...`) need it read
+        lib.call("LLVMInitializeX86AsmParser", new NoArgs())
         delete lib
     }
     // 64-bit ARM.
@@ -2687,6 +2703,26 @@ public class LLVM {
     // Ptr3IntArgs-style struct if phi nodes become necessary.
 
     // ── Build — call ──────────────────────────────────────────────────────────
+
+    // inlineAsm — instructions as the assembler reads them, in the form of AT&T, to call as a
+    // function of type `fnTy`: `constraints` says where each value goes in and comes out, as LLVM
+    // writes them. `sideEffects` when they do something beyond giving their results.
+    public void inlineAsm(const pointer fnTy, const string text, const string constraints, const bool sideEffects,
+            pointer v) {
+        InlineAsmArgs a = new InlineAsmArgs()
+        a.ty = fnTy
+        a.text = text
+        a.textLen = str.len(text)
+        a.constraints = constraints
+        a.constraintsLen = str.len(constraints)
+        a.sideEffects = sideEffects ? 1 : 0
+        a.alignStack = 0
+        a.dialect = 0
+        a.canThrow = 0
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMGetInlineAsm", a, v)
+        delete lib
+    }
 
     // Calls `fn`, a function or an address, as a function of type `fnTy`. `args` is a C array;
     // `name` must be empty when the function returns `void`.
