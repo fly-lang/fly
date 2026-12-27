@@ -5439,6 +5439,35 @@ in the generic templates, which are compiled inside the user's program, where a 
 or `runtime` may exist; in the toolchain itself, which has a namespace `llvm.api`; and in
 `fly.runtime`, which never prefixes its own namespace. The long form needs no import.
 
+#### 10.4.1 The modules of a processor {#processor-modules}
+
+`fly.arch.x86` holds the instructions of an x86 processor as functions, with the names, the
+arguments and the value structs (`__m128i`, `__m256d`, …) Intel gives them. It is a module of the
+toolchains for x86-64 only: elsewhere importing it is an error, as for any module that is not there.
+
+```fly fragment
+import fly.arch.x86
+
+long firstOfEight(const x86.__m512i v) {
+    return x86._mm_cvtsi128_si64(x86._mm512_castsi512_si128(v))
+}
+
+void main() {
+    if x86.has("avx512f") {
+        long n = firstOfEight(x86._mm512_set1_epi64(5))
+    }
+}
+```
+
+- `x86.has("avx512f")` says whether the processor the program runs on has these instructions. The
+  name is a literal, one the compiler knows: any other is an error (`unknown-processor-feature`).
+- A function that uses instructions beyond those of every x86-64 processor asks the processor
+  before it runs, and the program stops with a fatal error that names them when it has none.
+- An argument that is a part of the instruction is a constant (`argument-not-constant`), and one of
+  the numbers the instruction takes (`argument-out-of-set`). A function with such an argument is
+  called by its name: it is not a value (`fixed-function-value`).
+- The numbers Intel gives a name to are the constants of the class `Const`: `x86.Const._CMP_LT_OQ`.
+
 ---
 
 ## 11. Modifiers {#modifiers}

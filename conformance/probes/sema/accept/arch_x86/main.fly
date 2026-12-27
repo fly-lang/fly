@@ -1,0 +1,20 @@
+import fly.arch.x86
+import fly.assert
+
+// The instructions of an x86 processor as functions (fly-lang/fly#608): a number that is part of
+// the instruction, by its name too, and what the processor has asked before using it.
+long sum256(const x86.__m256i v) {
+    return x86._mm256_extract_epi64(v, 0) + x86._mm256_extract_epi64(v, 3)
+}
+
+void main() {
+    x86.__m128i v = x86._mm_setr_epi32(1, 2, 3, 4)
+    x86.__m128i r = x86._mm_shuffle_epi32(v, x86._MM_SHUFFLE(0, 1, 2, 3))
+    assert.assertTrue(x86._mm_extract_epi32(r, 0) == 4 && x86._mm_extract_epi32(r, 3) == 1, 1)
+    x86.__m128d c = x86._mm_cmp_pd(x86._mm_set1_pd(1.0), x86._mm_setr_pd(0.5, 2.0), x86.Const._CMP_LT_OQ)
+    assert.assertTrue(x86._mm_movemask_pd(c) == 2, 2)
+    assert.assertTrue(x86.has("sse2"), 3)
+    if x86.has("avx2") {
+        assert.assertTrue(sum256(x86._mm256_slli_epi64(x86._mm256_set1_epi64x(5), 2)) == 40, 4)
+    }
+}

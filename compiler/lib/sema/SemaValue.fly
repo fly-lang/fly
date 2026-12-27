@@ -102,6 +102,9 @@ public class SemaStringValue : SemaValue {
     public string getValue() {
         return this.value
     }
+    public SemaStringValue asStringValue() {
+        return this
+    }
     public void accept(const SemaVisitor v) {
         v.visit(this)
     }
@@ -126,6 +129,9 @@ public class SemaArrayValue : SemaValue {
     }
     public void addValue(const SemaExpr v) {
         this.values.add(v)
+    }
+    public SemaArrayValue asArrayValue() {
+        return this
     }
     public void accept(const SemaVisitor v) {
         v.visit(this)

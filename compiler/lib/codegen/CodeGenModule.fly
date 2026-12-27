@@ -56,6 +56,14 @@ public class CodeGenModule {
     pointer nullTrapFn     // `@__fly_null_trap`, the null-reference trap; null until first use
     pointer nullTrapFnTy   // its function type
     pointer inlineAttr     // `alwaysinline`, of the call a runtime entry makes of its body
+    List<pointer> featureFns    // the functions that use instructions not every processor has (needFeatures)
+    List<string> featureSets    // ... and what each needs, `,+avx,+ssse3`
+    List<pointer> inlineFns     // the `inline` functions with a body here (markInline)
+    List<SemaFunctionBase> inlineOf
+    bool featuresSpread         // spreadFeatures has run
+    bool doorsMade              // checkProcessor has run
+    List<pointer> bodies        // the functions with a body here and, at the same place,
+    List<SemaFunctionBase> bodyOf   // those of the source they are of (noteBody)
     static bool jumpsKept = false   // LLVM was told to keep the jumps off the boundaries (fly-lang/fly#607)
     pointer keptAttr       // `captures(none)`: the function keeps no copy of the address (ownSlots)
     pointer noaliasAttr    // of the slots a caller makes for one call (ownSlots); null until first use
@@ -221,6 +229,13 @@ public class CodeGenModule {
         this.codeGenOpts = null
         this.wipeChecks = false
         this.cg = new CodeGenLLVM()
+        this.featureFns = new List<pointer>()
+        this.featureSets = new List<string>()
+        this.inlineFns = new List<pointer>()
+        this.bodies = new List<pointer>()
+        this.bodyOf = new List<SemaFunctionBase>()
+        this.inlineOf = new List<SemaFunctionBase>()
+        this.featuresSpread = false
         LLVM llvm = this.cg.getLLVM()
         pointer c
         llvm.contextCreate(c)
@@ -2106,7 +2121,9 @@ public class CodeGenModule {
     // markInline — the function `fn` of an `inline` method: the optimizer puts its body in
     // every call that names it, whatever its size. Without optimization it stays a call
     // (fly-lang/fly#605).
-    public void markInline(const pointer fn) {
+    public void markInline(const pointer fn, const SemaFunctionBase of) {
+        this.inlineFns.add(fn)
+        this.inlineOf.add(of)
         if this.optimized() == false {
             return
         }
@@ -3111,7 +3128,7 @@ public class CodeGenModule {
     public bool hasTypeParamSignature(const SemaFunctionBase fn) {
         SemaFunction lf = fn.asFunction()
         if lf != null {
-            if lf.isLambdaInTemplate() || lf.isGeneric() || lf.hasAbstractArgs() {
+            if lf.isLambdaInTemplate() || lf.isGeneric() || lf.isFixed() || lf.hasAbstractArgs() {
                 return true
             }
         }
@@ -3519,7 +3536,7 @@ public class CodeGenModule {
         pointer f = fn.getLlvmFn()
         // an `inline` function: its body goes in every call that names it
         if fn.isInline() {
-            this.markInline(f)
+            this.markInline(f, fn)
         }
         // a `wipe` function (fly-lang/fly#430): the body goes into an internal
         // function of the same type, and the function itself becomes the
@@ -3551,6 +3568,7 @@ public class CodeGenModule {
             }
         }
 
+        this.noteBody(f, fn)
         pointer entry
         llvm.appendBasicBlockInContext(this.ctx, f, "entry", entry)
         llvm.positionBuilderAtEnd(this.builder, entry)
@@ -6767,7 +6785,6 @@ public class CodeGenModule {
     // (--lto, fly-lang/fly#547): LLVM bitcode. false when the file could not be
     // written.
     public bool emitLtoChecked(const TargetInfo ti, const string filename) {
-        this.stampTargetCpu(ti)
         return this.emitBitcodeChecked(filename)
     }
 
@@ -6787,7 +6804,6 @@ public class CodeGenModule {
     // machine code of the library instead (fly-lang/fly#565).
     public bool embedOpenForm(const TargetInfo ti) {
         LLVM llvm = this.cg.getLLVM()
-        this.stampTargetCpu(ti)
         pointer buf = llvm.bitcodeBuffer(this.module)
         if buf == 0 {
             return false
@@ -6833,6 +6849,194 @@ public class CodeGenModule {
         this.openMark = mark
         llvm.globalSetMetadata(mark, llvm.mdKind(this.ctx, "exclude"), llvm.mdNode(this.ctx, 0, 0))
         return true
+    }
+
+    // needFeatures — the function `b` is writing uses an instruction only the processors with
+    // `features` have, as a row of ProcessorFunction names them (fly-lang/fly#608): it is
+    // allowed them, and no other function of the module is.
+    public void needFeatures(const pointer b, const string features) {
+        if str.isEmpty(features) {
+            return
+        }
+        LLVM llvm = this.cg.getLLVM()
+        pointer bb = 0
+        llvm.getInsertBlock(b, bb)
+        if bb == 0 {
+            // the constant value of a static
+            return
+        }
+        pointer fn = 0
+        llvm.getBasicBlockParent(bb, fn)
+        this.addFeatures(fn, CodeGenModule.featureList(features))
+    }
+
+    // featureList — `,+avx,+fma` of the features of a row, or of a header's `needs`.
+    static string featureList(const string features) {
+        string need = ""
+        for f in str.pieces(str.replace(str.replace(features, "(", ""), ")", ""), ",") {
+            // of `a|b` the first is enough
+            string one = f
+            bool several = false
+            int bar = 0
+            several, bar = str.find(f, "|")
+            if several {
+                one = str.substring(f, 0, bar)
+            }
+            if str.startsWith(one, "no-") == false {
+                need += ",+{one}"
+            }
+        }
+        return need
+    }
+
+    // addFeatures — the function `fn` may use the features `need` too: `,+avx`. False when it
+    // had them all.
+    bool addFeatures(const pointer fn, const string need) {
+        int i = 0
+        while i < this.featureFns.size() {
+            if this.featureFns.get(i) == fn {
+                bool more = false
+                string had = this.featureSets.get(i)
+                for f in str.pieces(need, ",") {
+                    if str.isEmpty(f) == false && str.contains("{had},", ",{f},") == false {
+                        had += ",{f}"
+                        more = true
+                    }
+                }
+                this.featureSets.set(i, had)
+                return more
+            }
+            i++
+        }
+        this.featureFns.add(fn)
+        this.featureSets.add(need)
+        return true
+    }
+
+    // spreadFeatures — the body of an `inline` function goes into every function that calls it,
+    // so each of these uses its instructions too, and is allowed them; and so on, for a caller
+    // that is `inline` itself. The function that is not keeps them to itself: LLVM never puts
+    // its body in one that has less. The header of an `inline` function says what it needs.
+    public void spreadFeatures() {
+        if this.featuresSpread {
+            return
+        }
+        this.featuresSpread = true
+        LLVM llvm = this.cg.getLLVM()
+        bool more = true
+        while more {
+            more = false
+            int i = 0
+            while i < this.inlineFns.size() {
+                pointer fn = this.inlineFns.get(i)
+                string need = this.featuresOf(fn)
+                if str.isEmpty(need) == false {
+                    pointer use = 0
+                    llvm.getFirstUse(fn, use)
+                    while use != 0 {
+                        pointer user = 0
+                        llvm.getUser(use, user)
+                        pointer call = 0
+                        llvm.isACallInst(user, call)
+                        if call != 0 {
+                            pointer bb = 0
+                            llvm.getInstructionParent(call, bb)
+                            pointer caller = 0
+                            llvm.getBasicBlockParent(bb, caller)
+                            if this.addFeatures(caller, need) {
+                                more = true
+                            }
+                        }
+                        pointer next = 0
+                        llvm.getNextUse(use, next)
+                        use = next
+                    }
+                }
+                i++
+            }
+        }
+        int k = 0
+        while k < this.inlineFns.size() {
+            string need = this.featuresOf(this.inlineFns.get(k))
+            if str.isEmpty(need) == false {
+                string names = str.replace(need, "+", "")
+                this.inlineOf.get(k).setNeeds(str.substring(names, 1, str.len(names)))
+            }
+            k++
+        }
+    }
+
+    // noteBody — the body of `of` is about to be written in `fn`.
+    public void noteBody(const pointer fn, const SemaFunctionBase of) {
+        this.bodies.add(fn)
+        this.bodyOf.add(of)
+    }
+
+    // checkProcessor — each function that uses instructions not every processor has asks for
+    // them when it is entered (CodeGenProcessor). The body of an `inline` function is in the
+    // functions that call it, and these ask.
+    void checkProcessor(const TargetInfo ti) {
+        if this.doorsMade {
+            return
+        }
+        this.doorsMade = true
+        if this.featureFns.size() == 0 || ti.getTriple().getArch() != Arch.X86_64 {
+            return
+        }
+        CodeGenProcessor p = new CodeGenProcessor(this)
+        int i = 0
+        while i < this.featureFns.size() {
+            pointer fn = this.featureFns.get(i)
+            SemaFunctionBase of = null
+            int k = 0
+            while k < this.bodies.size() {
+                if this.bodies.get(k) == fn {
+                    of = this.bodyOf.get(k)
+                }
+                k++
+            }
+            bool inlined = false
+            for f in this.inlineFns {
+                if f == fn {
+                    inlined = true
+                }
+            }
+            p.door(fn, this.featureSets.get(i), of, inlined)
+            i++
+        }
+        delete p
+    }
+
+    // featuresOf — what the function `fn` needs, "" when nothing.
+    public string featuresOf(const pointer fn) {
+        int i = 0
+        while i < this.featureFns.size() {
+            if this.featureFns.get(i) == fn {
+                return this.featureSets.get(i)
+            }
+            i++
+        }
+        return ""
+    }
+
+    // stampFeatures — the features of needFeatures, after those --target-cpu gives every function.
+    // Before the optimizer, which may take away the functions noted here.
+    public void stampFeatures(const TargetInfo ti) {
+        if this.codeGenOpts != null && this.codeGenOpts.getLto() {
+            this.stampTargetCpu(ti)
+        }
+        this.spreadFeatures()
+        this.checkProcessor(ti)
+        LLVM llvm = this.cg.getLLVM()
+        int i = 0
+        while i < this.featureFns.size() {
+            string all = "{ti.getFeatures()}{this.featureSets.get(i)}"
+            if str.startsWith(all, ",") {
+                all = str.substring(all, 1, str.len(all))
+            }
+            llvm.addFunctionStringAttr(this.featureFns.get(i), "target-features", all)
+            i++
+        }
     }
 
     // stampTargetCpu — each function with a body names the processor --target-cpu
@@ -7266,6 +7470,12 @@ public class CodeGenModule {
 
     // delete() — the objects this one owns go with it.
     delete() {
+        delete this.featureFns
+        delete this.featureSets
+        delete this.inlineFns
+        delete this.bodies
+        delete this.bodyOf
+        delete this.inlineOf
         delete this.trapStrs
         delete this.failFiles
         delete this.cg

@@ -1,0 +1,124 @@
+namespace fly.compiler.target
+
+// ─────────────────────────────────────────────────────────────────────────────
+// x86Processor — the kinds of instructions a processor of the family x86-64 may have or not
+// (fly-lang/fly#608).
+//
+// GENERATED from LLVM and Clang 22.1.8 (Apache License v2.0 with LLVM Exceptions,
+// https://llvm.org/LICENSE.txt): not to be changed by hand.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// One kind a row: its name, its number in the table of the processor that compiler-rt fills, and
+// the kinds that come with it. The number is -1 when every x86-64 processor has it, and
+// -2 when the table does not tell.
+public string x86Processor() {
+    return "
+adx|40|
+aes|18|
+amx-avx512|117|amx-tile,avx,avx10.1,avx10.2,avx2,avx512bf16,avx512bitalg,avx512bw,avx512cd,avx512dq,avx512f,avx512fp16,avx512ifma,avx512vbmi,avx512vbmi2,avx512vl,avx512vnni,avx512vpopcntdq,crc32,f16c,fma,popcnt,sse3,sse4.1,sse4.2,ssse3,xsave
+amx-bf16|87|amx-tile
+amx-complex|106|amx-tile
+amx-fp16|103|amx-tile
+amx-fp8|120|amx-tile
+amx-int8|86|amx-tile
+amx-movrs|122|amx-tile
+amx-tf32|118|amx-tile
+amx-tile|85|
+apxf|111|
+avx|9|crc32,popcnt,sse3,sse4.1,sse4.2,ssse3,xsave
+avx10.1|114|avx,avx2,avx512bf16,avx512bitalg,avx512bw,avx512cd,avx512dq,avx512f,avx512fp16,avx512ifma,avx512vbmi,avx512vbmi2,avx512vl,avx512vnni,avx512vpopcntdq,crc32,f16c,fma,popcnt,sse3,sse4.1,sse4.2,ssse3,xsave
+avx10.2|116|avx,avx10.1,avx2,avx512bf16,avx512bitalg,avx512bw,avx512cd,avx512dq,avx512f,avx512fp16,avx512ifma,avx512vbmi,avx512vbmi2,avx512vl,avx512vnni,avx512vpopcntdq,crc32,f16c,fma,popcnt,sse3,sse4.1,sse4.2,ssse3,xsave
+avx2|10|avx,crc32,popcnt,sse3,sse4.1,sse4.2,ssse3,xsave
+avx512bf16|36|avx,avx2,avx512bw,avx512f,crc32,f16c,fma,popcnt,sse3,sse4.1,sse4.2,ssse3,xsave
+avx512bitalg|35|avx,avx2,avx512bw,avx512f,crc32,f16c,fma,popcnt,sse3,sse4.1,sse4.2,ssse3,xsave
+avx512bw|21|avx,avx2,avx512f,crc32,f16c,fma,popcnt,sse3,sse4.1,sse4.2,ssse3,xsave
+avx512cd|23|avx,avx2,avx512f,crc32,f16c,fma,popcnt,sse3,sse4.1,sse4.2,ssse3,xsave
+avx512dq|22|avx,avx2,avx512f,crc32,f16c,fma,popcnt,sse3,sse4.1,sse4.2,ssse3,xsave
+avx512f|15|avx,avx2,crc32,f16c,fma,popcnt,sse3,sse4.1,sse4.2,ssse3,xsave
+avx512fp16|94|avx,avx2,avx512bw,avx512f,crc32,f16c,fma,popcnt,sse3,sse4.1,sse4.2,ssse3,xsave
+avx512ifma|27|avx,avx2,avx512f,crc32,f16c,fma,popcnt,sse3,sse4.1,sse4.2,ssse3,xsave
+avx512vbmi|26|avx,avx2,avx512bw,avx512f,crc32,f16c,fma,popcnt,sse3,sse4.1,sse4.2,ssse3,xsave
+avx512vbmi2|31|avx,avx2,avx512bw,avx512f,crc32,f16c,fma,popcnt,sse3,sse4.1,sse4.2,ssse3,xsave
+avx512vl|20|avx,avx2,avx512f,crc32,f16c,fma,popcnt,sse3,sse4.1,sse4.2,ssse3,xsave
+avx512vnni|34|avx,avx2,avx512f,crc32,f16c,fma,popcnt,sse3,sse4.1,sse4.2,ssse3,xsave
+avx512vp2intersect|37|avx,avx2,avx512f,crc32,f16c,fma,popcnt,sse3,sse4.1,sse4.2,ssse3,xsave
+avx512vpopcntdq|30|avx,avx2,avx512f,crc32,f16c,fma,popcnt,sse3,sse4.1,sse4.2,ssse3,xsave
+avxifma|99|avx,avx2,crc32,popcnt,sse3,sse4.1,sse4.2,ssse3,xsave
+avxneconvert|101|avx,avx2,crc32,popcnt,sse3,sse4.1,sse4.2,ssse3,xsave
+avxvnni|93|avx,avx2,crc32,popcnt,sse3,sse4.1,sse4.2,ssse3,xsave
+avxvnniint16|107|avx,avx2,crc32,popcnt,sse3,sse4.1,sse4.2,ssse3,xsave
+avxvnniint8|100|avx,avx2,crc32,popcnt,sse3,sse4.1,sse4.2,ssse3,xsave
+bmi|16|
+bmi2|17|
+cldemote|42|
+clflushopt|43|
+clwb|44|
+clzero|45|
+cmov|-1|
+cmpccxadd|102|
+crc32|8|
+cx16|46|
+cx8|-1|
+enqcmd|48|
+f16c|49|avx,crc32,popcnt,sse3,sse4.1,sse4.2,ssse3,xsave
+fma|14|avx,crc32,popcnt,sse3,sse4.1,sse4.2,ssse3,xsave
+fma4|12|avx,crc32,popcnt,sse3,sse4.1,sse4.2,sse4a,ssse3,xsave
+fsgsbase|50|
+fxsr|-1|
+gfni|32|
+hreset|89|
+invpcid|-2|
+kl|90|
+lwp|56|
+lzcnt|57|
+mmx|-1|
+movbe|58|
+movdir64b|59|
+movdiri|60|
+movrs|121|
+mwaitx|61|
+pclmul|19|
+pconfig|63|
+pku|64|
+popcnt|2|
+prefetchi|104|
+prfchw|66|
+ptwrite|67|
+raoint|105|
+rdpid|68|
+rdpru|-2|
+rdrnd|69|
+rdseed|70|
+rtm|71|
+sahf|54|
+serialize|72|
+sgx|73|
+sha|74|
+sha512|109|avx,avx2,crc32,popcnt,sse3,sse4.1,sse4.2,ssse3,xsave
+shstk|75|
+sm3|108|avx,crc32,popcnt,sse3,sse4.1,sse4.2,ssse3,xsave
+sm4|110|avx,avx2,crc32,popcnt,sse3,sse4.1,sse4.2,ssse3,xsave
+sse|-1|
+sse2|-1|
+sse3|5|
+sse4.1|7|sse3,ssse3
+sse4.2|8|crc32,popcnt,sse3,sse4.1,ssse3
+sse4a|11|sse3
+ssse3|6|sse3
+tbm|76|
+tsxldtrk|77|
+uintr|88|
+usermsr|112|
+vaes|78|aes,avx,avx2,crc32,popcnt,sse3,sse4.1,sse4.2,ssse3,xsave
+vpclmulqdq|33|avx,crc32,pclmul,popcnt,sse3,sse4.1,sse4.2,ssse3,xsave
+waitpkg|79|
+wbnoinvd|80|
+widekl|92|kl
+x87|-1|
+xop|13|avx,crc32,fma4,popcnt,sse3,sse4.1,sse4.2,sse4a,ssse3,xsave
+xsave|81|
+xsavec|82|xsave
+xsaveopt|83|xsave
+xsaves|84|xsave
+"
+}

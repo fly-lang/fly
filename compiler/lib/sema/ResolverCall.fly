@@ -3,6 +3,7 @@ namespace fly.compiler.sema
 import fly.compiler.sema.*
 import fly.compiler.ast.*
 import fly.compiler.basic.*
+import fly.compiler.target.processorKnows
 import fly.data.List
 import fly.str
 
@@ -452,6 +453,7 @@ public class ResolverCall {
             }
         }
         ResolverCall.checkArgNarrowing(r, sema, astArgs, argExprs, argLits)
+        ResolverCall.fixArgs(r, sema, astArgs, argExprs)
         // Multi-assignment verification (B027): the parser lowered `q, r = f(x)`
         // to the full call form and recorded the receiver count — the matched
         // callee must expose EXACTLY that many out slots, or a same-arity
@@ -907,6 +909,94 @@ public class ResolverCall {
             i = i + 1
         }
     }
+
+    // fixArgs — a call to a function of `fly.arch` that takes a parameter constant
+    // (fly-lang/fly#608) goes to its instance for the values of the call. A value that is not
+    // constant is an error.
+    static void fixArgs(const Resolver r, const SemaCall sema, const List<ASTArg> astArgs,
+            const List<SemaExpr> argExprs) {
+        SemaFunctionBase fb = sema.getFunction()
+        if fb == null || fb.asFunction() == null || fb.asFunction().isFixed() == false {
+            return
+        }
+        SemaFunction fn = fb.asFunction()
+        List<SemaConstValue> vals = new List<SemaConstValue>()
+        string key = ""
+        bool good = true
+        int i = 0
+        for p in fn.getParams() {
+            SemaConstValue v = null
+            if i < argExprs.size() && str.contains(fn.getAST().getFixed(), ",{p.getName()}=") {
+                SemaConstFold f = new SemaConstFold()
+                f.setRunTimeShifts(true)
+                v = f.fold(argExprs.get(i))
+                delete f
+                if v == null {
+                    r.diagStr2(astArgs.get(i).getExpr().getLoc(), DiagID.argument_not_constant, p.getName(),
+                            fn.getName())
+                    good = false
+                } elsif v.getKind() == SemaConstKind.CONST_STRING {
+                    key += ".{v.getText()}"
+                    // `x86.has("avx2")`: the one function that takes a text
+                    if processorKnows(v.getText()) == false {
+                        r.diagStr(astArgs.get(i).getExpr().getLoc(), DiagID.unknown_processor_feature, v.getText())
+                        good = false
+                    }
+                } else {
+                    key += ".{v.getInt()}"
+                    string takes = ResolverCall.fixedTakes(fn, p.getName())
+                    if ResolverCall.isTaken(takes, v.getInt()) == false {
+                        r.diagStr2(astArgs.get(i).getExpr().getLoc(), DiagID.argument_out_of_set,
+                                "'{p.getName()}' of '{fn.getName()}' is {v.getInt()}", str.replace(takes, " ", ", "))
+                        good = false
+                    }
+                }
+            }
+            vals.add(v)
+            i++
+        }
+        if good {
+            SemaFunction spec = SemaBuilder.CreateFixedInstance(fn, key)
+            if spec.getParams().size() == 0 {
+                ResolverFunctionValue.resolveInstance(r, spec, vals)
+            }
+            sema.setFunction(spec)
+        }
+        delete vals
+    }
+
+    // fixedTakes — the numbers the constant parameter `name` of `fn` takes: "0-255", "4 8-11"; ""
+    // for any.
+    static string fixedTakes(const SemaFunction fn, const string name) {
+        string all = fn.getAST().getFixed()
+        int at = 0
+        _, at = str.find(all, ",{name}=")
+        string rest = str.substring(all, at + str.len(name) + 2, str.len(all))
+        int end = 0
+        _, end = str.find(rest, ",")
+        return str.substring(rest, 0, end)
+    }
+
+    // isTaken — is `n` one of the numbers `takes`?
+    static bool isTaken(const string takes, const long n) {
+        if str.isEmpty(takes) {
+            return true
+        }
+        bool yes = false
+        for part in str.pieces(takes, " ") {
+            bool two = false
+            int at = 0
+            two, at = str.find(part, "-")
+            if two {
+                yes = yes || (n >= str.toInt(str.substring(part, 0, at)) &&
+                        n <= str.toInt(str.substring(part, at + 1, str.len(part))))
+            } else {
+                yes = yes || n == str.toInt(part)
+            }
+        }
+        return yes
+    }
+
     // isDiscardName — is `e` the bare name `_`, which discards a value in a
     // multi-assignment (fly-lang/fly#391).
     public static bool isDiscardName(const ASTExpr e) {
@@ -1308,6 +1398,8 @@ public class ResolverCall {
             target = "fly.llvm."
         } elsif str.equals(fn.getNamespaceName(), "fly.runtime") {
             target = "fly.runtime."
+        } elsif str.startsWith(fn.getNamespaceName(), "fly.llvm.") {
+            target = "{fn.getNamespaceName()}."
         } else {
             return
         }

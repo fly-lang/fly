@@ -1358,7 +1358,7 @@ public class CodeGenClass {
         }
         // an `inline` method: its body goes in every call that names it (fly-lang/fly#605)
         if frameNew == null && m.isInline() {
-            cgm.markInline(f)
+            cgm.markInline(f, m)
         }
         // a `wipe` method (fly-lang/fly#430): the body in an internal function,
         // the method the wrapper around it (CodeGenModule.emitWipeWrapper)
@@ -1370,6 +1370,7 @@ public class CodeGenClass {
             llvm.setLinkage(f, 8)
         }
 
+        cgm.noteBody(f, m)
         pointer entry
         llvm.appendBasicBlockInContext(cgm.getCtx(), f, "entry", entry)
         llvm.positionBuilderAtEnd(b, entry)

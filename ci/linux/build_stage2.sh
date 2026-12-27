@@ -36,6 +36,14 @@ echo "stage2: fly build --profile $PROFILE --out-dir .fly/bootstrap/stage2 (the 
 start=$SECONDS
 "$FLY1" build --profile "$PROFILE" --out-dir .fly/bootstrap/stage2 --keep-objects \
     || { echo "error: stage2 fly build failed" >&2; exit 1; }
+# fly.arch.x86, the instructions of an x86 processor (std/arch/Manifest.fly): built by
+# the same fly, since the seed does not know its building blocks (fly-lang/fly#608).
+if [ "$(uname -s)-$(uname -m)" = "Linux-x86_64" ]; then
+    ROOT="$(pwd)"
+    (cd std/arch && "$ROOT/$FLY1" build --profile "$PROFILE" --out-dir "$ROOT/.fly/bootstrap/stage2") \
+        || { echo "error: stage2 fly build of std/arch failed" >&2; exit 1; }
+    [ -f .fly/bootstrap/stage2/lib/fly_std_lib.arch.a ] || { echo "error: fly_std_lib.arch.a is missing." >&2; exit 1; }
+fi
 echo "stage2: built in $((SECONDS - start))s"
 
 # The stage is only meaningful if it produced ITS OWN compiler.

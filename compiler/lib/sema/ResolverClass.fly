@@ -1122,12 +1122,12 @@ public class ResolverClass {
         // (HeaderGen): never resolved, as the real initializer stays out of sight.
         // A generic class travels whole in its header, its static fields with
         // their real initializers: resolved like source, so the value of a constant
-        // one is known here too (fly-lang/fly#366). A static field of an instance
+        // one is known here too (fly-lang/fly#366), as is that of a `static const`
+        // number, whose value the header writes (fly-lang/fly#608). A static field of an instance
         // is the generic's (CodeGenClass.staticOwner): its initializer is
         // resolved for its constant only, and never run.
         ASTExpr ie = node.getExpr()
-        bool genericStatic = attr.isStatic() && cls.isGeneric()
-        if ie != null && cls.isFromHeader() && genericStatic == false {
+        if ie != null && cls.isFromHeader() && attr.isStatic() == false {
             attr.setHeaderInit(true)
         } elsif ie != null {
             attr.setInitPending(true)
@@ -1328,12 +1328,44 @@ public class ResolverClass {
                 SemaConstValue cv = cf.fold(init)
                 if cv != null {
                     attr.setConstInit(cv)
+                    if attr.isConstant() {
+                        node.setConstText(ResolverClass.constText(t, cv))
+                    }
                 } elsif cf.isOverflowed() {
                     r.diagStr(ie.getLoc(), DiagID.static_init_overflow, node.getName())
                 }
                 delete cf
             }
         }
+    }
+
+    // constText — the value `v` of a `static const` field of type `t` as source, for the header of
+    // its library: a number or a bool, "" for anything else (fly-lang/fly#608).
+    static string constText(const SemaType t, const SemaConstValue v) {
+        if t == null {
+            return ""
+        }
+        SemaConstKind k = v.getKind()
+        if t.isBool() && k == SemaConstKind.CONST_BOOL {
+            return "{v.getBool()}"
+        }
+        if t.isInteger() && k == SemaConstKind.CONST_INT {
+            // the upper half of `ulong` has no digits here: an even rank is unsigned
+            if v.getInt() < 0 && t.getRank() % 2 == 0 {
+                return ""
+            }
+            return "{v.getInt()}"
+        }
+        if t.isFloat() && k == SemaConstKind.CONST_FLOAT {
+            string text = v.getText()
+            for i in 0..(int)str.len(text) - 1 {
+                if str.contains("0123456789.-", str.substring(text, i, i + 1)) == false {
+                    return ""
+                }
+            }
+            return text
+        }
+        return ""
     }
 
     // checkDestructor — `delete()` (fly-lang/fly#322): only in a class, with no parameters, no return type and no modifier, one per class.

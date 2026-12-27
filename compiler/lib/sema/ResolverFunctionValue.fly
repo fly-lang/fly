@@ -240,6 +240,13 @@ public class ResolverFunctionValue {
     public static void bindTo(const Resolver r, const SemaFuncRef fr, const SemaFunctionType t,
             const SourceLocation loc) {
         List<SemaFunction> cands = fr.getCandidates()
+        for c in cands {
+            // no value of the parameter to make the instance for (fly-lang/fly#608)
+            if c.isFixed() {
+                r.diagStr(loc, DiagID.fixed_function_value, c.getName())
+                return
+            }
+        }
         SemaFunction found = null
         int i = 0
         while i < cands.size() && found == null {
@@ -337,6 +344,80 @@ public class ResolverFunctionValue {
         return spec
     }
 
+    // resolveInstance — the signature of the new instance `spec`, its body queued; what is being
+    // resolved around it stays as it was. `vals` are the constants of its parameters, null for
+    // the instance of a generic.
+    static void resolveInstance(const Resolver r, const SemaFunction spec, const List<SemaConstValue> vals) {
+        SymbolTable savedScope = r.getCurrentScope()
+        SemaClassType savedClass = r.getCurrentClass()
+        SemaEnumType savedEnum = r.getCurrentEnum()
+        SemaFunctionBase savedFn = r.getCurrentFunction()
+        SemaBlockStmt savedBlock = r.getCurrentSemaBlock()
+        SemaModule savedMod = r.getCurrentModule()
+        SemaType savedExp = r.getExpectedType()
+        ASTExpr savedArg = r.getPendingRefArg()
+
+        ResolverDecl.resolveSignature(r, spec)
+        r.getReg().addBody(spec)
+        if vals != null {
+            int i = 0
+            for p in spec.getParams() {
+                if i < vals.size() {
+                    p.setConstInit(vals.get(i))
+                }
+                i++
+            }
+            ResolverFunctionValue.constResult(r, spec)
+        }
+
+        r.setCurrentScope(savedScope)
+        r.setCurrentClass(savedClass)
+        r.setCurrentEnum(savedEnum)
+        r.setCurrentFunctionBase(savedFn)
+        r.setCurrentSemaBlock(savedBlock)
+        r.setCurrentModule(savedMod)
+        r.setExpectedType(savedExp)
+        r.setPendingRefArg(savedArg)
+    }
+
+    // constResult — what the new instance `spec` gives when it only computes a whole number from its
+    // constants, `_MM_SHUFFLE(3, 1, 2, 0)`: such a call is a constant itself.
+    static void constResult(const Resolver r, const SemaFunction spec) {
+        // the marks of the parameters, then the value
+        ASTExpr last = null
+        List<ASTStmt> content = spec.getAST().getBody().getContent()
+        if content.size() != spec.getParams().size() {
+            return
+        }
+        for s in content {
+            ASTReturnStmt ret = s.asReturn()
+            if ret != null && ret.getExprs().size() == 1 {
+                last = ret.getExprs().get(0)
+            }
+        }
+        int i = 0
+        while i < spec.getParams().size() - spec.getOutParamCount() {
+            if spec.getParams().get(i).getConstInit() == null {
+                last = null
+            }
+            i++
+        }
+        if last == null || spec.getOutParamCount() != 1 {
+            return
+        }
+        r.setCurrentFunctionBase(spec)
+        r.setCurrentScope(spec.getSymbols())
+        ResolverDecl.enterOwnerModule(r, spec)
+        last.accept(r)
+        SemaExpr e = r.getCurrentExpr()
+        if e != null && e.getType() != null && e.getType().isInteger() {
+            SemaConstFold f = new SemaConstFold()
+            f.setRunTimeShifts(true)
+            spec.setConstResult(f.fold(e))
+            delete f
+        }
+    }
+
     // instantiate — the instance of the generic `tpl` for the type arguments
     // `types`, checked against the constraints of its parameters
     // (fly-lang/fly#382) at `loc`, created and its signature resolved on first
@@ -361,28 +442,8 @@ public class ResolverFunctionValue {
         if spec == null {
             return null
         }
-        List<SemaParam> sparams = spec.getParams()
-        if sparams.size() == 0 {
-            SymbolTable savedScope = r.getCurrentScope()
-            SemaClassType savedClass = r.getCurrentClass()
-            SemaEnumType savedEnum = r.getCurrentEnum()
-            SemaFunctionBase savedFn = r.getCurrentFunction()
-            SemaBlockStmt savedBlock = r.getCurrentSemaBlock()
-            SemaModule savedMod = r.getCurrentModule()
-            SemaType savedExp = r.getExpectedType()
-            ASTExpr savedArg = r.getPendingRefArg()
-
-            ResolverDecl.resolveSignature(r, spec)
-            r.getReg().addBody(spec)
-
-            r.setCurrentScope(savedScope)
-            r.setCurrentClass(savedClass)
-            r.setCurrentEnum(savedEnum)
-            r.setCurrentFunctionBase(savedFn)
-            r.setCurrentSemaBlock(savedBlock)
-            r.setCurrentModule(savedMod)
-            r.setExpectedType(savedExp)
-            r.setPendingRefArg(savedArg)
+        if spec.getParams().size() == 0 {
+            ResolverFunctionValue.resolveInstance(r, spec, null)
         }
         return spec
     }

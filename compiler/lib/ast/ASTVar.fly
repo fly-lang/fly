@@ -17,6 +17,7 @@ public class ASTVar : ASTNode {
     string name
     List<ASTModifier> modifiers
     ASTExpr expr
+    string constText        // the value of a `static const` field, for the header, "" without one
 
     public ASTVar(const SourceLocation loc, const ASTType type, const string name, const List<ASTModifier> modifiers) {
         super(ASTKind.VAR, loc)
@@ -28,6 +29,7 @@ public class ASTVar : ASTNode {
         // rather than left to the allocator. See ASTBuilder.CreateParam for the
         // seed defect that once made it non-null.
         this.expr = null
+        this.constText = ""
     }
 
     // delete() — the lists the parser handed over are this node's (fly-lang/fly#238)
@@ -54,5 +56,11 @@ public class ASTVar : ASTNode {
     }
     public void setExpr(const ASTExpr expr) {
         this.expr = expr
+    }
+    public string getConstText() {
+        return this.constText
+    }
+    public void setConstText(const string constText) {
+        this.constText = constText
     }
 }

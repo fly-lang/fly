@@ -1,0 +1,316 @@
+namespace fly.compiler.codegen
+
+import llvm.api.*
+import fly.data.List
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// CodeGenX86 — the functions of the table of x86 with no function of LLVM of their own: Clang
+// puts ordinary operations for them (clang/lib/CodeGen/TargetBuiltins/X86.cpp), and so does
+// this file (fly-lang/fly#608). They go by families of names: `selectpd_256`, `selectps_128`…
+// are one.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// The code of these functions. It has no state.
+public class CodeGenX86 {
+
+    public CodeGenX86() { }
+
+    // build — the value of the function `n`, whose result and arguments are of the types named
+    // `t`, for the arguments `a`. False when it is none of these.
+    public static bool, pointer build(const VectorBuilder vb, const LLVM llvm, const string n, const List<string> t,
+            const List<pointer> a) {
+        CodeGenX86Fixed fixed = new CodeGenX86Fixed(vb, llvm, n, t, a)
+        pointer v = fixed.build()
+        delete fixed
+        if v != 0 {
+            return true, v
+        }
+        if str.endsWith(n, "_mask") || str.startsWith(n, "select") {
+            v = CodeGenX86.masked(vb, n, t, a)
+        } elsif str.startsWith(n, "cmp") {
+            v = CodeGenX86.compare(vb, llvm, n, t, a)
+        } elsif str.startsWith(n, "k") {
+            v = CodeGenX86.ofMasks(vb, n, t, a)
+        } elsif str.contains(n, "kl_u") || str.startsWith(n, "encodekey") {
+            v = CodeGenX86.key(vb, n, a)
+        } elsif str.startsWith(n, "xsave") || str.startsWith(n, "xrstor") {
+            v = vb.call3("x86.{n}", 0, a.get(0), vb.convert(vb.of2("shr", "u64", a.get(1), vb.number("i64", 32)), "i64",
+                    "i32"), vb.convert(a.get(1), "i64", "i32"))
+        } elsif str.startsWith(n, "reduce_f") {
+            v = CodeGenX86.reduce(vb, llvm, n, t, a)
+        } else {
+            v = CodeGenX86.other(vb, n, t, a)
+        }
+        return v != 0, v
+    }
+
+    // masked — the functions with a mask, a bit for each value: the ones of the processor whose
+    // bit is not set give the value of another argument, or are left alone in memory.
+    static pointer masked(const VectorBuilder vb, const string n, const List<string> t, const List<pointer> a) {
+        if str.startsWith(n, "selects") {
+            // of one value: the others are of the second argument
+            pointer at = vb.number("i32", 0)
+            pointer bit = vb.get(vb.cast(a.get(0), "v8i1"), at)
+            return vb.put(a.get(1), vb.choose(bit, vb.get(a.get(1), at), vb.get(a.get(2), at)), at)
+        }
+        if str.startsWith(n, "select") {
+            return vb.choose(vb.mask(a.get(0), VectorBuilder.count(t.get(2))), a.get(1), a.get(2))
+        }
+        if str.startsWith(n, "vpshufbitqmb") {
+            int c = VectorBuilder.count(t.get(1))
+            pointer m = vb.call2("x86.avx512.vpshufbitqmb.{c * 8}", 0, a.get(0), a.get(1))
+            return vb.bits(vb.of2("and", "i1", m, vb.mask(a.get(2), c)), c)
+        }
+        if str.startsWith(n, "vcvtph2ps") {
+            int c = VectorBuilder.count(t.get(0))
+            pointer v = a.get(0)
+            if c < 8 {
+                v = vb.first(v, c)
+            }
+            v = vb.convert(vb.cast(v, "v{c}f16"), "f16", t.get(0))
+            return vb.choose(vb.mask(a.get(2), c), v, a.get(1))
+        }
+        if str.startsWith(n, "cvtneps2bf16_128") {
+            return vb.call3("x86.avx512bf16.mask.cvtneps2bf16.128", 0, a.get(0), a.get(1), vb.mask(a.get(2), 4))
+        }
+        if str.startsWith(n, "cvtneps2bf16_") {
+            int c = VectorBuilder.count(t.get(0))
+            pointer v = vb.call1("x86.avx512bf16.cvtneps2bf16.{c * 32}", 0, a.get(0))
+            return vb.choose(vb.mask(a.get(2), c), v, a.get(1))
+        }
+        if str.startsWith(n, "pmov") {
+            string how = str.substring(n, 4, 6)
+            if str.equals(how, "wb") || str.equals(how, "qd") {
+                pointer v = vb.convert(a.get(0), t.get(1), t.get(0))
+                return vb.choose(vb.mask(a.get(2), VectorBuilder.count(t.get(0))), v, a.get(1))
+            }
+            return vb.call3("x86.avx512.mask.pmov.{how}.512", 0, a.get(0), a.get(1), a.get(2))
+        }
+        // the ones on memory have the address first
+        pointer m = vb.mask(a.get(2), VectorBuilder.count(t.get(2)))
+        if str.startsWith(n, "compressstore") {
+            return vb.call3("masked.compressstore", vb.typeOf(a.get(1)), a.get(1), a.get(0), m)
+        }
+        if str.startsWith(n, "compress") {
+            return vb.call3("x86.avx512.mask.compress", vb.typeOf(a.get(0)), a.get(0), a.get(1), m)
+        }
+        if str.startsWith(n, "expandload") {
+            return vb.call3("masked.expandload", vb.typeOf(a.get(1)), a.get(0), m, a.get(1))
+        }
+        if str.startsWith(n, "expand") {
+            return vb.call3("x86.avx512.mask.expand", vb.typeOf(a.get(0)), a.get(0), a.get(1), m)
+        }
+        if str.startsWith(n, "store") || str.contains(n, "store") {
+            return vb.maskedStore(a.get(1), a.get(0), m)
+        }
+        if str.startsWith(n, "load") || str.contains(n, "load") {
+            return vb.maskedLoad(a.get(0), m, a.get(1))
+        }
+        return 0
+    }
+
+    // compare — `cmpltpd` and the like: of each value whether it holds, all its bits set or none.
+    // Of `ss` and `sd` only the first value, and the processor has an instruction for it.
+    static pointer compare(const VectorBuilder vb, const LLVM llvm, const string n, const List<string> t,
+            const List<pointer> a) {
+        string how = str.substring(n, 3, str.len(n) - 2)
+        string names = " eq    lt    le    unord neq   nlt   nle   ord  "
+        bool _ok = false
+        int at = 0
+        _ok, at = str.find(names, " {how} ")
+        int k = at / 6
+        if str.endsWith(n, "ss") {
+            return vb.call3("x86.sse.cmp.ss", 0, a.get(0), a.get(1), vb.number("i8", k))
+        }
+        if str.endsWith(n, "sd") {
+            return vb.call3("x86.sse2.cmp.sd", 0, a.get(0), a.get(1), vb.number("i8", k))
+        }
+        int[] pred = {1, 4, 5, 8, 14, 11, 10, 7}
+        pointer v = 0
+        llvm.buildFCmp(vb.builder(), pred[k], a.get(0), a.get(1), "", v)
+        return vb.spread(v, t.get(0))
+    }
+
+    // ofMasks — the functions on masks alone, `kandqi`. A mask is an integer already, but the ones
+    // that turn it or put two together do it on its bits as values, so it stays in a register of
+    // the masks when it comes from one and goes to one.
+    static pointer ofMasks(const VectorBuilder vb, const string n, const List<string> t, const List<pointer> a) {
+        if str.startsWith(n, "kmov") {
+            return a.get(0)
+        }
+        string op = str.substring(n, 1, str.len(n) - 2)
+        int width = VectorBuilder.bitsOf(t.get(1))
+        string i = t.get(1)
+        pointer all = vb.every("v{width}i1", -1)
+        pointer l = vb.cast(a.get(0), "v{width}i1")
+        if str.equals(op, "not") {
+            return vb.cast(vb.of2("xor", "i1", l, all), i)
+        }
+        if str.equals(op, "and") || str.equals(op, "or") || str.equals(op, "xor") {
+            return vb.of2(op, i, a.get(0), a.get(1))
+        }
+        if str.equals(op, "andn") {
+            return vb.cast(vb.of2("and", "i1", vb.of2("xor", "i1", l, all), vb.cast(a.get(1), "v{width}i1")), i)
+        }
+        if str.equals(op, "xnor") {
+            return vb.cast(vb.of2("xor", "i1", vb.of2("xor", "i1", l, all), vb.cast(a.get(1), "v{width}i1")), i)
+        }
+        if str.equals(op, "ortestc") || str.equals(op, "ortestz") {
+            pointer both = vb.of2("or", i, a.get(0), a.get(1))
+            pointer want = vb.number(i, -1)
+            if str.endsWith(op, "z") {
+                want = vb.number(i, 0)
+            }
+            return vb.convert(vb.compare("eq", i, both, want), "u1", "i32")
+        }
+        if str.equals(op, "unpck") {
+            // the low halves: the second argument's stays low
+            List<int> pick = new List<int>()
+            int k = 0
+            while k < width {
+                pick.add(k % (width / 2) + k / (width / 2) * width)
+                k++
+            }
+            pointer v = vb.shuffle(vb.cast(a.get(1), "v{width}i1"), l, pick)
+            delete pick
+            return vb.cast(v, i)
+        }
+        string letters = "8 b16w32d64q"
+        bool _ok = false
+        int at = 0
+        _ok, at = str.find(letters, "{width}")
+        string letter = str.substring(letters, at + 2, at + 3)
+        return vb.call2("x86.avx512.k{op}.{letter}", 0, a.get(0), a.get(1))
+    }
+
+    // key — the functions of the key locker: the function of LLVM gives a structure, whose vectors
+    // go in memory. When it could not use the key, zeros do.
+    static pointer key(const VectorBuilder vb, const string n, const List<pointer> a) {
+        bool found = false
+        int end = 0
+        found, end = str.find(n, "_u")
+        string name = "x86.{str.substring(n, 0, end)}"
+        List<pointer> none = new List<pointer>()
+        List<pointer> args = new List<pointer>()
+        bool wide = str.contains(n, "wide")
+        bool encode = str.startsWith(n, "encode")
+        pointer to = a.get(0)
+        int many = 1
+        if wide {
+            args.add(a.get(2))
+            many = 8
+            int i = 0
+            while i < 8 {
+                args.add(vb.load("v2i64", vb.after(a.get(1), i * 16)))
+                i++
+            }
+        } elsif encode {
+            // `encodekey128` writes three of its six vectors: the others are zeros; `encodekey256` four
+            to = a.get(a.size() - 1)
+            many = (int)a.size()
+            int i = 0
+            while i < a.size() - 1 {
+                args.add(a.get(i))
+                i++
+            }
+        } else {
+            args.add(a.get(1))
+            args.add(a.get(2))
+        }
+        pointer all = vb.call(name, none, args)
+        delete none
+        delete args
+        if all == 0 {
+            return 0
+        }
+        pointer res = vb.field(all, 0)
+        int k = 0
+        while k < many {
+            pointer v = vb.field(all, k + 1)
+            if encode == false {
+                v = vb.choose(vb.convert(res, "i8", "i1"), v, vb.zero("v2i64"))
+            }
+            vb.store(v, vb.after(to, k * 16))
+            k++
+        }
+        return res
+    }
+
+    // reduce — all the values into one. The sums and the products may take them in any order, the
+    // least and the greatest assume that none is a NaN.
+    static pointer reduce(const VectorBuilder vb, const LLVM llvm, const string n, const List<string> t,
+            const List<pointer> a) {
+        string how = str.substring(n, 7, 11)
+        pointer all = a.get(a.size() - 1)
+        pointer v = 0
+        if a.size() == 2 {
+            v = vb.call2("vector.reduce.{how}", vb.typeOf(all), a.get(0), all)
+            llvm.setFastMath(v, 1)
+        } else {
+            v = vb.call1("vector.reduce.{how}", vb.typeOf(all), all)
+            llvm.setFastMath(v, 2)
+        }
+        return v
+    }
+
+    static pointer other(const VectorBuilder vb, const string n, const List<string> t, const List<pointer> a) {
+        string r = t.get(0)
+        if str.startsWith(n, "undef") {
+            return vb.zero(r)
+        }
+        if str.startsWith(n, "cvtmask2") {
+            return vb.spread(vb.mask(a.get(0), VectorBuilder.count(r)), r)
+        }
+        if str.startsWith(n, "cvt") && str.contains(n, "2mask") {
+            string of = t.get(1)
+            return vb.bits(vb.compare("lt", of, a.get(0), vb.zero(of)), VectorBuilder.count(of))
+        }
+        if str.startsWith(n, "pmuldq") || str.startsWith(n, "pmuludq") {
+            // the low 32 bits of each 64
+            pointer l = vb.cast(a.get(0), r)
+            pointer m = vb.cast(a.get(1), r)
+            string u = str.replace(r, "i", "u")
+            if str.startsWith(n, "pmuludq") {
+                pointer low = vb.every(r, 4294967295)
+                return vb.of2("mul", r, vb.of2("and", r, l, low), vb.of2("and", r, m, low))
+            }
+            pointer half = vb.every(r, 32)
+            return vb.of2("mul", r, vb.of2("shr", r, vb.of2("shl", u, l, half), half),
+                    vb.of2("shr", r, vb.of2("shl", u, m, half), half))
+        }
+        if str.startsWith(n, "tzcnt") {
+            return vb.call2("cttz", vb.type(r), a.get(0), vb.number("i1", 0))
+        }
+        if str.startsWith(n, "lzcnt") {
+            return vb.call2("ctlz", vb.type(r), a.get(0), vb.number("i1", 0))
+        }
+        if str.startsWith(n, "rdseed") {
+            string bits = str.substring(n, 6, 8)
+            pointer both = vb.call0("x86.rdseed.{bits}")
+            vb.store(vb.field(both, 0), a.get(0))
+            return vb.field(both, 1)
+        }
+        if str.equals(n, "rdtscp") {
+            pointer both = vb.call0("x86.rdtscp")
+            vb.store(vb.field(both, 1), a.get(0))
+            return vb.field(both, 0)
+        }
+        if str.equals(n, "stmxcsr") || str.equals(n, "ldmxcsr") {
+            // the instructions take it in memory
+            pointer slot = vb.room("i32")
+            if str.equals(n, "ldmxcsr") {
+                vb.store(a.get(0), slot)
+                return vb.call1("x86.sse.ldmxcsr", 0, slot)
+            }
+            vb.call1("x86.sse.stmxcsr", 0, slot)
+            return vb.load("i32", slot)
+        }
+        if str.startsWith(n, "movnts") {
+            pointer st = vb.store(vb.get(a.get(1), vb.number("i32", 0)), a.get(0))
+            vb.passing(st, 1)
+            return st
+        }
+        return 0
+    }
+}

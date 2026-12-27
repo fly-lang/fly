@@ -99,6 +99,12 @@ if (-not (Select-String -Path $pkgFile -Pattern "return `"$rootVersion`"" -Quiet
 Write-Host "stage1: fly build --profile $FLY_PROFILE --target std --out-dir $OUT --force (the stage-1 fly)"
 & (Resolve-Path "$OUT/fly.exe").Path build --profile $FLY_PROFILE --target std --out-dir $absOut --force
 if ($LASTEXITCODE -ne 0) { Write-Host "error: fly build --target std failed (exit $LASTEXITCODE)"; exit 1 }
+# fly.arch.x86, the instructions of an x86 processor (std/arch/Manifest.fly): built by
+# the stage-1 fly, since the seed does not know its building blocks (fly-lang/fly#608).
+$archFly = (Resolve-Path "$OUT/fly.exe").Path
+Push-Location std/arch
+try { & $archFly build --profile $FLY_PROFILE --out-dir $absOut } finally { Pop-Location }
+if ($LASTEXITCODE -ne 0) { Write-Host "error: fly build of std/arch failed (exit $LASTEXITCODE)"; exit 1 }
 
 # -- the stage-1 suites, bottom-up (runtime -> std -> compiler) ---------------------
 # No $env:FLY override: at STAGE=1 the test scripts default to

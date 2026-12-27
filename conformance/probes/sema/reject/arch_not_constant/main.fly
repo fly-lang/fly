@@ -1,0 +1,7 @@
+import fly.arch.x86
+
+void main() {
+    int n = 3
+    x86.__m128i v = x86._mm_setr_epi32(1, 2, 3, 4)
+    v = x86._mm_shuffle_epi32(v, n)
+}

@@ -1,0 +1,554 @@
+namespace fly.compiler.codegen
+
+import llvm.api.*
+import fly.data.List
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// VectorBuilder — the instructions on several values at once, for the functions of
+// `fly.llvm.<family>` and `fly.llvm.vec` (fly-lang/fly#608). A type is named as LLVM writes
+// it: `v4f64` for four values of 64 bits, `f64`, `i32`, `ptr`; `u32` is an `i32` whose
+// comparisons and conversions take no sign.
+//
+// A mask of the processor is an integer with a bit for each value, `i8` when there are
+// fewer than 8; LLVM's is a vector of `i1`: `mask` and `bits` go from one to the other.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// Made for the code of one call.
+public class VectorBuilder {
+
+    CodeGenExpr cge
+    LLVM llvm
+    pointer b
+    pointer ctx
+
+    public VectorBuilder(const CodeGenExpr cge) {
+        this.cge = cge
+        this.llvm = cge.getLLVM()
+        this.b = cge.getBuilder()
+        this.ctx = cge.getCgm().getCtx()
+    }
+
+    // builder — where the instructions go.
+    public pointer builder() {
+        return this.b
+    }
+
+    // isVector — is `t` the name of several values?
+    public static bool isVector(const string t) {
+        return str.len(t) > 2 && str.byteAt(t, 0) == 118 && str.byteAt(t, 1) >= 48 && str.byteAt(t, 1) <= 57
+    }
+
+    // split — of `v4f64` how many values and the name of one; of `f64` 1 and itself.
+    public static int, string split(const string t) {
+        if VectorBuilder.isVector(t) == false {
+            return 1, t
+        }
+        int i = 1
+        int n = 0
+        while str.byteAt(t, i) >= 48 && str.byteAt(t, i) <= 57 {
+            n = n * 10 + (int)str.byteAt(t, i) - 48
+            i++
+        }
+        return n, str.substring(t, i, str.len(t))
+    }
+
+    public static int count(const string t) {
+        int n = 0
+        n, _ = VectorBuilder.split(t)
+        return n
+    }
+
+    public static string element(const string t) {
+        string e = ""
+        _, e = VectorBuilder.split(t)
+        return e
+    }
+
+    // bitsOf — how wide one value of `t` is.
+    public static int bitsOf(const string t) {
+        string e = VectorBuilder.element(t)
+        int i = 1
+        if str.startsWith(e, "bf") {
+            i = 2
+        }
+        return str.toInt(str.substring(e, i, str.len(e)))
+    }
+
+    public static bool isFloat(const string t) {
+        string e = VectorBuilder.element(t)
+        return str.startsWith(e, "f") || str.startsWith(e, "bf")
+    }
+
+    public static bool isUnsigned(const string t) {
+        return str.startsWith(VectorBuilder.element(t), "u")
+    }
+
+    // type — the type named `t`.
+    public pointer type(const string t) {
+        int n = 0
+        string e = ""
+        n, e = VectorBuilder.split(t)
+        pointer ty = 0
+        if str.equals(e, "f64") {
+            this.llvm.doubleTypeInContext(this.ctx, ty)
+        } elsif str.equals(e, "f32") {
+            this.llvm.floatTypeInContext(this.ctx, ty)
+        } elsif str.equals(e, "f16") {
+            this.llvm.halfTypeInContext(this.ctx, ty)
+        } elsif str.equals(e, "bf16") {
+            this.llvm.bfloatTypeInContext(this.ctx, ty)
+        } elsif str.equals(e, "ptr") {
+            ty = this.cge.ptrType()
+        } else {
+            this.llvm.intTypeInContext(this.ctx, VectorBuilder.bitsOf(t), ty)
+        }
+        if VectorBuilder.isVector(t) == false {
+            return ty
+        }
+        pointer vec = 0
+        this.llvm.vectorType(ty, n, vec)
+        return vec
+    }
+
+    public pointer typeOf(const pointer v) {
+        pointer ty = 0
+        this.llvm.typeOf(v, ty)
+        return ty
+    }
+
+    public pointer zero(const string t) {
+        pointer v = 0
+        this.llvm.constNull(this.type(t), v)
+        return v
+    }
+
+    // number — `n` as an integer of the type named `t`.
+    public pointer number(const string t, const long n) {
+        pointer v = 0
+        this.llvm.constInt(this.type(t), n, true, v)
+        return v
+    }
+
+    // every — `n` in each value of the vector of integers named `t`.
+    public pointer every(const string t, const long n) {
+        pointer one = this.number(VectorBuilder.element(t), n)
+        List<pointer> all = new List<pointer>()
+        int i = 0
+        while i < VectorBuilder.count(t) {
+            all.add(one)
+            i++
+        }
+        pointer v = this.constants(all)
+        delete all
+        return v
+    }
+
+    pointer constants(const List<pointer> vals) {
+        CodeGenLLVM cg = this.cge.getCgm().getCg()
+        pointer buf = cg.packAddrs(vals)
+        pointer v = 0
+        this.llvm.constVector(buf, (int)vals.size(), v)
+        cg.freeBuf(buf, (int)vals.size())
+        return v
+    }
+
+    // cast — the same bits as a value of the type named `t`.
+    public pointer cast(const pointer v, const string t) {
+        pointer r = 0
+        this.llvm.buildBitCast(this.b, v, this.type(t), "", r)
+        return r
+    }
+
+    // room — a place in memory for a value of the type named `t`.
+    public pointer room(const string t) {
+        pointer slot = 0
+        this.llvm.buildAlloca(this.b, this.type(t), "", slot)
+        return slot
+    }
+
+    // load, store — whole and at any address.
+    public pointer load(const string t, const pointer at) {
+        pointer v = 0
+        this.llvm.buildLoad2(this.b, this.type(t), at, "", v)
+        this.llvm.setAlignment(v, 1)
+        return v
+    }
+
+    public pointer store(const pointer v, const pointer at) {
+        pointer st = 0
+        this.llvm.buildStoreOut(this.b, v, at, st)
+        this.llvm.setAlignment(st, 1)
+        return st
+    }
+
+    // passing — the store `st` leaves the caches alone.
+    public void passing(const pointer st, const int align) {
+        this.llvm.setAlignment(st, align)
+        List<pointer> one = new List<pointer>()
+        pointer md = 0
+        this.llvm.valueAsMetadata(this.number("i32", 1), md)
+        one.add(md)
+        CodeGenLLVM cg = this.cge.getCgm().getCg()
+        pointer buf = cg.packAddrs(one)
+        pointer node = this.llvm.mdNode(this.ctx, buf, 1)
+        cg.freeBuf(buf, 1)
+        delete one
+        this.llvm.setMetadata(st, this.llvm.mdKind(this.ctx, "nontemporal"),
+                this.llvm.mdValue(this.ctx, node))
+    }
+
+    // after — the address `bytes` after `at`.
+    public pointer after(const pointer at, const int bytes) {
+        pointer whole = 0
+        this.llvm.buildPtrToInt(this.b, at, this.type("i64"), "", whole)
+        pointer sum = 0
+        this.llvm.buildAdd(this.b, whole, this.number("i64", bytes), "", sum)
+        pointer v = 0
+        this.llvm.buildIntToPtr(this.b, sum, this.cge.ptrType(), "", v)
+        return v
+    }
+
+    public pointer field(const pointer v, const int i) {
+        pointer r = 0
+        this.llvm.buildExtractValue(this.b, v, i, "", r)
+        return r
+    }
+
+    public pointer get(const pointer v, const pointer index) {
+        pointer r = 0
+        this.llvm.buildExtractElement(this.b, v, index, "", r)
+        return r
+    }
+
+    public pointer put(const pointer v, const pointer one, const pointer index) {
+        pointer r = 0
+        this.llvm.buildInsertElement(this.b, v, one, index, "", r)
+        return r
+    }
+
+    public pointer choose(const pointer when, const pointer yes, const pointer no) {
+        pointer r = 0
+        this.llvm.buildSelect(this.b, when, yes, no, "", r)
+        return r
+    }
+
+    // shuffle — the values of `one` and then of `two` that `pick` numbers; any value where it
+    // is -1.
+    public pointer shuffle(const pointer one, const pointer two, const List<int> pick) {
+        List<pointer> all = new List<pointer>()
+        for p in pick {
+            if p < 0 {
+                pointer any = 0
+                this.llvm.getUndef(this.type("i32"), any)
+                all.add(any)
+            } else {
+                all.add(this.number("i32", p))
+            }
+        }
+        pointer r = 0
+        this.llvm.buildShuffleVector(this.b, one, two, this.constants(all), "", r)
+        delete all
+        return r
+    }
+
+    // first — the first `n` values of `v`.
+    public pointer first(const pointer v, const int n) {
+        List<int> pick = new List<int>()
+        int i = 0
+        while i < n {
+            pick.add(i)
+            i++
+        }
+        pointer r = this.shuffle(v, v, pick)
+        delete pick
+        return r
+    }
+
+    // mask — the mask `k`, an integer, for `n` values.
+    public pointer mask(const pointer k, const int n) {
+        int all = n
+        if n < 8 {
+            all = 8
+        }
+        pointer v = this.cast(k, "v{all}i1")
+        if n < 8 {
+            return this.first(v, n)
+        }
+        return v
+    }
+
+    // bits — the integer of the mask `m`, a vector of `n` values of one bit.
+    public pointer bits(const pointer m, const int n) {
+        pointer v = m
+        int all = n
+        if n < 8 {
+            all = 8
+            List<int> pick = new List<int>()
+            int i = 0
+            while i < 8 {
+                if i < n {
+                    pick.add(i)
+                } else {
+                    pick.add(n + i % n)
+                }
+                i++
+            }
+            v = this.shuffle(m, this.zero("v{n}i1"), pick)
+            delete pick
+        }
+        return this.cast(v, "i{all}")
+    }
+
+    // compare — for each value of the type named `t` whether `op` holds, `eq`, `lt`…, as `i1`.
+    // Of numbers with a point none holds of a NaN but `ne`.
+    public pointer compare(const string op, const string t, const pointer l, const pointer r) {
+        string names = "eq;ne;gt;ge;lt;le;"
+        int at = 0
+        bool _ok = false
+        _ok, at = str.find(names, "{op};")
+        int k = at / 3
+        pointer v = 0
+        if VectorBuilder.isFloat(t) {
+            int[] real = {1, 14, 2, 3, 4, 5}
+            this.llvm.buildFCmp(this.b, real[k], l, r, "", v)
+            return v
+        }
+        int pred = 32 + k
+        if k > 1 && VectorBuilder.isUnsigned(t) == false {
+            pred += 4
+        }
+        this.llvm.buildICmp(this.b, pred, l, r, "", v)
+        return v
+    }
+
+    // spread — `m`, of `i1`, as values of the type named `t` with all their bits set or none.
+    public pointer spread(const pointer m, const string t) {
+        pointer v = 0
+        this.llvm.buildSExt(this.b, m, this.type("v{VectorBuilder.count(t)}i{VectorBuilder.bitsOf(t)}"), "", v)
+        if VectorBuilder.isFloat(t) {
+            return this.cast(v, t)
+        }
+        return v
+    }
+
+    // call — the function of LLVM called `name`, "llvm." left out. `types` are the ones it is
+    // made for, none for one that has a single version. An argument of the same bits as its
+    // parameter is made one: a mask, a vector of other values.
+    public pointer call(const string name, const List<pointer> types, const List<pointer> args) {
+        CodeGenModule cgm = this.cge.getCgm()
+        CodeGenLLVM cg = cgm.getCg()
+        int id = 0
+        this.llvm.intrinsicId("llvm.{name}", id)
+        if id == 0 {
+            return 0
+        }
+        pointer buf = cg.packAddrs(types)
+        pointer fn = 0
+        this.llvm.intrinsicDeclaration(cgm.getModule(), id, buf, (int)types.size(), fn)
+        cg.freeBuf(buf, (int)types.size())
+        pointer fnTy = 0
+        this.llvm.functionTypeOf(fn, fnTy)
+        List<pointer> vals = new List<pointer>()
+        int i = 0
+        while i < args.size() {
+            pointer p = 0
+            this.llvm.getParam(fn, i, p)
+            vals.add(this.fit(args.get(i), this.typeOf(p)))
+            i++
+        }
+        pointer v = 0
+        cg.buildCallN(this.b, fnTy, fn, vals, "", v)
+        delete vals
+        return v
+    }
+
+    // fit — `v` as a value of the type `ty`: as it is, its bits, or the mask they are.
+    public pointer fit(const pointer v, const pointer ty) {
+        pointer has = this.typeOf(v)
+        if has == ty {
+            return v
+        }
+        if this.llvm.typeKind(ty) == 13 && this.llvm.typeKind(has) == 8 {
+            pointer e = 0
+            this.llvm.elementType(ty, e)
+            if e == this.type("i1") {
+                return this.mask(v, this.llvm.vectorSize(ty))
+            }
+        }
+        if this.llvm.typeKind(ty) == 8 && this.llvm.typeKind(has) == 13 {
+            pointer e = 0
+            this.llvm.elementType(has, e)
+            if e == this.type("i1") {
+                return this.bits(v, this.llvm.vectorSize(has))
+            }
+        }
+        if this.llvm.typeKind(ty) == 8 && this.llvm.typeKind(has) == 8 {
+            pointer whole = 0
+            if this.llvm.intTypeWidth(ty) < this.llvm.intTypeWidth(has) {
+                this.llvm.buildTrunc(this.b, v, ty, "", whole)
+            } else {
+                this.llvm.buildSExt(this.b, v, ty, "", whole)
+            }
+            return whole
+        }
+        pointer r = 0
+        if this.llvm.typeKind(has) == 12 {
+            this.llvm.buildPtrToInt(this.b, v, ty, "", r)
+        } elsif this.llvm.typeKind(ty) == 12 {
+            this.llvm.buildIntToPtr(this.b, v, ty, "", r)
+        } else {
+            this.llvm.buildBitCast(this.b, v, ty, "", r)
+        }
+        return r
+    }
+
+    // call0, call1… — `call` for arguments given one by one; `ty` 0 for a function that has a
+    // single version.
+    public pointer call0(const string name) {
+        List<pointer> none = new List<pointer>()
+        pointer v = this.call(name, none, none)
+        delete none
+        return v
+    }
+
+    public pointer call1(const string name, const pointer ty, const pointer a) {
+        return this.callOf(name, ty, a, 0, 0)
+    }
+
+    public pointer call2(const string name, const pointer ty, const pointer a, const pointer c) {
+        return this.callOf(name, ty, a, c, 0)
+    }
+
+    public pointer call3(const string name, const pointer ty, const pointer a, const pointer c, const pointer d) {
+        return this.callOf(name, ty, a, c, d)
+    }
+
+    pointer callOf(const string name, const pointer ty, const pointer a, const pointer c, const pointer d) {
+        List<pointer> types = new List<pointer>()
+        if ty != 0 {
+            types.add(ty)
+        }
+        List<pointer> args = new List<pointer>()
+        args.add(a)
+        if c != 0 {
+            args.add(c)
+        }
+        if d != 0 {
+            args.add(d)
+        }
+        pointer v = this.call(name, types, args)
+        delete types
+        delete args
+        return v
+    }
+
+    // maskedLoad, maskedStore — only the values whose bit is set in `m`, of `i1`.
+    public pointer maskedLoad(const pointer at, const pointer m, const pointer other) {
+        List<pointer> types = new List<pointer>()
+        types.add(this.typeOf(other))
+        types.add(this.cge.ptrType())
+        List<pointer> args = new List<pointer>()
+        args.add(at)
+        args.add(m)
+        args.add(other)
+        pointer v = this.call("masked.load", types, args)
+        delete types
+        delete args
+        return v
+    }
+
+    public pointer maskedStore(const pointer v, const pointer at, const pointer m) {
+        List<pointer> types = new List<pointer>()
+        types.add(this.typeOf(v))
+        types.add(this.cge.ptrType())
+        List<pointer> args = new List<pointer>()
+        args.add(v)
+        args.add(at)
+        args.add(m)
+        pointer r = this.call("masked.store", types, args)
+        delete types
+        delete args
+        return r
+    }
+
+    // convert — the values of `v`, of the type named `from`, as the type named `to`.
+    public pointer convert(const pointer v, const string from, const string to) {
+        pointer ty = this.type(to)
+        pointer r = 0
+        bool rf = VectorBuilder.isFloat(from)
+        bool rt = VectorBuilder.isFloat(to)
+        int bf = VectorBuilder.bitsOf(from)
+        int bt = VectorBuilder.bitsOf(to)
+        if rf && rt {
+            if bf < bt {
+                this.llvm.buildFPExt(this.b, v, ty, "", r)
+            } else {
+                this.llvm.buildFPTrunc(this.b, v, ty, "", r)
+            }
+        } elsif rf {
+            if VectorBuilder.isUnsigned(to) {
+                this.llvm.buildFPToUI(this.b, v, ty, "", r)
+            } else {
+                this.llvm.buildFPToSI(this.b, v, ty, "", r)
+            }
+        } elsif rt {
+            if VectorBuilder.isUnsigned(from) {
+                this.llvm.buildUIToFP(this.b, v, ty, "", r)
+            } else {
+                this.llvm.buildSIToFP(this.b, v, ty, "", r)
+            }
+        } elsif bf > bt {
+            this.llvm.buildTrunc(this.b, v, ty, "", r)
+        } elsif bf == bt {
+            r = v
+        } elsif VectorBuilder.isUnsigned(from) {
+            this.llvm.buildZExt(this.b, v, ty, "", r)
+        } else {
+            this.llvm.buildSExt(this.b, v, ty, "", r)
+        }
+        return r
+    }
+
+    // of2 — an operation on two values of the type named `t`: `add`, `shl`… 0 when it is none.
+    public pointer of2(const string op, const string t, const pointer l, const pointer r) {
+        bool real = VectorBuilder.isFloat(t)
+        bool plain = VectorBuilder.isUnsigned(t)
+        LLVM ll = this.llvm
+        pointer v = 0
+        if str.equals(op, "add") {
+            if real {
+                ll.buildFAdd(this.b, l, r, "", v)
+            } else {
+                ll.buildAdd(this.b, l, r, "", v)
+            }
+        } elsif str.equals(op, "sub") {
+            if real {
+                ll.buildFSub(this.b, l, r, "", v)
+            } else {
+                ll.buildSub(this.b, l, r, "", v)
+            }
+        } elsif str.equals(op, "mul") {
+            if real {
+                ll.buildFMul(this.b, l, r, "", v)
+            } else {
+                ll.buildMul(this.b, l, r, "", v)
+            }
+        } elsif str.equals(op, "div") && real {
+            ll.buildFDiv(this.b, l, r, "", v)
+        } elsif str.equals(op, "and") {
+            ll.buildAnd(this.b, l, r, "", v)
+        } elsif str.equals(op, "or") {
+            ll.buildOr(this.b, l, r, "", v)
+        } elsif str.equals(op, "xor") {
+            ll.buildXor(this.b, l, r, "", v)
+        } elsif str.equals(op, "shl") {
+            ll.buildShl(this.b, l, r, "", v)
+        } elsif str.equals(op, "shr") && plain {
+            ll.buildLShr(this.b, l, r, "", v)
+        } elsif str.equals(op, "shr") {
+            ll.buildAShr(this.b, l, r, "", v)
+        }
+        return v
+    }
+}

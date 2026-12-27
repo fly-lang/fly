@@ -23,6 +23,17 @@ void main() {
     if Store.LIMIT != 50 {
         fail 2, "a constant static field of the library"
     }
+    // its value is known here, where a constant is asked for (fly-lang/fly#608)
+    switch Store.opened + 49 {
+        case Store.LIMIT: {
+        }
+        default: {
+            fail 23, "a constant of the library is a label"
+        }
+    }
+    if Store.LOWEST != 0 - 3 || Store.HALF != 0.5 || Store.OPEN == false || Store.TOP != 18446744073709551615 {
+        fail 24, "the constants of the library"
+    }
     if Mine.twice != 80 {
         fail 4, "the program's initializer reads the library's field"
     }

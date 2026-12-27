@@ -1,0 +1,119 @@
+namespace fly.compiler.target
+
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ProcessorFunction — the functions that are one instruction, or a few, of a processor
+// (fly-lang/fly#608): a table for each family, in <family>Functions.fly. A row is
+//
+//   name|llvm|types|features
+//
+//   name      as Clang calls it, `__builtin_ia32_pshufb128`; empty for a function of LLVM
+//             that Clang reaches only from code of its own;
+//   llvm      the function of LLVM, without `llvm.`: `x86.ssse3.pshuf.b.128`; empty when
+//             Clang makes the function out of ordinary operations;
+//   types     `v16i8(v16i8,v16i8)`: the result, then the arguments. `v16i8` is sixteen
+//             values of 8 bits, `nxv` one whose length only the processor knows; `!` after
+//             an argument says that it is a constant; two results are joined by `+`. A
+//             function with several versions has `same`, `anyvec`, `anyint`, `anyfloat`;
+//   features  what the processor must have, as LLVM writes it: `ssse3`; `,` is "and", `|`
+//             is "or". Empty when every processor of the family has it, or when only LLVM
+//             knows: a row with no name.
+//
+// A table is one text: nothing of it is built until a program asks for a function.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// One row of a table.
+public struct ProcessorFunction {
+    string name
+    string llvm
+    string types
+    string features
+}
+
+// The table of the family of `a`; empty for an architecture that has none.
+public string processorFunctions(const Arch a) {
+    if a == Arch.X86 || a == Arch.X86_64 {
+        return x86Functions()
+    } elsif a == Arch.AARCH64 || a == Arch.AARCH64_BE {
+        return aarch64Functions()
+    } elsif a == Arch.ARM || a == Arch.ARMEB {
+        return armFunctions()
+    } elsif a == Arch.MIPS || a == Arch.MIPSEL || a == Arch.MIPS64 || a == Arch.MIPS64EL {
+        return mipsFunctions()
+    } elsif a == Arch.PPC || a == Arch.PPC64 || a == Arch.PPC64LE {
+        return ppcFunctions()
+    } elsif a == Arch.RISCV32 || a == Arch.RISCV64 {
+        return riscvFunctions()
+    } elsif a == Arch.SYSTEMZ {
+        return systemzFunctions()
+    } elsif a == Arch.WASM32 || a == Arch.WASM64 {
+        return wasmFunctions()
+    } elsif a == Arch.BPFEL || a == Arch.BPFEB {
+        return bpfFunctions()
+    } elsif a == Arch.NVPTX || a == Arch.NVPTX64 {
+        return nvptxFunctions()
+    } elsif a == Arch.AMDGCN || a == Arch.R600 {
+        return amdgpuFunctions()
+    } elsif a == Arch.HEXAGON {
+        return hexagonFunctions()
+    } elsif a == Arch.VE {
+        return veFunctions()
+    } elsif a == Arch.XCORE {
+        return xcoreFunctions()
+    }
+    return ""
+}
+
+// The row `line` of a table. The features are the rest of the line: they may hold a `|`.
+public ProcessorFunction processorFunctionRow(const string line) {
+    ProcessorFunction f
+    bool found = false
+    int first = 0
+    int second = 0
+    int third = 0
+    found, first = str.find(line, "|")
+    if found {
+        found, second = str.findFrom(line, "|", first + 1)
+    }
+    if found {
+        found, third = str.findFrom(line, "|", second + 1)
+    }
+    if found == false {
+        return f
+    }
+    f.name = str.substring(line, 0, first)
+    f.llvm = str.substring(line, first + 1, second)
+    f.types = str.substring(line, second + 1, third)
+    f.features = str.substring(line, third + 1, str.len(line))
+    return f
+}
+
+// The function Clang calls `name` on `a`: false when the family has none of that name.
+public bool, ProcessorFunction processorFunctionFind(const Arch a, const string name) {
+    ProcessorFunction f
+    if str.isEmpty(name) {
+        return false, f
+    }
+    string table = processorFunctions(a)
+    bool found = false
+    int at = 0
+    found, at = str.find(table, "\n{name}|")
+    if found == false {
+        return false, f
+    }
+    int end = 0
+    _, end = str.findFrom(table, "\n", at + 1)
+    f = processorFunctionRow(str.substring(table, at + 1, end))
+    return true, f
+}
+
+// processorKnows — can a program ask an x86-64 processor whether it has the feature `name`
+// (`avx2`, x86Processor)?
+public bool processorKnows(const string name) {
+    if str.isEmpty(name) || str.contains(name, "|") {
+        return false
+    }
+    string rows = "\n{x86Processor()}"
+    return str.contains(rows, "\n{name}|") && str.contains(rows, "\n{name}|-2|") == false
+}

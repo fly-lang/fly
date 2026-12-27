@@ -169,6 +169,7 @@ public class ParserClass {
         if opens {
             List<ASTParam> params = p.parseParams()
             int msm = p.parseSigMods()
+            string needs = p.getSigNeeds()
             ASTBlockStmt mbody = null
             p.beginBody()
             if p.curIsPunct("\{") {
@@ -176,6 +177,7 @@ public class ParserClass {
             }
             ASTMethod meth = ASTBuilder.CreateClassMethod(loc, c, nm, mmods, params, mbody)
             meth.setSigMods(msm)
+            meth.setNeeds(needs)
             p.endBody(meth)
             // where it ends: a generic method is shipped whole in a header
             // (HeaderGen.sliceDecl, fly-lang/fly#385)

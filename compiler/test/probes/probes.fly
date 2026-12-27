@@ -82,8 +82,13 @@ string flyUnderTest() {
 // probe with an optimized-only.txt needs the optimized compiler a release ships
 // (stage 2 and later, -O2): stage 1's is built by the seed at -O0, with stack
 // frames several times larger, and runs out of its stack below the nesting
-// limits that probe stands at (fly-lang/fly#341).
+// limits that probe stands at (fly-lang/fly#341). One with an x86-only.txt needs
+// `fly.arch.x86`, which only the toolchains for x86-64 have (fly-lang/fly#608).
 string optimizedOnly(const string src) {
+    string x86 = path.join(src, "x86-only.txt")
+    if fs.exists(x86) && (str.equals(env.osname(), "macos") || str.equals(env.arch(), "aarch64")) {
+        return str.trim(readText(x86))
+    }
     string marker = path.join(src, "optimized-only.txt")
     if fs.exists(marker) == false {
         return ""

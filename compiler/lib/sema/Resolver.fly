@@ -1290,6 +1290,11 @@ public class Resolver : ASTVisitor {
         int bi = 0
         while bi < bodies.size() {
             SemaFunctionBase fb = bodies.get(bi)
+            // its instances have the body (fly-lang/fly#608)
+            if fb.asFunction() != null && fb.asFunction().isFixed() {
+                bi = bi + 1
+                continue
+            }
             // the body a header ships for a plain function (fly-lang/fly#567)
             bool shipped = fb.isFromHeader() && fb.asFunction() != null && fb.getAST().getBody() != null
             if shipped {

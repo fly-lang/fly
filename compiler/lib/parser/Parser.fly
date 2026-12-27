@@ -122,6 +122,7 @@ public DiagID punctDiag(const string p) {
 // methods below then return what they have, null included, and every loop ends on `hadErr`.
 public class Parser {
     bool header         // the text is a header: it starts with `// fly-abi` (HeaderGen)
+    string sigNeeds     // what the `needs` of the last parseSigMods says
     Lexer lx
     SourceManager sm
     Token cur
@@ -130,6 +131,7 @@ public class Parser {
     List<Token> probed       // what a declaration probe has read so far (probeNext/probeRestore)
     List<ASTReturnStmt> bodyReturns   // every `return` in the body being parsed
     List<string> bodyLocals           // every local name declared in that body
+    string bodyFixed                  // what it gives to `fixed`: `,imm=0-255,` (fly-lang/fly#608)
     bool probeFirst                   // lambdaTok: nxt not read yet (fly-lang/fly#377)
     // Every block parsed, in order, for `fly fmt` (which needs where each block
     // and each of its statements starts). Off unless asked for: compiling never
@@ -188,6 +190,7 @@ public class Parser {
         this.keptPool = null
         this.lx = new Lexer(src)
         this.header = this.isHeaderText(src)
+        this.sigNeeds = ""
         this.sm = new SourceManager("<input>", src)     // in the pool: the locations point at it
         this.lx.setSourceManager(this.sm)   // before the first next(): every token is tagged
         this.sink = new StoringDiagnosticConsumer()
@@ -1243,6 +1246,14 @@ public class Parser {
         this.bodyReturns = new List<ASTReturnStmt>()
         delete this.bodyLocals
         this.bodyLocals = new List<string>()
+        this.bodyFixed = ""
+    }
+    // noteFixed — the body has the call `fixed(imm, "0-255")`: of `name`, that `takes` these numbers.
+    public void noteFixed(const string name, const string takes) {
+        if str.isEmpty(this.bodyFixed) {
+            this.bodyFixed = ","
+        }
+        this.bodyFixed += "{name}={takes},"
     }
     // Gives `f` what was collected since `beginBody`, and starts the lists again. With a null `f`
     // nothing happens, and the lists stay.
@@ -1260,6 +1271,7 @@ public class Parser {
             f.addLocalName(this.bodyLocals.get(j))
             j = j + 1
         }
+        f.setFixed(this.bodyFixed)
         this.beginBody()
     }
 
@@ -2095,17 +2107,24 @@ public class Parser {
         return false
     }
 
+    // getSigNeeds — what the `needs` the last parseSigMods read says, "" when none.
+    public string getSigNeeds() {
+        return this.sigNeeds
+    }
+
     // parseSigMods — the modifiers written after the `)` of a function's or a
     // method's parameters, in any order: `nofail` (fly-lang/fly#317), `wipe`
     // (fly-lang/fly#429) and `wait` (fly-lang/fly#433): the sum of 1 `nofail`,
     // 2 `wipe`, 4 `wait` (ASTFunction.setSigMods). A word written twice is left
     // for the caller, which then expects the body. A header may also say `keeps`
-    // (fly-lang/fly#501), 8: the compiler writes it, a source cannot.
+    // (fly-lang/fly#501), 8: the compiler writes it, a source cannot; and
+    // `needs "avx"` (fly-lang/fly#608), kept in sigNeeds.
     public int parseSigMods() {
         bool sawNofail = false
         bool sawWipe = false
         bool sawWait = false
         bool sawKeeps = false
+        this.sigNeeds = ""
         bool go = true
         while go {
             if sawNofail == false && this.sigModHere("nofail") {
@@ -2120,6 +2139,11 @@ public class Parser {
             } elsif this.header && sawKeeps == false && this.sigModHere("keeps") {
                 this.bump()
                 sawKeeps = true
+            } elsif this.header && str.isEmpty(this.sigNeeds) && this.curIsIdent() && this.curText() == "needs" &&
+                    this.nxt.kind == TokenKind.STRING {
+                this.bump()
+                this.sigNeeds = str.replace(this.curText(), "\"", "")
+                this.bump()
             } else {
                 go = false
             }
@@ -2271,6 +2295,7 @@ public class Parser {
         }
         List<ASTParam> params = this.parseParams()
         int fsm = this.parseSigMods()
+        string needs = this.sigNeeds
         ASTBlockStmt body = null
         this.beginBody()
         if this.curIsPunct("\{") {
@@ -2280,6 +2305,7 @@ public class Parser {
         this.endBody(f)
         f.setNameLoc(nloc)
         f.setSigMods(fsm)
+        f.setNeeds(needs)
         // A function ends where its body ends; a bodiless declaration keeps the
         // default (its own start), which yields an empty range rather than a wrong one.
         if body != null {

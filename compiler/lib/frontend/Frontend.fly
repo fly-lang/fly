@@ -52,6 +52,7 @@ public class Frontend {
     List<string> defaultNsKeys   // the directories of the default namespace, as fileKeys (empty = all)
     bool walkFailed       // a directory or an entry of a walk could not be read (reportUnreadable)
     string ownHeaderDir   // the --out-dir as a fileKey ("" without one): the headers this build writes
+    List<string> archRoots   // the library directories, while loadArchHeaders runs
     string toolchainDir   // the toolchain's lib dir as a fileKey ("" without one)
     List<Pool> pools      // the pools of the files this compile parsed and no cache keeps
     TextDiagnosticPrinter printer    // the Sema diagnostics on stderr
@@ -65,6 +66,7 @@ public class Frontend {
         this.defaultNsKeys = new List<string>()
         this.walkFailed = false
         this.ownHeaderDir = ""
+        this.archRoots = null
         this.toolchainDir = ""
         this.pools = new List<Pool>()
         this.printer = null
@@ -360,6 +362,7 @@ public class Frontend {
         this.entryDefs = this.topLevelNames(entryMods)
         List<ASTModule> mods = new List<ASTModule>()
         this.loadLibHeaders(fo, mods, entryNs)
+        this.loadArchHeaders(fo, entryMods, mods, entryNs)
         int emi = 0
         while emi < entryMods.size() {
             mods.add(entryMods.get(emi))
@@ -502,6 +505,8 @@ public class Frontend {
                 delete entryMods
                 return 1
             }
+            // what an `inline` function needs of the processor is in its header (fly-lang/fly#608)
+            cgm.spreadFeatures()
             // the non-public types the headers name, over the whole library: a
             // header declares the ones its file holds (fly-lang/fly#295); found
             // before the code (fly-lang/fly#364)
@@ -583,6 +588,7 @@ public class Frontend {
             }
         }
         // optimize (-O1..-O3) once, before the module is written in any form
+        cgm.stampFeatures(ti)
         string optErr = cgm.optimize(ti)
         if str.isEmpty(optErr) == false {
             diagReport(DiagID.optimization_failed, optErr)
@@ -729,6 +735,71 @@ public class Frontend {
             }
             di = di + 1
         }
+    }
+
+    // loadArchHeaders — the headers of `fly.arch.<processor>` and of its blocks in
+    // `fly.llvm.<processor>` (fly-lang/fly#608) declare thousands of functions few programs use,
+    // so the walk of the library leaves them out (onImport) and each is read here when a source,
+    // or a header read before, imports its namespace.
+    // From the toolchain's lib directory, or from the first -L one that has it.
+    public void loadArchHeaders(const FrontendOptions fo, const List<ASTModule> sources, List<ASTModule> mods,
+            const List<string> skipNs) {
+        this.archRoots = new List<string>()
+        if str.isEmpty(this.toolchainDir) == false {
+            this.archRoots.add(this.toolchainDir)
+        }
+        for k in 0..fo.libDirCount() - 1 {
+            if str.isEmpty(fo.libDirAt(k)) == false {
+                this.archRoots.add(fo.libDirAt(k))
+            }
+        }
+        List<string> done = new List<string>()
+        for m in sources {
+            this.archImports(m, mods, skipNs, done)
+        }
+        // a header read here adds itself to the list walked
+        int i = 0
+        while i < mods.size() {
+            this.archImports(mods.get(i), mods, skipNs, done)
+            i++
+        }
+        delete done
+        delete this.archRoots
+        this.archRoots = null
+    }
+
+    // archImports — reads the header of each such namespace `m` imports, unless it is in `done`.
+    void archImports(const ASTModule m, List<ASTModule> mods, const List<string> skipNs, List<string> done) {
+        for imp in m.getImports() {
+            string name = this.joinNames(imp.getNames())
+            if str.startsWith(name, "fly.arch.") == false && str.startsWith(name, "fly.llvm.") == false {
+                continue
+            }
+            // `import fly.arch.x86.__m256d` names something of the namespace
+            List<string> parts = str.split(name, ".")
+            string below = "fly/{parts.get(1)}/{parts.get(2)}.fly.h"
+            delete parts
+            if this.listHas(done, below) {
+                continue
+            }
+            done.add(below)
+            bool found = false
+            for root in this.archRoots {
+                string file = path.join(root, below)
+                if found == false && path.isFile(file) {
+                    found = true
+                    this.loadHeader(file, path.dirname(file), mods, skipNs)
+                }
+            }
+        }
+    }
+
+    // onImport — is `dir` one whose headers are read only when they are imported? In any library
+    // directory: one given with -L may be that of another toolchain, as in stage 3.
+    bool onImport(const string dir) {
+        string name = path.basename(dir)
+        return (str.equals(name, "arch") || str.equals(name, "llvm")) &&
+                str.equals(path.basename(path.dirname(dir)), "fly")
     }
 
     // startName — the symbol of the routine that starts library `lib`, made of
@@ -893,11 +964,140 @@ public class Frontend {
         return found
     }
 
+    // loadHeader — parse the header `full`, a file of the library directory `dir`, into `mods`: one
+    // module for each of its parts (loadHeadersFromDir).
+    void loadHeader(const string full, const string dir, List<ASTModule> mods, const List<string> skipNs) {
+        // A cache hit was parsed successfully when it was stored, so
+        // only a miss checks isSuccess — and only a miss reads the file.
+        List<ASTModule> parts = new List<ASTModule>()
+        bool older = false
+        if this.modCache != null {
+            this.modCache.lookupParts(full, parts)
+        }
+        if parts.size() == 0 {
+            string src = quiet.readStr(full)
+            older = HeaderGen.olderAbi(src)
+            // a header the compiler cannot place (Reference 13.2): one without
+            // its first line, which it would not read at all, or one of a later
+            // Fly, whose layout it does not know
+            int abi = HeaderGen.abiOf(src)
+            bool refused = false
+            if abi < 0 && HeaderGen.bridgeText(src) == false {
+                diagReport(DiagID.header_without_abi, full)
+                refused = true
+            } elsif abi > HeaderGen.abiVersion() {
+                diagReport(DiagID.header_newer_abi, full, "{abi}", "{HeaderGen.abiVersion()}")
+                refused = true
+            }
+            if refused {
+                this.walkFailed = true
+                delete parts
+                return
+            }
+            // one header holds the files of a namespace whose names meet
+            // (fly-lang/fly#411): each part is a module of its own, and the
+            // cache keeps them together when all of them parsed
+            List<string> texts = HeaderGen.headerParts(src)
+            List<ASTModule> fresh = new List<ASTModule>()
+            bool allParsed = true
+            int pk = 0
+            while pk < texts.size() {
+                string text = texts.get(pk)
+                if str.isEmpty(text) == false {
+                    Parser hp = new Parser(text)
+                    // The FULL path, not the bare entry name: a module's
+                    // name is the identity anything downstream uses to
+                    // reopen it. Registered as "str.fly.h" it could not be
+                    // found again — go-to-definition on a std symbol
+                    // silently did nothing, and header diagnostics reported
+                    // a name instead of a file.
+                    ASTModule parsed = hp.parseModule(full)
+                    hp.takeTree(parsed)
+                    // the file tag its name does not give (fly-lang/fly#403);
+                    // a cache hit keeps the one set here
+                    parsed.setFileTag(HeaderGen.fileMark(text))
+                    parsed.setStartSymbol(HeaderGen.partStart(text))
+                    fresh.add(parsed)
+                    if hp.isSuccess() {
+                        parts.add(parsed)
+                    } else {
+                        allParsed = false
+                    }
+                    delete hp
+                }
+                pk = pk + 1
+            }
+            if allParsed && this.modCache != null {
+                this.modCache.storeParts(full, fresh)
+            } else {
+                int fk = 0
+                while fk < fresh.size() {
+                    this.keepPool(fresh.get(fk))
+                    fk = fk + 1
+                }
+            }
+            delete fresh
+            delete texts
+        }
+        int hk = 0
+        while hk < parts.size() {
+            ASTModule hm = parts.get(hk)
+            // skip a header whose namespace is built from source (--lib entry)
+            ASTNameSpace hns = hm.getNameSpace()
+            string hnsStr = ""
+            if hns != null {
+                hnsStr = this.joinNames(hns.getNames())
+            }
+            // A header of a namespace the entry sources also build is dropped only
+            // when it declares something they define (the collision). Another
+            // module of that namespace keeps it: the TLS stub (namespace
+            // fly.runtime) needs runtime.fly.h, or fly.runtime.mem_alloc is missing
+            // from the generic List bodies a std header pulls in. Without
+            // entryDefs (the language server) the whole namespace is dropped.
+            bool skip = this.listHas(skipNs, hnsStr)
+            if skip && this.entryDefs != null && this.declaresAny(hm, this.entryDefs) == false {
+                skip = false
+            }
+            // Only this build's output directory holds headers of these very
+            // sources (an earlier build of them, or a sibling target such as the
+            // TLS stub next to its backend), and the toolchain's lib dir those of
+            // the toolchain Fly is rebuilding (no other package declares fly.*,
+            // fly-lang/fly#415). A colliding header of any other directory
+            // belongs to another library: it is kept, and the Resolver reports
+            // its functions as second definitions (fly-lang/fly#418).
+            if skip && this.entryDefs != null && this.ownHeaders(dir) == false {
+                skip = false
+                hm.setDefinesAgain(true)
+            }
+            // A header of another layout or convention
+            // (HeaderGen.olderAbi) that is used: refused. The runtime's and the
+            // intrinsics' are exempt: the runtime never builds a string (it only
+            // reads the bytes), and at stage 1 it is always the seed's.
+            // A part that declares nothing (a file of private names) passes
+            // no value.
+            if older && this.declaresNothing(hm) {
+                skip = true
+            }
+            if skip == false && older && HeaderGen.abiExempt(hnsStr) == false {
+                diagReport(DiagID.header_older_abi, full)
+                this.walkFailed = true
+                skip = true
+            }
+            if skip == false {
+                hm.setHeader(true)
+                mods.add(hm)
+                this.statHeaderModules = this.statHeaderModules + 1
+            }
+            hk = hk + 1
+        }
+        delete parts
+    }
+
     // loadHeadersFromDir — walk one directory, parse each `*.fly.h` as a header module.
     // A header whose namespace is in `skipNs` (provided by an entry source in --lib mode)
     // is dropped, so the source definition isn't shadowed by a colliding declaration.
     public void loadHeadersFromDir(const string dir, List<ASTModule> mods, const List<string> skipNs) {
-        if path.isDir(dir) == false {
+        if path.isDir(dir) == false || this.onImport(dir) {
             return
         }
         this.statDirsScanned = this.statDirsScanned + 1
@@ -931,131 +1131,7 @@ public class Frontend {
                 isLibModule = false
             }
             if isLibModule {
-                string full = path.join(dir, name)
-                // A cache hit was parsed successfully when it was stored, so
-                // only a miss checks isSuccess — and only a miss reads the file.
-                List<ASTModule> parts = new List<ASTModule>()
-                bool older = false
-                if this.modCache != null {
-                    this.modCache.lookupParts(full, parts)
-                }
-                if parts.size() == 0 {
-                    string src = quiet.readStr(full)
-                    older = HeaderGen.olderAbi(src)
-                    // a header the compiler cannot place (Reference 13.2): one without
-                    // its first line, which it would not read at all, or one of a later
-                    // Fly, whose layout it does not know
-                    int abi = HeaderGen.abiOf(src)
-                    bool refused = false
-                    if abi < 0 && HeaderGen.bridgeText(src) == false {
-                        diagReport(DiagID.header_without_abi, full)
-                        refused = true
-                    } elsif abi > HeaderGen.abiVersion() {
-                        diagReport(DiagID.header_newer_abi, full, "{abi}", "{HeaderGen.abiVersion()}")
-                        refused = true
-                    }
-                    if refused {
-                        this.walkFailed = true
-                        delete parts
-                        continue
-                    }
-                    // one header holds the files of a namespace whose names meet
-                    // (fly-lang/fly#411): each part is a module of its own, and the
-                    // cache keeps them together when all of them parsed
-                    List<string> texts = HeaderGen.headerParts(src)
-                    List<ASTModule> fresh = new List<ASTModule>()
-                    bool allParsed = true
-                    int pk = 0
-                    while pk < texts.size() {
-                        string text = texts.get(pk)
-                        if str.isEmpty(text) == false {
-                            Parser hp = new Parser(text)
-                            // The FULL path, not the bare entry name: a module's
-                            // name is the identity anything downstream uses to
-                            // reopen it. Registered as "str.fly.h" it could not be
-                            // found again — go-to-definition on a std symbol
-                            // silently did nothing, and header diagnostics reported
-                            // a name instead of a file.
-                            ASTModule parsed = hp.parseModule(full)
-                            hp.takeTree(parsed)
-                            // the file tag its name does not give (fly-lang/fly#403);
-                            // a cache hit keeps the one set here
-                            parsed.setFileTag(HeaderGen.fileMark(text))
-                            parsed.setStartSymbol(HeaderGen.partStart(text))
-                            fresh.add(parsed)
-                            if hp.isSuccess() {
-                                parts.add(parsed)
-                            } else {
-                                allParsed = false
-                            }
-                            delete hp
-                        }
-                        pk = pk + 1
-                    }
-                    if allParsed && this.modCache != null {
-                        this.modCache.storeParts(full, fresh)
-                    } else {
-                        int fk = 0
-                        while fk < fresh.size() {
-                            this.keepPool(fresh.get(fk))
-                            fk = fk + 1
-                        }
-                    }
-                    delete fresh
-                    delete texts
-                }
-                int hk = 0
-                while hk < parts.size() {
-                    ASTModule hm = parts.get(hk)
-                    // skip a header whose namespace is built from source (--lib entry)
-                    ASTNameSpace hns = hm.getNameSpace()
-                    string hnsStr = ""
-                    if hns != null {
-                        hnsStr = this.joinNames(hns.getNames())
-                    }
-                    // A header of a namespace the entry sources also build is dropped only
-                    // when it declares something they define (the collision). Another
-                    // module of that namespace keeps it: the TLS stub (namespace
-                    // fly.runtime) needs runtime.fly.h, or fly.runtime.mem_alloc is missing
-                    // from the generic List bodies a std header pulls in. Without
-                    // entryDefs (the language server) the whole namespace is dropped.
-                    bool skip = this.listHas(skipNs, hnsStr)
-                    if skip && this.entryDefs != null && this.declaresAny(hm, this.entryDefs) == false {
-                        skip = false
-                    }
-                    // Only this build's output directory holds headers of these very
-                    // sources (an earlier build of them, or a sibling target such as the
-                    // TLS stub next to its backend), and the toolchain's lib dir those of
-                    // the toolchain Fly is rebuilding (no other package declares fly.*,
-                    // fly-lang/fly#415). A colliding header of any other directory
-                    // belongs to another library: it is kept, and the Resolver reports
-                    // its functions as second definitions (fly-lang/fly#418).
-                    if skip && this.entryDefs != null && this.ownHeaders(dir) == false {
-                        skip = false
-                        hm.setDefinesAgain(true)
-                    }
-                    // A header of another layout or convention
-                    // (HeaderGen.olderAbi) that is used: refused. The runtime's and the
-                    // intrinsics' are exempt: the runtime never builds a string (it only
-                    // reads the bytes), and at stage 1 it is always the seed's.
-                    // A part that declares nothing (a file of private names) passes
-                    // no value.
-                    if older && this.declaresNothing(hm) {
-                        skip = true
-                    }
-                    if skip == false && older && HeaderGen.abiExempt(hnsStr) == false {
-                        diagReport(DiagID.header_older_abi, full)
-                        this.walkFailed = true
-                        skip = true
-                    }
-                    if skip == false {
-                        hm.setHeader(true)
-                        mods.add(hm)
-                        this.statHeaderModules = this.statHeaderModules + 1
-                    }
-                    hk = hk + 1
-                }
-                delete parts
+                this.loadHeader(path.join(dir, name), dir, mods, skipNs)
             }
         }
         delete de

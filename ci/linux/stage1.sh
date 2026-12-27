@@ -91,6 +91,12 @@ grep -q "return \"$ROOT_VERSION\"" "$PKG_FILE" \
 echo "stage1: fly build --profile $PROFILE --target std --out-dir $OUT --force (the stage-1 fly)"
 "$BIN/fly" build --profile "$PROFILE" --target std --out-dir "$ABS_OUT" --force \
     || { echo "error: fly build --target std failed" >&2; exit 1; }
+# fly.arch.x86, the instructions of an x86 processor (std/arch/Manifest.fly): built by
+# the stage-1 fly, since the seed does not know its building blocks (fly-lang/fly#608).
+if [ "$HOST_PLATFORM" = "linux-x86_64" ]; then
+    (cd std/arch && "$ABS_OUT/bin/fly" build --profile "$PROFILE" --out-dir "$ABS_OUT") \
+        || { echo "error: fly build of std/arch failed" >&2; exit 1; }
+fi
 
 # ── the stage-1 suites, bottom-up (runtime → std → compiler) ──────────────────
 # No FLY override: at STAGE=1 the test scripts default to .fly/bootstrap/stage1/bin/fly.

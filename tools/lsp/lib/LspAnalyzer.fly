@@ -1139,6 +1139,10 @@ public class LspAnalyzer {
         List<ASTModule> mods = new List<ASTModule>()
         Time t1 = time.monotonic()
         fe.loadLibHeaders(fo, mods, entryNs)
+        List<ASTModule> open = new List<ASTModule>()
+        open.add(m)
+        fe.loadArchHeaders(fo, open, mods, entryNs)
+        delete open
         if tm {
             this.phase("2-load-headers", t1)
         }

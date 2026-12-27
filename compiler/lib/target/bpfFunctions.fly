@@ -1,0 +1,32 @@
+namespace fly.compiler.target
+
+// ─────────────────────────────────────────────────────────────────────────────
+// bpfFunctions — the functions that are one instruction, or a few, of the processors
+// of the family BPF (fly-lang/fly#608).
+//
+// GENERATED from the descriptions of Clang and LLVM 22.1.8 (Apache License v2.0 with
+// LLVM Exceptions, https://llvm.org/LICENSE.txt): not to be changed by hand. The form of
+// a row is in ProcessorFunction.fly.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// The 16 functions, one a row.
+public string bpfFunctions() {
+    return "
+__builtin_btf_type_id||long(...)|
+__builtin_preserve_enum_value||long(...)|
+__builtin_preserve_field_info||i32(...)|
+__builtin_preserve_type_info||long(...)|
+|bpf.btf.type.id|i64(i32,i64)|
+|bpf.compare|i1(i32,anyint,anyint)|
+|bpf.getelementptr.and.load|any(ptr,i1!,i8!,i8!,i8!,i1!,...)|
+|bpf.getelementptr.and.store|void(any,ptr,i1!,i8!,i8!,i8!,i1!,...)|
+|bpf.load.byte|i64(ptr,i64)|
+|bpf.load.half|i64(ptr,i64)|
+|bpf.load.word|i64(ptr,i64)|
+|bpf.passthrough|any(i32,any)|
+|bpf.preserve.enum.value|i64(i32,ptr,i64)|
+|bpf.preserve.field.info|i32(anyptr,i64!)|
+|bpf.preserve.type.info|i32(i32,i64)|
+|bpf.pseudo|i64(i64,i64)|
+"
+}

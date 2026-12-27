@@ -1,0 +1,471 @@
+namespace fly.compiler.codegen
+
+import fly.compiler.basic.*
+import fly.compiler.sema.*
+import fly.compiler.target.*
+import llvm.api.*
+import fly.data.List
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// CodeGenVector — the functions that are one instruction of a processor, or one operation on
+// several values at once (fly-lang/fly#608). They have no body anywhere: the code is put
+// where they are called.
+//
+//   fly.llvm.x86.<name>    the function `__builtin_ia32_<name>` of the table of x86
+//                          (compiler/lib/target/x86Functions.fly): a call of the function of
+//                          LLVM its row names, or the operations CodeGenX86 puts for it
+//   fly.llvm.x86.needs     no code: the function it is called in uses the instructions of the
+//                          processors with these features, `needs("avx,fma")`
+//   fly.llvm.vec.<op>_<type>   an ordinary operation on several values: `mul_v4f64`
+//
+// Values that go together are a struct of the library, 8, 16, 32 or 64 bytes long. It is
+// read and written whole, as the vector the operation wants, so two structs of one size
+// hold the same bytes whatever their fields are; in optimized code it stays in a register.
+// Fewer than 8 bytes are the first ones of a struct of 8.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// The code of the calls to `fly.llvm.<family>` and `fly.llvm.vec`. It has no state.
+public class CodeGenVector {
+
+    public CodeGenVector() { }
+
+    // Is `ns` the namespace of such functions?
+    public static bool owns(const string ns) {
+        return str.startsWith(ns, "fly.llvm.")
+    }
+
+    public static void call(const CodeGenExpr cge, const SemaCall node) {
+        SemaFunctionBase fn = node.getFunction()
+        VectorBuilder vb = new VectorBuilder(cge)
+        bool done = false
+        if str.equals(fn.getName(), "fixed") {
+            // no code: the mark of a parameter that is constant
+            done = true
+        } elsif str.equals(fn.getNamespaceName(), "fly.llvm.vec") {
+            done = CodeGenVector.operation(cge, node, vb, fn.getName())
+        } elsif str.equals(fn.getName(), "has") {
+            done = CodeGenVector.has(cge, node, vb)
+        } elsif str.equals(fn.getName(), "needs") {
+            done = CodeGenVector.needs(cge, node)
+        } else {
+            done = CodeGenVector.fromTable(cge, node, vb, fn.getName())
+        }
+        delete vb
+        if done == false {
+            string family = str.substring(fn.getNamespaceName(), 9, str.len(fn.getNamespaceName()))
+            diagReport(DiagID.unlowered_intrinsic, "{family}.{fn.getName()}")
+        }
+    }
+
+    // needs — the features its argument, a literal, names.
+    static bool needs(const CodeGenExpr cge, const SemaCall node) {
+        SemaStringValue names = node.getArgs().get(0).asStringValue()
+        if names == null {
+            return false
+        }
+        cge.getCgm().needFeatures(cge.getBuilder(), names.getValue())
+        return true
+    }
+
+    // has — `has("avx2")`: the answer of the processor's table.
+    static bool has(const CodeGenExpr cge, const SemaCall node, const VectorBuilder vb) {
+        SemaConstFold f = new SemaConstFold()
+        SemaConstValue name = f.fold(node.getArgs().get(0))
+        delete f
+        if name == null || name.getKind() != SemaConstKind.CONST_STRING {
+            return false
+        }
+        CodeGenProcessor p = new CodeGenProcessor(cge.getCgm())
+        pointer v = p.has(name.getText())
+        delete p
+        if v == 0 {
+            return false
+        }
+        pointer i8Ty = 0
+        cge.getLLVM().int8TypeInContext(cge.getCgm().getCtx(), i8Ty)
+        pointer r = 0
+        cge.getLLVM().buildZExt(cge.getBuilder(), v, i8Ty, "", r)
+        CodeGenVector.result(cge, node, vb, r)
+        return true
+    }
+
+    // fromTable — the call of the function called `name` in the table of x86. False when the
+    // table has none, or none this compiler knows how to put.
+    static bool fromTable(const CodeGenExpr cge, const SemaCall node, const VectorBuilder vb, const string name) {
+        bool found = false
+        ProcessorFunction f
+        found, f = processorFunctionFind(Arch.X86_64, "__builtin_ia32_{name}")
+        if found == false {
+            return false
+        }
+        cge.getCgm().needFeatures(cge.getBuilder(), f.features)
+        List<string> types = CodeGenVector.types(f.types)
+        List<pointer> vals = new List<pointer>()
+        int i = 1
+        while i < types.size() {
+            vals.add(CodeGenVector.argument(cge, node, vb, i - 1, types.get(i)))
+            i++
+        }
+        pointer v = 0
+        bool done = true
+        if str.isEmpty(f.llvm) {
+            done, v = CodeGenX86.build(vb, cge.getLLVM(), name, types, vals)
+        } else {
+            List<pointer> none = new List<pointer>()
+            v = vb.call(f.llvm, none, vals)
+            delete none
+            done = v != 0
+        }
+        if done && str.equals(types.get(0), "void") == false {
+            CodeGenVector.result(cge, node, vb, v)
+        }
+        delete vals
+        delete types
+        return done
+    }
+
+    // types — of `v16i8(v16i8,i32!)` the result and the arguments, without the marks.
+    static List<string> types(const string text) {
+        List<string> res = new List<string>()
+        string plain = str.replace(str.replace(text, "!", ""), ")", "")
+        List<string> halves = str.split(plain, "(")
+        res.add(halves.get(0))
+        if str.isEmpty(halves.get(1)) == false {
+            for t in str.pieces(halves.get(1), ",") {
+                res.add(t)
+            }
+        }
+        delete halves
+        return res
+    }
+
+    // constant — is `e` a whole number known now, and which?
+    static bool, long constant(const SemaExpr e) {
+        SemaConstFold f = new SemaConstFold()
+        f.setRunTimeShifts(true)
+        SemaConstValue v = f.fold(e)
+        delete f
+        if v == null || v.getKind() != SemaConstKind.CONST_INT || e.getType() == null ||
+                e.getType().isInteger() == false {
+            return false, 0
+        }
+        return true, v.getInt()
+    }
+
+    // argument — the value of argument `i` of the call, of the type named `t`.
+    static pointer argument(const CodeGenExpr cge, const SemaCall node, const VectorBuilder vb, const int i,
+            const string t) {
+        SemaExpr e = node.getArgs().get(i)
+        if VectorBuilder.isVector(t) == false && str.equals(t, "ptr") == false {
+            // a part of the instruction must be a constant for LLVM too, without optimization
+            bool known = false
+            long n = 0
+            known, n = CodeGenVector.constant(e)
+            if known {
+                pointer c = 0
+                cge.getLLVM().constInt(cge.lowerType(node.getFunction().getParams().get(i).getType()), n, true, c)
+                return c
+            }
+        }
+        pointer v = cge.gen(e)
+        if VectorBuilder.isVector(t) {
+            return vb.load(t, v)
+        }
+        v = cge.coerce(v, e.getType(), node.getFunction().getParams().get(i).getType())
+        if str.equals(t, "ptr") {
+            pointer at = 0
+            cge.getLLVM().buildIntToPtr(cge.getBuilder(), v, cge.ptrType(), "", at)
+            return at
+        }
+        return v
+    }
+
+    // result — `v` is what the call gives.
+    static void result(const CodeGenExpr cge, const SemaCall node, const VectorBuilder vb, const pointer v) {
+        SemaLocalVar ov = node.getOutVar()
+        if ov == null {
+            return
+        }
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        List<pointer> slots = new List<pointer>()
+        pointer slot = CodeGenCall.outSlots(cge, ov, node.getOutVars(), 1, slots)
+        delete slots
+        pointer ty = cge.lowerType(ov.getType())
+        if CodeGenOwn.structOf(ov.getType()) != null {
+            pointer to = 0
+            llvm.buildLoad2(b, cge.ptrType(), slot, "", to)
+            vb.store(v, to)
+        } else {
+            llvm.buildStore(b, vb.fit(v, ty), slot)
+        }
+        pointer loaded = 0
+        llvm.buildLoad2(b, ty, slot, "callres", loaded)
+        node.setLlvmValue(loaded)
+    }
+
+    // whole — the vector the struct named `m256d` is read and written as: of the kind of number
+    // its name says, as the processor keeps those with a point apart.
+    static string whole(const string name) {
+        int bits = 64
+        if str.len(name) > 3 {
+            bits = str.toInt(str.substring(name, 1, 4))
+        }
+        if str.endsWith(name, "d") {
+            return "v{bits / 64}f64"
+        }
+        if str.len(name) == 4 {
+            return "v{bits / 32}f32"
+        }
+        return "v{bits / 64}i64"
+    }
+
+    // numberType — LLVM's name of a number of Fly: `ulong` is `i64`.
+    static string numberType(const string name) {
+        if str.equals(name, "double") {
+            return "f64"
+        }
+        if str.equals(name, "float") {
+            return "f32"
+        }
+        if str.endsWith(name, "long") {
+            return "i64"
+        }
+        if str.endsWith(name, "int") {
+            return "i32"
+        }
+        if str.endsWith(name, "short") {
+            return "i16"
+        }
+        return "i8"
+    }
+
+    // memory — `load_<what>(at)`, `store_<what>(at, v)`, `stream_<what>(at, v)`, `as_<what>(v)`,
+    // `streamed_<what>(at)`, `zero_<what>()` and `undefined_<what>()`, where `what` is a struct,
+    // `m256d`, or a number, `ulong`.
+    static bool memory(const CodeGenExpr cge, const SemaCall node, const VectorBuilder vb, const string op,
+            const string what) {
+        string t = ""
+        if str.startsWith(what, "m") {
+            t = CodeGenVector.whole(what)
+        } else {
+            t = CodeGenVector.numberType(what)
+        }
+        if str.equals(op, "undefined") || str.equals(op, "zero") {
+            CodeGenVector.result(cge, node, vb, vb.zero(t))
+            return true
+        }
+        if str.equals(op, "as") {
+            CodeGenVector.result(cge, node, vb, CodeGenVector.argument(cge, node, vb, 0, t))
+            return true
+        }
+        pointer at = CodeGenVector.argument(cge, node, vb, 0, "ptr")
+        if str.equals(op, "load") {
+            CodeGenVector.result(cge, node, vb, vb.load(t, at))
+            return true
+        }
+        if str.equals(op, "streamed") {
+            pointer v = vb.load(t, at)
+            vb.passing(v, VectorBuilder.count(t) * VectorBuilder.bitsOf(t) / 8)
+            CodeGenVector.result(cge, node, vb, v)
+            return true
+        }
+        pointer st = vb.store(CodeGenVector.argument(cge, node, vb, 1, t), at)
+        if str.equals(op, "stream") {
+            vb.passing(st, VectorBuilder.count(t) * VectorBuilder.bitsOf(t) / 8)
+        }
+        return true
+    }
+
+    // operation — an ordinary operation, `name` its name and its values: `mul_v4f64`. False when
+    // there is none of that name.
+    static bool operation(const CodeGenExpr cge, const SemaCall node, const VectorBuilder vb, const string name) {
+        if str.equals(name, "prefetch") {
+            // where, to write there or not, how near the processor keeps it; of data
+            List<pointer> types = new List<pointer>()
+            types.add(cge.ptrType())
+            List<pointer> args = new List<pointer>()
+            args.add(CodeGenVector.argument(cge, node, vb, 0, "ptr"))
+            args.add(CodeGenVector.argument(cge, node, vb, 1, "i32"))
+            args.add(CodeGenVector.argument(cge, node, vb, 2, "i32"))
+            args.add(vb.number("i32", 1))
+            vb.call("prefetch", types, args)
+            delete types
+            delete args
+            return true
+        }
+        bool found = false
+        int at = 0
+        found, at = str.find(name, "_v")
+        if found == false {
+            found, at = str.find(name, "_")
+            if found == false {
+                return false
+            }
+            string what = str.substring(name, at + 1, str.len(name))
+            string how = str.substring(name, 0, at)
+            if str.equals(how, "fma") {
+                return CodeGenVector.elementwise(cge, node, vb, how, CodeGenVector.numberType(what))
+            }
+            if str.equals(how, "convert") {
+                // a number, its bits kept as C does: `convert_u32_i32`, where a cast of Fly fails
+                return CodeGenVector.convert(cge, node, vb, what)
+            }
+            if str.equals(how, "bits") {
+                // the same bits as another number: `bits_u32_f32`
+                _, at = str.find(what, "_")
+                pointer v = CodeGenVector.argument(cge, node, vb, 0, str.substring(what, 0, at))
+                CodeGenVector.result(cge, node, vb, vb.cast(v, str.substring(what, at + 1, str.len(what))))
+                return true
+            }
+            if str.contains(";add;sub;mul;div;shl;shr;neg;sqrt;popcount;bswap;clz;ctz;fshl;fshr;", ";{how};") {
+                // numbers, that go round where an operator of Fly fails: `add_u32`
+                return CodeGenVector.elementwise(cge, node, vb, how, what)
+            }
+            return CodeGenVector.memory(cge, node, vb, how, what)
+        }
+        string op = str.substring(name, 0, at)
+        string t = str.substring(name, at + 1, str.len(name))
+        if str.equals(op, "convert") {
+            return CodeGenVector.convert(cge, node, vb, t)
+        }
+        if str.equals(op, "shuffle") {
+            _, at = str.find(t, "_")
+            return CodeGenVector.shuffle(cge, node, vb, str.substring(t, 0, at))
+        }
+        if str.equals(op, "set") || str.equals(op, "get") || str.equals(op, "put") {
+            CodeGenVector.single(cge, node, vb, op, t)
+            return true
+        }
+        return CodeGenVector.elementwise(cge, node, vb, op, t)
+    }
+
+    // convert — `convert_<from>_<to>(v)`, `names` the two types.
+    static bool convert(const CodeGenExpr cge, const SemaCall node, const VectorBuilder vb, const string names) {
+        bool two = false
+        int at = 0
+        two, at = str.find(names, "_")
+        if two == false {
+            return false
+        }
+        string from = str.substring(names, 0, at)
+        pointer v = CodeGenVector.argument(cge, node, vb, 0, from)
+        CodeGenVector.result(cge, node, vb, vb.convert(v, from, str.substring(names, at + 1, str.len(names))))
+        return true
+    }
+
+    // shuffle — `shuffle_v4f64_v2f64(a, b, pick)`: the values of `a` and `b` that the list `pick`,
+    // written in the call, numbers.
+    static bool shuffle(const CodeGenExpr cge, const SemaCall node, const VectorBuilder vb, const string t) {
+        SemaArrayValue list = node.getArgs().get(2).asArrayValue()
+        if list == null {
+            return false
+        }
+        List<int> pick = new List<int>()
+        for x in list.getValues() {
+            bool known = false
+            long n = 0
+            known, n = CodeGenVector.constant(x)
+            if known == false {
+                delete pick
+                return false
+            }
+            pick.add((int)n)
+        }
+        pointer l = CodeGenVector.argument(cge, node, vb, 0, t)
+        pointer r = CodeGenVector.argument(cge, node, vb, 1, t)
+        CodeGenVector.result(cge, node, vb, vb.shuffle(l, r, pick))
+        delete pick
+        return true
+    }
+
+    // single — `set_<type>(x0, x1, …)`, `get_<type>(v, i)`, `put_<type>(v, i, x)`.
+    static void single(const CodeGenExpr cge, const SemaCall node, const VectorBuilder vb, const string op,
+            const string t) {
+        string e = VectorBuilder.element(t)
+        pointer v = 0
+        if str.equals(op, "set") {
+            v = vb.zero(t)
+            int i = 0
+            while i < VectorBuilder.count(t) {
+                v = vb.put(v, vb.fit(CodeGenVector.argument(cge, node, vb, i, e), vb.type(e)), vb.number("i32", i))
+                i++
+            }
+        } else {
+            v = CodeGenVector.argument(cge, node, vb, 0, t)
+            pointer index = CodeGenVector.argument(cge, node, vb, 1, "i32")
+            if str.equals(op, "get") {
+                v = vb.get(v, index)
+            } else {
+                v = vb.put(v, vb.fit(CodeGenVector.argument(cge, node, vb, 2, e), vb.type(e)), index)
+            }
+        }
+        CodeGenVector.result(cge, node, vb, v)
+    }
+
+    // elementwise — `op` on each value of the type named `t`, or, with a name in `All`, on all of
+    // them into one. False when there is no such operation.
+    static bool elementwise(const CodeGenExpr cge, const SemaCall node, const VectorBuilder vb, const string op,
+            const string t) {
+        pointer ty = vb.type(t)
+        pointer l = vb.fit(CodeGenVector.argument(cge, node, vb, 0, t), ty)
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        string sign = "s"
+        if VectorBuilder.isUnsigned(t) {
+            sign = "u"
+        }
+        pointer v = 0
+        if str.equals(op, "not") {
+            v = vb.of2("xor", t, l, vb.every(t, -1))
+        } elsif str.equals(op, "neg") {
+            if VectorBuilder.isFloat(t) {
+                llvm.buildFNeg(b, l, "", v)
+            } else {
+                llvm.buildNeg(b, l, "", v)
+            }
+        } elsif str.equals(op, "abs") {
+            v = vb.call2("abs", ty, l, vb.number("i1", 0))
+        } elsif str.equals(op, "sqrt") {
+            v = vb.call1("sqrt", ty, l)
+        } elsif str.equals(op, "popcount") {
+            v = vb.call1("ctpop", ty, l)
+        } elsif str.equals(op, "bswap") {
+            v = vb.call1("bswap", ty, l)
+        } elsif str.equals(op, "clz") {
+            v = vb.call2("ctlz", ty, l, vb.number("i1", 0))
+        } elsif str.equals(op, "ctz") {
+            v = vb.call2("cttz", ty, l, vb.number("i1", 0))
+        } elsif str.endsWith(op, "All") {
+            string how = str.substring(op, 0, str.len(op) - 3)
+            if str.equals(how, "min") || str.equals(how, "max") {
+                how = "{sign}{how}"
+            }
+            v = vb.call1("vector.reduce.{how}", ty, l)
+        } else {
+            pointer r = vb.fit(CodeGenVector.argument(cge, node, vb, 1, t), ty)
+            if str.contains(";eq;ne;gt;ge;lt;le;", ";{op};") {
+                v = vb.spread(vb.compare(op, t, l, r), t)
+            } elsif str.equals(op, "min") || str.equals(op, "max") {
+                v = vb.call2("{sign}{op}", ty, l, r)
+            } elsif str.equals(op, "add_sat") {
+                v = vb.call2("{sign}add.sat", ty, l, r)
+            } elsif str.equals(op, "sub_sat") {
+                v = vb.call2("{sign}sub.sat", ty, l, r)
+            } elsif str.equals(op, "clzg") {
+                pointer n = vb.call2("ctlz", ty, l, vb.number("i1", 1))
+                v = vb.choose(vb.compare("eq", t, l, vb.zero(t)), r, n)
+            } elsif str.contains(";fma;fshl;fshr;", ";{op};") {
+                v = vb.call3(op, ty, l, r, CodeGenVector.argument(cge, node, vb, 2, t))
+            } else {
+                v = vb.of2(op, t, l, r)
+            }
+        }
+        if v == 0 {
+            return false
+        }
+        CodeGenVector.result(cge, node, vb, v)
+        return true
+    }
+}

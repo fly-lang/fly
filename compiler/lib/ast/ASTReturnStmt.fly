@@ -27,6 +27,9 @@ public class ASTReturnStmt : ASTStmt {
         this.exprs.add(e)
     }
 
+    public ASTReturnStmt asReturn() {
+        return this
+    }
     public void accept(const ASTVisitor v) {
         v.visit(this)
     }

@@ -1,3 +1,9 @@
 // fly-start staticinit.abi_static_init.probe.sinit.store
+static const int LIMIT = 50
+static const int LOWEST = -3
+static const double HALF = 0.5
+static const bool OPEN = true
+static const ulong TOP
+!TOP =
 !static initializer
 !Store.open(

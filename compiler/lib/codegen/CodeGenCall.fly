@@ -49,6 +49,11 @@ public class CodeGenCall {
             CodeGenIntrinsics.genRuntime(cge, node)
             return
         }
+        // a function that is one instruction of a processor (fly-lang/fly#608)
+        if CodeGenVector.owns(fn.getNamespaceName()) {
+            CodeGenVector.call(cge, node)
+            return
+        }
 
         // a line of fly.log is written with the position of this call
         // (fly-lang/fly#468)
@@ -70,6 +75,8 @@ public class CodeGenCall {
         if fn.getLlvmFn() == 0 {
             cgm.declareFunction(fn)
         }
+        // an `inline` function of a library asks the processor for nothing: this one does for it
+        cgm.needFeatures(cge.getBuilder(), fn.getNeeds())
         // a call through a value of its shape may reach it (fly-lang/fly#389)
         SemaType ft = node.getType()
         if ft != null {
@@ -269,6 +276,10 @@ public class CodeGenCall {
 
         CodeGenModule m = cge.getCgm()
         CodeGenLLVM cg = m.getCg()
+        // an `inline` function of a library: its instructions come here (fly-lang/fly#608)
+        if indirect == false {
+            m.needFeatures(b, fn.getNeeds())
+        }
         pointer callV
         cg.buildCallN(b, fnTy, fnVal, argAddrs, "", callV)
         cge.releaseTemps(mark)

@@ -93,6 +93,14 @@ struct StrLongArgs : Args {
     long n
 }
 
+// LLVMGetIntrinsicDeclaration(Mod, ID, ParamTypes, ParamCount).
+struct IntrinsicArgs : Args {
+    pointer a
+    int id
+    pointer b
+    long n
+}
+
 // LLVMCreateEnumAttribute(C, KindID, Value).
 struct PtrIntLongArgs : Args {
     pointer a
@@ -552,6 +560,137 @@ public class LLVM {
         a.b = cbuf("")
         CLang lib = new CLang("libLLVM-22.so")
         lib.call("LLVMParseCommandLineOptions", a)
+        delete lib
+    }
+
+    // The type of `count` values of type `elem` in one register.
+    public void vectorType(const pointer elem, const int count, pointer ty) {
+        PtrIntArgs a = new PtrIntArgs()
+        a.a = elem
+        a.n = count
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMVectorType", a, ty)
+        delete lib
+    }
+
+    // The 16-bit floating-point type.
+    public void halfTypeInContext(const pointer ctx, pointer ty) {
+        Ptr1Args a = new Ptr1Args()
+        a.a = ctx
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMHalfTypeInContext", a, ty)
+        delete lib
+    }
+
+    // The 16-bit floating-point type with the exponent of a `float`.
+    public void bfloatTypeInContext(const pointer ctx, pointer ty) {
+        Ptr1Args a = new Ptr1Args()
+        a.a = ctx
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMBFloatTypeInContext", a, ty)
+        delete lib
+    }
+
+    // A value of `ty` that nothing has set.
+    public void getUndef(const pointer ty, pointer v) {
+        Ptr1Args a = new Ptr1Args()
+        a.a = ty
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMGetUndef", a, v)
+        delete lib
+    }
+
+    // The value at `index` of the vector `vec`.
+    public void buildExtractElement(const pointer b, const pointer vec, const pointer index, const string name,
+            pointer v) {
+        Ptr3StrArgs a = new Ptr3StrArgs()
+        a.a = b
+        a.b = vec
+        a.c = index
+        a.s = name
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMBuildExtractElement", a, v)
+        delete lib
+    }
+
+    // `vec` with `elem` at `index`.
+    public void buildInsertElement(const pointer b, const pointer vec, const pointer elem, const pointer index,
+            const string name, pointer v) {
+        Ptr4StrArgs a = new Ptr4StrArgs()
+        a.a = b
+        a.b = vec
+        a.c = elem
+        a.d = index
+        a.s = name
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMBuildInsertElement", a, v)
+        delete lib
+    }
+
+    // The values of `one` and then of `two` that the constant vector `mask` picks.
+    public void buildShuffleVector(const pointer b, const pointer one, const pointer two, const pointer mask,
+            const string name, pointer v) {
+        Ptr4StrArgs a = new Ptr4StrArgs()
+        a.a = b
+        a.b = one
+        a.c = two
+        a.d = mask
+        a.s = name
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMBuildShuffleVector", a, v)
+        delete lib
+    }
+
+    // A constant vector of the `count` constants at `values`.
+    public void constVector(const pointer values, const int count, pointer v) {
+        PtrIntArgs a = new PtrIntArgs()
+        a.a = values
+        a.n = count
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMConstVector", a, v)
+        delete lib
+    }
+
+    // The function of LLVM of number `id` in the module `mod`, for the `count` types at `types`: none for one
+    // that has a single version.
+    public void intrinsicDeclaration(const pointer mod, const int id, const pointer types, const int count,
+            pointer fn) {
+        IntrinsicArgs a = new IntrinsicArgs()
+        a.a = mod
+        a.id = id
+        a.b = types
+        a.n = (long)count
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMGetIntrinsicDeclaration", a, fn)
+        delete lib
+    }
+
+    // The type of the function `fn`.
+    public void functionTypeOf(const pointer fn, pointer ty) {
+        Ptr1Args a = new Ptr1Args()
+        a.a = fn
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMGlobalGetValueType", a, ty)
+        delete lib
+    }
+
+    // The type of the result of the function type `fnTy`.
+    public void returnTypeOf(const pointer fnTy, pointer ty) {
+        Ptr1Args a = new Ptr1Args()
+        a.a = fnTy
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMGetReturnType", a, ty)
+        delete lib
+    }
+
+    // intrinsicId — the number LLVM gives to its function `name`, `llvm.` included; 0 when it has
+    // none of that name.
+    public void intrinsicId(const string name, int id) {
+        StrLongArgs a = new StrLongArgs()
+        a.s = name
+        a.n = (long)str.len(name)
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMLookupIntrinsicID", a, id)
         delete lib
     }
 
@@ -1820,6 +1959,17 @@ public class LLVM {
         delete lib
     }
 
+    // buildStoreOut — `buildStore`, and the store it made, to set its alignment.
+    public void buildStoreOut(const pointer b, const pointer val, const pointer ptr, pointer v) {
+        Ptr3Args a = new Ptr3Args()
+        a.a = b
+        a.b = val
+        a.c = ptr
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMBuildStore", a, v)
+        delete lib
+    }
+
     // The address `indices` lead to from `ptr`, counted in elements of type `ty`. `indices` is a
     // C array: CodeGenLLVM.buildGEP2N takes a list.
     public void buildGEP2(const pointer b, const pointer ty, const pointer ptr, const pointer indices,
@@ -2232,6 +2382,127 @@ public class LLVM {
         a.a = value
         CLang lib = new CLang("libLLVM-22.so")
         lib.call("LLVMGetFirstUse", a, use)
+        delete lib
+    }
+
+    // vectorSize — how many values the vector type `ty` has.
+    public int vectorSize(const pointer ty) {
+        Ptr1Args a = new Ptr1Args()
+        a.a = ty
+        int n = 0
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMGetVectorSize", a, n)
+        delete lib
+        return n
+    }
+
+    // signedValue — the number the constant integer `val` is, with its sign.
+    public long signedValue(const pointer val) {
+        Ptr1Args a = new Ptr1Args()
+        a.a = val
+        long n = 0
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMConstIntGetSExtValue", a, n)
+        delete lib
+        return n
+    }
+
+    // elementType — the type of one value of the vector or array type `ty`.
+    public void elementType(const pointer ty, pointer out) {
+        Ptr1Args a = new Ptr1Args()
+        a.a = ty
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMGetElementType", a, out)
+        delete lib
+    }
+
+    // setFastMath — what the operation `inst` may assume: 1 its values may be taken in any
+    // order, 2 none is a NaN (LLVMFastMathFlags).
+    public void setFastMath(const pointer inst, const int flags) {
+        PtrIntArgs a = new PtrIntArgs()
+        a.a = inst
+        a.n = flags
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMSetFastMathFlags", a)
+        delete lib
+    }
+
+    // replaceAllUses — everything that names `old` names `by`.
+    public void replaceAllUses(const pointer old, const pointer by) {
+        Ptr2Args a = new Ptr2Args()
+        a.a = old
+        a.b = by
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMReplaceAllUsesWith", a)
+        delete lib
+    }
+
+    // setOperand — the operand `index` of the instruction `inst` is `val`.
+    public void setOperand(const pointer inst, const int index, const pointer val) {
+        PtrIntPtrArgs a = new PtrIntPtrArgs()
+        a.a = inst
+        a.n = index
+        a.b = val
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMSetOperand", a)
+        delete lib
+    }
+
+    // setVisibility — who may see the symbol of `val`: 0 everyone, 1 the program or library it
+    // is linked in (LLVMVisibility).
+    public void setVisibility(const pointer val, const int visibility) {
+        PtrIntArgs a = new PtrIntArgs()
+        a.a = val
+        a.n = visibility
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMSetVisibility", a)
+        delete lib
+    }
+
+    // How many parameters the function `fn` has.
+    public int countParams(const pointer fn) {
+        Ptr1Args a = new Ptr1Args()
+        a.a = fn
+        int n = 0
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMCountParams", a, n)
+        delete lib
+        return n
+    }
+
+    // getNextUse — the use after `use`, 0 after the last.
+    public void getNextUse(const pointer use, pointer out) {
+        Ptr1Args a = new Ptr1Args()
+        a.a = use
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMGetNextUse", a, out)
+        delete lib
+    }
+
+    // getUser — what uses the value of `use`: an instruction, or a constant.
+    public void getUser(const pointer use, pointer out) {
+        Ptr1Args a = new Ptr1Args()
+        a.a = use
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMGetUser", a, out)
+        delete lib
+    }
+
+    // isACallInst — `value` when it is a call, else 0.
+    public void isACallInst(const pointer value, pointer out) {
+        Ptr1Args a = new Ptr1Args()
+        a.a = value
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMIsACallInst", a, out)
+        delete lib
+    }
+
+    // getInstructionParent — the block the instruction `value` is in.
+    public void getInstructionParent(const pointer value, pointer out) {
+        Ptr1Args a = new Ptr1Args()
+        a.a = value
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMGetInstructionParent", a, out)
         delete lib
     }
 

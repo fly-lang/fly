@@ -12,6 +12,12 @@ public class Store {
     public static string name = Store.open("store")
     public static int stock = Store.count()
     public static const int LIMIT = 50
+    // constants: their values are in the header (fly-lang/fly#608), but for the last, whose
+    // digits a header does not write
+    public static const int LOWEST = 2 - 5
+    public static const double HALF = 0.5
+    public static const bool OPEN = true
+    public static const ulong TOP = 18446744073709551615
     private static int hidden = stock + 1
 
     public static string open(const string what) {

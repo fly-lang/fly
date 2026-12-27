@@ -1,0 +1,69 @@
+namespace fly.compiler.target
+
+// ─────────────────────────────────────────────────────────────────────────────
+// xcoreFunctions — the functions that are one instruction, or a few, of the processors
+// of the family XCore (fly-lang/fly#608).
+//
+// GENERATED from the descriptions of Clang and LLVM 22.1.8 (Apache License v2.0 with
+// LLVM Exceptions, https://llvm.org/LICENSE.txt): not to be changed by hand. The form of
+// a row is in ProcessorFunction.fly.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// The 53 functions, one a row.
+public string xcoreFunctions() {
+    return "
+__builtin_bitrev|xcore.bitrev|i32(i32)|
+__builtin_getid|xcore.getid|i32()|
+__builtin_getps|xcore.getps|i32(i32)|
+__builtin_setps|xcore.setps|void(i32,i32)|
+|xcore.checkevent|ptr(ptr)|
+|xcore.chkct|void(anyptr,i32)|
+|xcore.clre|void()|
+|xcore.clrpt|void(anyptr)|
+|xcore.clrsr|void(i32)|
+|xcore.crc32|i32(i32,i32,i32)|
+|xcore.crc8|i32+i32(i32,i32,i32)|
+|xcore.edu|void(anyptr)|
+|xcore.eeu|void(anyptr)|
+|xcore.endin|i32(anyptr)|
+|xcore.freer|void(anyptr)|
+|xcore.geted|i32()|
+|xcore.getet|i32()|
+|xcore.getr|anyptr(i32)|
+|xcore.getst|anyptr(anyptr)|
+|xcore.getts|i32(anyptr)|
+|xcore.in|i32(anyptr)|
+|xcore.inct|i32(anyptr)|
+|xcore.initcp|void(anyptr,ptr)|
+|xcore.initdp|void(anyptr,ptr)|
+|xcore.initlr|void(anyptr,ptr)|
+|xcore.initpc|void(anyptr,ptr)|
+|xcore.initsp|void(anyptr,ptr)|
+|xcore.inshr|i32(anyptr,i32)|
+|xcore.int|i32(anyptr)|
+|xcore.mjoin|void(anyptr)|
+|xcore.msync|void(anyptr)|
+|xcore.out|void(anyptr,i32)|
+|xcore.outct|void(anyptr,i32)|
+|xcore.outshr|i32(anyptr,i32)|
+|xcore.outt|void(anyptr,i32)|
+|xcore.peek|i32(anyptr)|
+|xcore.setc|void(anyptr,i32)|
+|xcore.setclk|void(anyptr,anyptr)|
+|xcore.setd|void(anyptr,i32)|
+|xcore.setev|void(anyptr,ptr)|
+|xcore.setpsc|void(anyptr,i32)|
+|xcore.setpt|void(anyptr,i32)|
+|xcore.setrdy|void(anyptr,anyptr)|
+|xcore.setsr|void(i32)|
+|xcore.settw|void(anyptr,i32)|
+|xcore.setv|void(anyptr,ptr)|
+|xcore.sext|i32(i32,i32)|
+|xcore.ssync|void()|
+|xcore.syncr|void(anyptr)|
+|xcore.testct|i32(anyptr)|
+|xcore.testwct|i32(anyptr)|
+|xcore.waitevent|ptr()|
+|xcore.zext|i32(i32,i32)|
+"
+}

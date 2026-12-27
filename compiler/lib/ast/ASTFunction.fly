@@ -52,6 +52,14 @@ public class ASTFunction : ASTNode {
     // not part of the function's type, not written into a header.
     bool wipeFlag
     bool waitFlag
+    // `needs "avx,fma"` after the parameters, in a header only (fly-lang/fly#608): an `inline`
+    // function whose body uses instructions only the processors with these features have, so a
+    // function that calls it uses them too. Found by the compiler, never written in a source.
+    string needs
+    // The parameters the body gives to `fly.llvm.vec.fixed` and the numbers
+    // each takes, `,imm=0-255,scale=1 2 4 8,` (fly-lang/fly#608): in a
+    // module of `fly.arch` their value is a part of an instruction, so a call writes a constant.
+    string fixed
 
     public ASTFunction(const SourceLocation loc, const List<ASTModifier> modifiers, const string name,
             const List<ASTParam> params, const ASTFunctionKind functionKind) {
@@ -70,6 +78,7 @@ public class ASTFunction : ASTNode {
         this.inferredKeeps = false
         this.wipeFlag = false
         this.waitFlag = false
+        this.needs = ""
     }
 
     public bool isNofail() {
@@ -94,6 +103,18 @@ public class ASTFunction : ASTNode {
     }
     public bool isKeeps() {
         return this.keepsFlag
+    }
+    public string getNeeds() {
+        return this.needs
+    }
+    public void setNeeds(const string features) {
+        this.needs = features
+    }
+    public string getFixed() {
+        return this.fixed
+    }
+    public void setFixed(const string names) {
+        this.fixed = names
     }
     public bool isInferredKeeps() {
         return this.inferredKeeps

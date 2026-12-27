@@ -594,10 +594,14 @@ public class ToolChain {
             const string tls1, const string tls2) {
         if str.isEmpty(this.sharedRt) == false && this.linkingRt == false {
             h.add(this.sharedRt)
+            this.addArchLib(h)
             return true
         }
         if this.requireFlyArchives() == false {
             return false
+        }
+        if this.linkingRt == false {
+            this.addArchLib(h)
         }
         if this.linkingRt && str.isEmpty(wholeOn) == false {
             h.add(wholeOn)
@@ -625,6 +629,19 @@ public class ToolChain {
         }
         this.addTlsArchives(h, tls1, tls2)
         return true
+    }
+
+    // addArchLib — the archive of `fly.arch` (fly-lang/fly#608), when the toolchain has one: the
+    // linker takes nothing from it unless the program calls its functions.
+    void addArchLib(const List<string> h) {
+        string base = this.codeGenOpts.getRuntimeLibDir()
+        string a = path.join(base, "fly_std_lib.arch.a")
+        if fs.exists(a) == false {
+            a = path.join(base, "fly_std_lib.arch.lib")
+        }
+        if fs.exists(a) {
+            h.add(a)
+        }
     }
 
     // ── --lto (fly-lang/fly#547) ─────────────────────────────────────────────
@@ -1152,6 +1169,7 @@ public class ToolChain {
             delete h
             return false
         }
+        this.addArchLib(h)
         h.add(this.GetStdLibPath())
         h.add(this.GetRuntimeLibPath())
         this.addTlsArchives(h, "secur32.lib", "crypt32.lib")

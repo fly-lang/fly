@@ -337,8 +337,16 @@ public class ParserExpr {
         p.expectPunct("(")
         bool go = p.curIsPunct(")") == false
         int idx = 0
+        // of a call to `fixed` (fly-lang/fly#608): the name and the text it is given
+        string marked = ""
+        string takes = ""
         while go {
             ASTExpr a = ParserExpr.parse(p)
+            if a != null && idx == 0 && a.asIdentifier() != null {
+                marked = a.asIdentifier().getName()
+            } elsif a != null && idx == 1 && a.asStringValue() != null {
+                takes = a.asStringValue().getValue()
+            }
             ASTArg arg = new ASTArg(loc, a, (uint)idx)
             call.addArg(arg)
             idx = idx + 1
@@ -349,6 +357,9 @@ public class ParserExpr {
             }
         }
         p.expectPunct(")")
+        if parent != null && str.equals(nm, "fixed") && str.isEmpty(marked) == false {
+            p.noteFixed(marked, takes)
+        }
         return call
     }
 

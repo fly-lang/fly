@@ -125,6 +125,20 @@ public class SemaFunctionBase : SemaNode {
     public void setReleasing(const bool v) {
         this.releasing = v
     }
+    // getNeeds — the features of the processor its `inline` body needs, `avx,fma`, as its
+    // header says or as CodeGenModule.spreadFeatures found (fly-lang/fly#608).
+    public string getNeeds() {
+        if this.funcAst == null {
+            return ""
+        }
+        return this.funcAst.getNeeds()
+    }
+    public void setNeeds(const string features) {
+        if this.funcAst != null {
+            this.funcAst.setNeeds(features)
+        }
+    }
+
     // isKeeping — its header says `keeps` (ASTFunction.setSigMods).
     public bool isKeeping() {
         if this.funcAst == null {

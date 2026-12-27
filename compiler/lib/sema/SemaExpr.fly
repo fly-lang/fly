@@ -147,6 +147,14 @@ public class SemaExpr : SemaNode {
     public SemaError asError() {
         return null
     }
+    // asStringValue, asArrayValue — a text, or a list, written where it is used
+    // (fly-lang/fly#608)
+    public SemaStringValue asStringValue() {
+        return null
+    }
+    public SemaArrayValue asArrayValue() {
+        return null
+    }
     // asFuncRef — a named function used as a value (fly-lang/fly#376)
     public SemaFuncRef asFuncRef() {
         return null

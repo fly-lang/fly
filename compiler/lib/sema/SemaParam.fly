@@ -12,10 +12,20 @@ public class SemaParam : SemaVar {
     // parameters like any other at the ABI level, but they are not the user's:
     // this flag is what tells them apart, rather than their name.
     bool synthetic
+    // Its value in this instance of a function that takes it constant (SemaBuilder.
+    // CreateFixedInstance, fly-lang/fly#608); null for any other parameter.
+    SemaConstValue constInit
 
     public SemaParam(const ASTParam paramAst, const SemaType type) {
         super(paramAst, SemaKind.PARAM_VAR, type)
         this.synthetic = false
+        this.constInit = null
+    }
+    public SemaConstValue getConstInit() {
+        return this.constInit
+    }
+    public void setConstInit(const SemaConstValue v) {
+        this.constInit = v
     }
     public bool isSynthetic() {
         return this.synthetic
