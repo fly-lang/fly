@@ -48,6 +48,9 @@ ln -s ../llvm "$ROOT/llvm"
 start=$SECONDS
 "$PLAIN/bin/fly" build --coverage --profile dist --out-dir "$MARKED" >"$OUT/build.log" 2>&1 \
     || { echo "error: fly build --coverage failed" >&2; tail -20 "$OUT/build.log" >&2; exit 1; }
+# fly.arch.<family>, which the probes import; the plain compiler builds it, and marks nothing
+build_arch "$PLAIN/bin/fly" dist "$MARKED" >>"$OUT/build.log" 2>&1 \
+    || { echo "error: the module of the processor failed" >&2; tail -20 "$OUT/build.log" >&2; exit 1; }
 cp -a "$MARKED" "$BUILD"
 cp -f "$PLAIN/bin/fly" "$BUILD/bin/fly"
 cp -f "$PLAIN/lib/fly_compiler.$DYLIB_EXT" "$BUILD/lib/fly_compiler.$DYLIB_EXT"

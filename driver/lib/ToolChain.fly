@@ -1549,6 +1549,9 @@ public class ToolChain {
         if a == Arch.VE {
             return "elf64ve"
         }
+        if a == Arch.LOONGARCH64 {
+            return "elf64loongarch"
+        }
         return ""
     }
 

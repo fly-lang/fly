@@ -1,5 +1,7 @@
 namespace fly.compiler.codegen
 
+import fly.compiler.sema.*
+import fly.compiler.target.*
 import llvm.api.*
 import fly.data.List
 import fly.str
@@ -36,7 +38,16 @@ public class VectorBuilder {
 
     // isVector — is `t` the name of several values?
     public static bool isVector(const string t) {
+        if VectorBuilder.isScalable(t) {
+            return true
+        }
         return str.len(t) > 2 && str.byteAt(t, 0) == 118 && str.byteAt(t, 1) >= 48 && str.byteAt(t, 1) <= 57
+    }
+
+    // isScalable — is `t` the name of values in a register whose length only the processor knows,
+    // `nxv4i32`: four for each 128 bits?
+    public static bool isScalable(const string t) {
+        return str.startsWith(t, "nxv")
     }
 
     // split — of `v4f64` how many values and the name of one; of `f64` 1 and itself.
@@ -45,6 +56,9 @@ public class VectorBuilder {
             return 1, t
         }
         int i = 1
+        if VectorBuilder.isScalable(t) {
+            i = 3
+        }
         int n = 0
         while str.byteAt(t, i) >= 48 && str.byteAt(t, i) <= 57 {
             n = n * 10 + (int)str.byteAt(t, i) - 48
@@ -67,7 +81,8 @@ public class VectorBuilder {
 
     // bitsOf — how wide one value of `t` is.
     public static int bitsOf(const string t) {
-        // `p8` and `m8` are 8 bits that ARM names apart
+        // `p8`, `m8` and `n128` are bits that a family names apart: the polynomials of ARM, the
+        // masks of PowerPC and IBM Z, a number of 128 bits
         string e = VectorBuilder.element(t)
         int i = 1
         if str.startsWith(e, "bf") {
@@ -87,6 +102,9 @@ public class VectorBuilder {
 
     // type — the type named `t`.
     public pointer type(const string t) {
+        if str.equals(t, "svcount") {
+            return this.countType()
+        }
         int n = 0
         string e = ""
         n, e = VectorBuilder.split(t)
@@ -101,6 +119,9 @@ public class VectorBuilder {
             this.llvm.bfloatTypeInContext(this.ctx, ty)
         } elsif str.equals(e, "ptr") {
             ty = this.cge.ptrType()
+        } elsif str.startsWith(e, "ptr") {
+            // `ptr3`: an address of the memory of that number, of the several a graphics card has
+            this.llvm.pointerType(this.cge.ptrType(), str.toInt(str.substring(e, 3, str.len(e))), ty)
         } else {
             this.llvm.intTypeInContext(this.ctx, VectorBuilder.bitsOf(t), ty)
         }
@@ -108,8 +129,25 @@ public class VectorBuilder {
             return ty
         }
         pointer vec = 0
-        this.llvm.vectorType(ty, n, vec)
+        if VectorBuilder.isScalable(t) {
+            this.llvm.scalableVectorType(ty, n, vec)
+        } else {
+            this.llvm.vectorType(ty, n, vec)
+        }
         return vec
+    }
+
+    // countType — the type of `svcount_t`, that LLVM has for ARM alone: what `ptrue.c8` gives.
+    pointer countType() {
+        int id = 0
+        this.llvm.intrinsicId("llvm.aarch64.sve.ptrue.c8", id)
+        pointer fn = 0
+        this.llvm.intrinsicDeclaration(this.cge.getCgm().getModule(), id, 0, 0, fn)
+        pointer fnTy = 0
+        this.llvm.functionTypeOf(fn, fnTy)
+        pointer ty = 0
+        this.llvm.returnTypeOf(fnTy, ty)
+        return ty
     }
 
     public pointer typeOf(const pointer v) {
@@ -170,16 +208,63 @@ public class VectorBuilder {
 
     // load, store — whole and at any address.
     public pointer load(const string t, const pointer at) {
-        pointer v = 0
-        this.llvm.buildLoad2(this.b, this.type(t), at, "", v)
-        this.llvm.setAlignment(v, 1)
-        return v
+        return this.loadAt(t, at, 1)
     }
 
     public pointer store(const pointer v, const pointer at) {
+        return this.storeAt(v, at, 1)
+    }
+
+    // loadHeld, storeHeld — whole, in the struct `x` of the library that holds it. Its address is a
+    // multiple of what the fields of `x` need, and a processor that cannot read any address (MIPS,
+    // the cards) reads it a byte at a time unless it is told.
+    public pointer loadHeld(const string t, const pointer at, const SemaClassType x) {
+        int align = this.alignOf(x)
+        if str.equals(t, "v128i1") && this.cge.getCgm().getArch() == Arch.HEXAGON {
+            return this.predicate("vandvrt", this.loadAt("v32i32", at, align))
+        }
+        return this.loadAt(t, at, align)
+    }
+
+    public pointer storeHeld(const pointer v, const pointer at, const SemaClassType x) {
+        int align = this.alignOf(x)
+        if this.cge.getCgm().getArch() == Arch.HEXAGON && this.typeOf(v) == this.type("v128i1") {
+            return this.storeAt(this.predicate("vandqrt", v), at, align)
+        }
+        return this.storeAt(v, at, align)
+    }
+
+    int alignOf(const SemaClassType x) {
+        pointer layout = 0
+        this.llvm.getModuleDataLayout(this.cge.getCgm().getModule(), layout)
+        return this.llvm.abiAlignmentOfType(layout, CodeGenIntrinsics.structTy(this.cge, x))
+    }
+
+    // predicate — what a predicate register of Hexagon holds, a bit for each byte, from the bytes
+    // that hold it in memory (`vandvrt`), or the other way (`vandqrt`): no load or store reaches it.
+    pointer predicate(const string op, const pointer v) {
+        List<pointer> args = new List<pointer>()
+        args.add(v)
+        args.add(this.number("i32", -1))
+        List<pointer> none = new List<pointer>()
+        pointer r = this.call("hexagon.V6.{op}.128B", none, args)
+        delete none
+        delete args
+        return r
+    }
+
+    // loadAt, storeAt — whole and at an address that is a multiple of `align`.
+    public pointer loadAt(const string t, const pointer at, const int align) {
+        pointer v = 0
+        this.llvm.buildLoad2(this.b, this.type(t), at, "", v)
+        this.llvm.setAlignment(v, align)
+        return v
+    }
+
+    public pointer storeAt(const pointer v, const pointer at, const int align) {
         pointer st = 0
         this.llvm.buildStoreOut(this.b, v, at, st)
-        this.llvm.setAlignment(st, 1)
+        this.llvm.setAlignment(st, align)
         return st
     }
 
@@ -199,6 +284,53 @@ public class VectorBuilder {
                 this.llvm.mdValue(this.ctx, node))
     }
 
+    // inMemory — `at` as an address of the memory `space`, `ptr3`; itself when that is "ptr".
+    public pointer inMemory(const pointer at, const string space) {
+        if str.equals(space, "ptr") {
+            return at
+        }
+        pointer v = 0
+        this.llvm.buildAddrSpaceCast(this.b, at, this.type(space), v)
+        return v
+    }
+
+    // loadLasting — a value of the type named `t` that nothing writes while the program runs, from
+    // `at` in the memory `space`.
+    public pointer loadLasting(const string t, const pointer at, const string space) {
+        pointer v = this.loadAt(t, this.inMemory(at, space),
+                VectorBuilder.count(t) * VectorBuilder.bitsOf(t) / 8)
+        pointer node = this.llvm.mdNode(this.ctx, 0, 0)
+        this.llvm.setMetadata(v, this.llvm.mdKind(this.ctx, "invariant.load"), this.llvm.mdValue(this.ctx, node))
+        return v
+    }
+
+    // atomicOf — the number LLVM has for the atomic operation named `op`; -1 for none.
+    static int atomicOf(const string op) {
+        int n = 0
+        for one in str.pieces("xchg,add,sub,and,nand,or,xor,max,min,umax,umin,fadd,fsub,fmax,fmin,uinc_wrap,udec_wrap",
+                ",") {
+            if str.equals(one, op) {
+                return n
+            }
+            n++
+        }
+        return -1
+    }
+
+    // atomic — `op` on the value at `at` and `v`, in one step no other thread sees half of; what was
+    // there before. Among all threads and in the order all of them see, or only among those of the
+    // same `scope` and in no order with other memory. 0 when LLVM has no such operation.
+    public pointer atomic(const string op, const pointer at, const pointer v, const string scope) {
+        pointer was = 0
+        int n = VectorBuilder.atomicOf(op)
+        if n >= 0 && str.isEmpty(scope) {
+            this.llvm.buildAtomicRMW(this.b, n, at, v, 7, was)
+        } elsif n >= 0 {
+            this.llvm.buildAtomicRMWIn(this.b, n, at, v, 2, this.llvm.syncScope(this.ctx, scope), was)
+        }
+        return was
+    }
+
     // after — the address `bytes` after `at`.
     public pointer after(const pointer at, const int bytes) {
         pointer whole = 0
@@ -207,6 +339,26 @@ public class VectorBuilder {
         this.llvm.buildAdd(this.b, whole, this.number("i64", bytes), "", sum)
         pointer v = 0
         this.llvm.buildIntToPtr(this.b, sum, this.cge.ptrType(), "", v)
+        return v
+    }
+
+    // ahead — the address after as many values of the type named `t` as the one number in `index`
+    // says, from `at`.
+    public pointer ahead(const string t, const pointer at, const List<pointer> index) {
+        pointer v = 0
+        this.cge.getCgm().getCg().buildGEP2N(this.b, this.type(t), at, index, "", v)
+        return v
+    }
+
+    // inside — the address `bytes` after `at`, in the same struct.
+    public pointer inside(const pointer at, const int bytes) {
+        if bytes == 0 {
+            return at
+        }
+        List<pointer> index = new List<pointer>()
+        index.add(this.number("i64", bytes))
+        pointer v = this.ahead("i8", at, index)
+        delete index
         return v
     }
 
@@ -268,6 +420,9 @@ public class VectorBuilder {
 
     // mask — the mask `k`, an integer, for `n` values.
     public pointer mask(const pointer k, const int n) {
+        if this.ofArm() {
+            return this.armMask("arm.mve.pred.i2v", n, this.wide(k))
+        }
         int all = n
         if n < 8 {
             all = 8
@@ -281,6 +436,12 @@ public class VectorBuilder {
 
     // bits — the integer of the mask `m`, a vector of `n` values of one bit.
     public pointer bits(const pointer m, const int n) {
+        if this.ofArm() {
+            pointer whole = this.armMask("arm.mve.pred.v2i", n, m)
+            pointer low = 0
+            this.llvm.buildTrunc(this.b, whole, this.type("i16"), "", low)
+            return low
+        }
         pointer v = m
         int all = n
         if n < 8 {
@@ -299,6 +460,32 @@ public class VectorBuilder {
             delete pick
         }
         return this.cast(v, "i{all}")
+    }
+
+    // ofArm — a mask of ARM of 32 bits has a bit for each byte of 16, however many the values are.
+    bool ofArm() {
+        Arch a = this.cge.getCgm().getArch()
+        return a == Arch.ARM || a == Arch.ARMEB
+    }
+
+    // wide — `k`, of 16 bits, as 32.
+    pointer wide(const pointer k) {
+        pointer v = 0
+        this.llvm.buildZExt(this.b, k, this.type("i32"), "", v)
+        return v
+    }
+
+    // armMask — the function of LLVM called `name`, that makes a mask for `n` values of a number,
+    // or the number of a mask.
+    pointer armMask(const string name, const int n, const pointer v) {
+        List<pointer> types = new List<pointer>()
+        types.add(this.type("v{n}i1"))
+        List<pointer> args = new List<pointer>()
+        args.add(v)
+        pointer r = this.call(name, types, args)
+        delete types
+        delete args
+        return r
     }
 
     // compare — for each value of the type named `t` whether `op` holds, `eq`, `lt`…, as `i1`.
@@ -526,6 +713,13 @@ public class VectorBuilder {
         return v
     }
 
+    // multipleOf — argument `index` of the call `call` is an address that is a multiple of `align`.
+    public void multipleOf(const pointer call, const int index, const int align) {
+        pointer known = 0
+        this.llvm.createNumberAttr(this.ctx, "align", align, known)
+        this.llvm.addArgAttr(call, index, known)
+    }
+
     // maskedLoad, maskedStore — only the values whose bit is set in `m`, of `i1`.
     public pointer maskedLoad(const pointer at, const pointer m, const pointer other) {
         List<pointer> types = new List<pointer>()
@@ -555,10 +749,21 @@ public class VectorBuilder {
         return r
     }
 
-    // convert — the values of `v`, of the type named `from`, as the type named `to`.
+    // convert — the values of `v`, of the type named `from`, as the type named `to`. A single
+    // number becomes a vector of one: `convert_i64_v1i128`.
     public pointer convert(const pointer v, const string from, const string to) {
         pointer ty = this.type(to)
         pointer r = 0
+        if VectorBuilder.isVector(to) && VectorBuilder.isVector(from) == false {
+            pointer one = 0
+            this.llvm.intTypeInContext(this.ctx, VectorBuilder.bitsOf(to), one)
+            if VectorBuilder.isUnsigned(from) {
+                this.llvm.buildZExt(this.b, v, one, "", r)
+            } else {
+                this.llvm.buildSExt(this.b, v, one, "", r)
+            }
+            return this.cast(r, to)
+        }
         bool rf = VectorBuilder.isFloat(from)
         bool rt = VectorBuilder.isFloat(to)
         int bf = VectorBuilder.bitsOf(from)
@@ -619,6 +824,14 @@ public class VectorBuilder {
             }
         } elsif str.equals(op, "div") && real {
             ll.buildFDiv(this.b, l, r, "", v)
+        } elsif str.equals(op, "div") && plain {
+            ll.buildUDiv(this.b, l, r, "", v)
+        } elsif str.equals(op, "div") {
+            ll.buildSDiv(this.b, l, r, "", v)
+        } elsif str.equals(op, "rem") && plain {
+            ll.buildURem(this.b, l, r, "", v)
+        } elsif str.equals(op, "rem") {
+            ll.buildSRem(this.b, l, r, "", v)
         } elsif str.equals(op, "and") {
             ll.buildAnd(this.b, l, r, "", v)
         } elsif str.equals(op, "or") {

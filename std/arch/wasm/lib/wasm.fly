@@ -1,0 +1,1879 @@
+namespace fly.arch.wasm
+
+import fly.llvm.wasm
+import fly.llvm.vec
+
+// v128_t — the 128 bits of a register, whatever values they are.
+public struct v128_t {
+    long low
+    long high
+}
+
+// v64_t — half of them.
+public struct v64_t {
+    long low
+}
+
+public inline v128_t wasm_f16x8_abs(const v128_t a0) {
+    fly.llvm.wasm.needs("fp16")
+    return fly.llvm.wasm.fabs_v8f16(a0)
+}
+
+public inline v128_t wasm_f16x8_add(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("fp16")
+    return fly.llvm.vec.add_v8f16(a0, a1)
+}
+
+public inline v128_t wasm_f16x8_ceil(const v128_t a0) {
+    fly.llvm.wasm.needs("fp16")
+    return fly.llvm.wasm.ceil_v8f16(a0)
+}
+
+public inline v128_t wasm_f16x8_convert_i16x8(const v128_t a0) {
+    fly.llvm.wasm.needs("fp16")
+    return fly.llvm.vec.convert_v8i16_v8f16(a0)
+}
+
+public inline v128_t wasm_f16x8_convert_u16x8(const v128_t a0) {
+    fly.llvm.wasm.needs("fp16")
+    return fly.llvm.vec.convert_v8u16_v8f16(a0)
+}
+
+public inline v128_t wasm_f16x8_div(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("fp16")
+    return fly.llvm.vec.div_v8f16(a0, a1)
+}
+
+public inline v128_t wasm_f16x8_eq(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("fp16")
+    return fly.llvm.vec.eq_v8f16(a0, a1)
+}
+
+public inline v128_t wasm_f16x8_floor(const v128_t a0) {
+    fly.llvm.wasm.needs("fp16")
+    return fly.llvm.wasm.floor_v8f16(a0)
+}
+
+public inline v128_t wasm_f16x8_ge(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("fp16")
+    return fly.llvm.vec.ge_v8f16(a0, a1)
+}
+
+public inline v128_t wasm_f16x8_gt(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("fp16")
+    return fly.llvm.vec.gt_v8f16(a0, a1)
+}
+
+public inline v128_t wasm_f16x8_le(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("fp16")
+    return fly.llvm.vec.le_v8f16(a0, a1)
+}
+
+public inline v128_t wasm_f16x8_lt(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("fp16")
+    return fly.llvm.vec.lt_v8f16(a0, a1)
+}
+
+public inline v128_t wasm_f16x8_max(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("fp16")
+    return fly.llvm.wasm.maximum_v8f16(a0, a1)
+}
+
+public inline v128_t wasm_f16x8_min(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("fp16")
+    return fly.llvm.wasm.minimum_v8f16(a0, a1)
+}
+
+public inline v128_t wasm_f16x8_mul(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("fp16")
+    return fly.llvm.vec.mul_v8f16(a0, a1)
+}
+
+public inline v128_t wasm_f16x8_ne(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("fp16")
+    return fly.llvm.vec.ne_v8f16(a0, a1)
+}
+
+public inline v128_t wasm_f16x8_nearest(const v128_t a0) {
+    fly.llvm.wasm.needs("fp16")
+    return fly.llvm.wasm.nearbyint_v8f16(a0)
+}
+
+public inline v128_t wasm_f16x8_neg(const v128_t a0) {
+    fly.llvm.wasm.needs("fp16")
+    return fly.llvm.vec.neg_v8f16(a0)
+}
+
+public inline v128_t wasm_f16x8_pmax(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("fp16")
+    return fly.llvm.wasm.pmax_v8f16(a0, a1)
+}
+
+public inline v128_t wasm_f16x8_pmin(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("fp16")
+    return fly.llvm.wasm.pmin_v8f16(a0, a1)
+}
+
+public inline v128_t wasm_f16x8_relaxed_madd(const v128_t a0, const v128_t a1, const v128_t a2) {
+    fly.llvm.wasm.needs("fp16")
+    return fly.llvm.wasm.relaxed_madd_v8f16(a0, a1, a2)
+}
+
+public inline v128_t wasm_f16x8_relaxed_nmadd(const v128_t a0, const v128_t a1, const v128_t a2) {
+    fly.llvm.wasm.needs("fp16")
+    return fly.llvm.wasm.relaxed_nmadd_v8f16(a0, a1, a2)
+}
+
+public inline v128_t wasm_f16x8_splat(const float a0) {
+    fly.llvm.wasm.needs("fp16")
+    return fly.llvm.wasm.splat_f16x8(a0)
+}
+
+public inline v128_t wasm_f16x8_sqrt(const v128_t a0) {
+    fly.llvm.wasm.needs("fp16")
+    return fly.llvm.wasm.sqrt_v8f16(a0)
+}
+
+public inline v128_t wasm_f16x8_sub(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("fp16")
+    return fly.llvm.vec.sub_v8f16(a0, a1)
+}
+
+public inline v128_t wasm_f16x8_trunc(const v128_t a0) {
+    fly.llvm.wasm.needs("fp16")
+    return fly.llvm.wasm.trunc_v8f16(a0)
+}
+
+public inline v128_t wasm_f32x4_abs(const v128_t a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.wasm.fabs_v4f32(a0)
+}
+
+public inline v128_t wasm_f32x4_add(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.add_v4f32(a0, a1)
+}
+
+public inline v128_t wasm_f32x4_ceil(const v128_t a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.wasm.ceil_v4f32(a0)
+}
+
+public inline v128_t wasm_f32x4_const(const float a0, const float a1, const float a2, const float a3) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.set_v4f32(a0, a1, a2, a3)
+}
+
+public inline v128_t wasm_f32x4_const_splat(const float a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.shuffle_v4i32_v4i32(fly.llvm.vec.first_v4f32(a0), fly.llvm.vec.first_v4f32(a0), {0, 0, 0, 0})
+}
+
+public inline v128_t wasm_f32x4_convert_i32x4(const v128_t a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.convert_v4i32_v4f32(a0)
+}
+
+public inline v128_t wasm_f32x4_convert_u32x4(const v128_t a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.convert_v4u32_v4f32(a0)
+}
+
+public inline v128_t wasm_f32x4_demote_f64x2_zero(const v128_t a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.shuffle_v2f32_v4f32(fly.llvm.vec.convert_v2f64_v2f32(a0), fly.llvm.vec.zero_m64(), {0, 1, 2, 3})
+}
+
+public inline v128_t wasm_f32x4_div(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.div_v4f32(a0, a1)
+}
+
+public inline v128_t wasm_f32x4_eq(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.eq_v4f32(a0, a1)
+}
+
+public inline float wasm_f32x4_extract_lane(const v128_t a0, const int a1) {
+    fly.llvm.wasm.needs("simd128")
+    fly.llvm.vec.fixed(a1, "0-3")
+    return fly.llvm.vec.get_v4f32(a0, a1)
+}
+
+public inline v128_t wasm_f32x4_floor(const v128_t a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.wasm.floor_v4f32(a0)
+}
+
+public inline v128_t wasm_f32x4_ge(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.ge_v4f32(a0, a1)
+}
+
+public inline v128_t wasm_f32x4_gt(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.gt_v4f32(a0, a1)
+}
+
+public inline v128_t wasm_f32x4_le(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.le_v4f32(a0, a1)
+}
+
+public inline v128_t wasm_f32x4_lt(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.lt_v4f32(a0, a1)
+}
+
+public inline v128_t wasm_f32x4_make(const float a0, const float a1, const float a2, const float a3) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.set_v4f32(a0, a1, a2, a3)
+}
+
+public inline v128_t wasm_f32x4_max(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.wasm.maximum_v4f32(a0, a1)
+}
+
+public inline v128_t wasm_f32x4_min(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.wasm.minimum_v4f32(a0, a1)
+}
+
+public inline v128_t wasm_f32x4_mul(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.mul_v4f32(a0, a1)
+}
+
+public inline v128_t wasm_f32x4_ne(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.ne_v4f32(a0, a1)
+}
+
+public inline v128_t wasm_f32x4_nearest(const v128_t a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.wasm.nearbyint_v4f32(a0)
+}
+
+public inline v128_t wasm_f32x4_neg(const v128_t a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.neg_v4f32(a0)
+}
+
+public inline v128_t wasm_f32x4_pmax(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.wasm.pmax_v4f32(a0, a1)
+}
+
+public inline v128_t wasm_f32x4_pmin(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.wasm.pmin_v4f32(a0, a1)
+}
+
+public inline v128_t wasm_f32x4_relaxed_madd(const v128_t a0, const v128_t a1, const v128_t a2) {
+    fly.llvm.wasm.needs("relaxed-simd")
+    return fly.llvm.wasm.relaxed_madd_v4f32(a0, a1, a2)
+}
+
+public inline v128_t wasm_f32x4_relaxed_max(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("relaxed-simd")
+    return fly.llvm.wasm.relaxed_max_v4f32(a0, a1)
+}
+
+public inline v128_t wasm_f32x4_relaxed_min(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("relaxed-simd")
+    return fly.llvm.wasm.relaxed_min_v4f32(a0, a1)
+}
+
+public inline v128_t wasm_f32x4_relaxed_nmadd(const v128_t a0, const v128_t a1, const v128_t a2) {
+    fly.llvm.wasm.needs("relaxed-simd")
+    return fly.llvm.wasm.relaxed_nmadd_v4f32(a0, a1, a2)
+}
+
+public inline v128_t wasm_f32x4_replace_lane(const v128_t a0, const int a1, const float a2) {
+    fly.llvm.wasm.needs("simd128")
+    fly.llvm.vec.fixed(a1, "0-3")
+    return fly.llvm.vec.put_v4f32(a0, a1, a2)
+}
+
+public inline v128_t wasm_f32x4_splat(const float a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.shuffle_v4i32_v4i32(fly.llvm.vec.first_v4f32(a0), fly.llvm.vec.first_v4f32(a0), {0, 0, 0, 0})
+}
+
+public inline v128_t wasm_f32x4_sqrt(const v128_t a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.wasm.sqrt_v4f32(a0)
+}
+
+public inline v128_t wasm_f32x4_sub(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.sub_v4f32(a0, a1)
+}
+
+public inline v128_t wasm_f32x4_trunc(const v128_t a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.wasm.trunc_v4f32(a0)
+}
+
+public inline v128_t wasm_f64x2_abs(const v128_t a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.wasm.fabs_v2f64(a0)
+}
+
+public inline v128_t wasm_f64x2_add(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.add_v2f64(a0, a1)
+}
+
+public inline v128_t wasm_f64x2_ceil(const v128_t a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.wasm.ceil_v2f64(a0)
+}
+
+public inline v128_t wasm_f64x2_const(const double a0, const double a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.set_v2f64(a0, a1)
+}
+
+public inline v128_t wasm_f64x2_const_splat(const double a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.every_v2f64(a0)
+}
+
+public inline v128_t wasm_f64x2_convert_low_i32x4(const v128_t a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.convert_v2i32_v2f64(fly.llvm.vec.shuffle_v4i32_v2i32(a0, a0, {0, 1}))
+}
+
+public inline v128_t wasm_f64x2_convert_low_u32x4(const v128_t a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.convert_v2u32_v2f64(fly.llvm.vec.shuffle_v4i32_v2i32(a0, a0, {0, 1}))
+}
+
+public inline v128_t wasm_f64x2_div(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.div_v2f64(a0, a1)
+}
+
+public inline v128_t wasm_f64x2_eq(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.eq_v2f64(a0, a1)
+}
+
+public inline double wasm_f64x2_extract_lane(const v128_t a0, const int a1) {
+    fly.llvm.wasm.needs("simd128")
+    fly.llvm.vec.fixed(a1, "0-1")
+    return fly.llvm.vec.get_v2f64(a0, a1)
+}
+
+public inline v128_t wasm_f64x2_floor(const v128_t a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.wasm.floor_v2f64(a0)
+}
+
+public inline v128_t wasm_f64x2_ge(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.ge_v2f64(a0, a1)
+}
+
+public inline v128_t wasm_f64x2_gt(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.gt_v2f64(a0, a1)
+}
+
+public inline v128_t wasm_f64x2_le(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.le_v2f64(a0, a1)
+}
+
+public inline v128_t wasm_f64x2_lt(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.lt_v2f64(a0, a1)
+}
+
+public inline v128_t wasm_f64x2_make(const double a0, const double a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.set_v2f64(a0, a1)
+}
+
+public inline v128_t wasm_f64x2_max(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.wasm.maximum_v2f64(a0, a1)
+}
+
+public inline v128_t wasm_f64x2_min(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.wasm.minimum_v2f64(a0, a1)
+}
+
+public inline v128_t wasm_f64x2_mul(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.mul_v2f64(a0, a1)
+}
+
+public inline v128_t wasm_f64x2_ne(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.ne_v2f64(a0, a1)
+}
+
+public inline v128_t wasm_f64x2_nearest(const v128_t a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.wasm.nearbyint_v2f64(a0)
+}
+
+public inline v128_t wasm_f64x2_neg(const v128_t a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.neg_v2f64(a0)
+}
+
+public inline v128_t wasm_f64x2_pmax(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.wasm.pmax_v2f64(a0, a1)
+}
+
+public inline v128_t wasm_f64x2_pmin(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.wasm.pmin_v2f64(a0, a1)
+}
+
+public inline v128_t wasm_f64x2_promote_low_f32x4(const v128_t a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.convert_v2f32_v2f64(fly.llvm.vec.shuffle_v4f32_v2f32(a0, a0, {0, 1}))
+}
+
+public inline v128_t wasm_f64x2_relaxed_madd(const v128_t a0, const v128_t a1, const v128_t a2) {
+    fly.llvm.wasm.needs("relaxed-simd")
+    return fly.llvm.wasm.relaxed_madd_v2f64(a0, a1, a2)
+}
+
+public inline v128_t wasm_f64x2_relaxed_max(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("relaxed-simd")
+    return fly.llvm.wasm.relaxed_max_v2f64(a0, a1)
+}
+
+public inline v128_t wasm_f64x2_relaxed_min(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("relaxed-simd")
+    return fly.llvm.wasm.relaxed_min_v2f64(a0, a1)
+}
+
+public inline v128_t wasm_f64x2_relaxed_nmadd(const v128_t a0, const v128_t a1, const v128_t a2) {
+    fly.llvm.wasm.needs("relaxed-simd")
+    return fly.llvm.wasm.relaxed_nmadd_v2f64(a0, a1, a2)
+}
+
+public inline v128_t wasm_f64x2_replace_lane(const v128_t a0, const int a1, const double a2) {
+    fly.llvm.wasm.needs("simd128")
+    fly.llvm.vec.fixed(a1, "0-1")
+    return fly.llvm.vec.put_v2f64(a0, a1, a2)
+}
+
+public inline v128_t wasm_f64x2_splat(const double a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.every_v2f64(a0)
+}
+
+public inline v128_t wasm_f64x2_sqrt(const v128_t a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.wasm.sqrt_v2f64(a0)
+}
+
+public inline v128_t wasm_f64x2_sub(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.sub_v2f64(a0, a1)
+}
+
+public inline v128_t wasm_f64x2_trunc(const v128_t a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.wasm.trunc_v2f64(a0)
+}
+
+public inline v128_t wasm_i16x8_abs(const v128_t a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.wasm.abs_v8i16(a0, false)
+}
+
+public inline v128_t wasm_i16x8_add(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.add_v8i16(a0, a1)
+}
+
+public inline v128_t wasm_i16x8_add_sat(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.wasm.sadd_sat_v8i16(a0, a1)
+}
+
+public inline bool wasm_i16x8_all_true(const v128_t a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.wasm.alltrue_v8i16(a0) != 0
+}
+
+public inline uint wasm_i16x8_bitmask(const v128_t a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.convert_i32_u32(fly.llvm.wasm.bitmask_v8i16(a0))
+}
+
+public inline v128_t wasm_i16x8_const(const short a0, const short a1, const short a2, const short a3, const short a4,
+        const short a5, const short a6, const short a7) {
+    fly.llvm.wasm.needs("simd128")
+    fly.llvm.vec.fixed(a0)
+    fly.llvm.vec.fixed(a1)
+    fly.llvm.vec.fixed(a2)
+    fly.llvm.vec.fixed(a3)
+    fly.llvm.vec.fixed(a4)
+    fly.llvm.vec.fixed(a5)
+    fly.llvm.vec.fixed(a6)
+    fly.llvm.vec.fixed(a7)
+    return fly.llvm.vec.set_v8i16(a0, a1, a2, a3, a4, a5, a6, a7)
+}
+
+public inline v128_t wasm_i16x8_const_splat(const short a0) {
+    fly.llvm.wasm.needs("simd128")
+    fly.llvm.vec.fixed(a0)
+    return fly.llvm.vec.every_v8i16(a0)
+}
+
+public inline v128_t wasm_i16x8_eq(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.eq_v8i16(a0, a1)
+}
+
+public inline v128_t wasm_i16x8_extadd_pairwise_i8x16(const v128_t a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.wasm.extadd_pairwise_signed_v8i16(a0)
+}
+
+public inline v128_t wasm_i16x8_extend_high_i8x16(const v128_t a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.convert_v8i8_v8i16(fly.llvm.vec.shuffle_v16i8_v8i8(a0, a0, {8, 9, 10, 11, 12, 13, 14, 15}))
+}
+
+public inline v128_t wasm_i16x8_extend_low_i8x16(const v128_t a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.convert_v8i8_v8i16(fly.llvm.vec.shuffle_v16i8_v8i8(a0, a0, {0, 1, 2, 3, 4, 5, 6, 7}))
+}
+
+public inline v128_t wasm_i16x8_extmul_high_i8x16(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.mul_v8i16(fly.llvm.vec.convert_v8i8_v8i16(fly.llvm.vec.shuffle_v16i8_v8i8(a0, a0, {8, 9, 10,
+            11, 12, 13, 14, 15})), fly.llvm.vec.convert_v8i8_v8i16(fly.llvm.vec.shuffle_v16i8_v8i8(a1, a1, {8, 9, 10,
+            11, 12, 13, 14, 15})))
+}
+
+public inline v128_t wasm_i16x8_extmul_low_i8x16(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.mul_v8i16(fly.llvm.vec.convert_v8i8_v8i16(fly.llvm.vec.shuffle_v16i8_v8i8(a0, a0, {0, 1, 2, 3,
+            4, 5, 6, 7})), fly.llvm.vec.convert_v8i8_v8i16(fly.llvm.vec.shuffle_v16i8_v8i8(a1, a1, {0, 1, 2, 3, 4, 5,
+            6, 7})))
+}
+
+public inline short wasm_i16x8_extract_lane(const v128_t a0, const int a1) {
+    fly.llvm.wasm.needs("simd128")
+    fly.llvm.vec.fixed(a1, "0-7")
+    return fly.llvm.vec.get_v8i16(a0, a1)
+}
+
+public inline v128_t wasm_i16x8_ge(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.ge_v8i16(a0, a1)
+}
+
+public inline v128_t wasm_i16x8_gt(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.gt_v8i16(a0, a1)
+}
+
+public inline v128_t wasm_i16x8_le(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.le_v8i16(a0, a1)
+}
+
+public inline v128_t wasm_i16x8_load8x8(const pointer a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.convert_v8i8_v8i16(fly.llvm.vec.load_m64(a0))
+}
+
+public inline v128_t wasm_i16x8_lt(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.lt_v8i16(a0, a1)
+}
+
+public inline v128_t wasm_i16x8_make(const short a0, const short a1, const short a2, const short a3, const short a4,
+        const short a5, const short a6, const short a7) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.set_v8i16(a0, a1, a2, a3, a4, a5, a6, a7)
+}
+
+public inline v128_t wasm_i16x8_max(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.wasm.smax_v8i16(a0, a1)
+}
+
+public inline v128_t wasm_i16x8_min(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.wasm.smin_v8i16(a0, a1)
+}
+
+public inline v128_t wasm_i16x8_mul(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.mul_v8i16(a0, a1)
+}
+
+public inline v128_t wasm_i16x8_narrow_i32x4(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.wasm.narrow_signed_v8i16_v4i32(a0, a1)
+}
+
+public inline v128_t wasm_i16x8_ne(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.ne_v8i16(a0, a1)
+}
+
+public inline v128_t wasm_i16x8_neg(const v128_t a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.neg_v8i16(a0)
+}
+
+public inline v128_t wasm_i16x8_q15mulr_sat(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.wasm.q15mulr_sat_signed(a0, a1)
+}
+
+public inline v128_t wasm_i16x8_relaxed_dot_i8x16_i7x16(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("relaxed-simd")
+    return fly.llvm.wasm.relaxed_dot_i8x16_i7x16_signed(a0, a1)
+}
+
+public inline v128_t wasm_i16x8_relaxed_laneselect(const v128_t a0, const v128_t a1, const v128_t a2) {
+    fly.llvm.wasm.needs("relaxed-simd")
+    return fly.llvm.wasm.relaxed_laneselect_v8i16(a0, a1, a2)
+}
+
+public inline v128_t wasm_i16x8_relaxed_q15mulr(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("relaxed-simd")
+    return fly.llvm.wasm.relaxed_q15mulr_signed(a0, a1)
+}
+
+public inline v128_t wasm_i16x8_replace_lane(const v128_t a0, const int a1, const short a2) {
+    fly.llvm.wasm.needs("simd128")
+    fly.llvm.vec.fixed(a1, "0-7")
+    return fly.llvm.vec.put_v8i16(a0, a1, a2)
+}
+
+public inline v128_t wasm_i16x8_shl(const v128_t a0, const uint a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.shl_v8i16(a0,
+            fly.llvm.vec.every_v8i16(fly.llvm.vec.and_i16(fly.llvm.vec.convert_i32_i16(fly.llvm.vec.convert_u32_i32(
+            a1)), 15)))
+}
+
+public inline v128_t wasm_i16x8_shr(const v128_t a0, const uint a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.shr_v8i16(a0,
+            fly.llvm.vec.every_v8i16(fly.llvm.vec.and_i16(fly.llvm.vec.convert_i32_i16(fly.llvm.vec.convert_u32_i32(
+            a1)), 15)))
+}
+
+public inline v128_t wasm_i16x8_shuffle(const v128_t a0, const v128_t a1, const int a2, const int a3, const int a4,
+        const int a5, const int a6, const int a7, const int a8, const int a9) {
+    fly.llvm.wasm.needs("simd128")
+    fly.llvm.vec.fixed(a2, "0-15")
+    fly.llvm.vec.fixed(a3, "0-15")
+    fly.llvm.vec.fixed(a4, "0-15")
+    fly.llvm.vec.fixed(a5, "0-15")
+    fly.llvm.vec.fixed(a6, "0-15")
+    fly.llvm.vec.fixed(a7, "0-15")
+    fly.llvm.vec.fixed(a8, "0-15")
+    fly.llvm.vec.fixed(a9, "0-15")
+    return fly.llvm.vec.shuffle_v8i16_v8i16(a0, a1, {a2, a3, a4, a5, a6, a7, a8, a9})
+}
+
+public inline v128_t wasm_i16x8_splat(const short a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.every_v8i16(a0)
+}
+
+public inline v128_t wasm_i16x8_sub(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.sub_v8i16(a0, a1)
+}
+
+public inline v128_t wasm_i16x8_sub_sat(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.wasm.ssub_sat_v8i16(a0, a1)
+}
+
+public inline v128_t wasm_i16x8_trunc_sat_f16x8(const v128_t a0) {
+    fly.llvm.wasm.needs("fp16")
+    return fly.llvm.wasm.fptosi_sat_v8i16_v8f16(a0)
+}
+
+public inline v128_t wasm_i32x4_abs(const v128_t a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.wasm.abs_v4i32(a0, false)
+}
+
+public inline v128_t wasm_i32x4_add(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.add_v4i32(a0, a1)
+}
+
+public inline bool wasm_i32x4_all_true(const v128_t a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.wasm.alltrue_v4i32(a0) != 0
+}
+
+public inline uint wasm_i32x4_bitmask(const v128_t a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.convert_i32_u32(fly.llvm.wasm.bitmask_v4i32(a0))
+}
+
+public inline v128_t wasm_i32x4_const(const int a0, const int a1, const int a2, const int a3) {
+    fly.llvm.wasm.needs("simd128")
+    fly.llvm.vec.fixed(a0)
+    fly.llvm.vec.fixed(a1)
+    fly.llvm.vec.fixed(a2)
+    fly.llvm.vec.fixed(a3)
+    return fly.llvm.vec.set_v4i32(a0, a1, a2, a3)
+}
+
+public inline v128_t wasm_i32x4_const_splat(const int a0) {
+    fly.llvm.wasm.needs("simd128")
+    fly.llvm.vec.fixed(a0)
+    return fly.llvm.vec.every_v4i32(a0)
+}
+
+public inline v128_t wasm_i32x4_dot_i16x8(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.wasm.dot(a0, a1)
+}
+
+public inline v128_t wasm_i32x4_eq(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.eq_v4i32(a0, a1)
+}
+
+public inline v128_t wasm_i32x4_extadd_pairwise_i16x8(const v128_t a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.wasm.extadd_pairwise_signed_v4i32(a0)
+}
+
+public inline v128_t wasm_i32x4_extend_high_i16x8(const v128_t a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.convert_v4i16_v4i32(fly.llvm.vec.shuffle_v8i16_v4i16(a0, a0, {4, 5, 6, 7}))
+}
+
+public inline v128_t wasm_i32x4_extend_low_i16x8(const v128_t a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.convert_v4i16_v4i32(fly.llvm.vec.shuffle_v8i16_v4i16(a0, a0, {0, 1, 2, 3}))
+}
+
+public inline v128_t wasm_i32x4_extmul_high_i16x8(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.mul_v4i32(fly.llvm.vec.convert_v4i16_v4i32(fly.llvm.vec.shuffle_v8i16_v4i16(a0, a0, {4, 5, 6,
+            7})), fly.llvm.vec.convert_v4i16_v4i32(fly.llvm.vec.shuffle_v8i16_v4i16(a1, a1, {4, 5, 6, 7})))
+}
+
+public inline v128_t wasm_i32x4_extmul_low_i16x8(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.mul_v4i32(fly.llvm.vec.convert_v4i16_v4i32(fly.llvm.vec.shuffle_v8i16_v4i16(a0, a0, {0, 1, 2,
+            3})), fly.llvm.vec.convert_v4i16_v4i32(fly.llvm.vec.shuffle_v8i16_v4i16(a1, a1, {0, 1, 2, 3})))
+}
+
+public inline int wasm_i32x4_extract_lane(const v128_t a0, const int a1) {
+    fly.llvm.wasm.needs("simd128")
+    fly.llvm.vec.fixed(a1, "0-3")
+    return fly.llvm.vec.get_v4i32(a0, a1)
+}
+
+public inline v128_t wasm_i32x4_ge(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.ge_v4i32(a0, a1)
+}
+
+public inline v128_t wasm_i32x4_gt(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.gt_v4i32(a0, a1)
+}
+
+public inline v128_t wasm_i32x4_le(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.le_v4i32(a0, a1)
+}
+
+public inline v128_t wasm_i32x4_load16x4(const pointer a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.convert_v4i16_v4i32(fly.llvm.vec.load_m64(a0))
+}
+
+public inline v128_t wasm_i32x4_lt(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.lt_v4i32(a0, a1)
+}
+
+public inline v128_t wasm_i32x4_make(const int a0, const int a1, const int a2, const int a3) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.set_v4i32(a0, a1, a2, a3)
+}
+
+public inline v128_t wasm_i32x4_max(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.wasm.smax_v4i32(a0, a1)
+}
+
+public inline v128_t wasm_i32x4_min(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.wasm.smin_v4i32(a0, a1)
+}
+
+public inline v128_t wasm_i32x4_mul(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.mul_v4i32(a0, a1)
+}
+
+public inline v128_t wasm_i32x4_ne(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.ne_v4i32(a0, a1)
+}
+
+public inline v128_t wasm_i32x4_neg(const v128_t a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.neg_v4i32(a0)
+}
+
+public inline v128_t wasm_i32x4_relaxed_dot_i8x16_i7x16_add(const v128_t a0, const v128_t a1, const v128_t a2) {
+    fly.llvm.wasm.needs("relaxed-simd")
+    return fly.llvm.wasm.relaxed_dot_i8x16_i7x16_add_signed(a0, a1, a2)
+}
+
+public inline v128_t wasm_i32x4_relaxed_laneselect(const v128_t a0, const v128_t a1, const v128_t a2) {
+    fly.llvm.wasm.needs("relaxed-simd")
+    return fly.llvm.wasm.relaxed_laneselect_v4i32(a0, a1, a2)
+}
+
+public inline v128_t wasm_i32x4_relaxed_trunc_f32x4(const v128_t a0) {
+    fly.llvm.wasm.needs("relaxed-simd")
+    return fly.llvm.wasm.relaxed_trunc_signed(a0)
+}
+
+public inline v128_t wasm_i32x4_relaxed_trunc_f64x2_zero(const v128_t a0) {
+    fly.llvm.wasm.needs("relaxed-simd")
+    return fly.llvm.wasm.relaxed_trunc_signed_zero(a0)
+}
+
+public inline v128_t wasm_i32x4_replace_lane(const v128_t a0, const int a1, const int a2) {
+    fly.llvm.wasm.needs("simd128")
+    fly.llvm.vec.fixed(a1, "0-3")
+    return fly.llvm.vec.put_v4i32(a0, a1, a2)
+}
+
+public inline v128_t wasm_i32x4_shl(const v128_t a0, const uint a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.shl_v4i32(a0, fly.llvm.vec.every_v4i32(fly.llvm.vec.and_i32(fly.llvm.vec.convert_u32_i32(a1),
+            31)))
+}
+
+public inline v128_t wasm_i32x4_shr(const v128_t a0, const uint a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.shr_v4i32(a0, fly.llvm.vec.every_v4i32(fly.llvm.vec.and_i32(fly.llvm.vec.convert_u32_i32(a1),
+            31)))
+}
+
+public inline v128_t wasm_i32x4_shuffle(const v128_t a0, const v128_t a1, const int a2, const int a3, const int a4,
+        const int a5) {
+    fly.llvm.wasm.needs("simd128")
+    fly.llvm.vec.fixed(a2, "0-7")
+    fly.llvm.vec.fixed(a3, "0-7")
+    fly.llvm.vec.fixed(a4, "0-7")
+    fly.llvm.vec.fixed(a5, "0-7")
+    return fly.llvm.vec.shuffle_v4i32_v4i32(a0, a1, {a2, a3, a4, a5})
+}
+
+public inline v128_t wasm_i32x4_splat(const int a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.every_v4i32(a0)
+}
+
+public inline v128_t wasm_i32x4_sub(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.sub_v4i32(a0, a1)
+}
+
+public inline v128_t wasm_i32x4_trunc_sat_f32x4(const v128_t a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.wasm.fptosi_sat_v4i32_v4f32(a0)
+}
+
+public inline v128_t wasm_i32x4_trunc_sat_f64x2_zero(const v128_t a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.shuffle_v2i32_v4i32(fly.llvm.wasm.fptosi_sat_v2i32_v2f64(a0), fly.llvm.vec.every_v2i32(0), {0,
+            1, 2, 3})
+}
+
+public inline v128_t wasm_i64x2_abs(const v128_t a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.wasm.abs_v2i64(a0, false)
+}
+
+public inline v128_t wasm_i64x2_add(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.add_v2i64(a0, a1)
+}
+
+public inline bool wasm_i64x2_all_true(const v128_t a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.wasm.alltrue_v2i64(a0) != 0
+}
+
+public inline uint wasm_i64x2_bitmask(const v128_t a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.convert_i32_u32(fly.llvm.wasm.bitmask_v2i64(a0))
+}
+
+public inline v128_t wasm_i64x2_const(const long a0, const long a1) {
+    fly.llvm.wasm.needs("simd128")
+    fly.llvm.vec.fixed(a0)
+    fly.llvm.vec.fixed(a1)
+    return fly.llvm.vec.set_v2i64(a0, a1)
+}
+
+public inline v128_t wasm_i64x2_const_splat(const long a0) {
+    fly.llvm.wasm.needs("simd128")
+    fly.llvm.vec.fixed(a0)
+    return fly.llvm.vec.every_v2i64(a0)
+}
+
+public inline v128_t wasm_i64x2_eq(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.eq_v2i64(a0, a1)
+}
+
+public inline v128_t wasm_i64x2_extend_high_i32x4(const v128_t a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.convert_v2i32_v2i64(fly.llvm.vec.shuffle_v4i32_v2i32(a0, a0, {2, 3}))
+}
+
+public inline v128_t wasm_i64x2_extend_low_i32x4(const v128_t a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.convert_v2i32_v2i64(fly.llvm.vec.shuffle_v4i32_v2i32(a0, a0, {0, 1}))
+}
+
+public inline v128_t wasm_i64x2_extmul_high_i32x4(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.mul_v2i64(fly.llvm.vec.convert_v2i32_v2i64(fly.llvm.vec.shuffle_v4i32_v2i32(a0, a0, {2, 3})),
+            fly.llvm.vec.convert_v2i32_v2i64(fly.llvm.vec.shuffle_v4i32_v2i32(a1, a1, {2, 3})))
+}
+
+public inline v128_t wasm_i64x2_extmul_low_i32x4(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.mul_v2i64(fly.llvm.vec.convert_v2i32_v2i64(fly.llvm.vec.shuffle_v4i32_v2i32(a0, a0, {0, 1})),
+            fly.llvm.vec.convert_v2i32_v2i64(fly.llvm.vec.shuffle_v4i32_v2i32(a1, a1, {0, 1})))
+}
+
+public inline long wasm_i64x2_extract_lane(const v128_t a0, const int a1) {
+    fly.llvm.wasm.needs("simd128")
+    fly.llvm.vec.fixed(a1, "0-1")
+    return fly.llvm.vec.get_v2i64(a0, a1)
+}
+
+public inline v128_t wasm_i64x2_ge(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.ge_v2i64(a0, a1)
+}
+
+public inline v128_t wasm_i64x2_gt(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.gt_v2i64(a0, a1)
+}
+
+public inline v128_t wasm_i64x2_le(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.le_v2i64(a0, a1)
+}
+
+public inline v128_t wasm_i64x2_load32x2(const pointer a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.convert_v2i32_v2i64(fly.llvm.vec.load_m64(a0))
+}
+
+public inline v128_t wasm_i64x2_lt(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.lt_v2i64(a0, a1)
+}
+
+public inline v128_t wasm_i64x2_make(const long a0, const long a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.set_v2i64(a0, a1)
+}
+
+public inline v128_t wasm_i64x2_mul(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.mul_v2i64(a0, a1)
+}
+
+public inline v128_t wasm_i64x2_ne(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.ne_v2i64(a0, a1)
+}
+
+public inline v128_t wasm_i64x2_neg(const v128_t a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.neg_v2i64(a0)
+}
+
+public inline v128_t wasm_i64x2_relaxed_laneselect(const v128_t a0, const v128_t a1, const v128_t a2) {
+    fly.llvm.wasm.needs("relaxed-simd")
+    return fly.llvm.wasm.relaxed_laneselect_v2i64(a0, a1, a2)
+}
+
+public inline v128_t wasm_i64x2_replace_lane(const v128_t a0, const int a1, const long a2) {
+    fly.llvm.wasm.needs("simd128")
+    fly.llvm.vec.fixed(a1, "0-1")
+    return fly.llvm.vec.put_v2i64(a0, a1, a2)
+}
+
+public inline v128_t wasm_i64x2_shl(const v128_t a0, const uint a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.shl_v2i64(a0, fly.llvm.vec.every_v2u64(fly.llvm.vec.convert_u32_u64(fly.llvm.vec.and_u32(a1,
+            (uint)63))))
+}
+
+public inline v128_t wasm_i64x2_shr(const v128_t a0, const uint a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.shr_v2i64(a0, fly.llvm.vec.every_v2u64(fly.llvm.vec.convert_u32_u64(fly.llvm.vec.and_u32(a1,
+            (uint)63))))
+}
+
+public inline v128_t wasm_i64x2_shuffle(const v128_t a0, const v128_t a1, const int a2, const int a3) {
+    fly.llvm.wasm.needs("simd128")
+    fly.llvm.vec.fixed(a2, "0-3")
+    fly.llvm.vec.fixed(a3, "0-3")
+    return fly.llvm.vec.shuffle_v2i64_v2i64(a0, a1, {a2, a3})
+}
+
+public inline v128_t wasm_i64x2_splat(const long a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.every_v2i64(a0)
+}
+
+public inline v128_t wasm_i64x2_sub(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.sub_v2i64(a0, a1)
+}
+
+public inline v128_t wasm_i8x16_abs(const v128_t a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.wasm.abs_v16i8(a0, false)
+}
+
+public inline v128_t wasm_i8x16_add(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.add_v16i8(a0, a1)
+}
+
+public inline v128_t wasm_i8x16_add_sat(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.wasm.sadd_sat_v16i8(a0, a1)
+}
+
+public inline bool wasm_i8x16_all_true(const v128_t a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.wasm.alltrue_v16i8(a0) != 0
+}
+
+public inline uint wasm_i8x16_bitmask(const v128_t a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.convert_i32_u32(fly.llvm.wasm.bitmask_v16i8(a0))
+}
+
+public inline v128_t wasm_i8x16_const(const byte a0, const byte a1, const byte a2, const byte a3, const byte a4,
+        const byte a5, const byte a6, const byte a7, const byte a8, const byte a9, const byte a10, const byte a11,
+        const byte a12, const byte a13, const byte a14, const byte a15) {
+    fly.llvm.wasm.needs("simd128")
+    fly.llvm.vec.fixed(a0)
+    fly.llvm.vec.fixed(a1)
+    fly.llvm.vec.fixed(a2)
+    fly.llvm.vec.fixed(a3)
+    fly.llvm.vec.fixed(a4)
+    fly.llvm.vec.fixed(a5)
+    fly.llvm.vec.fixed(a6)
+    fly.llvm.vec.fixed(a7)
+    fly.llvm.vec.fixed(a8)
+    fly.llvm.vec.fixed(a9)
+    fly.llvm.vec.fixed(a10)
+    fly.llvm.vec.fixed(a11)
+    fly.llvm.vec.fixed(a12)
+    fly.llvm.vec.fixed(a13)
+    fly.llvm.vec.fixed(a14)
+    fly.llvm.vec.fixed(a15)
+    return fly.llvm.vec.set_v16i8(a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15)
+}
+
+public inline v128_t wasm_i8x16_const_splat(const byte a0) {
+    fly.llvm.wasm.needs("simd128")
+    fly.llvm.vec.fixed(a0)
+    return fly.llvm.vec.every_v16i8(a0)
+}
+
+public inline v128_t wasm_i8x16_eq(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.eq_v16i8(a0, a1)
+}
+
+public inline byte wasm_i8x16_extract_lane(const v128_t a0, const int a1) {
+    fly.llvm.wasm.needs("simd128")
+    fly.llvm.vec.fixed(a1, "0-15")
+    return fly.llvm.vec.get_v16i8(a0, a1)
+}
+
+public inline v128_t wasm_i8x16_ge(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.ge_v16i8(a0, a1)
+}
+
+public inline v128_t wasm_i8x16_gt(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.gt_v16i8(a0, a1)
+}
+
+public inline v128_t wasm_i8x16_le(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.le_v16i8(a0, a1)
+}
+
+public inline v128_t wasm_i8x16_lt(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.lt_v16i8(a0, a1)
+}
+
+public inline v128_t wasm_i8x16_make(const byte a0, const byte a1, const byte a2, const byte a3, const byte a4,
+        const byte a5, const byte a6, const byte a7, const byte a8, const byte a9, const byte a10, const byte a11,
+        const byte a12, const byte a13, const byte a14, const byte a15) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.set_v16i8(a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15)
+}
+
+public inline v128_t wasm_i8x16_max(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.wasm.smax_v16i8(a0, a1)
+}
+
+public inline v128_t wasm_i8x16_min(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.wasm.smin_v16i8(a0, a1)
+}
+
+public inline v128_t wasm_i8x16_narrow_i16x8(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.wasm.narrow_signed_v16i8_v8i16(a0, a1)
+}
+
+public inline v128_t wasm_i8x16_ne(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.ne_v16i8(a0, a1)
+}
+
+public inline v128_t wasm_i8x16_neg(const v128_t a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.neg_v16i8(a0)
+}
+
+public inline v128_t wasm_i8x16_popcnt(const v128_t a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.wasm.ctpop_v16i8(a0)
+}
+
+public inline v128_t wasm_i8x16_relaxed_laneselect(const v128_t a0, const v128_t a1, const v128_t a2) {
+    fly.llvm.wasm.needs("relaxed-simd")
+    return fly.llvm.wasm.relaxed_laneselect_v16i8(a0, a1, a2)
+}
+
+public inline v128_t wasm_i8x16_relaxed_swizzle(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("relaxed-simd")
+    return fly.llvm.wasm.relaxed_swizzle(a0, a1)
+}
+
+public inline v128_t wasm_i8x16_replace_lane(const v128_t a0, const int a1, const byte a2) {
+    fly.llvm.wasm.needs("simd128")
+    fly.llvm.vec.fixed(a1, "0-15")
+    return fly.llvm.vec.put_v16i8(a0, a1, a2)
+}
+
+public inline v128_t wasm_i8x16_shl(const v128_t a0, const uint a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.shl_v16i8(a0,
+            fly.llvm.vec.every_v16i8(fly.llvm.vec.and_i8(fly.llvm.vec.convert_i32_i8(fly.llvm.vec.convert_u32_i32(a1)),
+            7)))
+}
+
+public inline v128_t wasm_i8x16_shr(const v128_t a0, const uint a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.shr_v16i8(a0,
+            fly.llvm.vec.every_v16i8(fly.llvm.vec.and_i8(fly.llvm.vec.convert_i32_i8(fly.llvm.vec.convert_u32_i32(a1)),
+            7)))
+}
+
+public inline v128_t wasm_i8x16_shuffle(const v128_t a0, const v128_t a1, const int a2, const int a3, const int a4,
+        const int a5, const int a6, const int a7, const int a8, const int a9, const int a10, const int a11,
+        const int a12, const int a13, const int a14, const int a15, const int a16, const int a17) {
+    fly.llvm.wasm.needs("simd128")
+    fly.llvm.vec.fixed(a2, "0-31")
+    fly.llvm.vec.fixed(a3, "0-31")
+    fly.llvm.vec.fixed(a4, "0-31")
+    fly.llvm.vec.fixed(a5, "0-31")
+    fly.llvm.vec.fixed(a6, "0-31")
+    fly.llvm.vec.fixed(a7, "0-31")
+    fly.llvm.vec.fixed(a8, "0-31")
+    fly.llvm.vec.fixed(a9, "0-31")
+    fly.llvm.vec.fixed(a10, "0-31")
+    fly.llvm.vec.fixed(a11, "0-31")
+    fly.llvm.vec.fixed(a12, "0-31")
+    fly.llvm.vec.fixed(a13, "0-31")
+    fly.llvm.vec.fixed(a14, "0-31")
+    fly.llvm.vec.fixed(a15, "0-31")
+    fly.llvm.vec.fixed(a16, "0-31")
+    fly.llvm.vec.fixed(a17, "0-31")
+    return fly.llvm.vec.shuffle_v16i8_v16i8(a0, a1, {a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16,
+            a17})
+}
+
+public inline v128_t wasm_i8x16_splat(const byte a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.every_v16i8(a0)
+}
+
+public inline v128_t wasm_i8x16_sub(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.sub_v16i8(a0, a1)
+}
+
+public inline v128_t wasm_i8x16_sub_sat(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.wasm.ssub_sat_v16i8(a0, a1)
+}
+
+public inline v128_t wasm_i8x16_swizzle(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.wasm.swizzle(a0, a1)
+}
+
+public inline v128_t wasm_u16x8_add_sat(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.wasm.uadd_sat_v8i16(a0, a1)
+}
+
+public inline v128_t wasm_u16x8_avgr(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.wasm.avgr_unsigned_v8i16(a0, a1)
+}
+
+public inline v128_t wasm_u16x8_const(const ushort a0, const ushort a1, const ushort a2, const ushort a3,
+        const ushort a4, const ushort a5, const ushort a6, const ushort a7) {
+    fly.llvm.wasm.needs("simd128")
+    fly.llvm.vec.fixed(a0)
+    fly.llvm.vec.fixed(a1)
+    fly.llvm.vec.fixed(a2)
+    fly.llvm.vec.fixed(a3)
+    fly.llvm.vec.fixed(a4)
+    fly.llvm.vec.fixed(a5)
+    fly.llvm.vec.fixed(a6)
+    fly.llvm.vec.fixed(a7)
+    return fly.llvm.vec.set_v8u16(a0, a1, a2, a3, a4, a5, a6, a7)
+}
+
+public inline v128_t wasm_u16x8_const_splat(const ushort a0) {
+    fly.llvm.wasm.needs("simd128")
+    fly.llvm.vec.fixed(a0)
+    return fly.llvm.vec.every_v8u16(a0)
+}
+
+public inline v128_t wasm_u16x8_extadd_pairwise_u8x16(const v128_t a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.wasm.extadd_pairwise_unsigned_v8i16(a0)
+}
+
+public inline v128_t wasm_u16x8_extend_high_u8x16(const v128_t a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.convert_v8u8_v8u16(fly.llvm.vec.shuffle_v16i8_v8i8(a0, a0, {8, 9, 10, 11, 12, 13, 14, 15}))
+}
+
+public inline v128_t wasm_u16x8_extend_low_u8x16(const v128_t a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.convert_v8u8_v8u16(fly.llvm.vec.shuffle_v16i8_v8i8(a0, a0, {0, 1, 2, 3, 4, 5, 6, 7}))
+}
+
+public inline v128_t wasm_u16x8_extmul_high_u8x16(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.mul_v8i16(fly.llvm.vec.convert_v8u8_v8u16(fly.llvm.vec.shuffle_v16i8_v8i8(a0, a0, {8, 9, 10,
+            11, 12, 13, 14, 15})), fly.llvm.vec.convert_v8u8_v8u16(fly.llvm.vec.shuffle_v16i8_v8i8(a1, a1, {8, 9, 10,
+            11, 12, 13, 14, 15})))
+}
+
+public inline v128_t wasm_u16x8_extmul_low_u8x16(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.mul_v8i16(fly.llvm.vec.convert_v8u8_v8u16(fly.llvm.vec.shuffle_v16i8_v8i8(a0, a0, {0, 1, 2, 3,
+            4, 5, 6, 7})), fly.llvm.vec.convert_v8u8_v8u16(fly.llvm.vec.shuffle_v16i8_v8i8(a1, a1, {0, 1, 2, 3, 4, 5,
+            6, 7})))
+}
+
+public inline ushort wasm_u16x8_extract_lane(const v128_t a0, const int a1) {
+    fly.llvm.wasm.needs("simd128")
+    fly.llvm.vec.fixed(a1, "0-7")
+    return fly.llvm.vec.get_v8u16(a0, a1)
+}
+
+public inline v128_t wasm_u16x8_ge(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.ge_v8u16(a0, a1)
+}
+
+public inline v128_t wasm_u16x8_gt(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.gt_v8u16(a0, a1)
+}
+
+public inline v128_t wasm_u16x8_le(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.le_v8u16(a0, a1)
+}
+
+public inline v128_t wasm_u16x8_load8x8(const pointer a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.convert_v8u8_v8u16(fly.llvm.vec.load_m64(a0))
+}
+
+public inline v128_t wasm_u16x8_lt(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.lt_v8u16(a0, a1)
+}
+
+public inline v128_t wasm_u16x8_make(const ushort a0, const ushort a1, const ushort a2, const ushort a3,
+        const ushort a4, const ushort a5, const ushort a6, const ushort a7) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.set_v8u16(a0, a1, a2, a3, a4, a5, a6, a7)
+}
+
+public inline v128_t wasm_u16x8_max(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.wasm.umax_v8i16(a0, a1)
+}
+
+public inline v128_t wasm_u16x8_min(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.wasm.umin_v8i16(a0, a1)
+}
+
+public inline v128_t wasm_u16x8_narrow_i32x4(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.wasm.narrow_unsigned_v8i16_v4i32(a0, a1)
+}
+
+public inline v128_t wasm_u16x8_replace_lane(const v128_t a0, const int a1, const ushort a2) {
+    fly.llvm.wasm.needs("simd128")
+    fly.llvm.vec.fixed(a1, "0-7")
+    return fly.llvm.vec.put_v8u16(a0, a1, a2)
+}
+
+public inline v128_t wasm_u16x8_shr(const v128_t a0, const uint a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.shr_v8u16(a0,
+            fly.llvm.vec.every_v8i16(fly.llvm.vec.and_i16(fly.llvm.vec.convert_i32_i16(fly.llvm.vec.convert_u32_i32(
+            a1)), 15)))
+}
+
+public inline v128_t wasm_u16x8_splat(const ushort a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.every_v8u16(a0)
+}
+
+public inline v128_t wasm_u16x8_sub_sat(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.wasm.usub_sat_v8i16(a0, a1)
+}
+
+public inline v128_t wasm_u16x8_trunc_sat_f16x8(const v128_t a0) {
+    fly.llvm.wasm.needs("fp16")
+    return fly.llvm.wasm.fptoui_sat_v8i16_v8f16(a0)
+}
+
+public inline v128_t wasm_u32x4_const(const uint a0, const uint a1, const uint a2, const uint a3) {
+    fly.llvm.wasm.needs("simd128")
+    fly.llvm.vec.fixed(a0)
+    fly.llvm.vec.fixed(a1)
+    fly.llvm.vec.fixed(a2)
+    fly.llvm.vec.fixed(a3)
+    return fly.llvm.vec.set_v4u32(a0, a1, a2, a3)
+}
+
+public inline v128_t wasm_u32x4_const_splat(const uint a0) {
+    fly.llvm.wasm.needs("simd128")
+    fly.llvm.vec.fixed(a0)
+    return fly.llvm.vec.every_v4u32(a0)
+}
+
+public inline v128_t wasm_u32x4_extadd_pairwise_u16x8(const v128_t a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.wasm.extadd_pairwise_unsigned_v4i32(a0)
+}
+
+public inline v128_t wasm_u32x4_extend_high_u16x8(const v128_t a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.convert_v4u16_v4u32(fly.llvm.vec.shuffle_v8i16_v4i16(a0, a0, {4, 5, 6, 7}))
+}
+
+public inline v128_t wasm_u32x4_extend_low_u16x8(const v128_t a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.convert_v4u16_v4u32(fly.llvm.vec.shuffle_v8i16_v4i16(a0, a0, {0, 1, 2, 3}))
+}
+
+public inline v128_t wasm_u32x4_extmul_high_u16x8(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.mul_v4i32(fly.llvm.vec.convert_v4u16_v4u32(fly.llvm.vec.shuffle_v8i16_v4i16(a0, a0, {4, 5, 6,
+            7})), fly.llvm.vec.convert_v4u16_v4u32(fly.llvm.vec.shuffle_v8i16_v4i16(a1, a1, {4, 5, 6, 7})))
+}
+
+public inline v128_t wasm_u32x4_extmul_low_u16x8(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.mul_v4i32(fly.llvm.vec.convert_v4u16_v4u32(fly.llvm.vec.shuffle_v8i16_v4i16(a0, a0, {0, 1, 2,
+            3})), fly.llvm.vec.convert_v4u16_v4u32(fly.llvm.vec.shuffle_v8i16_v4i16(a1, a1, {0, 1, 2, 3})))
+}
+
+public inline uint wasm_u32x4_extract_lane(const v128_t a0, const int a1) {
+    fly.llvm.wasm.needs("simd128")
+    fly.llvm.vec.fixed(a1, "0-3")
+    return fly.llvm.vec.get_v4u32(a0, a1)
+}
+
+public inline v128_t wasm_u32x4_ge(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.ge_v4u32(a0, a1)
+}
+
+public inline v128_t wasm_u32x4_gt(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.gt_v4u32(a0, a1)
+}
+
+public inline v128_t wasm_u32x4_le(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.le_v4u32(a0, a1)
+}
+
+public inline v128_t wasm_u32x4_load16x4(const pointer a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.convert_v4u16_v4u32(fly.llvm.vec.load_m64(a0))
+}
+
+public inline v128_t wasm_u32x4_lt(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.lt_v4u32(a0, a1)
+}
+
+public inline v128_t wasm_u32x4_make(const uint a0, const uint a1, const uint a2, const uint a3) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.set_v4u32(a0, a1, a2, a3)
+}
+
+public inline v128_t wasm_u32x4_max(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.wasm.umax_v4i32(a0, a1)
+}
+
+public inline v128_t wasm_u32x4_min(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.wasm.umin_v4i32(a0, a1)
+}
+
+public inline v128_t wasm_u32x4_relaxed_trunc_f32x4(const v128_t a0) {
+    fly.llvm.wasm.needs("relaxed-simd")
+    return fly.llvm.wasm.relaxed_trunc_unsigned(a0)
+}
+
+public inline v128_t wasm_u32x4_relaxed_trunc_f64x2_zero(const v128_t a0) {
+    fly.llvm.wasm.needs("relaxed-simd")
+    return fly.llvm.wasm.relaxed_trunc_unsigned_zero(a0)
+}
+
+public inline v128_t wasm_u32x4_replace_lane(const v128_t a0, const int a1, const uint a2) {
+    fly.llvm.wasm.needs("simd128")
+    fly.llvm.vec.fixed(a1, "0-3")
+    return fly.llvm.vec.put_v4u32(a0, a1, a2)
+}
+
+public inline v128_t wasm_u32x4_shr(const v128_t a0, const uint a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.shr_v4u32(a0, fly.llvm.vec.every_v4i32(fly.llvm.vec.and_i32(fly.llvm.vec.convert_u32_i32(a1),
+            31)))
+}
+
+public inline v128_t wasm_u32x4_splat(const uint a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.every_v4u32(a0)
+}
+
+public inline v128_t wasm_u32x4_trunc_sat_f32x4(const v128_t a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.wasm.fptoui_sat_v4i32_v4f32(a0)
+}
+
+public inline v128_t wasm_u32x4_trunc_sat_f64x2_zero(const v128_t a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.shuffle_v2i32_v4i32(fly.llvm.wasm.fptoui_sat_v2i32_v2f64(a0), fly.llvm.vec.every_v2i32(0), {0,
+            1, 2, 3})
+}
+
+public inline v128_t wasm_u64x2_const(const ulong a0, const ulong a1) {
+    fly.llvm.wasm.needs("simd128")
+    fly.llvm.vec.fixed(a0)
+    fly.llvm.vec.fixed(a1)
+    return fly.llvm.vec.set_v2u64(a0, a1)
+}
+
+public inline v128_t wasm_u64x2_const_splat(const ulong a0) {
+    fly.llvm.wasm.needs("simd128")
+    fly.llvm.vec.fixed(a0)
+    return fly.llvm.vec.every_v2u64(a0)
+}
+
+public inline v128_t wasm_u64x2_extend_high_u32x4(const v128_t a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.convert_v2u32_v2u64(fly.llvm.vec.shuffle_v4i32_v2i32(a0, a0, {2, 3}))
+}
+
+public inline v128_t wasm_u64x2_extend_low_u32x4(const v128_t a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.convert_v2u32_v2u64(fly.llvm.vec.shuffle_v4i32_v2i32(a0, a0, {0, 1}))
+}
+
+public inline v128_t wasm_u64x2_extmul_high_u32x4(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.mul_v2i64(fly.llvm.vec.convert_v2u32_v2u64(fly.llvm.vec.shuffle_v4i32_v2i32(a0, a0, {2, 3})),
+            fly.llvm.vec.convert_v2u32_v2u64(fly.llvm.vec.shuffle_v4i32_v2i32(a1, a1, {2, 3})))
+}
+
+public inline v128_t wasm_u64x2_extmul_low_u32x4(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.mul_v2i64(fly.llvm.vec.convert_v2u32_v2u64(fly.llvm.vec.shuffle_v4i32_v2i32(a0, a0, {0, 1})),
+            fly.llvm.vec.convert_v2u32_v2u64(fly.llvm.vec.shuffle_v4i32_v2i32(a1, a1, {0, 1})))
+}
+
+public inline ulong wasm_u64x2_extract_lane(const v128_t a0, const int a1) {
+    fly.llvm.wasm.needs("simd128")
+    fly.llvm.vec.fixed(a1, "0-1")
+    return fly.llvm.vec.get_v2u64(a0, a1)
+}
+
+public inline v128_t wasm_u64x2_load32x2(const pointer a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.convert_v2u32_v2u64(fly.llvm.vec.load_m64(a0))
+}
+
+public inline v128_t wasm_u64x2_make(const ulong a0, const ulong a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.set_v2u64(a0, a1)
+}
+
+public inline v128_t wasm_u64x2_replace_lane(const v128_t a0, const int a1, const ulong a2) {
+    fly.llvm.wasm.needs("simd128")
+    fly.llvm.vec.fixed(a1, "0-1")
+    return fly.llvm.vec.put_v2u64(a0, a1, a2)
+}
+
+public inline v128_t wasm_u64x2_shr(const v128_t a0, const uint a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.shr_v2u64(a0, fly.llvm.vec.every_v2u64(fly.llvm.vec.convert_u32_u64(fly.llvm.vec.and_u32(a1,
+            (uint)63))))
+}
+
+public inline v128_t wasm_u64x2_splat(const ulong a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.every_v2u64(a0)
+}
+
+public inline v128_t wasm_u8x16_add_sat(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.wasm.uadd_sat_v16i8(a0, a1)
+}
+
+public inline v128_t wasm_u8x16_avgr(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.wasm.avgr_unsigned_v16i8(a0, a1)
+}
+
+public inline v128_t wasm_u8x16_const(const byte a0, const byte a1, const byte a2, const byte a3, const byte a4,
+        const byte a5, const byte a6, const byte a7, const byte a8, const byte a9, const byte a10, const byte a11,
+        const byte a12, const byte a13, const byte a14, const byte a15) {
+    fly.llvm.wasm.needs("simd128")
+    fly.llvm.vec.fixed(a0)
+    fly.llvm.vec.fixed(a1)
+    fly.llvm.vec.fixed(a2)
+    fly.llvm.vec.fixed(a3)
+    fly.llvm.vec.fixed(a4)
+    fly.llvm.vec.fixed(a5)
+    fly.llvm.vec.fixed(a6)
+    fly.llvm.vec.fixed(a7)
+    fly.llvm.vec.fixed(a8)
+    fly.llvm.vec.fixed(a9)
+    fly.llvm.vec.fixed(a10)
+    fly.llvm.vec.fixed(a11)
+    fly.llvm.vec.fixed(a12)
+    fly.llvm.vec.fixed(a13)
+    fly.llvm.vec.fixed(a14)
+    fly.llvm.vec.fixed(a15)
+    return fly.llvm.vec.set_v16u8(a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15)
+}
+
+public inline v128_t wasm_u8x16_const_splat(const byte a0) {
+    fly.llvm.wasm.needs("simd128")
+    fly.llvm.vec.fixed(a0)
+    return fly.llvm.vec.every_v16u8(a0)
+}
+
+public inline byte wasm_u8x16_extract_lane(const v128_t a0, const int a1) {
+    fly.llvm.wasm.needs("simd128")
+    fly.llvm.vec.fixed(a1, "0-15")
+    return fly.llvm.vec.get_v16u8(a0, a1)
+}
+
+public inline v128_t wasm_u8x16_ge(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.ge_v16u8(a0, a1)
+}
+
+public inline v128_t wasm_u8x16_gt(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.gt_v16u8(a0, a1)
+}
+
+public inline v128_t wasm_u8x16_le(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.le_v16u8(a0, a1)
+}
+
+public inline v128_t wasm_u8x16_lt(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.lt_v16u8(a0, a1)
+}
+
+public inline v128_t wasm_u8x16_make(const byte a0, const byte a1, const byte a2, const byte a3, const byte a4,
+        const byte a5, const byte a6, const byte a7, const byte a8, const byte a9, const byte a10, const byte a11,
+        const byte a12, const byte a13, const byte a14, const byte a15) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.set_v16u8(a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15)
+}
+
+public inline v128_t wasm_u8x16_max(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.wasm.umax_v16i8(a0, a1)
+}
+
+public inline v128_t wasm_u8x16_min(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.wasm.umin_v16i8(a0, a1)
+}
+
+public inline v128_t wasm_u8x16_narrow_i16x8(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.wasm.narrow_unsigned_v16i8_v8i16(a0, a1)
+}
+
+public inline v128_t wasm_u8x16_replace_lane(const v128_t a0, const int a1, const byte a2) {
+    fly.llvm.wasm.needs("simd128")
+    fly.llvm.vec.fixed(a1, "0-15")
+    return fly.llvm.vec.put_v16u8(a0, a1, a2)
+}
+
+public inline v128_t wasm_u8x16_shr(const v128_t a0, const uint a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.shr_v16u8(a0,
+            fly.llvm.vec.every_v16i8(fly.llvm.vec.and_i8(fly.llvm.vec.convert_i32_i8(fly.llvm.vec.convert_u32_i32(a1)),
+            7)))
+}
+
+public inline v128_t wasm_u8x16_splat(const byte a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.every_v16u8(a0)
+}
+
+public inline v128_t wasm_u8x16_sub_sat(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.wasm.usub_sat_v16i8(a0, a1)
+}
+
+public inline v128_t wasm_v128_and(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.and_v4i32(a0, a1)
+}
+
+public inline v128_t wasm_v128_andnot(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.and_v4i32(a0, fly.llvm.vec.not_v4i32(a1))
+}
+
+public inline bool wasm_v128_any_true(const v128_t a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.wasm.anytrue_v16i8(a0) != 0
+}
+
+public inline v128_t wasm_v128_bitselect(const v128_t a0, const v128_t a1, const v128_t a2) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.wasm.bitselect_v4i32(a0, a1, a2)
+}
+
+public inline v128_t wasm_v128_load(const pointer a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.load_m128i(a0)
+}
+
+public inline v128_t wasm_v128_load16_lane(const pointer a0, const v128_t a1, const int a2) {
+    fly.llvm.wasm.needs("simd128")
+    fly.llvm.vec.fixed(a2, "0-7")
+    return fly.llvm.vec.put_v8i16(a1, a2, fly.llvm.vec.load_short(a0))
+}
+
+public inline v128_t wasm_v128_load16_splat(const pointer a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.every_v8i16(fly.llvm.vec.load_short(a0))
+}
+
+public inline v128_t wasm_v128_load32_lane(const pointer a0, const v128_t a1, const int a2) {
+    fly.llvm.wasm.needs("simd128")
+    fly.llvm.vec.fixed(a2, "0-3")
+    return fly.llvm.vec.put_v4i32(a1, a2, fly.llvm.vec.load_int(a0))
+}
+
+public inline v128_t wasm_v128_load32_splat(const pointer a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.every_v4i32(fly.llvm.vec.load_int(a0))
+}
+
+public inline v128_t wasm_v128_load32_zero(const pointer a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.put_v4i32(fly.llvm.vec.zero_m128i(), 0, fly.llvm.vec.load_int(a0))
+}
+
+public inline v128_t wasm_v128_load64_lane(const pointer a0, const v128_t a1, const int a2) {
+    fly.llvm.wasm.needs("simd128")
+    fly.llvm.vec.fixed(a2, "0-1")
+    return fly.llvm.vec.put_v2i64(a1, a2, fly.llvm.vec.load_long(a0))
+}
+
+public inline v128_t wasm_v128_load64_splat(const pointer a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.every_v2i64(fly.llvm.vec.load_long(a0))
+}
+
+public inline v128_t wasm_v128_load64_zero(const pointer a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.put_v2i64(fly.llvm.vec.zero_m128i(), 0, fly.llvm.vec.load_long(a0))
+}
+
+public inline v128_t wasm_v128_load8_lane(const pointer a0, const v128_t a1, const int a2) {
+    fly.llvm.wasm.needs("simd128")
+    fly.llvm.vec.fixed(a2, "0-15")
+    return fly.llvm.vec.put_v16i8(a1, a2, fly.llvm.vec.load_byte(a0))
+}
+
+public inline v128_t wasm_v128_load8_splat(const pointer a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.every_v16i8(fly.llvm.vec.load_byte(a0))
+}
+
+public inline v128_t wasm_v128_not(const v128_t a0) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.not_v4i32(a0)
+}
+
+public inline v128_t wasm_v128_or(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.or_v4i32(a0, a1)
+}
+
+public inline void wasm_v128_store(const pointer a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    fly.llvm.vec.store_m128i(a0, a1)
+}
+
+public inline void wasm_v128_store16_lane(const pointer a0, const v128_t a1, const int a2) {
+    fly.llvm.wasm.needs("simd128")
+    fly.llvm.vec.fixed(a2, "0-7")
+    fly.llvm.vec.store_short(a0, fly.llvm.vec.get_v8i16(a1, a2))
+}
+
+public inline void wasm_v128_store32_lane(const pointer a0, const v128_t a1, const int a2) {
+    fly.llvm.wasm.needs("simd128")
+    fly.llvm.vec.fixed(a2, "0-3")
+    fly.llvm.vec.store_int(a0, fly.llvm.vec.get_v4i32(a1, a2))
+}
+
+public inline void wasm_v128_store64_lane(const pointer a0, const v128_t a1, const int a2) {
+    fly.llvm.wasm.needs("simd128")
+    fly.llvm.vec.fixed(a2, "0-1")
+    fly.llvm.vec.store_long(a0, fly.llvm.vec.get_v2i64(a1, a2))
+}
+
+public inline void wasm_v128_store8_lane(const pointer a0, const v128_t a1, const int a2) {
+    fly.llvm.wasm.needs("simd128")
+    fly.llvm.vec.fixed(a2, "0-15")
+    fly.llvm.vec.store_byte(a0, fly.llvm.vec.get_v16i8(a1, a2))
+}
+
+public inline v128_t wasm_v128_xor(const v128_t a0, const v128_t a1) {
+    fly.llvm.wasm.needs("simd128")
+    return fly.llvm.vec.xor_v4i32(a0, a1)
+}
+
+public inline v128_t wasm_v16x8_shuffle(const v128_t a0, const v128_t a1, const int a2, const int a3, const int a4,
+        const int a5, const int a6, const int a7, const int a8, const int a9) {
+    fly.llvm.wasm.needs("simd128")
+    fly.llvm.vec.fixed(a2, "0-15")
+    fly.llvm.vec.fixed(a3, "0-15")
+    fly.llvm.vec.fixed(a4, "0-15")
+    fly.llvm.vec.fixed(a5, "0-15")
+    fly.llvm.vec.fixed(a6, "0-15")
+    fly.llvm.vec.fixed(a7, "0-15")
+    fly.llvm.vec.fixed(a8, "0-15")
+    fly.llvm.vec.fixed(a9, "0-15")
+    return fly.llvm.vec.shuffle_v8i16_v8i16(a0, a1, {a2, a3, a4, a5, a6, a7, a8, a9})
+}
+
+public inline v128_t wasm_v32x4_shuffle(const v128_t a0, const v128_t a1, const int a2, const int a3, const int a4,
+        const int a5) {
+    fly.llvm.wasm.needs("simd128")
+    fly.llvm.vec.fixed(a2, "0-7")
+    fly.llvm.vec.fixed(a3, "0-7")
+    fly.llvm.vec.fixed(a4, "0-7")
+    fly.llvm.vec.fixed(a5, "0-7")
+    return fly.llvm.vec.shuffle_v4i32_v4i32(a0, a1, {a2, a3, a4, a5})
+}
+
+public inline v128_t wasm_v64x2_shuffle(const v128_t a0, const v128_t a1, const int a2, const int a3) {
+    fly.llvm.wasm.needs("simd128")
+    fly.llvm.vec.fixed(a2, "0-3")
+    fly.llvm.vec.fixed(a3, "0-3")
+    return fly.llvm.vec.shuffle_v2i64_v2i64(a0, a1, {a2, a3})
+}
+
+public inline v128_t wasm_v8x16_shuffle(const v128_t a0, const v128_t a1, const int a2, const int a3, const int a4,
+        const int a5, const int a6, const int a7, const int a8, const int a9, const int a10, const int a11,
+        const int a12, const int a13, const int a14, const int a15, const int a16, const int a17) {
+    fly.llvm.wasm.needs("simd128")
+    fly.llvm.vec.fixed(a2, "0-31")
+    fly.llvm.vec.fixed(a3, "0-31")
+    fly.llvm.vec.fixed(a4, "0-31")
+    fly.llvm.vec.fixed(a5, "0-31")
+    fly.llvm.vec.fixed(a6, "0-31")
+    fly.llvm.vec.fixed(a7, "0-31")
+    fly.llvm.vec.fixed(a8, "0-31")
+    fly.llvm.vec.fixed(a9, "0-31")
+    fly.llvm.vec.fixed(a10, "0-31")
+    fly.llvm.vec.fixed(a11, "0-31")
+    fly.llvm.vec.fixed(a12, "0-31")
+    fly.llvm.vec.fixed(a13, "0-31")
+    fly.llvm.vec.fixed(a14, "0-31")
+    fly.llvm.vec.fixed(a15, "0-31")
+    fly.llvm.vec.fixed(a16, "0-31")
+    fly.llvm.vec.fixed(a17, "0-31")
+    return fly.llvm.vec.shuffle_v16i8_v16i8(a0, a1, {a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16,
+            a17})
+}

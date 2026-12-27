@@ -174,6 +174,14 @@ struct Ptr2StrArgs : Args {
     string s
 }
 
+// LLVMAddGlobalInAddressSpace(M, Ty, Name, AddressSpace)
+struct GlobalInArgs : Args {
+    pointer mod
+    pointer ty
+    string name
+    int space
+}
+
 // Ptr3StrArgs: three ptr fields then a string — gives C args [a, b, c, s] = (ptr, ptr, ptr, string)
 // Use for functions like LLVMBuildAdd(B, LHS, RHS, Name)
 struct Ptr3StrArgs : Args {
@@ -259,7 +267,7 @@ struct Ptr4Int3Args : Args {
     int k
 }
 
-// LLVMBuildAtomicRMW(B, Op, Ptr, Val, Ordering, SingleThread)
+// LLVMBuildAtomicRMW(B, Op, Ptr, Val, Ordering, SingleThread), or its SyncScope
 struct PtrIntPtr2Int2Args : Args {
     pointer a
     int op
@@ -526,8 +534,15 @@ struct ModuleFlagArgs : Args {
 // that is not `const`. Nothing is checked or kept here: a wrong handle crashes inside LLVM, and
 // who creates an object disposes it.
 public class LLVM {
+    // The type of an address of any memory, on a processor whose stack is a memory of its own (the
+    // cards of AMD): the address of a slot is turned into it. 0 elsewhere.
+    pointer farSlots = 0
 
     public LLVM() {
+    }
+
+    public void setFarSlots(const pointer ty) {
+        this.farSlots = ty
     }
 
     // WHY every wrapper in this class re-creates `new CLang(...)` and passes the
@@ -570,6 +585,17 @@ public class LLVM {
         a.n = count
         CLang lib = new CLang("libLLVM-22.so")
         lib.call("LLVMVectorType", a, ty)
+        delete lib
+    }
+
+    // The type of values of type `elem` in one register whose length only the processor knows:
+    // `count` for each 128 bits it has.
+    public void scalableVectorType(const pointer elem, const int count, pointer ty) {
+        PtrIntArgs a = new PtrIntArgs()
+        a.a = elem
+        a.n = count
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMScalableVectorType", a, ty)
         delete lib
     }
 
@@ -854,6 +880,15 @@ public class LLVM {
         lib.call("LLVMInitializeVETarget", new NoArgs())
         lib.call("LLVMInitializeVETargetMC", new NoArgs())
         lib.call("LLVMInitializeVEAsmPrinter", new NoArgs())
+        delete lib
+    }
+    // LoongArch, 64 bits.
+    public void initLoongArch() {
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMInitializeLoongArchTargetInfo", new NoArgs())
+        lib.call("LLVMInitializeLoongArchTarget", new NoArgs())
+        lib.call("LLVMInitializeLoongArchTargetMC", new NoArgs())
+        lib.call("LLVMInitializeLoongArchAsmPrinter", new NoArgs())
         delete lib
     }
 
@@ -1384,6 +1419,11 @@ public class LLVM {
 
     // createEnumAttr — the attribute LLVM calls `name`, with no value of its own ("cold").
     public void createEnumAttr(const pointer ctx, const string name, pointer out) {
+        this.createNumberAttr(ctx, name, 0, out)
+    }
+
+    // createNumberAttr — the attribute LLVM calls `name` with the number `value`.
+    public void createNumberAttr(const pointer ctx, const string name, const long value, pointer out) {
         StrLongArgs k = new StrLongArgs()
         k.s = name
         k.n = str.len(name)
@@ -1393,7 +1433,7 @@ public class LLVM {
         PtrIntLongArgs a = new PtrIntLongArgs()
         a.a = ctx
         a.n = kind
-        a.v = 0
+        a.v = value
         lib.call("LLVMCreateEnumAttribute", a, out)
         delete lib
     }
@@ -1933,6 +1973,25 @@ public class LLVM {
             this.setCurrentDebugLocation(b, savedLoc)
         }
         delete lib
+        if this.farSlots != 0 {
+            this.farAddress(b, first, entry, cur, v)
+        }
+    }
+
+    // farAddress — the slot `v`, made before `first` in the block `entry`, as an address of any
+    // memory; the builder goes back to the end of `cur`.
+    void farAddress(const pointer b, const pointer first, const pointer entry, const pointer cur, pointer v) {
+        pointer savedLoc = 0
+        this.getCurrentDebugLocation(b, savedLoc)
+        if first != 0 {
+            this.positionBuilderBefore(b, first)
+        } else {
+            this.positionBuilderAtEnd(b, entry)
+        }
+        pointer slot = v
+        this.buildAddrSpaceCast(b, slot, this.farSlots, v)
+        this.positionBuilderAtEnd(b, cur)
+        this.setCurrentDebugLocation(b, savedLoc)
     }
 
     // Reads a `ty` from the address `ptr`.
@@ -2040,6 +2099,18 @@ public class LLVM {
         delete lib
     }
 
+    // abiAlignmentOfType — LLVMABIAlignmentOfType(TD, Ty): what the address of a Ty is a multiple of.
+    public int abiAlignmentOfType(const pointer td, const pointer ty) {
+        Ptr2Args a = new Ptr2Args()
+        a.a = td
+        a.b = ty
+        CLang lib = new CLang("libLLVM-22.so")
+        int n = 0
+        lib.call("LLVMABIAlignmentOfType", a, n)
+        delete lib
+        return n
+    }
+
     // structGetTypeAtIndex — LLVMStructGetTypeAtIndex(StructTy, Idx): a field's type.
     public void structGetTypeAtIndex(const pointer structTy, const int idx, pointer v) {
         PtrIntArgs a = new PtrIntArgs()
@@ -2109,6 +2180,33 @@ public class LLVM {
         a.size = size
         CLang lib = new CLang("libLLVM-22.so")
         lib.call("LLVMBuildMemCpy", a, v)
+        delete lib
+    }
+
+    // copyStruct — the struct `ty` at `src` copied to `dst`, in the module `mod`; `same` when the two
+    // may be one. Both are at an address its fields can be read from: without that, a processor that
+    // cannot read any address copies it a byte at a time.
+    public void copyStruct(const pointer mod, const pointer b, const pointer dst, const pointer src,
+            const pointer ty, const bool same) {
+        pointer layout = 0
+        this.getModuleDataLayout(mod, layout)
+        int align = this.abiAlignmentOfType(layout, ty)
+        pointer size = 0
+        this.sizeOf(ty, size)
+        MemCpyArgs a = new MemCpyArgs()
+        a.b = b
+        a.dst = dst
+        a.dstAlign = align
+        a.src = src
+        a.srcAlign = align
+        a.size = size
+        CLang lib = new CLang("libLLVM-22.so")
+        pointer v = 0
+        if same {
+            lib.call("LLVMBuildMemMove", a, v)
+        } else {
+            lib.call("LLVMBuildMemCpy", a, v)
+        }
         delete lib
     }
 
@@ -2252,6 +2350,18 @@ public class LLVM {
         delete lib
     }
 
+    // An address of one memory of a graphics card as that of another.
+    public void buildAddrSpaceCast(const pointer b, const pointer val, const pointer destTy, pointer v) {
+        Ptr3StrArgs a = new Ptr3StrArgs()
+        a.a = b
+        a.b = val
+        a.c = destTy
+        a.s = ""
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMBuildAddrSpaceCast", a, v)
+        delete lib
+    }
+
     // ── Atomics (orderings: 2 monotonic, 4 acquire, 5 release, 7 seq_cst) ─────
     // Makes a load or a store atomic, with the given ordering.
     public void setOrdering(const pointer inst, const int ordering) {
@@ -2293,6 +2403,34 @@ public class LLVM {
         CLang lib = new CLang("libLLVM-22.so")
         lib.call("LLVMBuildAtomicRMW", a, v)
         delete lib
+    }
+
+    // buildAtomicRMW among the threads of `scope` alone, a number of `syncScope`.
+    public void buildAtomicRMWIn(const pointer b, const int op, const pointer ptr, const pointer val,
+            const int ordering, const int scope, pointer v) {
+        PtrIntPtr2Int2Args a = new PtrIntPtr2Int2Args()
+        a.a = b
+        a.op = op
+        a.b = ptr
+        a.c = val
+        a.n = ordering
+        a.m = scope
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMBuildAtomicRMWSyncScope", a, v)
+        delete lib
+    }
+
+    // The number of the threads named `name`, that the target knows: "agent".
+    public int syncScope(const pointer ctx, const string name) {
+        PtrStrLenArgs a = new PtrStrLenArgs()
+        a.a = ctx
+        a.s = name
+        a.n = str.len(name)
+        pointer n
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMGetSyncScopeID", a, n)
+        delete lib
+        return (int)n
     }
 
     // Field `index` of an aggregate value (not of an address: see `buildStructGEP2`).
@@ -2579,14 +2717,14 @@ public class LLVM {
 
     // ── Constants ─────────────────────────────────────────────────────────────
 
-    // An integer constant: the low bits of `val` that fit the type. `signExtend` is ignored, so
-    // it matters only for a type wider than 64 bits.
+    // An integer constant: the low bits of `val` that fit the type. In a type wider than 64 bits
+    // `signExtend` fills the others with the sign of `val`, instead of zeros.
     public void constInt(const pointer intTy, const long val, const bool signExtend, pointer v) {
         // LLVMConstInt(IntTy, N, SignExtend) = (ptr, long, int)
         PtrLongIntArgs a = new PtrLongIntArgs()
         a.a = intTy
         a.n = val
-        a.p = 0
+        a.p = signExtend ? 1 : 0
         CLang lib = new CLang("libLLVM-22.so")
         lib.call("LLVMConstInt", a, v)
         delete lib
@@ -2720,7 +2858,17 @@ public class LLVM {
         a.b = ty
         a.s = name
         CLang lib = new CLang("libLLVM-22.so")
-        lib.call("LLVMAddGlobal", a, v)
+        if this.farSlots != 0 {
+            // a card of AMD would put it in a memory of its own: here every address is of any memory
+            GlobalInArgs far = new GlobalInArgs()
+            far.mod = mod
+            far.ty = ty
+            far.name = name
+            far.space = 0
+            lib.call("LLVMAddGlobalInAddressSpace", far, v)
+        } else {
+            lib.call("LLVMAddGlobal", a, v)
+        }
         delete lib
     }
 

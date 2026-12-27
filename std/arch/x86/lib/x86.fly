@@ -136,13 +136,13 @@ public struct __m512bh {
     long l7
 }
 
-// has — whether the processor the program runs on has the instructions called `name`.
+// has â€” whether the processor the program runs on has the instructions called `name`.
 public inline bool has(const string name) {
     fly.llvm.vec.fixed(name)
     return fly.llvm.x86.has(name)
 }
 
-// Const — the numbers Intel gives a name to, for the arguments that are part of an instruction.
+// Const â€” the numbers Intel gives a name to, for the arguments that are part of an instruction.
 public class Const {
     public static const int _CMPCCX_B = 2
     public static const int _CMPCCX_BE = 6

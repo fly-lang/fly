@@ -821,10 +821,14 @@ public class CodeGenClass {
     // staticFieldValue — the value of static field `field`. A struct lies inline in
     // the variable (fieldLlvmType), as it does in an object, and a struct value is
     // the address of its storage: the variable itself (fly-lang/fly#503). Any other
-    // type is loaded.
+    // type is loaded, but for a number or a `bool` declared `const` whose value the compiler
+    // knows: that is the value, wherever the variable is.
     public static pointer staticFieldValue(const CodeGenExpr cge, const SemaClassAttribute field) {
-        pointer g = staticFieldAddr(cge, field, false)
         SemaType t = field.getType()
+        if staticConstValue(field) != null && (t.isNumber() || t.isBool()) {
+            return staticInitValue(cge.getCgm(), field, cge.lowerType(t))
+        }
+        pointer g = staticFieldAddr(cge, field, false)
         if CodeGenOwn.structOf(t) != null {
             return g
         }
@@ -2518,11 +2522,10 @@ public class CodeGenClass {
                     }
                 }
                 if inlineStruct {
-                    pointer fsty = ac.getLlvmStructType()
-                    pointer szV
-                    llvm.sizeOf(fsty, szV)
-                    pointer mcv
-                    llvm.buildMemCpy(b, fp, v, szV, mcv)
+                    if CodeGenScalable.move(cge, ac, fp, v) == false {
+                        pointer fsty = ac.getLlvmStructType()
+                        llvm.copyStruct(cge.getCgm().getModule(), b, fp, v, fsty, false)
+                    }
                     // the member owns its strings and arrays (fly-lang/fly#324)
                     if fe.isOwnedTemp() == false {
                         CodeGenOwn.deepen(cge, ac, fp)

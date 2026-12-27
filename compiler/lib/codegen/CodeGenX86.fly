@@ -68,7 +68,7 @@ public class CodeGenX86 {
             if c < 8 {
                 v = vb.first(v, c)
             }
-            v = vb.convert(vb.cast(v, "v{c}f16"), "f16", t.get(0))
+            v = vb.convert(vb.cast(v, "v{c}f16"), "v{c}f16", t.get(0))
             return vb.choose(vb.mask(a.get(2), c), v, a.get(1))
         }
         if str.startsWith(n, "cvtneps2bf16_128") {

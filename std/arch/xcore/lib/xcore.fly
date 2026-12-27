@@ -1,0 +1,21 @@
+namespace fly.arch.xcore
+
+import fly.llvm.xcore
+import fly.llvm.vec
+
+
+public inline uint __builtin_bitrev(const uint a0) {
+    return fly.llvm.vec.convert_i32_u32(fly.llvm.xcore.bitrev(a0))
+}
+
+public inline int __builtin_getid() {
+    return fly.llvm.xcore.getid()
+}
+
+public inline uint __builtin_getps(const uint a0) {
+    return fly.llvm.vec.convert_i32_u32(fly.llvm.xcore.getps(a0))
+}
+
+public inline void __builtin_setps(const uint a0, const uint a1) {
+    fly.llvm.xcore.setps(a0, a1)
+}

@@ -1793,10 +1793,10 @@ public class CodeGenIntrinsics {
         pointer b = cge.getBuilder()
         pointer slot
         llvm.buildAlloca(b, sty, "sclone", slot)
-        pointer szV
-        llvm.sizeOf(sty, szV)
-        pointer mcv
-        llvm.buildMemCpy(b, slot, val, szV, mcv)
+        if CodeGenScalable.move(cge, ct, slot, val) {
+            return slot
+        }
+        llvm.copyStruct(cge.getCgm().getModule(), b, slot, val, sty, false)
         return slot
     }
 

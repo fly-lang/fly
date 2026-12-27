@@ -808,8 +808,12 @@ public class CodeGenExpr : SemaVisitor {
     // numWidth — lowered bit width for a numeric rank. Ranks encode width AND
     // signedness (odd = signed of the next even width: short 15→i16, int 31→i32,
     // long 63→i64), so rank comparison alone would emit same-width sext/trunc.
+    // A `pointer` has the rank of an ulong and the width of the target's addresses.
     public int numWidth(const SemaType t) {
         int w = t.getRank()
+        if w == 64 && str.equals(t.getName(), "pointer") {
+            return this.cgm.getTypes().pointerWidth()
+        }
         if w % 2 == 1 {
             w = w + 1
         }

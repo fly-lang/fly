@@ -59,6 +59,8 @@ public string processorFunctions(const Arch a) {
         return hexagonFunctions()
     } elsif a == Arch.VE {
         return veFunctions()
+    } elsif a == Arch.LOONGARCH64 {
+        return loongarchFunctions()
     } elsif a == Arch.XCORE {
         return xcoreFunctions()
     }

@@ -944,11 +944,16 @@ public class ResolverCall {
                         good = false
                     }
                 } else {
-                    key += ".{v.getInt()}"
+                    long n = v.getInt()
+                    if v.getKind() == SemaConstKind.CONST_BOOL {
+                        n = (v.getBool() ? 1 : 0)
+                    }
+                    key += ".{n}"
                     string takes = ResolverCall.fixedTakes(fn, p.getName())
-                    if ResolverCall.isTaken(takes, v.getInt()) == false {
+                    if ResolverCall.isTaken(takes, n) == false {
                         r.diagStr2(astArgs.get(i).getExpr().getLoc(), DiagID.argument_out_of_set,
-                                "'{p.getName()}' of '{fn.getName()}' is {v.getInt()}", str.replace(takes, " ", ", "))
+                                "'{p.getName()}' of '{fn.getName()}' is {n}",
+                                str.replace(str.replace(takes, " ", ", "), "/", " in steps of "))
                         good = false
                     }
                 }
@@ -966,8 +971,8 @@ public class ResolverCall {
         delete vals
     }
 
-    // fixedTakes — the numbers the constant parameter `name` of `fn` takes: "0-255", "4 8-11"; ""
-    // for any.
+    // fixedTakes — the numbers the constant parameter `name` of `fn` takes: "0-255", "4 8-11",
+    // "0-56/8" for the multiples of 8 up to 56; "" for any.
     static string fixedTakes(const SemaFunction fn, const string name) {
         string all = fn.getAST().getFixed()
         int at = 0
@@ -984,16 +989,27 @@ public class ResolverCall {
             return true
         }
         bool yes = false
-        for part in str.pieces(takes, " ") {
+        for one in str.pieces(takes, " ") {
+            string part = one
+            bool steps = false
+            int by = 0
+            steps, by = str.find(one, "/")
+            if steps {
+                long step = str.toLong(str.substring(one, by + 1, str.len(one)))
+                if n % step != 0 {
+                    continue
+                }
+                part = str.substring(one, 0, by)
+            }
             bool two = false
             int at = 0
             // the first character may be the sign of the smallest
             two, at = str.find(str.substring(part, 1, str.len(part)), "-")
             if two {
-                yes = yes || (n >= str.toInt(str.substring(part, 0, at + 1)) &&
-                        n <= str.toInt(str.substring(part, at + 2, str.len(part))))
+                yes = yes || (n >= str.toLong(str.substring(part, 0, at + 1)) &&
+                        n <= str.toLong(str.substring(part, at + 2, str.len(part))))
             } else {
-                yes = yes || n == str.toInt(part)
+                yes = yes || n == str.toLong(part)
             }
         }
         return yes
@@ -1099,6 +1115,16 @@ public class ResolverCall {
             return null
         }
 
+        // a function of a processor has code of its own for each type
+        if str.startsWith(tpl.getNamespaceName(), "fly.arch.") {
+            SemaFunction form = ResolverCall.formFor(r, node, tpl, inferred.get(0), argTypes)
+            delete inferred
+            if form == null {
+                return null
+            }
+            return SemaBuilder.CreateCall(node, ResolverCall.callResultType(form), form)
+        }
+
         // every inferred type satisfies the constraints of its parameter, or
         // the call is refused here, at the line that makes the instance
         // (fly-lang/fly#382)
@@ -1177,6 +1203,26 @@ public class ResolverCall {
         SemaCall result = SemaBuilder.CreateCall(node, ResolverCall.callResultType(spec), spec)
         delete inferred
         return result
+    }
+
+    // formFor — `vec_xl<vector_float>` of `fly.arch.s390x` (fly-lang/fly#608): the function
+    // `vec_xl_vector_float` beside the generic `tpl`, whose own body is never used. The C of the
+    // maker chooses it by the type of a pointer, which a `pointer` of Fly does not have. A type
+    // that has none is an error; arguments that fit none are the caller's to report.
+    static SemaFunction formFor(const Resolver r, const ASTCall node, const SemaFunction tpl, const SemaType t,
+            const List<SemaType> argTypes) {
+        SymbolTable scope = tpl.getSymbols().getParent()
+        string name = "{tpl.getName()}_{t.getName()}"
+        Symbol sym = r.getReg().LookupFunction(name, argTypes, scope)
+        if sym == null || sym.getRef() == null {
+            if r.getReg().LookupName(name, scope) == null {
+                r.diagStr2(node.getLoc(), DiagID.no_form_for_type, tpl.getName(), t.getName())
+            }
+            return null
+        }
+        sym.setUsed(true)
+        SemaFunctionBase form = sym.getRef().asFunctionBase()
+        return form.asFunction()
     }
 
     // inferTypeArgs — each type parameter of `tps` bound by the first argument

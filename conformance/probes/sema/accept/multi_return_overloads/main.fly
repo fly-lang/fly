@@ -1,0 +1,28 @@
+// Two functions of the same name that return two values: the one whose parameters
+// have the types of the call answers, also where a number would fit both
+// (fly-lang/fly#608).
+int, int pair(const int a, const int b) {
+    return a, b
+}
+
+int, int pair(const uint a, const int b) {
+    return 7, b
+}
+
+void main() {
+    int a = 0
+    int b = 0
+    a, b = pair(3, 4)
+    if a != 3 || b != 4 {
+        fail 1, "int parameters"
+    }
+    a, b = pair(a, 5)
+    if a != 3 || b != 5 {
+        fail 2, "a variable of type int"
+    }
+    uint u = 1
+    a, _ = pair(u, 6)
+    if a != 7 {
+        fail 3, "uint parameter, one value discarded"
+    }
+}

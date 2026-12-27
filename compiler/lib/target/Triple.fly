@@ -37,7 +37,8 @@ public enum Arch {
     HEXAGON, LANAI, LE64, ARC, XCORE,
     SPIR, SPIR64,
     TCE, TCELE,
-    VE
+    VE,
+    LOONGARCH64
 }
 
 // A target triple taken apart (`tripleParse`), with the questions the linker and the code generator
@@ -146,6 +147,7 @@ public class Triple {
            || this.arch == Arch.WASM64 || this.arch == Arch.BPFEL || this.arch == Arch.BPFEB
            || this.arch == Arch.NVPTX64 || this.arch == Arch.AMDGCN || this.arch == Arch.LE64
            || this.arch == Arch.SPIR64 || this.arch == Arch.VE
+           || this.arch == Arch.LOONGARCH64
     }
     // Every architecture that is not 64-bit: the 16-bit ones and an unknown one too.
     public bool isArch32Bit() {
@@ -159,8 +161,8 @@ public bool archEq(const string a, const string b) {
 }
 
 // archFromName — map the raw arch token onto the Arch enum, accepting the canonical token plus the
-// common aliases LLVM's parseArch recognises. Arch.UNKNOWN for anything else, a version in the name
-// (`armv7`) included.
+// common aliases LLVM's parseArch recognises, and the versions of ARM (`armv7a`, `thumbv8.1m.main`),
+// whose instructions LLVM reads from the triple itself. Arch.UNKNOWN for anything else.
 public Arch archFromName(const string name) {
     // x86 family
     if archEq(name, "x86_64") || archEq(name, "amd64") {
@@ -178,7 +180,8 @@ public Arch archFromName(const string name) {
         return Arch.AARCH64_BE
     }
     // arm
-    if archEq(name, "arm") || archEq(name, "thumb") {
+    if archEq(name, "arm") || archEq(name, "thumb") || str.startsWith(name, "armv") ||
+            str.startsWith(name, "thumbv") {
         return Arch.ARM
     }
     if archEq(name, "armeb") || archEq(name, "thumbeb") {
@@ -289,6 +292,9 @@ public Arch archFromName(const string name) {
     }
     if archEq(name, "ve") {
         return Arch.VE
+    }
+    if archEq(name, "loongarch64") {
+        return Arch.LOONGARCH64
     }
     return Arch.UNKNOWN
 }

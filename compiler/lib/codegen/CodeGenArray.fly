@@ -148,11 +148,11 @@ public class CodeGenArray {
             llvm.buildStore(b, val, elemPtr)
             return
         }
+        if CodeGenScalable.move(cge, elemT.asClass(), elemPtr, val) {
+            return
+        }
         // memmove: `xs[i] = xs[i]` copies an element onto itself.
-        pointer szV
-        llvm.sizeOf(sty, szV)
-        pointer mcv
-        llvm.buildMemMove(b, elemPtr, val, szV, mcv)
+        llvm.copyStruct(cge.getCgm().getModule(), b, elemPtr, val, sty, true)
     }
 
     // storeDefault — an array local with no initializer.

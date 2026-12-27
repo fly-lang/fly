@@ -61,7 +61,7 @@ suite TargetInfoSuite {
         }
 
         case "unported arch yields invalid TargetInfo": {
-            TargetOptions o = new TargetOptions("loongarch64-unknown-linux-gnu")
+            TargetOptions o = new TargetOptions("m68k-unknown-linux-gnu")
             TargetInfo ti = targetInfoCreate(o)
             assert.assertFalse(ti.isValid(), 31)
             delete ti

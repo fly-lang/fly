@@ -5443,7 +5443,17 @@ or `runtime` may exist; in the toolchain itself, which has a namespace `llvm.api
 
 `fly.arch.x86` holds the instructions of an x86 processor as functions, with the names, the
 arguments and the value structs (`__m128i`, `__m256d`, …) Intel gives them; `fly.arch.aarch64`
-holds those of a 64-bit ARM processor, with the names of ARM (`vaddq_s32`, `int32x4_t`, `__crc32b`).
+holds those of a 64-bit ARM processor, with the names of ARM (`vaddq_s32`, `int32x4_t`, `__crc32b`);
+`fly.arch.wasm` those of WebAssembly (`wasm_i32x4_add`, `v128_t`); `fly.arch.powerpc` and
+`fly.arch.s390x` those of PowerPC and of IBM Z (`vec_add`, `vector_float`).
+`fly.arch.arm` holds those of the 32-bit ARM processors, with the names of ARM: NEON
+(`vaddq_s32`), the vectors of the microcontrollers (`__arm_vaddq_s32`) and `__crc32b`;
+`fly.arch.mips` and `fly.arch.mipsdsp` those of MIPS, `fly.arch.loongarch64` those of LoongArch,
+`fly.arch.riscv64` and `fly.arch.riscv32` those of RISC-V that work on numbers, `fly.arch.hexagon`,
+`fly.arch.ve` and `fly.arch.xcore` those of Hexagon, of the NEC vector engine and of XCore,
+`fly.arch.amdgpu` and `fly.arch.nvptx` those of the graphics processors of AMD and of NVIDIA. A
+function that no header of the maker declares has the name the C compiler gives it,
+`__nvvm_add_rm_f`.
 Each is a module of the toolchains for that processor only: elsewhere importing it is an error, as
 for any module that is not there.
 
@@ -5471,7 +5481,16 @@ void main() {
   the numbers the instruction takes (`argument-out-of-set`). A function with such an argument is
   called by its name: it is not a value (`fixed-function-value`).
 - A struct of ARM that is a group of vectors, `int32x4x2_t`, has a field for each: `val0`, `val1`.
-- The numbers Intel gives a name to are the constants of the class `Const`: `x86.Const._CMP_LT_OQ`.
+- A value of ARM whose length only the processor knows, `svint32_t` or `svbool_t`, is a struct like
+  the others: it may be a field or an element of an array. It has room for the longest there can be,
+  256 bytes, 32 for `svbool_t` and `svcount_t`, and only what the processor has of it is read,
+  written and copied.
+- The C of IBM, and that of ARM for `__arm_vld1q`, chooses some functions by the type of a
+  pointer, which a `pointer` does not have.
+  Such a function takes the type between `<` and `>`: `powerpc.vec_xl<vector_float>(0, p)`. A type
+  for which the processor has no instruction is an error (`no-form-for-type`).
+- The numbers Intel and ARM give a name to are the constants of the class `Const`:
+  `x86.Const._CMP_LT_OQ`, `aarch64.Const.SV_ALL`.
 
 ---
 

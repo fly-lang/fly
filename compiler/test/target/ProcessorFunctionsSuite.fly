@@ -42,8 +42,9 @@ suite ProcessorFunctionsSuite {
 
     void tablesTest() {
         case "every function a table names is one LLVM has": {
-            Arch[] all = {Arch.X86_64, Arch.AARCH64, Arch.ARM, Arch.PPC64LE, Arch.MIPS64, Arch.SYSTEMZ, Arch.WASM32,
-                    Arch.RISCV64, Arch.HEXAGON, Arch.NVPTX64, Arch.AMDGCN, Arch.VE, Arch.XCORE, Arch.BPFEL}
+            Arch[] all = {Arch.X86_64, Arch.AARCH64, Arch.ARM, Arch.PPC64LE, Arch.MIPS64, Arch.SYSTEMZ,
+                    Arch.WASM32, Arch.LOONGARCH64, Arch.RISCV64, Arch.HEXAGON, Arch.NVPTX64, Arch.AMDGCN, Arch.VE,
+                    Arch.XCORE, Arch.BPFEL}
             int total = 0
             for a in all {
                 int rows = 0
@@ -51,7 +52,7 @@ suite ProcessorFunctionsSuite {
                 assert.assertTrue(rows > 0, 2)
                 total = total + rows
             }
-            assert.assertEqI(total, 15883, 3)
+            assert.assertEqI(total, 15181, 3)
         }
         case "an architecture with no functions has an empty table": {
             assert.assertStr(processorFunctions(Arch.SPARC), "", 4)
@@ -79,6 +80,16 @@ suite ProcessorFunctionsSuite {
             found, f = processorFunctionFind(Arch.AARCH64, "crc32b")
             assert.assertTrue(found, 18)
             assert.assertStr(f.features, "crc", 19)
+        }
+        case "a type whose length only the processor knows has a name of its own": {
+            bool found = false
+            ProcessorFunction f
+            found, f = processorFunctionFind(Arch.AARCH64, "sve_whilelt_c8")
+            assert.assertTrue(found, 24)
+            assert.assertStr(f.types, "svcount(i64,i64,i32!)", 25)
+            found, f = processorFunctionFind(Arch.AARCH64, "sve_ld2_sret_nxv4i32")
+            assert.assertTrue(found, 26)
+            assert.assertStr(f.types, "2*nxv4i32(nxv4i1,ptr)", 27)
         }
         case "a program asks a processor only for what its family can answer": {
             assert.assertTrue(processorKnows("fly.arch.x86", "avx512f"), 20)

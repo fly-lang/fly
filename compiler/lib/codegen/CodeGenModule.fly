@@ -7044,6 +7044,13 @@ public class CodeGenModule {
                 all = str.substring(all, 1, str.len(all))
             }
             llvm.addFunctionStringAttr(this.featureFns.get(i), "target-features", all)
+            if str.contains(all, "+sve") {
+                // a register is 1 to 16 times 128 bits: what LLVM needs to tell a value from the
+                // next one in memory (CodeGenScalable)
+                pointer range = 0
+                llvm.createNumberAttr(this.ctx, "vscale_range", 4294967312, range)
+                llvm.addFnAttr(this.featureFns.get(i), range)
+            }
             i++
         }
     }
@@ -7166,6 +7173,11 @@ public class CodeGenModule {
         llvm.setDataLayout(this.module, ti.getDataLayout())
         // Make pointer lowering follow this target's pointer width.
         this.types.setTargetInfo(ti)
+        pointer far = 0
+        if this.arch == Arch.AMDGCN || this.arch == Arch.R600 {
+            far = this.types.ptrType()
+        }
+        llvm.setFarSlots(far)
     }
 
     // targetMachine — an LLVM TargetMachine for `ti`: register the backend for the
@@ -7395,9 +7407,11 @@ public class CodeGenModule {
     // to its own section, on COFF and on ELF. The group is of the kind that is never
     // merged: two definitions of one name in two objects are still an error. The
     // last step before the object is written, after the optimizer. Mach-O needs
-    // nothing: LLVM lets the linker split an object at every symbol.
+    // nothing: LLVM lets the linker split an object at every symbol. WebAssembly has no
+    // such group, and its linker leaves out by symbol too.
     public void sectionPerDefinition() {
-        if this.machO {
+        Arch a = this.getArch()
+        if this.machO || a == Arch.WASM32 || a == Arch.WASM64 {
             return
         }
         LLVM llvm = this.cg.getLLVM()

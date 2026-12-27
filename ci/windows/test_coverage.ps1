@@ -34,6 +34,14 @@ $sw = [Diagnostics.Stopwatch]::StartNew()
 if ($LASTEXITCODE -ne 0) {
     Write-Host 'error: fly build --coverage failed'; Get-Content "$OUT/build.log" -Tail 20; exit 1
 }
+# fly.arch.x86, which the probes import; the plain compiler builds it, and marks nothing
+Push-Location std/arch/x86
+& "$PLAIN/fly.exe" build --profile dist --out-dir $MARKED *>> "$OUT/build.log"
+$archExit = $LASTEXITCODE
+Pop-Location
+if ($archExit -ne 0) {
+    Write-Host 'error: the module of the processor failed'; Get-Content "$OUT/build.log" -Tail 20; exit 1
+}
 Copy-Item $MARKED $BUILD -Recurse
 # the plain compiler, with the run-time library it was built with
 Copy-Item "$PLAIN/fly.exe", "$PLAIN/fly_compiler.dll", "$PLAIN/fly_runtime.dll" $BUILD -Force

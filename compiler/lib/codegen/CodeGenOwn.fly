@@ -427,10 +427,10 @@ public class CodeGenOwn {
         }
         pointer sty = sc.getLlvmStructType()
         LLVM llvm = cge.getLLVM()
-        pointer szV
-        llvm.sizeOf(sty, szV)
-        pointer mv
-        llvm.buildMemMove(cge.getBuilder(), dst, src, szV, mv)
+        if CodeGenScalable.move(cge, sc, dst, src) {
+            return
+        }
+        llvm.copyStruct(cgm.getModule(), cge.getBuilder(), dst, src, sty, true)
         if moved == false {
             CodeGenOwn.deepen(cge, sc, dst)
         }
