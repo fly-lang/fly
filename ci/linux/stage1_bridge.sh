@@ -26,6 +26,8 @@ mkdir -p .fly/bootstrap/stage0/lib
 cp -f "$OUT/lib/llvm.fly.h" .fly/bootstrap/stage0/lib/llvm.fly.h
 
 "$OUT/bin/fly" --version || { echo "error: the bridge's fly does not run here" >&2; exit 1; }
+# the instructions of this machine's processor as functions, fly.arch (fly-lang/fly#608)
+build_arch "$OUT/bin/fly" stage1 "$OUT"
 
 STAGE1_TESTS="${FLY_STAGE1_TESTS:-1}"
 [ "$STAGE1_TESTS" = 0 ] || ./ci/linux/test_runtime.sh

@@ -28,6 +28,24 @@ case "$(uname -s)" in
         ;;
 esac
 
+# ARCH_FAMILY — the family of this machine's processor, as the module of its instructions
+# is called: std/arch/<family>, fly.arch.<family> (fly-lang/fly#608).
+case "$HOST_PLATFORM" in
+    linux-x86_64) ARCH_FAMILY="x86" ;;
+    *) ARCH_FAMILY="aarch64" ;;
+esac
+
+# build_arch FLY PROFILE OUT — the module of this machine's processor, into OUT. Not a part
+# of the workspace: the seed does not know its building blocks.
+build_arch() {
+    local fly out
+    fly="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
+    out="$(cd "$3" && pwd)"
+    (cd "std/arch/$ARCH_FAMILY" && "$fly" build --profile "$2" --out-dir "$out") \
+        || { echo "error: fly build of std/arch/$ARCH_FAMILY failed" >&2; return 1; }
+    [ -f "$out/lib/fly_std_lib.arch.a" ] || { echo "error: $out/lib/fly_std_lib.arch.a is missing." >&2; return 1; }
+}
+
 is_macos() { [ "$HOST_PLATFORM" = "macos-arm64" ]; }
 
 # llvm_triple PLATFORM — the target triple LLVM names a platform's compiler-rt

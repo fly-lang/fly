@@ -67,6 +67,7 @@ public class VectorBuilder {
 
     // bitsOf — how wide one value of `t` is.
     public static int bitsOf(const string t) {
+        // `p8` and `m8` are 8 bits that ARM names apart
         string e = VectorBuilder.element(t)
         int i = 1
         if str.startsWith(e, "bf") {
@@ -325,7 +326,11 @@ public class VectorBuilder {
     // spread — `m`, of `i1`, as values of the type named `t` with all their bits set or none.
     public pointer spread(const pointer m, const string t) {
         pointer v = 0
-        this.llvm.buildSExt(this.b, m, this.type("v{VectorBuilder.count(t)}i{VectorBuilder.bitsOf(t)}"), "", v)
+        string whole = "i{VectorBuilder.bitsOf(t)}"
+        if VectorBuilder.isVector(t) {
+            whole = "v{VectorBuilder.count(t)}{whole}"
+        }
+        this.llvm.buildSExt(this.b, m, this.type(whole), "", v)
         if VectorBuilder.isFloat(t) {
             return this.cast(v, t)
         }
@@ -363,6 +368,81 @@ public class VectorBuilder {
         return v
     }
 
+    // words — `text` as an argument that is no value: the name of a register.
+    public pointer words(const string text) {
+        List<pointer> one = new List<pointer>()
+        one.add(this.llvm.mdString(this.ctx, text))
+        CodeGenLLVM cg = this.cge.getCgm().getCg()
+        pointer buf = cg.packAddrs(one)
+        pointer node = this.llvm.mdNode(this.ctx, buf, 1)
+        cg.freeBuf(buf, 1)
+        delete one
+        return this.llvm.mdValue(this.ctx, node)
+    }
+
+    // named — the function of LLVM whose whole name is `name`, "llvm." left out. `types` are the
+    // names of its result, `void`, `2*v4i32` for two values or `i64+i1`, and of its parameters.
+    public pointer named(const string name, const List<string> types, const List<pointer> args) {
+        CodeGenModule cgm = this.cge.getCgm()
+        CodeGenLLVM cg = cgm.getCg()
+        List<pointer> params = new List<pointer>()
+        List<pointer> vals = new List<pointer>()
+        int i = 0
+        while i < args.size() {
+            params.add(this.type(types.get(i + 1)))
+            vals.add(this.fit(args.get(i), params.get(i)))
+            i++
+        }
+        pointer fnTy = 0
+        pointer buf = cg.packAddrs(params)
+        this.llvm.functionType(this.results(types.get(0)), buf, (int)params.size(), false, fnTy)
+        cg.freeBuf(buf, (int)params.size())
+        delete params
+        pointer fn = 0
+        this.llvm.getNamedFunction(cgm.getModule(), "llvm.{name}", fn)
+        if fn == 0 {
+            this.llvm.addFunction(cgm.getModule(), "llvm.{name}", fnTy, fn)
+        }
+        pointer v = 0
+        cg.buildCallN(this.b, fnTy, fn, vals, "", v)
+        delete vals
+        return v
+    }
+
+    // results — the type of what a function of LLVM gives (named).
+    pointer results(const string t) {
+        pointer ty = 0
+        if str.equals(t, "void") {
+            this.llvm.voidTypeInContext(this.ctx, ty)
+            return ty
+        }
+        bool several = false
+        int at = 0
+        several, at = str.find(t, "*")
+        List<pointer> all = new List<pointer>()
+        if several {
+            int count = str.toInt(str.substring(t, 0, at))
+            while all.size() < count {
+                all.add(this.type(str.substring(t, at + 1, str.len(t))))
+            }
+        } else {
+            for one in str.pieces(t, "+") {
+                all.add(this.type(one))
+            }
+        }
+        const int n = (int)all.size()
+        if n == 1 {
+            delete all
+            return this.type(t)
+        }
+        CodeGenLLVM cg = this.cge.getCgm().getCg()
+        pointer buf = cg.packAddrs(all)
+        this.llvm.structTypeInContext(this.ctx, buf, n, false, ty)
+        cg.freeBuf(buf, n)
+        delete all
+        return ty
+    }
+
     // fit — `v` as a value of the type `ty`: as it is, its bits, or the mask they are.
     public pointer fit(const pointer v, const pointer ty) {
         pointer has = this.typeOf(v)
@@ -387,6 +467,9 @@ public class VectorBuilder {
             pointer whole = 0
             if this.llvm.intTypeWidth(ty) < this.llvm.intTypeWidth(has) {
                 this.llvm.buildTrunc(this.b, v, ty, "", whole)
+            } elsif this.llvm.intTypeWidth(has) == 1 {
+                // a condition is 1 when it holds
+                this.llvm.buildZExt(this.b, v, ty, "", whole)
             } else {
                 this.llvm.buildSExt(this.b, v, ty, "", whole)
             }

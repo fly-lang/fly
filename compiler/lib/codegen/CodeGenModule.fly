@@ -56,6 +56,7 @@ public class CodeGenModule {
     pointer nullTrapFn     // `@__fly_null_trap`, the null-reference trap; null until first use
     pointer nullTrapFnTy   // its function type
     pointer inlineAttr     // `alwaysinline`, of the call a runtime entry makes of its body
+    Arch arch                   // the processor the module is for (configureTarget)
     List<pointer> featureFns    // the functions that use instructions not every processor has (needFeatures)
     List<string> featureSets    // ... and what each needs, `,+avx,+ssse3`
     List<pointer> inlineFns     // the `inline` functions with a body here (markInline)
@@ -6851,6 +6852,14 @@ public class CodeGenModule {
         return true
     }
 
+    public Arch getArch() {
+        return this.arch
+    }
+
+    public bool isMachO() {
+        return this.machO
+    }
+
     // needFeatures — the function `b` is writing uses an instruction only the processors with
     // `features` have, as a row of ProcessorFunction names them (fly-lang/fly#608): it is
     // allowed them, and no other function of the module is.
@@ -6980,7 +6989,7 @@ public class CodeGenModule {
             return
         }
         this.doorsMade = true
-        if this.featureFns.size() == 0 || ti.getTriple().getArch() != Arch.X86_64 {
+        if this.featureFns.size() == 0 || str.isEmpty(processorKinds(ti.getTriple().getArch())) {
             return
         }
         CodeGenProcessor p = new CodeGenProcessor(this)
@@ -7149,6 +7158,7 @@ public class CodeGenModule {
         LLVM llvm = this.cg.getLLVM()
         llvm.setTarget(this.module, ti.getTripleStr())
         Triple tt = tripleParse(ti.getTripleStr())
+        this.arch = tt.getArch()
         this.machO = tt.isOSBinFormatMachO()
         this.windowsTarget = tt.isOSWindows()
         this.gsWords = tt.isOSWindows() && str.equals(tt.getArchName(), "x86_64")

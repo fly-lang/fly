@@ -1,0 +1,5 @@
+import fly.arch.aarch64
+
+void main() {
+    bool b = aarch64.has("avx2")
+}

@@ -1,0 +1,5 @@
+import fly.arch.aarch64
+
+void main() {
+    int n = aarch64.vgetq_lane_s32(aarch64.vdupq_n_s32(1), 4)
+}

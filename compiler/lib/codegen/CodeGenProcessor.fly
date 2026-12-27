@@ -19,21 +19,24 @@ import fly.str
 // A call from a function that has the same instructions already goes to the code directly:
 // it was checked at its own door, and LLVM may put the code in it.
 //
-// The table is the one of compiler-rt, that `__builtin_cpu_supports` reads in C.
+// The table is the one of compiler-rt, that `__builtin_cpu_supports` reads in C. It is filled
+// before the program starts, but on macOS, where who reads it asks for it first.
 // ─────────────────────────────────────────────────────────────────────────────
 class CodeGenProcessor {
 
     CodeGenModule cgm
     LLVM llvm
-    List<string> kinds      // the rows of x86Processor
+    bool arm                // is it a 64-bit ARM processor, not an x86 one?
+    List<string> kinds      // the rows of its table, processorKinds
 
     CodeGenProcessor(const CodeGenModule cgm) {
         this.cgm = cgm
         this.llvm = cgm.getCg().getLLVM()
-        this.kinds = str.split(x86Processor(), "\n")
+        this.arm = cgm.getArch() == Arch.AARCH64
+        this.kinds = str.split(processorKinds(cgm.getArch()), "\n")
     }
 
-    // number — the number of the instructions `kind` in the table (x86Processor), less than 0 when
+    // number — the number of the instructions `kind` in the table, less than 0 when
     // there is nothing to ask.
     int number(const string kind) {
         string head = "{kind}|"
@@ -220,6 +223,7 @@ class CodeGenProcessor {
         pointer bb = 0
         this.llvm.appendBasicBlockInContext(ctx, outer, "entry", bb)
         this.llvm.positionBuilderAtEnd(b, bb)
+        this.fill(b)
         string names = ""
         for f in ask {
             if str.isEmpty(names) == false {
@@ -288,6 +292,7 @@ class CodeGenProcessor {
             return v
         }
         pointer b = this.cgm.getBuilder()
+        this.fill(b)
         pointer i32Ty = 0
         this.llvm.int32TypeInContext(ctx, i32Ty)
         pointer word = 0
@@ -308,13 +313,39 @@ class CodeGenProcessor {
         return 1 << n
     }
 
-    // table — the address of the word `word` of the table: the first is the fourth of
-    // `__cpu_model`, the others are `__cpu_features2`.
+    // fill — on macOS asks compiler-rt to fill the table, which it does once.
+    void fill(const pointer b) {
+        if this.arm == false || this.cgm.isMachO() == false {
+            return
+        }
+        pointer mod = this.cgm.getModule()
+        pointer voidTy = 0
+        this.llvm.voidTypeInContext(this.cgm.getCtx(), voidTy)
+        pointer fnTy = 0
+        this.llvm.functionType(voidTy, 0, 0, false, fnTy)
+        pointer fn = 0
+        this.llvm.getNamedFunction(mod, "__init_cpu_features_resolver", fn)
+        if fn == 0 {
+            this.llvm.addFunction(mod, "__init_cpu_features_resolver", fnTy, fn)
+        }
+        List<pointer> none = new List<pointer>()
+        pointer v = 0
+        this.cgm.getCg().buildCallN(b, fnTy, fn, none, "", v)
+        delete none
+    }
+
+    // table — the address of the word `word` of the table: of x86 the first is the fourth of
+    // `__cpu_model`, the others are `__cpu_features2`; of ARM they are the two halves of
+    // `__aarch64_cpu_features`.
     pointer table(const int word, const pointer b, const pointer i32Ty) {
         string name = "__cpu_features2"
         int at = word - 1
         int size = 3
-        if word == 0 {
+        if this.arm {
+            name = "__aarch64_cpu_features"
+            at = word
+            size = 2
+        } elsif word == 0 {
             name = "__cpu_model"
             at = 3
             size = 4

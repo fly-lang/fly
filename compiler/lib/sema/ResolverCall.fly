@@ -937,8 +937,9 @@ public class ResolverCall {
                     good = false
                 } elsif v.getKind() == SemaConstKind.CONST_STRING {
                     key += ".{v.getText()}"
-                    // `x86.has("avx2")`: the one function that takes a text
-                    if processorKnows(v.getText()) == false {
+                    // `x86.has("avx2")`: the text is a feature
+                    if str.equals(fn.getName(), "has") &&
+                            processorKnows(fn.getNamespaceName(), v.getText()) == false {
                         r.diagStr(astArgs.get(i).getExpr().getLoc(), DiagID.unknown_processor_feature, v.getText())
                         good = false
                     }
@@ -986,10 +987,11 @@ public class ResolverCall {
         for part in str.pieces(takes, " ") {
             bool two = false
             int at = 0
-            two, at = str.find(part, "-")
+            // the first character may be the sign of the smallest
+            two, at = str.find(str.substring(part, 1, str.len(part)), "-")
             if two {
-                yes = yes || (n >= str.toInt(str.substring(part, 0, at)) &&
-                        n <= str.toInt(str.substring(part, at + 1, str.len(part))))
+                yes = yes || (n >= str.toInt(str.substring(part, 0, at + 1)) &&
+                        n <= str.toInt(str.substring(part, at + 2, str.len(part))))
             } else {
                 yes = yes || n == str.toInt(part)
             }

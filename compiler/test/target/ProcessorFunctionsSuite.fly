@@ -51,7 +51,7 @@ suite ProcessorFunctionsSuite {
                 assert.assertTrue(rows > 0, 2)
                 total = total + rows
             }
-            assert.assertEqI(total, 16398, 3)
+            assert.assertEqI(total, 15883, 3)
         }
         case "an architecture with no functions has an empty table": {
             assert.assertStr(processorFunctions(Arch.SPARC), "", 4)
@@ -68,6 +68,23 @@ suite ProcessorFunctionsSuite {
             assert.assertStr(f.llvm, "x86.ssse3.pshuf.b.128", 7)
             assert.assertStr(f.types, "v16i8(v16i8,v16i8)", 8)
             assert.assertStr(f.features, "ssse3", 9)
+        }
+        case "a function of ARM is found by the name of LLVM, which gives more than one value": {
+            bool found = false
+            ProcessorFunction f
+            found, f = processorFunctionFind(Arch.AARCH64, "neon_ld2_v4i32")
+            assert.assertTrue(found, 15)
+            assert.assertStr(f.llvm, "aarch64.neon.ld2.v4i32.p0", 16)
+            assert.assertStr(f.types, "2*v4i32(ptr)", 17)
+            found, f = processorFunctionFind(Arch.AARCH64, "crc32b")
+            assert.assertTrue(found, 18)
+            assert.assertStr(f.features, "crc", 19)
+        }
+        case "a program asks a processor only for what its family can answer": {
+            assert.assertTrue(processorKnows("fly.arch.x86", "avx512f"), 20)
+            assert.assertFalse(processorKnows("fly.arch.aarch64", "avx512f"), 21)
+            assert.assertTrue(processorKnows("fly.arch.aarch64", "dotprod"), 22)
+            assert.assertFalse(processorKnows("fly.arch.aarch64", "lut"), 23)
         }
         case "the first and the last row of a table are found, a part of a name is not": {
             bool found = false

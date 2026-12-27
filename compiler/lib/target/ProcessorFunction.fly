@@ -108,12 +108,27 @@ public bool, ProcessorFunction processorFunctionFind(const Arch a, const string 
     return true, f
 }
 
-// processorKnows — can a program ask an x86-64 processor whether it has the feature `name`
-// (`avx2`, x86Processor)?
-public bool processorKnows(const string name) {
+// processorKinds — the kinds of instructions a processor of the architecture `a` may have or not,
+// one a row (x86Processor); empty for one that has no functions in `fly.arch`.
+public string processorKinds(const Arch a) {
+    if a == Arch.X86_64 {
+        return x86Processor()
+    } elsif a == Arch.AARCH64 {
+        return aarch64Processor()
+    }
+    return ""
+}
+
+// processorKnows — can a program ask a processor of the family of `ns`, a namespace of `fly.arch`,
+// whether it has the feature `name` (`avx2`)?
+public bool processorKnows(const string ns, const string name) {
     if str.isEmpty(name) || str.contains(name, "|") {
         return false
     }
-    string rows = "\n{x86Processor()}"
+    Arch a = Arch.X86_64
+    if str.endsWith(ns, ".aarch64") {
+        a = Arch.AARCH64
+    }
+    string rows = "\n{processorKinds(a)}"
     return str.contains(rows, "\n{name}|") && str.contains(rows, "\n{name}|-2|") == false
 }

@@ -5442,8 +5442,10 @@ or `runtime` may exist; in the toolchain itself, which has a namespace `llvm.api
 #### 10.4.1 The modules of a processor {#processor-modules}
 
 `fly.arch.x86` holds the instructions of an x86 processor as functions, with the names, the
-arguments and the value structs (`__m128i`, `__m256d`, …) Intel gives them. It is a module of the
-toolchains for x86-64 only: elsewhere importing it is an error, as for any module that is not there.
+arguments and the value structs (`__m128i`, `__m256d`, …) Intel gives them; `fly.arch.aarch64`
+holds those of a 64-bit ARM processor, with the names of ARM (`vaddq_s32`, `int32x4_t`, `__crc32b`).
+Each is a module of the toolchains for that processor only: elsewhere importing it is an error, as
+for any module that is not there.
 
 ```fly fragment
 import fly.arch.x86
@@ -5461,11 +5463,14 @@ void main() {
 
 - `x86.has("avx512f")` says whether the processor the program runs on has these instructions. The
   name is a literal, one the compiler knows: any other is an error (`unknown-processor-feature`).
-- A function that uses instructions beyond those of every x86-64 processor asks the processor
-  before it runs, and the program stops with a fatal error that names them when it has none.
+  The names are those of LLVM: `aarch64.has("fullfp16")`, `aarch64.has("complxnum")`.
+- A function that uses instructions beyond those of every x86-64 processor, or of every 64-bit ARM
+  one, asks the processor before it runs, and the program stops with a fatal error that names them
+  when it has none.
 - An argument that is a part of the instruction is a constant (`argument-not-constant`), and one of
   the numbers the instruction takes (`argument-out-of-set`). A function with such an argument is
   called by its name: it is not a value (`fixed-function-value`).
+- A struct of ARM that is a group of vectors, `int32x4x2_t`, has a field for each: `val0`, `val1`.
 - The numbers Intel gives a name to are the constants of the class `Const`: `x86.Const._CMP_LT_OQ`.
 
 ---
