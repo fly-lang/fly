@@ -619,6 +619,15 @@ public class CodeGenVector {
             if VectorBuilder.isScalable(what) {
                 return CodeGenVector.onScalable(cge, node, vb, how, what)
             }
+            if str.equals(how, "ahead") {
+                // `ahead_i8(at, n)`: the address `n` numbers of that type after `at`
+                pointer from = CodeGenVector.argument(cge, node, vb, 0, "ptr")
+                List<pointer> index = new List<pointer>()
+                index.add(CodeGenVector.argument(cge, node, vb, 1, "i64"))
+                CodeGenVector.result(cge, node, vb, vb.ahead(what, from, index))
+                delete index
+                return true
+            }
             if str.contains(CodeGenVector.onNumbers(), ";{how};") {
                 // numbers, that go round where an operator of Fly fails: `add_u32`
                 return CodeGenVector.elementwise(cge, node, vb, how, what)

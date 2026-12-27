@@ -5514,6 +5514,16 @@ void main() {
   for which the processor has no instruction is an error (`no-form-for-type`).
 - The numbers Intel and ARM give a name to are the constants of the class `Const`:
   `x86.Const._CMP_LT_OQ`, `aarch64.Const.SV_ALL`.
+- The matrix instructions of ARM, SME, work in a mode of the processor, the streaming one, and on
+  registers that are on only when asked, ZA and ZT0. A function that calls them enters the mode and
+  gets the registers new, zeroed, and leaves both as it found them when it returns. An `inline`
+  function works in the mode and on the registers of the function that calls it: that is how a
+  computation on one matrix is written in several functions. Some other instructions do not work
+  in the streaming mode: a function that uses both is an error (`streaming-mode-mix`).
+- On x86 one number of 16 bits with a point is a struct, `_Float16` or `__bf16`, as `float16_t` is
+  on ARM.
+- A macro of Qualcomm that writes two variables of the caller, `Q6_circ_load_update_W(v, p, ...)`,
+  is a function that writes two parameters.
 
 ---
 

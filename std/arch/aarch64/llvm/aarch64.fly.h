@@ -1012,6 +1012,18 @@ public aarch64.poly8x8_t ctpop_v8i8(const aarch64.int8x8_t a) nofail keeps
 public aarch64.poly8x8_t neon_pmul_v8i8(const aarch64.int8x8_t a, const aarch64.int8x8_t b) nofail keeps
 public aarch64.poly8x8_t neon_vsli_v8i8(const aarch64.int8x8_t a, const aarch64.int8x8_t b, const int c) nofail keeps
 public aarch64.poly8x8_t neon_vsri_v8i8(const aarch64.int8x8_t a, const aarch64.int8x8_t b, const int c) nofail keeps
+public aarch64.svbfloat16_t sme_luti2_lane_zt_nxv8bf16(const int a, const aarch64.svuint8_t b, const int c) nofail keeps
+public aarch64.svbfloat16_t sme_luti4_lane_zt_nxv8bf16(const int a, const aarch64.svuint8_t b, const int c) nofail keeps
+public aarch64.svbfloat16_t sme_read_horiz_nxv8bf16(const aarch64.svbfloat16_t a, const aarch64.svbool_t b, const int c, const uint d) nofail keeps
+public aarch64.svbfloat16_t sme_read_vert_nxv8bf16(const aarch64.svbfloat16_t a, const aarch64.svbool_t b, const int c, const uint d) nofail keeps
+public aarch64.svbfloat16_t sme_readq_horiz_nxv8bf16(const aarch64.svbfloat16_t a, const aarch64.svbool_t b, const int c, const uint d) nofail keeps
+public aarch64.svbfloat16_t sme_readq_vert_nxv8bf16(const aarch64.svbfloat16_t a, const aarch64.svbool_t b, const int c, const uint d) nofail keeps
+public aarch64.svbfloat16_t sme_readz_horiz_nxv8bf16(const int a, const uint b) nofail keeps
+public aarch64.svbfloat16_t sme_readz_q_horiz_nxv8bf16(const int a, const uint b) nofail keeps
+public aarch64.svbfloat16_t sme_readz_q_vert_nxv8bf16(const int a, const uint b) nofail keeps
+public aarch64.svbfloat16_t sme_readz_vert_nxv8bf16(const int a, const uint b) nofail keeps
+public aarch64.svbfloat16_t sve_bfcvt_x2(const aarch64.svfloat32_t a, const aarch64.svfloat32_t b) nofail keeps
+public aarch64.svbfloat16_t sve_bfcvtn_x2(const aarch64.svfloat32_t a, const aarch64.svfloat32_t b) nofail keeps
 public aarch64.svbfloat16_t sve_clasta_nxv8bf16(const aarch64.svbool_t a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c) nofail keeps
 public aarch64.svbfloat16_t sve_clastb_nxv8bf16(const aarch64.svbool_t a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c) nofail keeps
 public aarch64.svbfloat16_t sve_compact_nxv8bf16(const aarch64.svbool_t a, const aarch64.svbfloat16_t b) nofail keeps
@@ -1094,16 +1106,72 @@ public aarch64.svbfloat16_t sve_zipq1_nxv8bf16(const aarch64.svbfloat16_t a, con
 public aarch64.svbfloat16_t sve_zipq2_nxv8bf16(const aarch64.svbfloat16_t a, const aarch64.svbfloat16_t b) nofail keeps
 public aarch64.svbfloat16_t vector_insert_nxv8bf16_v8bf16(const aarch64.svbfloat16_t a, const aarch64.bfloat16x8_t b, const int c) nofail keeps
 public aarch64.svbfloat16_t vector_reverse_nxv8bf16(const aarch64.svbfloat16_t a) nofail keeps
+public aarch64.svbfloat16x2_t sme_luti2_lane_zt_x2_nxv8bf16(const int a, const aarch64.svuint8_t b, const int c) nofail keeps
+public aarch64.svbfloat16x2_t sme_luti4_lane_zt_x2_nxv8bf16(const int a, const aarch64.svuint8_t b, const int c) nofail keeps
+public aarch64.svbfloat16x2_t sme_read_hor_vg2_nxv8bf16(const int a, const uint b) nofail keeps
+public aarch64.svbfloat16x2_t sme_read_ver_vg2_nxv8bf16(const int a, const uint b) nofail keeps
+public aarch64.svbfloat16x2_t sme_read_vg1x2_nxv8bf16(const uint a) nofail keeps
+public aarch64.svbfloat16x2_t sme_readz_horiz_x2_nxv8bf16(const int a, const uint b) nofail keeps
+public aarch64.svbfloat16x2_t sme_readz_vert_x2_nxv8bf16(const int a, const uint b) nofail keeps
+public aarch64.svbfloat16x2_t sme_readz_x2_nxv8bf16(const uint a) nofail keeps
+public aarch64.svbfloat16x2_t sve_bfclamp_single_x2_nxv8bf16(const aarch64.svbfloat16_t a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d) nofail keeps
+public aarch64.svbfloat16x2_t sve_fmax_single_x2_nxv8bf16(const aarch64.svbfloat16_t a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c) nofail keeps
+public aarch64.svbfloat16x2_t sve_fmax_x2_nxv8bf16(const aarch64.svbfloat16_t a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d) nofail keeps
+public aarch64.svbfloat16x2_t sve_fmaxnm_single_x2_nxv8bf16(const aarch64.svbfloat16_t a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c) nofail keeps
+public aarch64.svbfloat16x2_t sve_fmaxnm_x2_nxv8bf16(const aarch64.svbfloat16_t a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d) nofail keeps
+public aarch64.svbfloat16x2_t sve_fmin_single_x2_nxv8bf16(const aarch64.svbfloat16_t a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c) nofail keeps
+public aarch64.svbfloat16x2_t sve_fmin_x2_nxv8bf16(const aarch64.svbfloat16_t a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d) nofail keeps
+public aarch64.svbfloat16x2_t sve_fminnm_single_x2_nxv8bf16(const aarch64.svbfloat16_t a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c) nofail keeps
+public aarch64.svbfloat16x2_t sve_fminnm_x2_nxv8bf16(const aarch64.svbfloat16_t a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d) nofail keeps
+public aarch64.svbfloat16x2_t sve_fmul_single_x2_nxv8bf16(const aarch64.svbfloat16_t a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c) nofail keeps
+public aarch64.svbfloat16x2_t sve_fmul_x2_nxv8bf16(const aarch64.svbfloat16_t a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d) nofail keeps
+public aarch64.svbfloat16x2_t sve_fp8_cvt1_x2_nxv8bf16(const aarch64.svmfloat8_t a) nofail keeps
+public aarch64.svbfloat16x2_t sve_fp8_cvt2_x2_nxv8bf16(const aarch64.svmfloat8_t a) nofail keeps
+public aarch64.svbfloat16x2_t sve_fp8_cvtl1_x2_nxv8bf16(const aarch64.svmfloat8_t a) nofail keeps
+public aarch64.svbfloat16x2_t sve_fp8_cvtl2_x2_nxv8bf16(const aarch64.svmfloat8_t a) nofail keeps
+public aarch64.svbfloat16x2_t sve_fscale_single_x2_nxv8bf16(const aarch64.svbfloat16_t a, const aarch64.svbfloat16_t b, const aarch64.svint16_t c) nofail keeps
+public aarch64.svbfloat16x2_t sve_fscale_x2_nxv8bf16(const aarch64.svbfloat16_t a, const aarch64.svbfloat16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d) nofail keeps
 public aarch64.svbfloat16x2_t sve_ld1_pn_x2_nxv8bf16(const aarch64.svcount_t a, const pointer b) nofail keeps
 public aarch64.svbfloat16x2_t sve_ld2_sret_nxv8bf16(const aarch64.svbool_t a, const pointer b) nofail keeps
 public aarch64.svbfloat16x2_t sve_ld2q_sret_nxv8bf16(const aarch64.svbool_t a, const pointer b) nofail keeps
 public aarch64.svbfloat16x2_t sve_ldnt1_pn_x2_nxv8bf16(const aarch64.svcount_t a, const pointer b) nofail keeps
+public aarch64.svbfloat16x2_t sve_sel_x2_nxv8bf16(const aarch64.svcount_t a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d, const aarch64.svbfloat16_t e) nofail keeps
+public aarch64.svbfloat16x2_t sve_uzp_x2_nxv8bf16(const aarch64.svbfloat16_t a, const aarch64.svbfloat16_t b) nofail keeps
+public aarch64.svbfloat16x2_t sve_uzpq_x2_nxv8bf16(const aarch64.svbfloat16_t a, const aarch64.svbfloat16_t b) nofail keeps
+public aarch64.svbfloat16x2_t sve_zip_x2_nxv8bf16(const aarch64.svbfloat16_t a, const aarch64.svbfloat16_t b) nofail keeps
+public aarch64.svbfloat16x2_t sve_zipq_x2_nxv8bf16(const aarch64.svbfloat16_t a, const aarch64.svbfloat16_t b) nofail keeps
 public aarch64.svbfloat16x3_t sve_ld3_sret_nxv8bf16(const aarch64.svbool_t a, const pointer b) nofail keeps
 public aarch64.svbfloat16x3_t sve_ld3q_sret_nxv8bf16(const aarch64.svbool_t a, const pointer b) nofail keeps
+public aarch64.svbfloat16x4_t sme_luti2_lane_zt_x4_nxv8bf16(const int a, const aarch64.svuint8_t b, const int c) nofail keeps
+public aarch64.svbfloat16x4_t sme_luti4_lane_zt_x4_nxv8bf16(const int a, const aarch64.svuint8_t b, const int c) nofail keeps
+public aarch64.svbfloat16x4_t sme_read_hor_vg4_nxv8bf16(const int a, const uint b) nofail keeps
+public aarch64.svbfloat16x4_t sme_read_ver_vg4_nxv8bf16(const int a, const uint b) nofail keeps
+public aarch64.svbfloat16x4_t sme_read_vg1x4_nxv8bf16(const uint a) nofail keeps
+public aarch64.svbfloat16x4_t sme_readz_horiz_x4_nxv8bf16(const int a, const uint b) nofail keeps
+public aarch64.svbfloat16x4_t sme_readz_vert_x4_nxv8bf16(const int a, const uint b) nofail keeps
+public aarch64.svbfloat16x4_t sme_readz_x4_nxv8bf16(const uint a) nofail keeps
+public aarch64.svbfloat16x4_t sve_bfclamp_single_x4_nxv8bf16(const aarch64.svbfloat16_t a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d, const aarch64.svbfloat16_t e, const aarch64.svbfloat16_t f) nofail keeps
+public aarch64.svbfloat16x4_t sve_fmax_single_x4_nxv8bf16(const aarch64.svbfloat16_t a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d, const aarch64.svbfloat16_t e) nofail keeps
+public aarch64.svbfloat16x4_t sve_fmax_x4_nxv8bf16(const aarch64.svbfloat16_t a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d, const aarch64.svbfloat16_t e, const aarch64.svbfloat16_t f, const aarch64.svbfloat16_t g, const aarch64.svbfloat16_t h) nofail keeps
+public aarch64.svbfloat16x4_t sve_fmaxnm_single_x4_nxv8bf16(const aarch64.svbfloat16_t a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d, const aarch64.svbfloat16_t e) nofail keeps
+public aarch64.svbfloat16x4_t sve_fmaxnm_x4_nxv8bf16(const aarch64.svbfloat16_t a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d, const aarch64.svbfloat16_t e, const aarch64.svbfloat16_t f, const aarch64.svbfloat16_t g, const aarch64.svbfloat16_t h) nofail keeps
+public aarch64.svbfloat16x4_t sve_fmin_single_x4_nxv8bf16(const aarch64.svbfloat16_t a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d, const aarch64.svbfloat16_t e) nofail keeps
+public aarch64.svbfloat16x4_t sve_fmin_x4_nxv8bf16(const aarch64.svbfloat16_t a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d, const aarch64.svbfloat16_t e, const aarch64.svbfloat16_t f, const aarch64.svbfloat16_t g, const aarch64.svbfloat16_t h) nofail keeps
+public aarch64.svbfloat16x4_t sve_fminnm_single_x4_nxv8bf16(const aarch64.svbfloat16_t a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d, const aarch64.svbfloat16_t e) nofail keeps
+public aarch64.svbfloat16x4_t sve_fminnm_x4_nxv8bf16(const aarch64.svbfloat16_t a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d, const aarch64.svbfloat16_t e, const aarch64.svbfloat16_t f, const aarch64.svbfloat16_t g, const aarch64.svbfloat16_t h) nofail keeps
+public aarch64.svbfloat16x4_t sve_fmul_single_x4_nxv8bf16(const aarch64.svbfloat16_t a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d, const aarch64.svbfloat16_t e) nofail keeps
+public aarch64.svbfloat16x4_t sve_fmul_x4_nxv8bf16(const aarch64.svbfloat16_t a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d, const aarch64.svbfloat16_t e, const aarch64.svbfloat16_t f, const aarch64.svbfloat16_t g, const aarch64.svbfloat16_t h) nofail keeps
+public aarch64.svbfloat16x4_t sve_fscale_single_x4_nxv8bf16(const aarch64.svbfloat16_t a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d, const aarch64.svint16_t e) nofail keeps
+public aarch64.svbfloat16x4_t sve_fscale_x4_nxv8bf16(const aarch64.svbfloat16_t a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d, const aarch64.svint16_t e, const aarch64.svint16_t f, const aarch64.svint16_t g, const aarch64.svint16_t h) nofail keeps
 public aarch64.svbfloat16x4_t sve_ld1_pn_x4_nxv8bf16(const aarch64.svcount_t a, const pointer b) nofail keeps
 public aarch64.svbfloat16x4_t sve_ld4_sret_nxv8bf16(const aarch64.svbool_t a, const pointer b) nofail keeps
 public aarch64.svbfloat16x4_t sve_ld4q_sret_nxv8bf16(const aarch64.svbool_t a, const pointer b) nofail keeps
 public aarch64.svbfloat16x4_t sve_ldnt1_pn_x4_nxv8bf16(const aarch64.svcount_t a, const pointer b) nofail keeps
+public aarch64.svbfloat16x4_t sve_sel_x4_nxv8bf16(const aarch64.svcount_t a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d, const aarch64.svbfloat16_t e, const aarch64.svbfloat16_t f, const aarch64.svbfloat16_t g, const aarch64.svbfloat16_t h, const aarch64.svbfloat16_t i) nofail keeps
+public aarch64.svbfloat16x4_t sve_uzp_x4_nxv8bf16(const aarch64.svbfloat16_t a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d) nofail keeps
+public aarch64.svbfloat16x4_t sve_uzpq_x4_nxv8bf16(const aarch64.svbfloat16_t a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d) nofail keeps
+public aarch64.svbfloat16x4_t sve_zip_x4_nxv8bf16(const aarch64.svbfloat16_t a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d) nofail keeps
+public aarch64.svbfloat16x4_t sve_zipq_x4_nxv8bf16(const aarch64.svbfloat16_t a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d) nofail keeps
 public aarch64.svbool_t sve_and_z_nxv16i1(const aarch64.svbool_t a, const aarch64.svbool_t b, const aarch64.svbool_t c) nofail keeps
 public aarch64.svbool_t sve_bic_z_nxv16i1(const aarch64.svbool_t a, const aarch64.svbool_t b, const aarch64.svbool_t c) nofail keeps
 public aarch64.svbool_t sve_brka_nxv16i1(const aarch64.svbool_t a, const aarch64.svbool_t b, const aarch64.svbool_t c) nofail keeps
@@ -1455,6 +1523,16 @@ public aarch64.svcount_t sve_whilelt_c16(const long a, const long b, const int c
 public aarch64.svcount_t sve_whilelt_c32(const long a, const long b, const int c) nofail keeps
 public aarch64.svcount_t sve_whilelt_c64(const long a, const long b, const int c) nofail keeps
 public aarch64.svcount_t sve_whilelt_c8(const long a, const long b, const int c) nofail keeps
+public aarch64.svfloat16_t sme_luti2_lane_zt_nxv8f16(const int a, const aarch64.svuint8_t b, const int c) nofail keeps
+public aarch64.svfloat16_t sme_luti4_lane_zt_nxv8f16(const int a, const aarch64.svuint8_t b, const int c) nofail keeps
+public aarch64.svfloat16_t sme_read_horiz_nxv8f16(const aarch64.svfloat16_t a, const aarch64.svbool_t b, const int c, const uint d) nofail keeps
+public aarch64.svfloat16_t sme_read_vert_nxv8f16(const aarch64.svfloat16_t a, const aarch64.svbool_t b, const int c, const uint d) nofail keeps
+public aarch64.svfloat16_t sme_readq_horiz_nxv8f16(const aarch64.svfloat16_t a, const aarch64.svbool_t b, const int c, const uint d) nofail keeps
+public aarch64.svfloat16_t sme_readq_vert_nxv8f16(const aarch64.svfloat16_t a, const aarch64.svbool_t b, const int c, const uint d) nofail keeps
+public aarch64.svfloat16_t sme_readz_horiz_nxv8f16(const int a, const uint b) nofail keeps
+public aarch64.svfloat16_t sme_readz_q_horiz_nxv8f16(const int a, const uint b) nofail keeps
+public aarch64.svfloat16_t sme_readz_q_vert_nxv8f16(const int a, const uint b) nofail keeps
+public aarch64.svfloat16_t sme_readz_vert_nxv8f16(const int a, const uint b) nofail keeps
 public aarch64.svfloat16_t sve_clasta_nxv8f16(const aarch64.svbool_t a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c) nofail keeps
 public aarch64.svfloat16_t sve_clastb_nxv8f16(const aarch64.svbool_t a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c) nofail keeps
 public aarch64.svfloat16_t sve_compact_nxv8f16(const aarch64.svbool_t a, const aarch64.svfloat16_t b) nofail keeps
@@ -1482,6 +1560,8 @@ public aarch64.svfloat16_t sve_fcmla_lane_nxv8f16(const aarch64.svfloat16_t a, c
 public aarch64.svfloat16_t sve_fcmla_nxv8f16(const aarch64.svbool_t a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d, const int e) nofail keeps
 public aarch64.svfloat16_t sve_fcvt_f16f32(const aarch64.svfloat16_t a, const aarch64.svbool_t b, const aarch64.svfloat32_t c) nofail keeps
 public aarch64.svfloat16_t sve_fcvt_f16f64(const aarch64.svfloat16_t a, const aarch64.svbool_t b, const aarch64.svfloat64_t c) nofail keeps
+public aarch64.svfloat16_t sve_fcvt_x2_nxv4f32(const aarch64.svfloat32_t a, const aarch64.svfloat32_t b) nofail keeps
+public aarch64.svfloat16_t sve_fcvtn_x2_nxv4f32(const aarch64.svfloat32_t a, const aarch64.svfloat32_t b) nofail keeps
 public aarch64.svfloat16_t sve_fcvtnt_f16f32(const aarch64.svfloat16_t a, const aarch64.svbool_t b, const aarch64.svfloat32_t c) nofail keeps
 public aarch64.svfloat16_t sve_fcvtnt_z_f16f32(const aarch64.svfloat16_t a, const aarch64.svbool_t b, const aarch64.svfloat32_t c) nofail keeps
 public aarch64.svfloat16_t sve_fdiv_nxv8f16(const aarch64.svbool_t a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c) nofail keeps
@@ -1601,16 +1681,86 @@ public aarch64.svfloat16_t sve_zipq1_nxv8f16(const aarch64.svfloat16_t a, const 
 public aarch64.svfloat16_t sve_zipq2_nxv8f16(const aarch64.svfloat16_t a, const aarch64.svfloat16_t b) nofail keeps
 public aarch64.svfloat16_t vector_insert_nxv8f16_v8f16(const aarch64.svfloat16_t a, const aarch64.float16x8_t b, const int c) nofail keeps
 public aarch64.svfloat16_t vector_reverse_nxv8f16(const aarch64.svfloat16_t a) nofail keeps
+public aarch64.svfloat16x2_t sme_famax_x2_nxv8f16(const aarch64.svfloat16_t a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d) nofail keeps
+public aarch64.svfloat16x2_t sme_famin_x2_nxv8f16(const aarch64.svfloat16_t a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d) nofail keeps
+public aarch64.svfloat16x2_t sme_fp8_scale_single_x2_nxv8f16(const aarch64.svfloat16_t a, const aarch64.svfloat16_t b, const aarch64.svint16_t c) nofail keeps
+public aarch64.svfloat16x2_t sme_fp8_scale_x2_nxv8f16(const aarch64.svfloat16_t a, const aarch64.svfloat16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d) nofail keeps
+public aarch64.svfloat16x2_t sme_luti2_lane_zt_x2_nxv8f16(const int a, const aarch64.svuint8_t b, const int c) nofail keeps
+public aarch64.svfloat16x2_t sme_luti4_lane_zt_x2_nxv8f16(const int a, const aarch64.svuint8_t b, const int c) nofail keeps
+public aarch64.svfloat16x2_t sme_read_hor_vg2_nxv8f16(const int a, const uint b) nofail keeps
+public aarch64.svfloat16x2_t sme_read_ver_vg2_nxv8f16(const int a, const uint b) nofail keeps
+public aarch64.svfloat16x2_t sme_read_vg1x2_nxv8f16(const uint a) nofail keeps
+public aarch64.svfloat16x2_t sme_readz_horiz_x2_nxv8f16(const int a, const uint b) nofail keeps
+public aarch64.svfloat16x2_t sme_readz_vert_x2_nxv8f16(const int a, const uint b) nofail keeps
+public aarch64.svfloat16x2_t sme_readz_x2_nxv8f16(const uint a) nofail keeps
+public aarch64.svfloat16x2_t sve_fclamp_single_x2_nxv8f16(const aarch64.svfloat16_t a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d) nofail keeps
+public aarch64.svfloat16x2_t sve_fmax_single_x2_nxv8f16(const aarch64.svfloat16_t a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c) nofail keeps
+public aarch64.svfloat16x2_t sve_fmax_x2_nxv8f16(const aarch64.svfloat16_t a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d) nofail keeps
+public aarch64.svfloat16x2_t sve_fmaxnm_single_x2_nxv8f16(const aarch64.svfloat16_t a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c) nofail keeps
+public aarch64.svfloat16x2_t sve_fmaxnm_x2_nxv8f16(const aarch64.svfloat16_t a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d) nofail keeps
+public aarch64.svfloat16x2_t sve_fmin_single_x2_nxv8f16(const aarch64.svfloat16_t a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c) nofail keeps
+public aarch64.svfloat16x2_t sve_fmin_x2_nxv8f16(const aarch64.svfloat16_t a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d) nofail keeps
+public aarch64.svfloat16x2_t sve_fminnm_single_x2_nxv8f16(const aarch64.svfloat16_t a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c) nofail keeps
+public aarch64.svfloat16x2_t sve_fminnm_x2_nxv8f16(const aarch64.svfloat16_t a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d) nofail keeps
+public aarch64.svfloat16x2_t sve_fmul_single_x2_nxv8f16(const aarch64.svfloat16_t a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c) nofail keeps
+public aarch64.svfloat16x2_t sve_fmul_x2_nxv8f16(const aarch64.svfloat16_t a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d) nofail keeps
+public aarch64.svfloat16x2_t sve_fp8_cvt1_x2_nxv8f16(const aarch64.svmfloat8_t a) nofail keeps
+public aarch64.svfloat16x2_t sve_fp8_cvt2_x2_nxv8f16(const aarch64.svmfloat8_t a) nofail keeps
+public aarch64.svfloat16x2_t sve_fp8_cvtl1_x2_nxv8f16(const aarch64.svmfloat8_t a) nofail keeps
+public aarch64.svfloat16x2_t sve_fp8_cvtl2_x2_nxv8f16(const aarch64.svmfloat8_t a) nofail keeps
 public aarch64.svfloat16x2_t sve_ld1_pn_x2_nxv8f16(const aarch64.svcount_t a, const pointer b) nofail keeps
 public aarch64.svfloat16x2_t sve_ld2_sret_nxv8f16(const aarch64.svbool_t a, const pointer b) nofail keeps
 public aarch64.svfloat16x2_t sve_ld2q_sret_nxv8f16(const aarch64.svbool_t a, const pointer b) nofail keeps
 public aarch64.svfloat16x2_t sve_ldnt1_pn_x2_nxv8f16(const aarch64.svcount_t a, const pointer b) nofail keeps
+public aarch64.svfloat16x2_t sve_sel_x2_nxv8f16(const aarch64.svcount_t a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d, const aarch64.svfloat16_t e) nofail keeps
+public aarch64.svfloat16x2_t sve_uzp_x2_nxv8f16(const aarch64.svfloat16_t a, const aarch64.svfloat16_t b) nofail keeps
+public aarch64.svfloat16x2_t sve_uzpq_x2_nxv8f16(const aarch64.svfloat16_t a, const aarch64.svfloat16_t b) nofail keeps
+public aarch64.svfloat16x2_t sve_zip_x2_nxv8f16(const aarch64.svfloat16_t a, const aarch64.svfloat16_t b) nofail keeps
+public aarch64.svfloat16x2_t sve_zipq_x2_nxv8f16(const aarch64.svfloat16_t a, const aarch64.svfloat16_t b) nofail keeps
 public aarch64.svfloat16x3_t sve_ld3_sret_nxv8f16(const aarch64.svbool_t a, const pointer b) nofail keeps
 public aarch64.svfloat16x3_t sve_ld3q_sret_nxv8f16(const aarch64.svbool_t a, const pointer b) nofail keeps
+public aarch64.svfloat16x4_t sme_famax_x4_nxv8f16(const aarch64.svfloat16_t a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d, const aarch64.svfloat16_t e, const aarch64.svfloat16_t f, const aarch64.svfloat16_t g, const aarch64.svfloat16_t h) nofail keeps
+public aarch64.svfloat16x4_t sme_famin_x4_nxv8f16(const aarch64.svfloat16_t a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d, const aarch64.svfloat16_t e, const aarch64.svfloat16_t f, const aarch64.svfloat16_t g, const aarch64.svfloat16_t h) nofail keeps
+public aarch64.svfloat16x4_t sme_fp8_scale_single_x4_nxv8f16(const aarch64.svfloat16_t a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d, const aarch64.svint16_t e) nofail keeps
+public aarch64.svfloat16x4_t sme_fp8_scale_x4_nxv8f16(const aarch64.svfloat16_t a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d, const aarch64.svint16_t e, const aarch64.svint16_t f, const aarch64.svint16_t g, const aarch64.svint16_t h) nofail keeps
+public aarch64.svfloat16x4_t sme_luti2_lane_zt_x4_nxv8f16(const int a, const aarch64.svuint8_t b, const int c) nofail keeps
+public aarch64.svfloat16x4_t sme_luti4_lane_zt_x4_nxv8f16(const int a, const aarch64.svuint8_t b, const int c) nofail keeps
+public aarch64.svfloat16x4_t sme_read_hor_vg4_nxv8f16(const int a, const uint b) nofail keeps
+public aarch64.svfloat16x4_t sme_read_ver_vg4_nxv8f16(const int a, const uint b) nofail keeps
+public aarch64.svfloat16x4_t sme_read_vg1x4_nxv8f16(const uint a) nofail keeps
+public aarch64.svfloat16x4_t sme_readz_horiz_x4_nxv8f16(const int a, const uint b) nofail keeps
+public aarch64.svfloat16x4_t sme_readz_vert_x4_nxv8f16(const int a, const uint b) nofail keeps
+public aarch64.svfloat16x4_t sme_readz_x4_nxv8f16(const uint a) nofail keeps
+public aarch64.svfloat16x4_t sve_fclamp_single_x4_nxv8f16(const aarch64.svfloat16_t a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d, const aarch64.svfloat16_t e, const aarch64.svfloat16_t f) nofail keeps
+public aarch64.svfloat16x4_t sve_fmax_single_x4_nxv8f16(const aarch64.svfloat16_t a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d, const aarch64.svfloat16_t e) nofail keeps
+public aarch64.svfloat16x4_t sve_fmax_x4_nxv8f16(const aarch64.svfloat16_t a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d, const aarch64.svfloat16_t e, const aarch64.svfloat16_t f, const aarch64.svfloat16_t g, const aarch64.svfloat16_t h) nofail keeps
+public aarch64.svfloat16x4_t sve_fmaxnm_single_x4_nxv8f16(const aarch64.svfloat16_t a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d, const aarch64.svfloat16_t e) nofail keeps
+public aarch64.svfloat16x4_t sve_fmaxnm_x4_nxv8f16(const aarch64.svfloat16_t a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d, const aarch64.svfloat16_t e, const aarch64.svfloat16_t f, const aarch64.svfloat16_t g, const aarch64.svfloat16_t h) nofail keeps
+public aarch64.svfloat16x4_t sve_fmin_single_x4_nxv8f16(const aarch64.svfloat16_t a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d, const aarch64.svfloat16_t e) nofail keeps
+public aarch64.svfloat16x4_t sve_fmin_x4_nxv8f16(const aarch64.svfloat16_t a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d, const aarch64.svfloat16_t e, const aarch64.svfloat16_t f, const aarch64.svfloat16_t g, const aarch64.svfloat16_t h) nofail keeps
+public aarch64.svfloat16x4_t sve_fminnm_single_x4_nxv8f16(const aarch64.svfloat16_t a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d, const aarch64.svfloat16_t e) nofail keeps
+public aarch64.svfloat16x4_t sve_fminnm_x4_nxv8f16(const aarch64.svfloat16_t a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d, const aarch64.svfloat16_t e, const aarch64.svfloat16_t f, const aarch64.svfloat16_t g, const aarch64.svfloat16_t h) nofail keeps
+public aarch64.svfloat16x4_t sve_fmul_single_x4_nxv8f16(const aarch64.svfloat16_t a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d, const aarch64.svfloat16_t e) nofail keeps
+public aarch64.svfloat16x4_t sve_fmul_x4_nxv8f16(const aarch64.svfloat16_t a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d, const aarch64.svfloat16_t e, const aarch64.svfloat16_t f, const aarch64.svfloat16_t g, const aarch64.svfloat16_t h) nofail keeps
 public aarch64.svfloat16x4_t sve_ld1_pn_x4_nxv8f16(const aarch64.svcount_t a, const pointer b) nofail keeps
 public aarch64.svfloat16x4_t sve_ld4_sret_nxv8f16(const aarch64.svbool_t a, const pointer b) nofail keeps
 public aarch64.svfloat16x4_t sve_ld4q_sret_nxv8f16(const aarch64.svbool_t a, const pointer b) nofail keeps
 public aarch64.svfloat16x4_t sve_ldnt1_pn_x4_nxv8f16(const aarch64.svcount_t a, const pointer b) nofail keeps
+public aarch64.svfloat16x4_t sve_sel_x4_nxv8f16(const aarch64.svcount_t a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d, const aarch64.svfloat16_t e, const aarch64.svfloat16_t f, const aarch64.svfloat16_t g, const aarch64.svfloat16_t h, const aarch64.svfloat16_t i) nofail keeps
+public aarch64.svfloat16x4_t sve_uzp_x4_nxv8f16(const aarch64.svfloat16_t a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d) nofail keeps
+public aarch64.svfloat16x4_t sve_uzpq_x4_nxv8f16(const aarch64.svfloat16_t a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d) nofail keeps
+public aarch64.svfloat16x4_t sve_zip_x4_nxv8f16(const aarch64.svfloat16_t a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d) nofail keeps
+public aarch64.svfloat16x4_t sve_zipq_x4_nxv8f16(const aarch64.svfloat16_t a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d) nofail keeps
+public aarch64.svfloat32_t sme_luti2_lane_zt_nxv4f32(const int a, const aarch64.svuint8_t b, const int c) nofail keeps
+public aarch64.svfloat32_t sme_luti4_lane_zt_nxv4f32(const int a, const aarch64.svuint8_t b, const int c) nofail keeps
+public aarch64.svfloat32_t sme_read_horiz_nxv4f32(const aarch64.svfloat32_t a, const aarch64.svbool_t b, const int c, const uint d) nofail keeps
+public aarch64.svfloat32_t sme_read_vert_nxv4f32(const aarch64.svfloat32_t a, const aarch64.svbool_t b, const int c, const uint d) nofail keeps
+public aarch64.svfloat32_t sme_readq_horiz_nxv4f32(const aarch64.svfloat32_t a, const aarch64.svbool_t b, const int c, const uint d) nofail keeps
+public aarch64.svfloat32_t sme_readq_vert_nxv4f32(const aarch64.svfloat32_t a, const aarch64.svbool_t b, const int c, const uint d) nofail keeps
+public aarch64.svfloat32_t sme_readz_horiz_nxv4f32(const int a, const uint b) nofail keeps
+public aarch64.svfloat32_t sme_readz_q_horiz_nxv4f32(const int a, const uint b) nofail keeps
+public aarch64.svfloat32_t sme_readz_q_vert_nxv4f32(const int a, const uint b) nofail keeps
+public aarch64.svfloat32_t sme_readz_vert_nxv4f32(const int a, const uint b) nofail keeps
 public aarch64.svfloat32_t sve_bfdot(const aarch64.svfloat32_t a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c) nofail keeps
 public aarch64.svfloat32_t sve_bfdot_lane_v2(const aarch64.svfloat32_t a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const int d) nofail keeps
 public aarch64.svfloat32_t sve_bfmlalb(const aarch64.svfloat32_t a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c) nofail keeps
@@ -1801,16 +1951,94 @@ public aarch64.svfloat32_t sve_zipq1_nxv4f32(const aarch64.svfloat32_t a, const 
 public aarch64.svfloat32_t sve_zipq2_nxv4f32(const aarch64.svfloat32_t a, const aarch64.svfloat32_t b) nofail keeps
 public aarch64.svfloat32_t vector_insert_nxv4f32_v4f32(const aarch64.svfloat32_t a, const aarch64.float32x4_t b, const int c) nofail keeps
 public aarch64.svfloat32_t vector_reverse_nxv4f32(const aarch64.svfloat32_t a) nofail keeps
+public aarch64.svfloat32x2_t sme_famax_x2_nxv4f32(const aarch64.svfloat32_t a, const aarch64.svfloat32_t b, const aarch64.svfloat32_t c, const aarch64.svfloat32_t d) nofail keeps
+public aarch64.svfloat32x2_t sme_famin_x2_nxv4f32(const aarch64.svfloat32_t a, const aarch64.svfloat32_t b, const aarch64.svfloat32_t c, const aarch64.svfloat32_t d) nofail keeps
+public aarch64.svfloat32x2_t sme_fp8_scale_single_x2_nxv4f32(const aarch64.svfloat32_t a, const aarch64.svfloat32_t b, const aarch64.svint32_t c) nofail keeps
+public aarch64.svfloat32x2_t sme_fp8_scale_x2_nxv4f32(const aarch64.svfloat32_t a, const aarch64.svfloat32_t b, const aarch64.svint32_t c, const aarch64.svint32_t d) nofail keeps
+public aarch64.svfloat32x2_t sme_luti2_lane_zt_x2_nxv4f32(const int a, const aarch64.svuint8_t b, const int c) nofail keeps
+public aarch64.svfloat32x2_t sme_luti4_lane_zt_x2_nxv4f32(const int a, const aarch64.svuint8_t b, const int c) nofail keeps
+public aarch64.svfloat32x2_t sme_read_hor_vg2_nxv4f32(const int a, const uint b) nofail keeps
+public aarch64.svfloat32x2_t sme_read_ver_vg2_nxv4f32(const int a, const uint b) nofail keeps
+public aarch64.svfloat32x2_t sme_read_vg1x2_nxv4f32(const uint a) nofail keeps
+public aarch64.svfloat32x2_t sme_readz_horiz_x2_nxv4f32(const int a, const uint b) nofail keeps
+public aarch64.svfloat32x2_t sme_readz_vert_x2_nxv4f32(const int a, const uint b) nofail keeps
+public aarch64.svfloat32x2_t sme_readz_x2_nxv4f32(const uint a) nofail keeps
+public aarch64.svfloat32x2_t sve_fclamp_single_x2_nxv4f32(const aarch64.svfloat32_t a, const aarch64.svfloat32_t b, const aarch64.svfloat32_t c, const aarch64.svfloat32_t d) nofail keeps
+public aarch64.svfloat32x2_t sve_fcvt_widen_x2_nxv4f32(const aarch64.svfloat16_t a) nofail keeps
+public aarch64.svfloat32x2_t sve_fcvtl_widen_x2_nxv4f32(const aarch64.svfloat16_t a) nofail keeps
+public aarch64.svfloat32x2_t sve_fmax_single_x2_nxv4f32(const aarch64.svfloat32_t a, const aarch64.svfloat32_t b, const aarch64.svfloat32_t c) nofail keeps
+public aarch64.svfloat32x2_t sve_fmax_x2_nxv4f32(const aarch64.svfloat32_t a, const aarch64.svfloat32_t b, const aarch64.svfloat32_t c, const aarch64.svfloat32_t d) nofail keeps
+public aarch64.svfloat32x2_t sve_fmaxnm_single_x2_nxv4f32(const aarch64.svfloat32_t a, const aarch64.svfloat32_t b, const aarch64.svfloat32_t c) nofail keeps
+public aarch64.svfloat32x2_t sve_fmaxnm_x2_nxv4f32(const aarch64.svfloat32_t a, const aarch64.svfloat32_t b, const aarch64.svfloat32_t c, const aarch64.svfloat32_t d) nofail keeps
+public aarch64.svfloat32x2_t sve_fmin_single_x2_nxv4f32(const aarch64.svfloat32_t a, const aarch64.svfloat32_t b, const aarch64.svfloat32_t c) nofail keeps
+public aarch64.svfloat32x2_t sve_fmin_x2_nxv4f32(const aarch64.svfloat32_t a, const aarch64.svfloat32_t b, const aarch64.svfloat32_t c, const aarch64.svfloat32_t d) nofail keeps
+public aarch64.svfloat32x2_t sve_fminnm_single_x2_nxv4f32(const aarch64.svfloat32_t a, const aarch64.svfloat32_t b, const aarch64.svfloat32_t c) nofail keeps
+public aarch64.svfloat32x2_t sve_fminnm_x2_nxv4f32(const aarch64.svfloat32_t a, const aarch64.svfloat32_t b, const aarch64.svfloat32_t c, const aarch64.svfloat32_t d) nofail keeps
+public aarch64.svfloat32x2_t sve_fmul_single_x2_nxv4f32(const aarch64.svfloat32_t a, const aarch64.svfloat32_t b, const aarch64.svfloat32_t c) nofail keeps
+public aarch64.svfloat32x2_t sve_fmul_x2_nxv4f32(const aarch64.svfloat32_t a, const aarch64.svfloat32_t b, const aarch64.svfloat32_t c, const aarch64.svfloat32_t d) nofail keeps
+public aarch64.svfloat32x2_t sve_frinta_x2_nxv4f32(const aarch64.svfloat32_t a, const aarch64.svfloat32_t b) nofail keeps
+public aarch64.svfloat32x2_t sve_frintm_x2_nxv4f32(const aarch64.svfloat32_t a, const aarch64.svfloat32_t b) nofail keeps
+public aarch64.svfloat32x2_t sve_frintn_x2_nxv4f32(const aarch64.svfloat32_t a, const aarch64.svfloat32_t b) nofail keeps
+public aarch64.svfloat32x2_t sve_frintp_x2_nxv4f32(const aarch64.svfloat32_t a, const aarch64.svfloat32_t b) nofail keeps
 public aarch64.svfloat32x2_t sve_ld1_pn_x2_nxv4f32(const aarch64.svcount_t a, const pointer b) nofail keeps
 public aarch64.svfloat32x2_t sve_ld2_sret_nxv4f32(const aarch64.svbool_t a, const pointer b) nofail keeps
 public aarch64.svfloat32x2_t sve_ld2q_sret_nxv4f32(const aarch64.svbool_t a, const pointer b) nofail keeps
 public aarch64.svfloat32x2_t sve_ldnt1_pn_x2_nxv4f32(const aarch64.svcount_t a, const pointer b) nofail keeps
+public aarch64.svfloat32x2_t sve_scvtf_x2_nxv4f32_nxv4i32(const aarch64.svint32_t a, const aarch64.svint32_t b) nofail keeps
+public aarch64.svfloat32x2_t sve_sel_x2_nxv4f32(const aarch64.svcount_t a, const aarch64.svfloat32_t b, const aarch64.svfloat32_t c, const aarch64.svfloat32_t d, const aarch64.svfloat32_t e) nofail keeps
+public aarch64.svfloat32x2_t sve_ucvtf_x2_nxv4f32_nxv4i32(const aarch64.svuint32_t a, const aarch64.svuint32_t b) nofail keeps
+public aarch64.svfloat32x2_t sve_uzp_x2_nxv4f32(const aarch64.svfloat32_t a, const aarch64.svfloat32_t b) nofail keeps
+public aarch64.svfloat32x2_t sve_uzpq_x2_nxv4f32(const aarch64.svfloat32_t a, const aarch64.svfloat32_t b) nofail keeps
+public aarch64.svfloat32x2_t sve_zip_x2_nxv4f32(const aarch64.svfloat32_t a, const aarch64.svfloat32_t b) nofail keeps
+public aarch64.svfloat32x2_t sve_zipq_x2_nxv4f32(const aarch64.svfloat32_t a, const aarch64.svfloat32_t b) nofail keeps
 public aarch64.svfloat32x3_t sve_ld3_sret_nxv4f32(const aarch64.svbool_t a, const pointer b) nofail keeps
 public aarch64.svfloat32x3_t sve_ld3q_sret_nxv4f32(const aarch64.svbool_t a, const pointer b) nofail keeps
+public aarch64.svfloat32x4_t sme_famax_x4_nxv4f32(const aarch64.svfloat32_t a, const aarch64.svfloat32_t b, const aarch64.svfloat32_t c, const aarch64.svfloat32_t d, const aarch64.svfloat32_t e, const aarch64.svfloat32_t f, const aarch64.svfloat32_t g, const aarch64.svfloat32_t h) nofail keeps
+public aarch64.svfloat32x4_t sme_famin_x4_nxv4f32(const aarch64.svfloat32_t a, const aarch64.svfloat32_t b, const aarch64.svfloat32_t c, const aarch64.svfloat32_t d, const aarch64.svfloat32_t e, const aarch64.svfloat32_t f, const aarch64.svfloat32_t g, const aarch64.svfloat32_t h) nofail keeps
+public aarch64.svfloat32x4_t sme_fp8_scale_single_x4_nxv4f32(const aarch64.svfloat32_t a, const aarch64.svfloat32_t b, const aarch64.svfloat32_t c, const aarch64.svfloat32_t d, const aarch64.svint32_t e) nofail keeps
+public aarch64.svfloat32x4_t sme_fp8_scale_x4_nxv4f32(const aarch64.svfloat32_t a, const aarch64.svfloat32_t b, const aarch64.svfloat32_t c, const aarch64.svfloat32_t d, const aarch64.svint32_t e, const aarch64.svint32_t f, const aarch64.svint32_t g, const aarch64.svint32_t h) nofail keeps
+public aarch64.svfloat32x4_t sme_luti2_lane_zt_x4_nxv4f32(const int a, const aarch64.svuint8_t b, const int c) nofail keeps
+public aarch64.svfloat32x4_t sme_luti4_lane_zt_x4_nxv4f32(const int a, const aarch64.svuint8_t b, const int c) nofail keeps
+public aarch64.svfloat32x4_t sme_read_hor_vg4_nxv4f32(const int a, const uint b) nofail keeps
+public aarch64.svfloat32x4_t sme_read_ver_vg4_nxv4f32(const int a, const uint b) nofail keeps
+public aarch64.svfloat32x4_t sme_read_vg1x4_nxv4f32(const uint a) nofail keeps
+public aarch64.svfloat32x4_t sme_readz_horiz_x4_nxv4f32(const int a, const uint b) nofail keeps
+public aarch64.svfloat32x4_t sme_readz_vert_x4_nxv4f32(const int a, const uint b) nofail keeps
+public aarch64.svfloat32x4_t sme_readz_x4_nxv4f32(const uint a) nofail keeps
+public aarch64.svfloat32x4_t sve_fclamp_single_x4_nxv4f32(const aarch64.svfloat32_t a, const aarch64.svfloat32_t b, const aarch64.svfloat32_t c, const aarch64.svfloat32_t d, const aarch64.svfloat32_t e, const aarch64.svfloat32_t f) nofail keeps
+public aarch64.svfloat32x4_t sve_fmax_single_x4_nxv4f32(const aarch64.svfloat32_t a, const aarch64.svfloat32_t b, const aarch64.svfloat32_t c, const aarch64.svfloat32_t d, const aarch64.svfloat32_t e) nofail keeps
+public aarch64.svfloat32x4_t sve_fmax_x4_nxv4f32(const aarch64.svfloat32_t a, const aarch64.svfloat32_t b, const aarch64.svfloat32_t c, const aarch64.svfloat32_t d, const aarch64.svfloat32_t e, const aarch64.svfloat32_t f, const aarch64.svfloat32_t g, const aarch64.svfloat32_t h) nofail keeps
+public aarch64.svfloat32x4_t sve_fmaxnm_single_x4_nxv4f32(const aarch64.svfloat32_t a, const aarch64.svfloat32_t b, const aarch64.svfloat32_t c, const aarch64.svfloat32_t d, const aarch64.svfloat32_t e) nofail keeps
+public aarch64.svfloat32x4_t sve_fmaxnm_x4_nxv4f32(const aarch64.svfloat32_t a, const aarch64.svfloat32_t b, const aarch64.svfloat32_t c, const aarch64.svfloat32_t d, const aarch64.svfloat32_t e, const aarch64.svfloat32_t f, const aarch64.svfloat32_t g, const aarch64.svfloat32_t h) nofail keeps
+public aarch64.svfloat32x4_t sve_fmin_single_x4_nxv4f32(const aarch64.svfloat32_t a, const aarch64.svfloat32_t b, const aarch64.svfloat32_t c, const aarch64.svfloat32_t d, const aarch64.svfloat32_t e) nofail keeps
+public aarch64.svfloat32x4_t sve_fmin_x4_nxv4f32(const aarch64.svfloat32_t a, const aarch64.svfloat32_t b, const aarch64.svfloat32_t c, const aarch64.svfloat32_t d, const aarch64.svfloat32_t e, const aarch64.svfloat32_t f, const aarch64.svfloat32_t g, const aarch64.svfloat32_t h) nofail keeps
+public aarch64.svfloat32x4_t sve_fminnm_single_x4_nxv4f32(const aarch64.svfloat32_t a, const aarch64.svfloat32_t b, const aarch64.svfloat32_t c, const aarch64.svfloat32_t d, const aarch64.svfloat32_t e) nofail keeps
+public aarch64.svfloat32x4_t sve_fminnm_x4_nxv4f32(const aarch64.svfloat32_t a, const aarch64.svfloat32_t b, const aarch64.svfloat32_t c, const aarch64.svfloat32_t d, const aarch64.svfloat32_t e, const aarch64.svfloat32_t f, const aarch64.svfloat32_t g, const aarch64.svfloat32_t h) nofail keeps
+public aarch64.svfloat32x4_t sve_fmul_single_x4_nxv4f32(const aarch64.svfloat32_t a, const aarch64.svfloat32_t b, const aarch64.svfloat32_t c, const aarch64.svfloat32_t d, const aarch64.svfloat32_t e) nofail keeps
+public aarch64.svfloat32x4_t sve_fmul_x4_nxv4f32(const aarch64.svfloat32_t a, const aarch64.svfloat32_t b, const aarch64.svfloat32_t c, const aarch64.svfloat32_t d, const aarch64.svfloat32_t e, const aarch64.svfloat32_t f, const aarch64.svfloat32_t g, const aarch64.svfloat32_t h) nofail keeps
+public aarch64.svfloat32x4_t sve_frinta_x4_nxv4f32(const aarch64.svfloat32_t a, const aarch64.svfloat32_t b, const aarch64.svfloat32_t c, const aarch64.svfloat32_t d) nofail keeps
+public aarch64.svfloat32x4_t sve_frintm_x4_nxv4f32(const aarch64.svfloat32_t a, const aarch64.svfloat32_t b, const aarch64.svfloat32_t c, const aarch64.svfloat32_t d) nofail keeps
+public aarch64.svfloat32x4_t sve_frintn_x4_nxv4f32(const aarch64.svfloat32_t a, const aarch64.svfloat32_t b, const aarch64.svfloat32_t c, const aarch64.svfloat32_t d) nofail keeps
+public aarch64.svfloat32x4_t sve_frintp_x4_nxv4f32(const aarch64.svfloat32_t a, const aarch64.svfloat32_t b, const aarch64.svfloat32_t c, const aarch64.svfloat32_t d) nofail keeps
 public aarch64.svfloat32x4_t sve_ld1_pn_x4_nxv4f32(const aarch64.svcount_t a, const pointer b) nofail keeps
 public aarch64.svfloat32x4_t sve_ld4_sret_nxv4f32(const aarch64.svbool_t a, const pointer b) nofail keeps
 public aarch64.svfloat32x4_t sve_ld4q_sret_nxv4f32(const aarch64.svbool_t a, const pointer b) nofail keeps
 public aarch64.svfloat32x4_t sve_ldnt1_pn_x4_nxv4f32(const aarch64.svcount_t a, const pointer b) nofail keeps
+public aarch64.svfloat32x4_t sve_scvtf_x4_nxv4f32_nxv4i32(const aarch64.svint32_t a, const aarch64.svint32_t b, const aarch64.svint32_t c, const aarch64.svint32_t d) nofail keeps
+public aarch64.svfloat32x4_t sve_sel_x4_nxv4f32(const aarch64.svcount_t a, const aarch64.svfloat32_t b, const aarch64.svfloat32_t c, const aarch64.svfloat32_t d, const aarch64.svfloat32_t e, const aarch64.svfloat32_t f, const aarch64.svfloat32_t g, const aarch64.svfloat32_t h, const aarch64.svfloat32_t i) nofail keeps
+public aarch64.svfloat32x4_t sve_ucvtf_x4_nxv4f32_nxv4i32(const aarch64.svuint32_t a, const aarch64.svuint32_t b, const aarch64.svuint32_t c, const aarch64.svuint32_t d) nofail keeps
+public aarch64.svfloat32x4_t sve_uzp_x4_nxv4f32(const aarch64.svfloat32_t a, const aarch64.svfloat32_t b, const aarch64.svfloat32_t c, const aarch64.svfloat32_t d) nofail keeps
+public aarch64.svfloat32x4_t sve_uzpq_x4_nxv4f32(const aarch64.svfloat32_t a, const aarch64.svfloat32_t b, const aarch64.svfloat32_t c, const aarch64.svfloat32_t d) nofail keeps
+public aarch64.svfloat32x4_t sve_zip_x4_nxv4f32(const aarch64.svfloat32_t a, const aarch64.svfloat32_t b, const aarch64.svfloat32_t c, const aarch64.svfloat32_t d) nofail keeps
+public aarch64.svfloat32x4_t sve_zipq_x4_nxv4f32(const aarch64.svfloat32_t a, const aarch64.svfloat32_t b, const aarch64.svfloat32_t c, const aarch64.svfloat32_t d) nofail keeps
+public aarch64.svfloat64_t sme_read_horiz_nxv2f64(const aarch64.svfloat64_t a, const aarch64.svbool_t b, const int c, const uint d) nofail keeps
+public aarch64.svfloat64_t sme_read_vert_nxv2f64(const aarch64.svfloat64_t a, const aarch64.svbool_t b, const int c, const uint d) nofail keeps
+public aarch64.svfloat64_t sme_readq_horiz_nxv2f64(const aarch64.svfloat64_t a, const aarch64.svbool_t b, const int c, const uint d) nofail keeps
+public aarch64.svfloat64_t sme_readq_vert_nxv2f64(const aarch64.svfloat64_t a, const aarch64.svbool_t b, const int c, const uint d) nofail keeps
+public aarch64.svfloat64_t sme_readz_horiz_nxv2f64(const int a, const uint b) nofail keeps
+public aarch64.svfloat64_t sme_readz_q_horiz_nxv2f64(const int a, const uint b) nofail keeps
+public aarch64.svfloat64_t sme_readz_q_vert_nxv2f64(const int a, const uint b) nofail keeps
+public aarch64.svfloat64_t sme_readz_vert_nxv2f64(const int a, const uint b) nofail keeps
 public aarch64.svfloat64_t sve_clasta_nxv2f64(const aarch64.svbool_t a, const aarch64.svfloat64_t b, const aarch64.svfloat64_t c) nofail keeps
 public aarch64.svfloat64_t sve_clastb_nxv2f64(const aarch64.svbool_t a, const aarch64.svfloat64_t b, const aarch64.svfloat64_t c) nofail keeps
 public aarch64.svfloat64_t sve_compact_nxv2f64(const aarch64.svbool_t a, const aarch64.svfloat64_t b) nofail keeps
@@ -1960,16 +2188,78 @@ public aarch64.svfloat64_t sve_zipq1_nxv2f64(const aarch64.svfloat64_t a, const 
 public aarch64.svfloat64_t sve_zipq2_nxv2f64(const aarch64.svfloat64_t a, const aarch64.svfloat64_t b) nofail keeps
 public aarch64.svfloat64_t vector_insert_nxv2f64_v2f64(const aarch64.svfloat64_t a, const aarch64.float64x2_t b, const int c) nofail keeps
 public aarch64.svfloat64_t vector_reverse_nxv2f64(const aarch64.svfloat64_t a) nofail keeps
+public aarch64.svfloat64x2_t sme_famax_x2_nxv2f64(const aarch64.svfloat64_t a, const aarch64.svfloat64_t b, const aarch64.svfloat64_t c, const aarch64.svfloat64_t d) nofail keeps
+public aarch64.svfloat64x2_t sme_famin_x2_nxv2f64(const aarch64.svfloat64_t a, const aarch64.svfloat64_t b, const aarch64.svfloat64_t c, const aarch64.svfloat64_t d) nofail keeps
+public aarch64.svfloat64x2_t sme_fp8_scale_single_x2_nxv2f64(const aarch64.svfloat64_t a, const aarch64.svfloat64_t b, const aarch64.svint64_t c) nofail keeps
+public aarch64.svfloat64x2_t sme_fp8_scale_x2_nxv2f64(const aarch64.svfloat64_t a, const aarch64.svfloat64_t b, const aarch64.svint64_t c, const aarch64.svint64_t d) nofail keeps
+public aarch64.svfloat64x2_t sme_read_hor_vg2_nxv2f64(const int a, const uint b) nofail keeps
+public aarch64.svfloat64x2_t sme_read_ver_vg2_nxv2f64(const int a, const uint b) nofail keeps
+public aarch64.svfloat64x2_t sme_read_vg1x2_nxv2f64(const uint a) nofail keeps
+public aarch64.svfloat64x2_t sme_readz_horiz_x2_nxv2f64(const int a, const uint b) nofail keeps
+public aarch64.svfloat64x2_t sme_readz_vert_x2_nxv2f64(const int a, const uint b) nofail keeps
+public aarch64.svfloat64x2_t sme_readz_x2_nxv2f64(const uint a) nofail keeps
+public aarch64.svfloat64x2_t sve_fclamp_single_x2_nxv2f64(const aarch64.svfloat64_t a, const aarch64.svfloat64_t b, const aarch64.svfloat64_t c, const aarch64.svfloat64_t d) nofail keeps
+public aarch64.svfloat64x2_t sve_fmax_single_x2_nxv2f64(const aarch64.svfloat64_t a, const aarch64.svfloat64_t b, const aarch64.svfloat64_t c) nofail keeps
+public aarch64.svfloat64x2_t sve_fmax_x2_nxv2f64(const aarch64.svfloat64_t a, const aarch64.svfloat64_t b, const aarch64.svfloat64_t c, const aarch64.svfloat64_t d) nofail keeps
+public aarch64.svfloat64x2_t sve_fmaxnm_single_x2_nxv2f64(const aarch64.svfloat64_t a, const aarch64.svfloat64_t b, const aarch64.svfloat64_t c) nofail keeps
+public aarch64.svfloat64x2_t sve_fmaxnm_x2_nxv2f64(const aarch64.svfloat64_t a, const aarch64.svfloat64_t b, const aarch64.svfloat64_t c, const aarch64.svfloat64_t d) nofail keeps
+public aarch64.svfloat64x2_t sve_fmin_single_x2_nxv2f64(const aarch64.svfloat64_t a, const aarch64.svfloat64_t b, const aarch64.svfloat64_t c) nofail keeps
+public aarch64.svfloat64x2_t sve_fmin_x2_nxv2f64(const aarch64.svfloat64_t a, const aarch64.svfloat64_t b, const aarch64.svfloat64_t c, const aarch64.svfloat64_t d) nofail keeps
+public aarch64.svfloat64x2_t sve_fminnm_single_x2_nxv2f64(const aarch64.svfloat64_t a, const aarch64.svfloat64_t b, const aarch64.svfloat64_t c) nofail keeps
+public aarch64.svfloat64x2_t sve_fminnm_x2_nxv2f64(const aarch64.svfloat64_t a, const aarch64.svfloat64_t b, const aarch64.svfloat64_t c, const aarch64.svfloat64_t d) nofail keeps
+public aarch64.svfloat64x2_t sve_fmul_single_x2_nxv2f64(const aarch64.svfloat64_t a, const aarch64.svfloat64_t b, const aarch64.svfloat64_t c) nofail keeps
+public aarch64.svfloat64x2_t sve_fmul_x2_nxv2f64(const aarch64.svfloat64_t a, const aarch64.svfloat64_t b, const aarch64.svfloat64_t c, const aarch64.svfloat64_t d) nofail keeps
 public aarch64.svfloat64x2_t sve_ld1_pn_x2_nxv2f64(const aarch64.svcount_t a, const pointer b) nofail keeps
 public aarch64.svfloat64x2_t sve_ld2_sret_nxv2f64(const aarch64.svbool_t a, const pointer b) nofail keeps
 public aarch64.svfloat64x2_t sve_ld2q_sret_nxv2f64(const aarch64.svbool_t a, const pointer b) nofail keeps
 public aarch64.svfloat64x2_t sve_ldnt1_pn_x2_nxv2f64(const aarch64.svcount_t a, const pointer b) nofail keeps
+public aarch64.svfloat64x2_t sve_sel_x2_nxv2f64(const aarch64.svcount_t a, const aarch64.svfloat64_t b, const aarch64.svfloat64_t c, const aarch64.svfloat64_t d, const aarch64.svfloat64_t e) nofail keeps
+public aarch64.svfloat64x2_t sve_uzp_x2_nxv2f64(const aarch64.svfloat64_t a, const aarch64.svfloat64_t b) nofail keeps
+public aarch64.svfloat64x2_t sve_uzpq_x2_nxv2f64(const aarch64.svfloat64_t a, const aarch64.svfloat64_t b) nofail keeps
+public aarch64.svfloat64x2_t sve_zip_x2_nxv2f64(const aarch64.svfloat64_t a, const aarch64.svfloat64_t b) nofail keeps
+public aarch64.svfloat64x2_t sve_zipq_x2_nxv2f64(const aarch64.svfloat64_t a, const aarch64.svfloat64_t b) nofail keeps
 public aarch64.svfloat64x3_t sve_ld3_sret_nxv2f64(const aarch64.svbool_t a, const pointer b) nofail keeps
 public aarch64.svfloat64x3_t sve_ld3q_sret_nxv2f64(const aarch64.svbool_t a, const pointer b) nofail keeps
+public aarch64.svfloat64x4_t sme_famax_x4_nxv2f64(const aarch64.svfloat64_t a, const aarch64.svfloat64_t b, const aarch64.svfloat64_t c, const aarch64.svfloat64_t d, const aarch64.svfloat64_t e, const aarch64.svfloat64_t f, const aarch64.svfloat64_t g, const aarch64.svfloat64_t h) nofail keeps
+public aarch64.svfloat64x4_t sme_famin_x4_nxv2f64(const aarch64.svfloat64_t a, const aarch64.svfloat64_t b, const aarch64.svfloat64_t c, const aarch64.svfloat64_t d, const aarch64.svfloat64_t e, const aarch64.svfloat64_t f, const aarch64.svfloat64_t g, const aarch64.svfloat64_t h) nofail keeps
+public aarch64.svfloat64x4_t sme_fp8_scale_single_x4_nxv2f64(const aarch64.svfloat64_t a, const aarch64.svfloat64_t b, const aarch64.svfloat64_t c, const aarch64.svfloat64_t d, const aarch64.svint64_t e) nofail keeps
+public aarch64.svfloat64x4_t sme_fp8_scale_x4_nxv2f64(const aarch64.svfloat64_t a, const aarch64.svfloat64_t b, const aarch64.svfloat64_t c, const aarch64.svfloat64_t d, const aarch64.svint64_t e, const aarch64.svint64_t f, const aarch64.svint64_t g, const aarch64.svint64_t h) nofail keeps
+public aarch64.svfloat64x4_t sme_read_hor_vg4_nxv2f64(const int a, const uint b) nofail keeps
+public aarch64.svfloat64x4_t sme_read_ver_vg4_nxv2f64(const int a, const uint b) nofail keeps
+public aarch64.svfloat64x4_t sme_read_vg1x4_nxv2f64(const uint a) nofail keeps
+public aarch64.svfloat64x4_t sme_readz_horiz_x4_nxv2f64(const int a, const uint b) nofail keeps
+public aarch64.svfloat64x4_t sme_readz_vert_x4_nxv2f64(const int a, const uint b) nofail keeps
+public aarch64.svfloat64x4_t sme_readz_x4_nxv2f64(const uint a) nofail keeps
+public aarch64.svfloat64x4_t sve_fclamp_single_x4_nxv2f64(const aarch64.svfloat64_t a, const aarch64.svfloat64_t b, const aarch64.svfloat64_t c, const aarch64.svfloat64_t d, const aarch64.svfloat64_t e, const aarch64.svfloat64_t f) nofail keeps
+public aarch64.svfloat64x4_t sve_fmax_single_x4_nxv2f64(const aarch64.svfloat64_t a, const aarch64.svfloat64_t b, const aarch64.svfloat64_t c, const aarch64.svfloat64_t d, const aarch64.svfloat64_t e) nofail keeps
+public aarch64.svfloat64x4_t sve_fmax_x4_nxv2f64(const aarch64.svfloat64_t a, const aarch64.svfloat64_t b, const aarch64.svfloat64_t c, const aarch64.svfloat64_t d, const aarch64.svfloat64_t e, const aarch64.svfloat64_t f, const aarch64.svfloat64_t g, const aarch64.svfloat64_t h) nofail keeps
+public aarch64.svfloat64x4_t sve_fmaxnm_single_x4_nxv2f64(const aarch64.svfloat64_t a, const aarch64.svfloat64_t b, const aarch64.svfloat64_t c, const aarch64.svfloat64_t d, const aarch64.svfloat64_t e) nofail keeps
+public aarch64.svfloat64x4_t sve_fmaxnm_x4_nxv2f64(const aarch64.svfloat64_t a, const aarch64.svfloat64_t b, const aarch64.svfloat64_t c, const aarch64.svfloat64_t d, const aarch64.svfloat64_t e, const aarch64.svfloat64_t f, const aarch64.svfloat64_t g, const aarch64.svfloat64_t h) nofail keeps
+public aarch64.svfloat64x4_t sve_fmin_single_x4_nxv2f64(const aarch64.svfloat64_t a, const aarch64.svfloat64_t b, const aarch64.svfloat64_t c, const aarch64.svfloat64_t d, const aarch64.svfloat64_t e) nofail keeps
+public aarch64.svfloat64x4_t sve_fmin_x4_nxv2f64(const aarch64.svfloat64_t a, const aarch64.svfloat64_t b, const aarch64.svfloat64_t c, const aarch64.svfloat64_t d, const aarch64.svfloat64_t e, const aarch64.svfloat64_t f, const aarch64.svfloat64_t g, const aarch64.svfloat64_t h) nofail keeps
+public aarch64.svfloat64x4_t sve_fminnm_single_x4_nxv2f64(const aarch64.svfloat64_t a, const aarch64.svfloat64_t b, const aarch64.svfloat64_t c, const aarch64.svfloat64_t d, const aarch64.svfloat64_t e) nofail keeps
+public aarch64.svfloat64x4_t sve_fminnm_x4_nxv2f64(const aarch64.svfloat64_t a, const aarch64.svfloat64_t b, const aarch64.svfloat64_t c, const aarch64.svfloat64_t d, const aarch64.svfloat64_t e, const aarch64.svfloat64_t f, const aarch64.svfloat64_t g, const aarch64.svfloat64_t h) nofail keeps
+public aarch64.svfloat64x4_t sve_fmul_single_x4_nxv2f64(const aarch64.svfloat64_t a, const aarch64.svfloat64_t b, const aarch64.svfloat64_t c, const aarch64.svfloat64_t d, const aarch64.svfloat64_t e) nofail keeps
+public aarch64.svfloat64x4_t sve_fmul_x4_nxv2f64(const aarch64.svfloat64_t a, const aarch64.svfloat64_t b, const aarch64.svfloat64_t c, const aarch64.svfloat64_t d, const aarch64.svfloat64_t e, const aarch64.svfloat64_t f, const aarch64.svfloat64_t g, const aarch64.svfloat64_t h) nofail keeps
 public aarch64.svfloat64x4_t sve_ld1_pn_x4_nxv2f64(const aarch64.svcount_t a, const pointer b) nofail keeps
 public aarch64.svfloat64x4_t sve_ld4_sret_nxv2f64(const aarch64.svbool_t a, const pointer b) nofail keeps
 public aarch64.svfloat64x4_t sve_ld4q_sret_nxv2f64(const aarch64.svbool_t a, const pointer b) nofail keeps
 public aarch64.svfloat64x4_t sve_ldnt1_pn_x4_nxv2f64(const aarch64.svcount_t a, const pointer b) nofail keeps
+public aarch64.svfloat64x4_t sve_sel_x4_nxv2f64(const aarch64.svcount_t a, const aarch64.svfloat64_t b, const aarch64.svfloat64_t c, const aarch64.svfloat64_t d, const aarch64.svfloat64_t e, const aarch64.svfloat64_t f, const aarch64.svfloat64_t g, const aarch64.svfloat64_t h, const aarch64.svfloat64_t i) nofail keeps
+public aarch64.svfloat64x4_t sve_uzp_x4_nxv2f64(const aarch64.svfloat64_t a, const aarch64.svfloat64_t b, const aarch64.svfloat64_t c, const aarch64.svfloat64_t d) nofail keeps
+public aarch64.svfloat64x4_t sve_uzpq_x4_nxv2f64(const aarch64.svfloat64_t a, const aarch64.svfloat64_t b, const aarch64.svfloat64_t c, const aarch64.svfloat64_t d) nofail keeps
+public aarch64.svfloat64x4_t sve_zip_x4_nxv2f64(const aarch64.svfloat64_t a, const aarch64.svfloat64_t b, const aarch64.svfloat64_t c, const aarch64.svfloat64_t d) nofail keeps
+public aarch64.svfloat64x4_t sve_zipq_x4_nxv2f64(const aarch64.svfloat64_t a, const aarch64.svfloat64_t b, const aarch64.svfloat64_t c, const aarch64.svfloat64_t d) nofail keeps
+public aarch64.svint16_t sme_luti2_lane_zt_nxv8i16(const int a, const aarch64.svuint8_t b, const int c) nofail keeps
+public aarch64.svint16_t sme_luti4_lane_zt_nxv8i16(const int a, const aarch64.svuint8_t b, const int c) nofail keeps
+public aarch64.svint16_t sme_read_horiz_nxv8i16(const aarch64.svint16_t a, const aarch64.svbool_t b, const int c, const uint d) nofail keeps
+public aarch64.svint16_t sme_read_vert_nxv8i16(const aarch64.svint16_t a, const aarch64.svbool_t b, const int c, const uint d) nofail keeps
+public aarch64.svint16_t sme_readq_horiz_nxv8i16(const aarch64.svint16_t a, const aarch64.svbool_t b, const int c, const uint d) nofail keeps
+public aarch64.svint16_t sme_readq_vert_nxv8i16(const aarch64.svint16_t a, const aarch64.svbool_t b, const int c, const uint d) nofail keeps
+public aarch64.svint16_t sme_readz_horiz_nxv8i16(const int a, const uint b) nofail keeps
+public aarch64.svint16_t sme_readz_q_horiz_nxv8i16(const int a, const uint b) nofail keeps
+public aarch64.svint16_t sme_readz_q_vert_nxv8i16(const int a, const uint b) nofail keeps
+public aarch64.svint16_t sme_readz_vert_nxv8i16(const int a, const uint b) nofail keeps
 public aarch64.svint16_t sve_abs_nxv8i16(const aarch64.svint16_t a, const aarch64.svbool_t b, const aarch64.svint16_t c) nofail keeps
 public aarch64.svint16_t sve_add_nxv8i16(const aarch64.svbool_t a, const aarch64.svint16_t b, const aarch64.svint16_t c) nofail keeps
 public aarch64.svint16_t sve_add_u_nxv8i16(const aarch64.svbool_t a, const aarch64.svint16_t b, const aarch64.svint16_t c) nofail keeps
@@ -2141,7 +2431,10 @@ public aarch64.svint16_t sve_sqabs_nxv8i16(const aarch64.svint16_t a, const aarc
 public aarch64.svint16_t sve_sqadd_nxv8i16(const aarch64.svbool_t a, const aarch64.svint16_t b, const aarch64.svint16_t c) nofail keeps
 public aarch64.svint16_t sve_sqadd_x_nxv8i16(const aarch64.svint16_t a, const aarch64.svint16_t b) nofail keeps
 public aarch64.svint16_t sve_sqcadd_x_nxv8i16(const aarch64.svint16_t a, const aarch64.svint16_t b, const int c) nofail keeps
+public aarch64.svint16_t sve_sqcvt_x2_nxv4i32(const aarch64.svint32_t a, const aarch64.svint32_t b) nofail keeps
+public aarch64.svint16_t sve_sqcvt_x4_nxv2i64(const aarch64.svint64_t a, const aarch64.svint64_t b, const aarch64.svint64_t c, const aarch64.svint64_t d) nofail keeps
 public aarch64.svint16_t sve_sqcvtn_x2_nxv4i32(const aarch64.svint32_t a, const aarch64.svint32_t b) nofail keeps
+public aarch64.svint16_t sve_sqcvtn_x4_nxv2i64(const aarch64.svint64_t a, const aarch64.svint64_t b, const aarch64.svint64_t c, const aarch64.svint64_t d) nofail keeps
 public aarch64.svint16_t sve_sqdech_nxv8i16(const aarch64.svint16_t a, const int b, const int c) nofail keeps
 public aarch64.svint16_t sve_sqdecp_nxv8i16(const aarch64.svint16_t a, const aarch64.svbool_t b) nofail keeps
 public aarch64.svint16_t sve_sqdmlalb_nxv8i16(const aarch64.svint16_t a, const aarch64.svint8_t b, const aarch64.svint8_t c) nofail keeps
@@ -2167,7 +2460,10 @@ public aarch64.svint16_t sve_sqrdmulh_lane_nxv8i16(const aarch64.svint16_t a, co
 public aarch64.svint16_t sve_sqrdmulh_nxv8i16(const aarch64.svint16_t a, const aarch64.svint16_t b) nofail keeps
 public aarch64.svint16_t sve_sqrshl_nxv8i16(const aarch64.svbool_t a, const aarch64.svint16_t b, const aarch64.svint16_t c) nofail keeps
 public aarch64.svint16_t sve_sqrshl_u_nxv8i16(const aarch64.svbool_t a, const aarch64.svint16_t b, const aarch64.svint16_t c) nofail keeps
+public aarch64.svint16_t sve_sqrshr_x2_nxv4i32(const aarch64.svint32_t a, const aarch64.svint32_t b, const int c) nofail keeps
+public aarch64.svint16_t sve_sqrshr_x4_nxv2i64(const aarch64.svint64_t a, const aarch64.svint64_t b, const aarch64.svint64_t c, const aarch64.svint64_t d, const int e) nofail keeps
 public aarch64.svint16_t sve_sqrshrn_x2_nxv4i32(const aarch64.svint32_t a, const aarch64.svint32_t b, const int c) nofail keeps
+public aarch64.svint16_t sve_sqrshrn_x4_nxv2i64(const aarch64.svint64_t a, const aarch64.svint64_t b, const aarch64.svint64_t c, const aarch64.svint64_t d, const int e) nofail keeps
 public aarch64.svint16_t sve_sqrshrnb_nxv4i32(const aarch64.svint32_t a, const int b) nofail keeps
 public aarch64.svint16_t sve_sqrshrnt_nxv4i32(const aarch64.svint16_t a, const aarch64.svint32_t b, const int c) nofail keeps
 public aarch64.svint16_t sve_sqshl_nxv8i16(const aarch64.svbool_t a, const aarch64.svint16_t b, const aarch64.svint16_t c) nofail keeps
@@ -2231,16 +2527,74 @@ public aarch64.svint16_t sve_zipq2_nxv8i16(const aarch64.svint16_t a, const aarc
 public aarch64.svint16_t vector_insert_nxv8i16_v8i16(const aarch64.svint16_t a, const aarch64.int16x8_t b, const int c) nofail keeps
 public aarch64.svint16_t vector_insert_nxv8i16_v8i16(const aarch64.svint16_t a, const aarch64.uint16x8_t b, const int c) nofail keeps
 public aarch64.svint16_t vector_reverse_nxv8i16(const aarch64.svint16_t a) nofail keeps
+public aarch64.svint16x2_t sme_luti2_lane_zt_x2_nxv8i16(const int a, const aarch64.svuint8_t b, const int c) nofail keeps
+public aarch64.svint16x2_t sme_luti4_lane_zt_x2_nxv8i16(const int a, const aarch64.svuint8_t b, const int c) nofail keeps
+public aarch64.svint16x2_t sme_read_hor_vg2_nxv8i16(const int a, const uint b) nofail keeps
+public aarch64.svint16x2_t sme_read_ver_vg2_nxv8i16(const int a, const uint b) nofail keeps
+public aarch64.svint16x2_t sme_read_vg1x2_nxv8i16(const uint a) nofail keeps
+public aarch64.svint16x2_t sme_readz_horiz_x2_nxv8i16(const int a, const uint b) nofail keeps
+public aarch64.svint16x2_t sme_readz_vert_x2_nxv8i16(const int a, const uint b) nofail keeps
+public aarch64.svint16x2_t sme_readz_x2_nxv8i16(const uint a) nofail keeps
+public aarch64.svint16x2_t sve_add_single_x2_nxv8i16(const aarch64.svint16_t a, const aarch64.svint16_t b, const aarch64.svint16_t c) nofail keeps
 public aarch64.svint16x2_t sve_ld1_pn_x2_nxv8i16(const aarch64.svcount_t a, const pointer b) nofail keeps
 public aarch64.svint16x2_t sve_ld2_sret_nxv8i16(const aarch64.svbool_t a, const pointer b) nofail keeps
 public aarch64.svint16x2_t sve_ld2q_sret_nxv8i16(const aarch64.svbool_t a, const pointer b) nofail keeps
 public aarch64.svint16x2_t sve_ldnt1_pn_x2_nxv8i16(const aarch64.svcount_t a, const pointer b) nofail keeps
+public aarch64.svint16x2_t sve_sclamp_single_x2_nxv8i16(const aarch64.svint16_t a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d) nofail keeps
+public aarch64.svint16x2_t sve_sel_x2_nxv8i16(const aarch64.svcount_t a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d, const aarch64.svint16_t e) nofail keeps
+public aarch64.svint16x2_t sve_smax_single_x2_nxv8i16(const aarch64.svint16_t a, const aarch64.svint16_t b, const aarch64.svint16_t c) nofail keeps
+public aarch64.svint16x2_t sve_smax_x2_nxv8i16(const aarch64.svint16_t a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d) nofail keeps
+public aarch64.svint16x2_t sve_smin_single_x2_nxv8i16(const aarch64.svint16_t a, const aarch64.svint16_t b, const aarch64.svint16_t c) nofail keeps
+public aarch64.svint16x2_t sve_smin_x2_nxv8i16(const aarch64.svint16_t a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d) nofail keeps
+public aarch64.svint16x2_t sve_sqdmulh_single_vgx2_nxv8i16(const aarch64.svint16_t a, const aarch64.svint16_t b, const aarch64.svint16_t c) nofail keeps
+public aarch64.svint16x2_t sve_sqdmulh_vgx2_nxv8i16(const aarch64.svint16_t a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d) nofail keeps
+public aarch64.svint16x2_t sve_srshl_single_x2_nxv8i16(const aarch64.svint16_t a, const aarch64.svint16_t b, const aarch64.svint16_t c) nofail keeps
+public aarch64.svint16x2_t sve_srshl_x2_nxv8i16(const aarch64.svint16_t a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d) nofail keeps
+public aarch64.svint16x2_t sve_sunpk_x2_nxv8i16(const aarch64.svint8_t a) nofail keeps
+public aarch64.svint16x2_t sve_uzp_x2_nxv8i16(const aarch64.svint16_t a, const aarch64.svint16_t b) nofail keeps
+public aarch64.svint16x2_t sve_uzpq_x2_nxv8i16(const aarch64.svint16_t a, const aarch64.svint16_t b) nofail keeps
+public aarch64.svint16x2_t sve_zip_x2_nxv8i16(const aarch64.svint16_t a, const aarch64.svint16_t b) nofail keeps
+public aarch64.svint16x2_t sve_zipq_x2_nxv8i16(const aarch64.svint16_t a, const aarch64.svint16_t b) nofail keeps
 public aarch64.svint16x3_t sve_ld3_sret_nxv8i16(const aarch64.svbool_t a, const pointer b) nofail keeps
 public aarch64.svint16x3_t sve_ld3q_sret_nxv8i16(const aarch64.svbool_t a, const pointer b) nofail keeps
+public aarch64.svint16x4_t sme_luti2_lane_zt_x4_nxv8i16(const int a, const aarch64.svuint8_t b, const int c) nofail keeps
+public aarch64.svint16x4_t sme_luti4_lane_zt_x4_nxv8i16(const int a, const aarch64.svuint8_t b, const int c) nofail keeps
+public aarch64.svint16x4_t sme_read_hor_vg4_nxv8i16(const int a, const uint b) nofail keeps
+public aarch64.svint16x4_t sme_read_ver_vg4_nxv8i16(const int a, const uint b) nofail keeps
+public aarch64.svint16x4_t sme_read_vg1x4_nxv8i16(const uint a) nofail keeps
+public aarch64.svint16x4_t sme_readz_horiz_x4_nxv8i16(const int a, const uint b) nofail keeps
+public aarch64.svint16x4_t sme_readz_vert_x4_nxv8i16(const int a, const uint b) nofail keeps
+public aarch64.svint16x4_t sme_readz_x4_nxv8i16(const uint a) nofail keeps
+public aarch64.svint16x4_t sve_add_single_x4_nxv8i16(const aarch64.svint16_t a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d, const aarch64.svint16_t e) nofail keeps
 public aarch64.svint16x4_t sve_ld1_pn_x4_nxv8i16(const aarch64.svcount_t a, const pointer b) nofail keeps
 public aarch64.svint16x4_t sve_ld4_sret_nxv8i16(const aarch64.svbool_t a, const pointer b) nofail keeps
 public aarch64.svint16x4_t sve_ld4q_sret_nxv8i16(const aarch64.svbool_t a, const pointer b) nofail keeps
 public aarch64.svint16x4_t sve_ldnt1_pn_x4_nxv8i16(const aarch64.svcount_t a, const pointer b) nofail keeps
+public aarch64.svint16x4_t sve_sclamp_single_x4_nxv8i16(const aarch64.svint16_t a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d, const aarch64.svint16_t e, const aarch64.svint16_t f) nofail keeps
+public aarch64.svint16x4_t sve_sel_x4_nxv8i16(const aarch64.svcount_t a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d, const aarch64.svint16_t e, const aarch64.svint16_t f, const aarch64.svint16_t g, const aarch64.svint16_t h, const aarch64.svint16_t i) nofail keeps
+public aarch64.svint16x4_t sve_smax_single_x4_nxv8i16(const aarch64.svint16_t a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d, const aarch64.svint16_t e) nofail keeps
+public aarch64.svint16x4_t sve_smax_x4_nxv8i16(const aarch64.svint16_t a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d, const aarch64.svint16_t e, const aarch64.svint16_t f, const aarch64.svint16_t g, const aarch64.svint16_t h) nofail keeps
+public aarch64.svint16x4_t sve_smin_single_x4_nxv8i16(const aarch64.svint16_t a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d, const aarch64.svint16_t e) nofail keeps
+public aarch64.svint16x4_t sve_smin_x4_nxv8i16(const aarch64.svint16_t a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d, const aarch64.svint16_t e, const aarch64.svint16_t f, const aarch64.svint16_t g, const aarch64.svint16_t h) nofail keeps
+public aarch64.svint16x4_t sve_sqdmulh_single_vgx4_nxv8i16(const aarch64.svint16_t a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d, const aarch64.svint16_t e) nofail keeps
+public aarch64.svint16x4_t sve_sqdmulh_vgx4_nxv8i16(const aarch64.svint16_t a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d, const aarch64.svint16_t e, const aarch64.svint16_t f, const aarch64.svint16_t g, const aarch64.svint16_t h) nofail keeps
+public aarch64.svint16x4_t sve_srshl_single_x4_nxv8i16(const aarch64.svint16_t a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d, const aarch64.svint16_t e) nofail keeps
+public aarch64.svint16x4_t sve_srshl_x4_nxv8i16(const aarch64.svint16_t a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d, const aarch64.svint16_t e, const aarch64.svint16_t f, const aarch64.svint16_t g, const aarch64.svint16_t h) nofail keeps
+public aarch64.svint16x4_t sve_sunpk_x4_nxv8i16(const aarch64.svint8_t a, const aarch64.svint8_t b) nofail keeps
+public aarch64.svint16x4_t sve_uzp_x4_nxv8i16(const aarch64.svint16_t a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d) nofail keeps
+public aarch64.svint16x4_t sve_uzpq_x4_nxv8i16(const aarch64.svint16_t a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d) nofail keeps
+public aarch64.svint16x4_t sve_zip_x4_nxv8i16(const aarch64.svint16_t a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d) nofail keeps
+public aarch64.svint16x4_t sve_zipq_x4_nxv8i16(const aarch64.svint16_t a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d) nofail keeps
+public aarch64.svint32_t sme_luti2_lane_zt_nxv4i32(const int a, const aarch64.svuint8_t b, const int c) nofail keeps
+public aarch64.svint32_t sme_luti4_lane_zt_nxv4i32(const int a, const aarch64.svuint8_t b, const int c) nofail keeps
+public aarch64.svint32_t sme_read_horiz_nxv4i32(const aarch64.svint32_t a, const aarch64.svbool_t b, const int c, const uint d) nofail keeps
+public aarch64.svint32_t sme_read_vert_nxv4i32(const aarch64.svint32_t a, const aarch64.svbool_t b, const int c, const uint d) nofail keeps
+public aarch64.svint32_t sme_readq_horiz_nxv4i32(const aarch64.svint32_t a, const aarch64.svbool_t b, const int c, const uint d) nofail keeps
+public aarch64.svint32_t sme_readq_vert_nxv4i32(const aarch64.svint32_t a, const aarch64.svbool_t b, const int c, const uint d) nofail keeps
+public aarch64.svint32_t sme_readz_horiz_nxv4i32(const int a, const uint b) nofail keeps
+public aarch64.svint32_t sme_readz_q_horiz_nxv4i32(const int a, const uint b) nofail keeps
+public aarch64.svint32_t sme_readz_q_vert_nxv4i32(const int a, const uint b) nofail keeps
+public aarch64.svint32_t sme_readz_vert_nxv4i32(const int a, const uint b) nofail keeps
 public aarch64.svint32_t sve_abs_nxv4i32(const aarch64.svint32_t a, const aarch64.svbool_t b, const aarch64.svint32_t c) nofail keeps
 public aarch64.svint32_t sve_add_nxv4i32(const aarch64.svbool_t a, const aarch64.svint32_t b, const aarch64.svint32_t c) nofail keeps
 public aarch64.svint32_t sve_add_u_nxv4i32(const aarch64.svbool_t a, const aarch64.svint32_t b, const aarch64.svint32_t c) nofail keeps
@@ -2528,16 +2882,74 @@ public aarch64.svint32_t sve_zipq2_nxv4i32(const aarch64.svint32_t a, const aarc
 public aarch64.svint32_t vector_insert_nxv4i32_v4i32(const aarch64.svint32_t a, const aarch64.int32x4_t b, const int c) nofail keeps
 public aarch64.svint32_t vector_insert_nxv4i32_v4i32(const aarch64.svint32_t a, const aarch64.uint32x4_t b, const int c) nofail keeps
 public aarch64.svint32_t vector_reverse_nxv4i32(const aarch64.svint32_t a) nofail keeps
+public aarch64.svint32x2_t sme_luti2_lane_zt_x2_nxv4i32(const int a, const aarch64.svuint8_t b, const int c) nofail keeps
+public aarch64.svint32x2_t sme_luti4_lane_zt_x2_nxv4i32(const int a, const aarch64.svuint8_t b, const int c) nofail keeps
+public aarch64.svint32x2_t sme_read_hor_vg2_nxv4i32(const int a, const uint b) nofail keeps
+public aarch64.svint32x2_t sme_read_ver_vg2_nxv4i32(const int a, const uint b) nofail keeps
+public aarch64.svint32x2_t sme_read_vg1x2_nxv4i32(const uint a) nofail keeps
+public aarch64.svint32x2_t sme_readz_horiz_x2_nxv4i32(const int a, const uint b) nofail keeps
+public aarch64.svint32x2_t sme_readz_vert_x2_nxv4i32(const int a, const uint b) nofail keeps
+public aarch64.svint32x2_t sme_readz_x2_nxv4i32(const uint a) nofail keeps
+public aarch64.svint32x2_t sve_add_single_x2_nxv4i32(const aarch64.svint32_t a, const aarch64.svint32_t b, const aarch64.svint32_t c) nofail keeps
+public aarch64.svint32x2_t sve_fcvtzs_x2_nxv4i32_nxv4f32(const aarch64.svfloat32_t a, const aarch64.svfloat32_t b) nofail keeps
 public aarch64.svint32x2_t sve_ld1_pn_x2_nxv4i32(const aarch64.svcount_t a, const pointer b) nofail keeps
 public aarch64.svint32x2_t sve_ld2_sret_nxv4i32(const aarch64.svbool_t a, const pointer b) nofail keeps
 public aarch64.svint32x2_t sve_ld2q_sret_nxv4i32(const aarch64.svbool_t a, const pointer b) nofail keeps
 public aarch64.svint32x2_t sve_ldnt1_pn_x2_nxv4i32(const aarch64.svcount_t a, const pointer b) nofail keeps
+public aarch64.svint32x2_t sve_sclamp_single_x2_nxv4i32(const aarch64.svint32_t a, const aarch64.svint32_t b, const aarch64.svint32_t c, const aarch64.svint32_t d) nofail keeps
+public aarch64.svint32x2_t sve_sel_x2_nxv4i32(const aarch64.svcount_t a, const aarch64.svint32_t b, const aarch64.svint32_t c, const aarch64.svint32_t d, const aarch64.svint32_t e) nofail keeps
+public aarch64.svint32x2_t sve_smax_single_x2_nxv4i32(const aarch64.svint32_t a, const aarch64.svint32_t b, const aarch64.svint32_t c) nofail keeps
+public aarch64.svint32x2_t sve_smax_x2_nxv4i32(const aarch64.svint32_t a, const aarch64.svint32_t b, const aarch64.svint32_t c, const aarch64.svint32_t d) nofail keeps
+public aarch64.svint32x2_t sve_smin_single_x2_nxv4i32(const aarch64.svint32_t a, const aarch64.svint32_t b, const aarch64.svint32_t c) nofail keeps
+public aarch64.svint32x2_t sve_smin_x2_nxv4i32(const aarch64.svint32_t a, const aarch64.svint32_t b, const aarch64.svint32_t c, const aarch64.svint32_t d) nofail keeps
+public aarch64.svint32x2_t sve_sqdmulh_single_vgx2_nxv4i32(const aarch64.svint32_t a, const aarch64.svint32_t b, const aarch64.svint32_t c) nofail keeps
+public aarch64.svint32x2_t sve_sqdmulh_vgx2_nxv4i32(const aarch64.svint32_t a, const aarch64.svint32_t b, const aarch64.svint32_t c, const aarch64.svint32_t d) nofail keeps
+public aarch64.svint32x2_t sve_srshl_single_x2_nxv4i32(const aarch64.svint32_t a, const aarch64.svint32_t b, const aarch64.svint32_t c) nofail keeps
+public aarch64.svint32x2_t sve_srshl_x2_nxv4i32(const aarch64.svint32_t a, const aarch64.svint32_t b, const aarch64.svint32_t c, const aarch64.svint32_t d) nofail keeps
+public aarch64.svint32x2_t sve_sunpk_x2_nxv4i32(const aarch64.svint16_t a) nofail keeps
+public aarch64.svint32x2_t sve_uzp_x2_nxv4i32(const aarch64.svint32_t a, const aarch64.svint32_t b) nofail keeps
+public aarch64.svint32x2_t sve_uzpq_x2_nxv4i32(const aarch64.svint32_t a, const aarch64.svint32_t b) nofail keeps
+public aarch64.svint32x2_t sve_zip_x2_nxv4i32(const aarch64.svint32_t a, const aarch64.svint32_t b) nofail keeps
+public aarch64.svint32x2_t sve_zipq_x2_nxv4i32(const aarch64.svint32_t a, const aarch64.svint32_t b) nofail keeps
 public aarch64.svint32x3_t sve_ld3_sret_nxv4i32(const aarch64.svbool_t a, const pointer b) nofail keeps
 public aarch64.svint32x3_t sve_ld3q_sret_nxv4i32(const aarch64.svbool_t a, const pointer b) nofail keeps
+public aarch64.svint32x4_t sme_luti2_lane_zt_x4_nxv4i32(const int a, const aarch64.svuint8_t b, const int c) nofail keeps
+public aarch64.svint32x4_t sme_luti4_lane_zt_x4_nxv4i32(const int a, const aarch64.svuint8_t b, const int c) nofail keeps
+public aarch64.svint32x4_t sme_read_hor_vg4_nxv4i32(const int a, const uint b) nofail keeps
+public aarch64.svint32x4_t sme_read_ver_vg4_nxv4i32(const int a, const uint b) nofail keeps
+public aarch64.svint32x4_t sme_read_vg1x4_nxv4i32(const uint a) nofail keeps
+public aarch64.svint32x4_t sme_readz_horiz_x4_nxv4i32(const int a, const uint b) nofail keeps
+public aarch64.svint32x4_t sme_readz_vert_x4_nxv4i32(const int a, const uint b) nofail keeps
+public aarch64.svint32x4_t sme_readz_x4_nxv4i32(const uint a) nofail keeps
+public aarch64.svint32x4_t sve_add_single_x4_nxv4i32(const aarch64.svint32_t a, const aarch64.svint32_t b, const aarch64.svint32_t c, const aarch64.svint32_t d, const aarch64.svint32_t e) nofail keeps
+public aarch64.svint32x4_t sve_fcvtzs_x4_nxv4i32_nxv4f32(const aarch64.svfloat32_t a, const aarch64.svfloat32_t b, const aarch64.svfloat32_t c, const aarch64.svfloat32_t d) nofail keeps
 public aarch64.svint32x4_t sve_ld1_pn_x4_nxv4i32(const aarch64.svcount_t a, const pointer b) nofail keeps
 public aarch64.svint32x4_t sve_ld4_sret_nxv4i32(const aarch64.svbool_t a, const pointer b) nofail keeps
 public aarch64.svint32x4_t sve_ld4q_sret_nxv4i32(const aarch64.svbool_t a, const pointer b) nofail keeps
 public aarch64.svint32x4_t sve_ldnt1_pn_x4_nxv4i32(const aarch64.svcount_t a, const pointer b) nofail keeps
+public aarch64.svint32x4_t sve_sclamp_single_x4_nxv4i32(const aarch64.svint32_t a, const aarch64.svint32_t b, const aarch64.svint32_t c, const aarch64.svint32_t d, const aarch64.svint32_t e, const aarch64.svint32_t f) nofail keeps
+public aarch64.svint32x4_t sve_sel_x4_nxv4i32(const aarch64.svcount_t a, const aarch64.svint32_t b, const aarch64.svint32_t c, const aarch64.svint32_t d, const aarch64.svint32_t e, const aarch64.svint32_t f, const aarch64.svint32_t g, const aarch64.svint32_t h, const aarch64.svint32_t i) nofail keeps
+public aarch64.svint32x4_t sve_smax_single_x4_nxv4i32(const aarch64.svint32_t a, const aarch64.svint32_t b, const aarch64.svint32_t c, const aarch64.svint32_t d, const aarch64.svint32_t e) nofail keeps
+public aarch64.svint32x4_t sve_smax_x4_nxv4i32(const aarch64.svint32_t a, const aarch64.svint32_t b, const aarch64.svint32_t c, const aarch64.svint32_t d, const aarch64.svint32_t e, const aarch64.svint32_t f, const aarch64.svint32_t g, const aarch64.svint32_t h) nofail keeps
+public aarch64.svint32x4_t sve_smin_single_x4_nxv4i32(const aarch64.svint32_t a, const aarch64.svint32_t b, const aarch64.svint32_t c, const aarch64.svint32_t d, const aarch64.svint32_t e) nofail keeps
+public aarch64.svint32x4_t sve_smin_x4_nxv4i32(const aarch64.svint32_t a, const aarch64.svint32_t b, const aarch64.svint32_t c, const aarch64.svint32_t d, const aarch64.svint32_t e, const aarch64.svint32_t f, const aarch64.svint32_t g, const aarch64.svint32_t h) nofail keeps
+public aarch64.svint32x4_t sve_sqdmulh_single_vgx4_nxv4i32(const aarch64.svint32_t a, const aarch64.svint32_t b, const aarch64.svint32_t c, const aarch64.svint32_t d, const aarch64.svint32_t e) nofail keeps
+public aarch64.svint32x4_t sve_sqdmulh_vgx4_nxv4i32(const aarch64.svint32_t a, const aarch64.svint32_t b, const aarch64.svint32_t c, const aarch64.svint32_t d, const aarch64.svint32_t e, const aarch64.svint32_t f, const aarch64.svint32_t g, const aarch64.svint32_t h) nofail keeps
+public aarch64.svint32x4_t sve_srshl_single_x4_nxv4i32(const aarch64.svint32_t a, const aarch64.svint32_t b, const aarch64.svint32_t c, const aarch64.svint32_t d, const aarch64.svint32_t e) nofail keeps
+public aarch64.svint32x4_t sve_srshl_x4_nxv4i32(const aarch64.svint32_t a, const aarch64.svint32_t b, const aarch64.svint32_t c, const aarch64.svint32_t d, const aarch64.svint32_t e, const aarch64.svint32_t f, const aarch64.svint32_t g, const aarch64.svint32_t h) nofail keeps
+public aarch64.svint32x4_t sve_sunpk_x4_nxv4i32(const aarch64.svint16_t a, const aarch64.svint16_t b) nofail keeps
+public aarch64.svint32x4_t sve_uzp_x4_nxv4i32(const aarch64.svint32_t a, const aarch64.svint32_t b, const aarch64.svint32_t c, const aarch64.svint32_t d) nofail keeps
+public aarch64.svint32x4_t sve_uzpq_x4_nxv4i32(const aarch64.svint32_t a, const aarch64.svint32_t b, const aarch64.svint32_t c, const aarch64.svint32_t d) nofail keeps
+public aarch64.svint32x4_t sve_zip_x4_nxv4i32(const aarch64.svint32_t a, const aarch64.svint32_t b, const aarch64.svint32_t c, const aarch64.svint32_t d) nofail keeps
+public aarch64.svint32x4_t sve_zipq_x4_nxv4i32(const aarch64.svint32_t a, const aarch64.svint32_t b, const aarch64.svint32_t c, const aarch64.svint32_t d) nofail keeps
+public aarch64.svint64_t sme_read_horiz_nxv2i64(const aarch64.svint64_t a, const aarch64.svbool_t b, const int c, const uint d) nofail keeps
+public aarch64.svint64_t sme_read_vert_nxv2i64(const aarch64.svint64_t a, const aarch64.svbool_t b, const int c, const uint d) nofail keeps
+public aarch64.svint64_t sme_readq_horiz_nxv2i64(const aarch64.svint64_t a, const aarch64.svbool_t b, const int c, const uint d) nofail keeps
+public aarch64.svint64_t sme_readq_vert_nxv2i64(const aarch64.svint64_t a, const aarch64.svbool_t b, const int c, const uint d) nofail keeps
+public aarch64.svint64_t sme_readz_horiz_nxv2i64(const int a, const uint b) nofail keeps
+public aarch64.svint64_t sme_readz_q_horiz_nxv2i64(const int a, const uint b) nofail keeps
+public aarch64.svint64_t sme_readz_q_vert_nxv2i64(const int a, const uint b) nofail keeps
+public aarch64.svint64_t sme_readz_vert_nxv2i64(const int a, const uint b) nofail keeps
 public aarch64.svint64_t sve_abs_nxv2i64(const aarch64.svint64_t a, const aarch64.svbool_t b, const aarch64.svint64_t c) nofail keeps
 public aarch64.svint64_t sve_add_nxv2i64(const aarch64.svbool_t a, const aarch64.svint64_t b, const aarch64.svint64_t c) nofail keeps
 public aarch64.svint64_t sve_add_u_nxv2i64(const aarch64.svbool_t a, const aarch64.svint64_t b, const aarch64.svint64_t c) nofail keeps
@@ -2776,16 +3188,74 @@ public aarch64.svint64_t sve_zipq2_nxv2i64(const aarch64.svint64_t a, const aarc
 public aarch64.svint64_t vector_insert_nxv2i64_v2i64(const aarch64.svint64_t a, const aarch64.int64x2_t b, const int c) nofail keeps
 public aarch64.svint64_t vector_insert_nxv2i64_v2i64(const aarch64.svint64_t a, const aarch64.uint64x2_t b, const int c) nofail keeps
 public aarch64.svint64_t vector_reverse_nxv2i64(const aarch64.svint64_t a) nofail keeps
+public aarch64.svint64x2_t sme_read_hor_vg2_nxv2i64(const int a, const uint b) nofail keeps
+public aarch64.svint64x2_t sme_read_ver_vg2_nxv2i64(const int a, const uint b) nofail keeps
+public aarch64.svint64x2_t sme_read_vg1x2_nxv2i64(const uint a) nofail keeps
+public aarch64.svint64x2_t sme_readz_horiz_x2_nxv2i64(const int a, const uint b) nofail keeps
+public aarch64.svint64x2_t sme_readz_vert_x2_nxv2i64(const int a, const uint b) nofail keeps
+public aarch64.svint64x2_t sme_readz_x2_nxv2i64(const uint a) nofail keeps
+public aarch64.svint64x2_t sve_add_single_x2_nxv2i64(const aarch64.svint64_t a, const aarch64.svint64_t b, const aarch64.svint64_t c) nofail keeps
 public aarch64.svint64x2_t sve_ld1_pn_x2_nxv2i64(const aarch64.svcount_t a, const pointer b) nofail keeps
 public aarch64.svint64x2_t sve_ld2_sret_nxv2i64(const aarch64.svbool_t a, const pointer b) nofail keeps
 public aarch64.svint64x2_t sve_ld2q_sret_nxv2i64(const aarch64.svbool_t a, const pointer b) nofail keeps
 public aarch64.svint64x2_t sve_ldnt1_pn_x2_nxv2i64(const aarch64.svcount_t a, const pointer b) nofail keeps
+public aarch64.svint64x2_t sve_sclamp_single_x2_nxv2i64(const aarch64.svint64_t a, const aarch64.svint64_t b, const aarch64.svint64_t c, const aarch64.svint64_t d) nofail keeps
+public aarch64.svint64x2_t sve_sel_x2_nxv2i64(const aarch64.svcount_t a, const aarch64.svint64_t b, const aarch64.svint64_t c, const aarch64.svint64_t d, const aarch64.svint64_t e) nofail keeps
+public aarch64.svint64x2_t sve_smax_single_x2_nxv2i64(const aarch64.svint64_t a, const aarch64.svint64_t b, const aarch64.svint64_t c) nofail keeps
+public aarch64.svint64x2_t sve_smax_x2_nxv2i64(const aarch64.svint64_t a, const aarch64.svint64_t b, const aarch64.svint64_t c, const aarch64.svint64_t d) nofail keeps
+public aarch64.svint64x2_t sve_smin_single_x2_nxv2i64(const aarch64.svint64_t a, const aarch64.svint64_t b, const aarch64.svint64_t c) nofail keeps
+public aarch64.svint64x2_t sve_smin_x2_nxv2i64(const aarch64.svint64_t a, const aarch64.svint64_t b, const aarch64.svint64_t c, const aarch64.svint64_t d) nofail keeps
+public aarch64.svint64x2_t sve_sqdmulh_single_vgx2_nxv2i64(const aarch64.svint64_t a, const aarch64.svint64_t b, const aarch64.svint64_t c) nofail keeps
+public aarch64.svint64x2_t sve_sqdmulh_vgx2_nxv2i64(const aarch64.svint64_t a, const aarch64.svint64_t b, const aarch64.svint64_t c, const aarch64.svint64_t d) nofail keeps
+public aarch64.svint64x2_t sve_srshl_single_x2_nxv2i64(const aarch64.svint64_t a, const aarch64.svint64_t b, const aarch64.svint64_t c) nofail keeps
+public aarch64.svint64x2_t sve_srshl_x2_nxv2i64(const aarch64.svint64_t a, const aarch64.svint64_t b, const aarch64.svint64_t c, const aarch64.svint64_t d) nofail keeps
+public aarch64.svint64x2_t sve_sunpk_x2_nxv2i64(const aarch64.svint32_t a) nofail keeps
+public aarch64.svint64x2_t sve_uzp_x2_nxv2i64(const aarch64.svint64_t a, const aarch64.svint64_t b) nofail keeps
+public aarch64.svint64x2_t sve_uzpq_x2_nxv2i64(const aarch64.svint64_t a, const aarch64.svint64_t b) nofail keeps
+public aarch64.svint64x2_t sve_zip_x2_nxv2i64(const aarch64.svint64_t a, const aarch64.svint64_t b) nofail keeps
+public aarch64.svint64x2_t sve_zipq_x2_nxv2i64(const aarch64.svint64_t a, const aarch64.svint64_t b) nofail keeps
 public aarch64.svint64x3_t sve_ld3_sret_nxv2i64(const aarch64.svbool_t a, const pointer b) nofail keeps
 public aarch64.svint64x3_t sve_ld3q_sret_nxv2i64(const aarch64.svbool_t a, const pointer b) nofail keeps
+public aarch64.svint64x4_t sme_read_hor_vg4_nxv2i64(const int a, const uint b) nofail keeps
+public aarch64.svint64x4_t sme_read_ver_vg4_nxv2i64(const int a, const uint b) nofail keeps
+public aarch64.svint64x4_t sme_read_vg1x4_nxv2i64(const uint a) nofail keeps
+public aarch64.svint64x4_t sme_readz_horiz_x4_nxv2i64(const int a, const uint b) nofail keeps
+public aarch64.svint64x4_t sme_readz_vert_x4_nxv2i64(const int a, const uint b) nofail keeps
+public aarch64.svint64x4_t sme_readz_x4_nxv2i64(const uint a) nofail keeps
+public aarch64.svint64x4_t sve_add_single_x4_nxv2i64(const aarch64.svint64_t a, const aarch64.svint64_t b, const aarch64.svint64_t c, const aarch64.svint64_t d, const aarch64.svint64_t e) nofail keeps
 public aarch64.svint64x4_t sve_ld1_pn_x4_nxv2i64(const aarch64.svcount_t a, const pointer b) nofail keeps
 public aarch64.svint64x4_t sve_ld4_sret_nxv2i64(const aarch64.svbool_t a, const pointer b) nofail keeps
 public aarch64.svint64x4_t sve_ld4q_sret_nxv2i64(const aarch64.svbool_t a, const pointer b) nofail keeps
 public aarch64.svint64x4_t sve_ldnt1_pn_x4_nxv2i64(const aarch64.svcount_t a, const pointer b) nofail keeps
+public aarch64.svint64x4_t sve_sclamp_single_x4_nxv2i64(const aarch64.svint64_t a, const aarch64.svint64_t b, const aarch64.svint64_t c, const aarch64.svint64_t d, const aarch64.svint64_t e, const aarch64.svint64_t f) nofail keeps
+public aarch64.svint64x4_t sve_sel_x4_nxv2i64(const aarch64.svcount_t a, const aarch64.svint64_t b, const aarch64.svint64_t c, const aarch64.svint64_t d, const aarch64.svint64_t e, const aarch64.svint64_t f, const aarch64.svint64_t g, const aarch64.svint64_t h, const aarch64.svint64_t i) nofail keeps
+public aarch64.svint64x4_t sve_smax_single_x4_nxv2i64(const aarch64.svint64_t a, const aarch64.svint64_t b, const aarch64.svint64_t c, const aarch64.svint64_t d, const aarch64.svint64_t e) nofail keeps
+public aarch64.svint64x4_t sve_smax_x4_nxv2i64(const aarch64.svint64_t a, const aarch64.svint64_t b, const aarch64.svint64_t c, const aarch64.svint64_t d, const aarch64.svint64_t e, const aarch64.svint64_t f, const aarch64.svint64_t g, const aarch64.svint64_t h) nofail keeps
+public aarch64.svint64x4_t sve_smin_single_x4_nxv2i64(const aarch64.svint64_t a, const aarch64.svint64_t b, const aarch64.svint64_t c, const aarch64.svint64_t d, const aarch64.svint64_t e) nofail keeps
+public aarch64.svint64x4_t sve_smin_x4_nxv2i64(const aarch64.svint64_t a, const aarch64.svint64_t b, const aarch64.svint64_t c, const aarch64.svint64_t d, const aarch64.svint64_t e, const aarch64.svint64_t f, const aarch64.svint64_t g, const aarch64.svint64_t h) nofail keeps
+public aarch64.svint64x4_t sve_sqdmulh_single_vgx4_nxv2i64(const aarch64.svint64_t a, const aarch64.svint64_t b, const aarch64.svint64_t c, const aarch64.svint64_t d, const aarch64.svint64_t e) nofail keeps
+public aarch64.svint64x4_t sve_sqdmulh_vgx4_nxv2i64(const aarch64.svint64_t a, const aarch64.svint64_t b, const aarch64.svint64_t c, const aarch64.svint64_t d, const aarch64.svint64_t e, const aarch64.svint64_t f, const aarch64.svint64_t g, const aarch64.svint64_t h) nofail keeps
+public aarch64.svint64x4_t sve_srshl_single_x4_nxv2i64(const aarch64.svint64_t a, const aarch64.svint64_t b, const aarch64.svint64_t c, const aarch64.svint64_t d, const aarch64.svint64_t e) nofail keeps
+public aarch64.svint64x4_t sve_srshl_x4_nxv2i64(const aarch64.svint64_t a, const aarch64.svint64_t b, const aarch64.svint64_t c, const aarch64.svint64_t d, const aarch64.svint64_t e, const aarch64.svint64_t f, const aarch64.svint64_t g, const aarch64.svint64_t h) nofail keeps
+public aarch64.svint64x4_t sve_sunpk_x4_nxv2i64(const aarch64.svint32_t a, const aarch64.svint32_t b) nofail keeps
+public aarch64.svint64x4_t sve_uzp_x4_nxv2i64(const aarch64.svint64_t a, const aarch64.svint64_t b, const aarch64.svint64_t c, const aarch64.svint64_t d) nofail keeps
+public aarch64.svint64x4_t sve_uzpq_x4_nxv2i64(const aarch64.svint64_t a, const aarch64.svint64_t b, const aarch64.svint64_t c, const aarch64.svint64_t d) nofail keeps
+public aarch64.svint64x4_t sve_zip_x4_nxv2i64(const aarch64.svint64_t a, const aarch64.svint64_t b, const aarch64.svint64_t c, const aarch64.svint64_t d) nofail keeps
+public aarch64.svint64x4_t sve_zipq_x4_nxv2i64(const aarch64.svint64_t a, const aarch64.svint64_t b, const aarch64.svint64_t c, const aarch64.svint64_t d) nofail keeps
+public aarch64.svint8_t sme_luti2_lane_zt_nxv16i8(const int a, const aarch64.svuint8_t b, const int c) nofail keeps
+public aarch64.svint8_t sme_luti4_lane_zt_nxv16i8(const int a, const aarch64.svuint8_t b, const int c) nofail keeps
+public aarch64.svint8_t sme_read_horiz_nxv16i8(const aarch64.svint8_t a, const aarch64.svbool_t b, const int c, const uint d) nofail keeps
+public aarch64.svint8_t sme_read_horiz_nxv16i8(const aarch64.svmfloat8_t a, const aarch64.svbool_t b, const int c, const uint d) nofail keeps
+public aarch64.svint8_t sme_read_vert_nxv16i8(const aarch64.svint8_t a, const aarch64.svbool_t b, const int c, const uint d) nofail keeps
+public aarch64.svint8_t sme_read_vert_nxv16i8(const aarch64.svmfloat8_t a, const aarch64.svbool_t b, const int c, const uint d) nofail keeps
+public aarch64.svint8_t sme_readq_horiz_nxv16i8(const aarch64.svint8_t a, const aarch64.svbool_t b, const int c, const uint d) nofail keeps
+public aarch64.svint8_t sme_readq_horiz_nxv16i8(const aarch64.svmfloat8_t a, const aarch64.svbool_t b, const int c, const uint d) nofail keeps
+public aarch64.svint8_t sme_readq_vert_nxv16i8(const aarch64.svint8_t a, const aarch64.svbool_t b, const int c, const uint d) nofail keeps
+public aarch64.svint8_t sme_readq_vert_nxv16i8(const aarch64.svmfloat8_t a, const aarch64.svbool_t b, const int c, const uint d) nofail keeps
+public aarch64.svint8_t sme_readz_horiz_nxv16i8(const int a, const uint b) nofail keeps
+public aarch64.svint8_t sme_readz_q_horiz_nxv16i8(const int a, const uint b) nofail keeps
+public aarch64.svint8_t sme_readz_q_vert_nxv16i8(const int a, const uint b) nofail keeps
+public aarch64.svint8_t sme_readz_vert_nxv16i8(const int a, const uint b) nofail keeps
 public aarch64.svint8_t sve_abs_nxv16i8(const aarch64.svint8_t a, const aarch64.svbool_t b, const aarch64.svint8_t c) nofail keeps
 public aarch64.svint8_t sve_add_nxv16i8(const aarch64.svbool_t a, const aarch64.svint8_t b, const aarch64.svint8_t c) nofail keeps
 public aarch64.svint8_t sve_add_u_nxv16i8(const aarch64.svbool_t a, const aarch64.svint8_t b, const aarch64.svint8_t c) nofail keeps
@@ -2830,8 +3300,12 @@ public aarch64.svint8_t sve_expand_nxv16i8(const aarch64.svbool_t a, const aarch
 public aarch64.svint8_t sve_ext_nxv16i8(const aarch64.svint8_t a, const aarch64.svint8_t b, const int c) nofail keeps
 public aarch64.svint8_t sve_extq_nxv16i8(const aarch64.svint8_t a, const aarch64.svint8_t b, const int c) nofail keeps
 public aarch64.svint8_t sve_extq_nxv16i8(const aarch64.svmfloat8_t a, const aarch64.svmfloat8_t b, const int c) nofail keeps
+public aarch64.svint8_t sve_fp8_cvt_x2_nxv8bf16(const aarch64.svbfloat16_t a, const aarch64.svbfloat16_t b) nofail keeps
+public aarch64.svint8_t sve_fp8_cvt_x2_nxv8f16(const aarch64.svfloat16_t a, const aarch64.svfloat16_t b) nofail keeps
+public aarch64.svint8_t sve_fp8_cvt_x4(const aarch64.svfloat32_t a, const aarch64.svfloat32_t b, const aarch64.svfloat32_t c, const aarch64.svfloat32_t d) nofail keeps
 public aarch64.svint8_t sve_fp8_cvtn_nxv8bf16(const aarch64.svbfloat16_t a, const aarch64.svbfloat16_t b) nofail keeps
 public aarch64.svint8_t sve_fp8_cvtn_nxv8f16(const aarch64.svfloat16_t a, const aarch64.svfloat16_t b) nofail keeps
+public aarch64.svint8_t sve_fp8_cvtn_x4(const aarch64.svfloat32_t a, const aarch64.svfloat32_t b, const aarch64.svfloat32_t c, const aarch64.svfloat32_t d) nofail keeps
 public aarch64.svint8_t sve_fp8_cvtnb_nxv4f32(const aarch64.svfloat32_t a, const aarch64.svfloat32_t b) nofail keeps
 public aarch64.svint8_t sve_fp8_cvtnt_nxv4f32(const aarch64.svmfloat8_t a, const aarch64.svfloat32_t b, const aarch64.svfloat32_t c) nofail keeps
 public aarch64.svint8_t sve_index_nxv16i8(const byte a, const byte b) nofail keeps
@@ -2936,6 +3410,8 @@ public aarch64.svint8_t sve_sqabs_nxv16i8(const aarch64.svint8_t a, const aarch6
 public aarch64.svint8_t sve_sqadd_nxv16i8(const aarch64.svbool_t a, const aarch64.svint8_t b, const aarch64.svint8_t c) nofail keeps
 public aarch64.svint8_t sve_sqadd_x_nxv16i8(const aarch64.svint8_t a, const aarch64.svint8_t b) nofail keeps
 public aarch64.svint8_t sve_sqcadd_x_nxv16i8(const aarch64.svint8_t a, const aarch64.svint8_t b, const int c) nofail keeps
+public aarch64.svint8_t sve_sqcvt_x4_nxv4i32(const aarch64.svint32_t a, const aarch64.svint32_t b, const aarch64.svint32_t c, const aarch64.svint32_t d) nofail keeps
+public aarch64.svint8_t sve_sqcvtn_x4_nxv4i32(const aarch64.svint32_t a, const aarch64.svint32_t b, const aarch64.svint32_t c, const aarch64.svint32_t d) nofail keeps
 public aarch64.svint8_t sve_sqdmulh_nxv16i8(const aarch64.svint8_t a, const aarch64.svint8_t b) nofail keeps
 public aarch64.svint8_t sve_sqneg_nxv16i8(const aarch64.svint8_t a, const aarch64.svbool_t b, const aarch64.svint8_t c) nofail keeps
 public aarch64.svint8_t sve_sqrdcmlah_x_nxv16i8(const aarch64.svint8_t a, const aarch64.svint8_t b, const aarch64.svint8_t c, const int d) nofail keeps
@@ -2944,6 +3420,8 @@ public aarch64.svint8_t sve_sqrdmlsh_nxv16i8(const aarch64.svint8_t a, const aar
 public aarch64.svint8_t sve_sqrdmulh_nxv16i8(const aarch64.svint8_t a, const aarch64.svint8_t b) nofail keeps
 public aarch64.svint8_t sve_sqrshl_nxv16i8(const aarch64.svbool_t a, const aarch64.svint8_t b, const aarch64.svint8_t c) nofail keeps
 public aarch64.svint8_t sve_sqrshl_u_nxv16i8(const aarch64.svbool_t a, const aarch64.svint8_t b, const aarch64.svint8_t c) nofail keeps
+public aarch64.svint8_t sve_sqrshr_x4_nxv4i32(const aarch64.svint32_t a, const aarch64.svint32_t b, const aarch64.svint32_t c, const aarch64.svint32_t d, const int e) nofail keeps
+public aarch64.svint8_t sve_sqrshrn_x4_nxv4i32(const aarch64.svint32_t a, const aarch64.svint32_t b, const aarch64.svint32_t c, const aarch64.svint32_t d, const int e) nofail keeps
 public aarch64.svint8_t sve_sqrshrnb_nxv8i16(const aarch64.svint16_t a, const int b) nofail keeps
 public aarch64.svint8_t sve_sqrshrnt_nxv8i16(const aarch64.svint8_t a, const aarch64.svint16_t b, const int c) nofail keeps
 public aarch64.svint8_t sve_sqshl_nxv16i8(const aarch64.svbool_t a, const aarch64.svint8_t b, const aarch64.svint8_t c) nofail keeps
@@ -3002,16 +3480,76 @@ public aarch64.svint8_t sve_zipq2_nxv16i8(const aarch64.svmfloat8_t a, const aar
 public aarch64.svint8_t vector_insert_nxv16i8_v16i8(const aarch64.svint8_t a, const aarch64.int8x16_t b, const int c) nofail keeps
 public aarch64.svint8_t vector_insert_nxv16i8_v16i8(const aarch64.svint8_t a, const aarch64.uint8x16_t b, const int c) nofail keeps
 public aarch64.svint8_t vector_reverse_nxv16i8(const aarch64.svint8_t a) nofail keeps
+public aarch64.svint8x2_t sme_luti2_lane_zt_x2_nxv16i8(const int a, const aarch64.svuint8_t b, const int c) nofail keeps
+public aarch64.svint8x2_t sme_luti4_lane_zt_x2_nxv16i8(const int a, const aarch64.svuint8_t b, const int c) nofail keeps
+public aarch64.svint8x2_t sme_read_hor_vg2_nxv16i8(const int a, const uint b) nofail keeps
+public aarch64.svint8x2_t sme_read_ver_vg2_nxv16i8(const int a, const uint b) nofail keeps
+public aarch64.svint8x2_t sme_read_vg1x2_nxv16i8(const uint a) nofail keeps
+public aarch64.svint8x2_t sme_readz_horiz_x2_nxv16i8(const int a, const uint b) nofail keeps
+public aarch64.svint8x2_t sme_readz_vert_x2_nxv16i8(const int a, const uint b) nofail keeps
+public aarch64.svint8x2_t sme_readz_x2_nxv16i8(const uint a) nofail keeps
+public aarch64.svint8x2_t sve_add_single_x2_nxv16i8(const aarch64.svint8_t a, const aarch64.svint8_t b, const aarch64.svint8_t c) nofail keeps
 public aarch64.svint8x2_t sve_ld1_pn_x2_nxv16i8(const aarch64.svcount_t a, const pointer b) nofail keeps
 public aarch64.svint8x2_t sve_ld2_sret_nxv16i8(const aarch64.svbool_t a, const pointer b) nofail keeps
 public aarch64.svint8x2_t sve_ld2q_sret_nxv16i8(const aarch64.svbool_t a, const pointer b) nofail keeps
 public aarch64.svint8x2_t sve_ldnt1_pn_x2_nxv16i8(const aarch64.svcount_t a, const pointer b) nofail keeps
+public aarch64.svint8x2_t sve_sclamp_single_x2_nxv16i8(const aarch64.svint8_t a, const aarch64.svint8_t b, const aarch64.svint8_t c, const aarch64.svint8_t d) nofail keeps
+public aarch64.svint8x2_t sve_sel_x2_nxv16i8(const aarch64.svcount_t a, const aarch64.svint8_t b, const aarch64.svint8_t c, const aarch64.svint8_t d, const aarch64.svint8_t e) nofail keeps
+public aarch64.svint8x2_t sve_sel_x2_nxv16i8(const aarch64.svcount_t a, const aarch64.svmfloat8_t b, const aarch64.svmfloat8_t c, const aarch64.svmfloat8_t d, const aarch64.svmfloat8_t e) nofail keeps
+public aarch64.svint8x2_t sve_smax_single_x2_nxv16i8(const aarch64.svint8_t a, const aarch64.svint8_t b, const aarch64.svint8_t c) nofail keeps
+public aarch64.svint8x2_t sve_smax_x2_nxv16i8(const aarch64.svint8_t a, const aarch64.svint8_t b, const aarch64.svint8_t c, const aarch64.svint8_t d) nofail keeps
+public aarch64.svint8x2_t sve_smin_single_x2_nxv16i8(const aarch64.svint8_t a, const aarch64.svint8_t b, const aarch64.svint8_t c) nofail keeps
+public aarch64.svint8x2_t sve_smin_x2_nxv16i8(const aarch64.svint8_t a, const aarch64.svint8_t b, const aarch64.svint8_t c, const aarch64.svint8_t d) nofail keeps
+public aarch64.svint8x2_t sve_sqdmulh_single_vgx2_nxv16i8(const aarch64.svint8_t a, const aarch64.svint8_t b, const aarch64.svint8_t c) nofail keeps
+public aarch64.svint8x2_t sve_sqdmulh_vgx2_nxv16i8(const aarch64.svint8_t a, const aarch64.svint8_t b, const aarch64.svint8_t c, const aarch64.svint8_t d) nofail keeps
+public aarch64.svint8x2_t sve_srshl_single_x2_nxv16i8(const aarch64.svint8_t a, const aarch64.svint8_t b, const aarch64.svint8_t c) nofail keeps
+public aarch64.svint8x2_t sve_srshl_x2_nxv16i8(const aarch64.svint8_t a, const aarch64.svint8_t b, const aarch64.svint8_t c, const aarch64.svint8_t d) nofail keeps
+public aarch64.svint8x2_t sve_uzp_x2_nxv16i8(const aarch64.svint8_t a, const aarch64.svint8_t b) nofail keeps
+public aarch64.svint8x2_t sve_uzp_x2_nxv16i8(const aarch64.svmfloat8_t a, const aarch64.svmfloat8_t b) nofail keeps
+public aarch64.svint8x2_t sve_uzpq_x2_nxv16i8(const aarch64.svint8_t a, const aarch64.svint8_t b) nofail keeps
+public aarch64.svint8x2_t sve_uzpq_x2_nxv16i8(const aarch64.svmfloat8_t a, const aarch64.svmfloat8_t b) nofail keeps
+public aarch64.svint8x2_t sve_zip_x2_nxv16i8(const aarch64.svint8_t a, const aarch64.svint8_t b) nofail keeps
+public aarch64.svint8x2_t sve_zip_x2_nxv16i8(const aarch64.svmfloat8_t a, const aarch64.svmfloat8_t b) nofail keeps
+public aarch64.svint8x2_t sve_zipq_x2_nxv16i8(const aarch64.svint8_t a, const aarch64.svint8_t b) nofail keeps
+public aarch64.svint8x2_t sve_zipq_x2_nxv16i8(const aarch64.svmfloat8_t a, const aarch64.svmfloat8_t b) nofail keeps
 public aarch64.svint8x3_t sve_ld3_sret_nxv16i8(const aarch64.svbool_t a, const pointer b) nofail keeps
 public aarch64.svint8x3_t sve_ld3q_sret_nxv16i8(const aarch64.svbool_t a, const pointer b) nofail keeps
+public aarch64.svint8x4_t sme_luti2_lane_zt_x4_nxv16i8(const int a, const aarch64.svuint8_t b, const int c) nofail keeps
+public aarch64.svint8x4_t sme_luti4_zt_x4_nxv16i8(const int a, const aarch64.svuint8_t b, const aarch64.svuint8_t c) nofail keeps
+public aarch64.svint8x4_t sme_read_hor_vg4_nxv16i8(const int a, const uint b) nofail keeps
+public aarch64.svint8x4_t sme_read_ver_vg4_nxv16i8(const int a, const uint b) nofail keeps
+public aarch64.svint8x4_t sme_read_vg1x4_nxv16i8(const uint a) nofail keeps
+public aarch64.svint8x4_t sme_readz_horiz_x4_nxv16i8(const int a, const uint b) nofail keeps
+public aarch64.svint8x4_t sme_readz_vert_x4_nxv16i8(const int a, const uint b) nofail keeps
+public aarch64.svint8x4_t sme_readz_x4_nxv16i8(const uint a) nofail keeps
+public aarch64.svint8x4_t sve_add_single_x4_nxv16i8(const aarch64.svint8_t a, const aarch64.svint8_t b, const aarch64.svint8_t c, const aarch64.svint8_t d, const aarch64.svint8_t e) nofail keeps
 public aarch64.svint8x4_t sve_ld1_pn_x4_nxv16i8(const aarch64.svcount_t a, const pointer b) nofail keeps
 public aarch64.svint8x4_t sve_ld4_sret_nxv16i8(const aarch64.svbool_t a, const pointer b) nofail keeps
 public aarch64.svint8x4_t sve_ld4q_sret_nxv16i8(const aarch64.svbool_t a, const pointer b) nofail keeps
 public aarch64.svint8x4_t sve_ldnt1_pn_x4_nxv16i8(const aarch64.svcount_t a, const pointer b) nofail keeps
+public aarch64.svint8x4_t sve_sclamp_single_x4_nxv16i8(const aarch64.svint8_t a, const aarch64.svint8_t b, const aarch64.svint8_t c, const aarch64.svint8_t d, const aarch64.svint8_t e, const aarch64.svint8_t f) nofail keeps
+public aarch64.svint8x4_t sve_sel_x4_nxv16i8(const aarch64.svcount_t a, const aarch64.svint8_t b, const aarch64.svint8_t c, const aarch64.svint8_t d, const aarch64.svint8_t e, const aarch64.svint8_t f, const aarch64.svint8_t g, const aarch64.svint8_t h, const aarch64.svint8_t i) nofail keeps
+public aarch64.svint8x4_t sve_sel_x4_nxv16i8(const aarch64.svcount_t a, const aarch64.svmfloat8_t b, const aarch64.svmfloat8_t c, const aarch64.svmfloat8_t d, const aarch64.svmfloat8_t e, const aarch64.svmfloat8_t f, const aarch64.svmfloat8_t g, const aarch64.svmfloat8_t h, const aarch64.svmfloat8_t i) nofail keeps
+public aarch64.svint8x4_t sve_smax_single_x4_nxv16i8(const aarch64.svint8_t a, const aarch64.svint8_t b, const aarch64.svint8_t c, const aarch64.svint8_t d, const aarch64.svint8_t e) nofail keeps
+public aarch64.svint8x4_t sve_smax_x4_nxv16i8(const aarch64.svint8_t a, const aarch64.svint8_t b, const aarch64.svint8_t c, const aarch64.svint8_t d, const aarch64.svint8_t e, const aarch64.svint8_t f, const aarch64.svint8_t g, const aarch64.svint8_t h) nofail keeps
+public aarch64.svint8x4_t sve_smin_single_x4_nxv16i8(const aarch64.svint8_t a, const aarch64.svint8_t b, const aarch64.svint8_t c, const aarch64.svint8_t d, const aarch64.svint8_t e) nofail keeps
+public aarch64.svint8x4_t sve_smin_x4_nxv16i8(const aarch64.svint8_t a, const aarch64.svint8_t b, const aarch64.svint8_t c, const aarch64.svint8_t d, const aarch64.svint8_t e, const aarch64.svint8_t f, const aarch64.svint8_t g, const aarch64.svint8_t h) nofail keeps
+public aarch64.svint8x4_t sve_sqdmulh_single_vgx4_nxv16i8(const aarch64.svint8_t a, const aarch64.svint8_t b, const aarch64.svint8_t c, const aarch64.svint8_t d, const aarch64.svint8_t e) nofail keeps
+public aarch64.svint8x4_t sve_sqdmulh_vgx4_nxv16i8(const aarch64.svint8_t a, const aarch64.svint8_t b, const aarch64.svint8_t c, const aarch64.svint8_t d, const aarch64.svint8_t e, const aarch64.svint8_t f, const aarch64.svint8_t g, const aarch64.svint8_t h) nofail keeps
+public aarch64.svint8x4_t sve_srshl_single_x4_nxv16i8(const aarch64.svint8_t a, const aarch64.svint8_t b, const aarch64.svint8_t c, const aarch64.svint8_t d, const aarch64.svint8_t e) nofail keeps
+public aarch64.svint8x4_t sve_srshl_x4_nxv16i8(const aarch64.svint8_t a, const aarch64.svint8_t b, const aarch64.svint8_t c, const aarch64.svint8_t d, const aarch64.svint8_t e, const aarch64.svint8_t f, const aarch64.svint8_t g, const aarch64.svint8_t h) nofail keeps
+public aarch64.svint8x4_t sve_uzp_x4_nxv16i8(const aarch64.svint8_t a, const aarch64.svint8_t b, const aarch64.svint8_t c, const aarch64.svint8_t d) nofail keeps
+public aarch64.svint8x4_t sve_uzp_x4_nxv16i8(const aarch64.svmfloat8_t a, const aarch64.svmfloat8_t b, const aarch64.svmfloat8_t c, const aarch64.svmfloat8_t d) nofail keeps
+public aarch64.svint8x4_t sve_uzpq_x4_nxv16i8(const aarch64.svint8_t a, const aarch64.svint8_t b, const aarch64.svint8_t c, const aarch64.svint8_t d) nofail keeps
+public aarch64.svint8x4_t sve_uzpq_x4_nxv16i8(const aarch64.svmfloat8_t a, const aarch64.svmfloat8_t b, const aarch64.svmfloat8_t c, const aarch64.svmfloat8_t d) nofail keeps
+public aarch64.svint8x4_t sve_zip_x4_nxv16i8(const aarch64.svint8_t a, const aarch64.svint8_t b, const aarch64.svint8_t c, const aarch64.svint8_t d) nofail keeps
+public aarch64.svint8x4_t sve_zip_x4_nxv16i8(const aarch64.svmfloat8_t a, const aarch64.svmfloat8_t b, const aarch64.svmfloat8_t c, const aarch64.svmfloat8_t d) nofail keeps
+public aarch64.svint8x4_t sve_zipq_x4_nxv16i8(const aarch64.svint8_t a, const aarch64.svint8_t b, const aarch64.svint8_t c, const aarch64.svint8_t d) nofail keeps
+public aarch64.svint8x4_t sve_zipq_x4_nxv16i8(const aarch64.svmfloat8_t a, const aarch64.svmfloat8_t b, const aarch64.svmfloat8_t c, const aarch64.svmfloat8_t d) nofail keeps
+public aarch64.svuint16_t sme_read_horiz_nxv8i16(const aarch64.svuint16_t a, const aarch64.svbool_t b, const int c, const uint d) nofail keeps
+public aarch64.svuint16_t sme_read_vert_nxv8i16(const aarch64.svuint16_t a, const aarch64.svbool_t b, const int c, const uint d) nofail keeps
+public aarch64.svuint16_t sme_readq_horiz_nxv8i16(const aarch64.svuint16_t a, const aarch64.svbool_t b, const int c, const uint d) nofail keeps
+public aarch64.svuint16_t sme_readq_vert_nxv8i16(const aarch64.svuint16_t a, const aarch64.svbool_t b, const int c, const uint d) nofail keeps
 public aarch64.svuint16_t sve_add_nxv8i16(const aarch64.svbool_t a, const aarch64.svint16_t b, const aarch64.svuint16_t c) nofail keeps
 public aarch64.svuint16_t sve_add_nxv8i16(const aarch64.svbool_t a, const aarch64.svuint16_t b, const aarch64.svint16_t c) nofail keeps
 public aarch64.svuint16_t sve_add_nxv8i16(const aarch64.svbool_t a, const aarch64.svuint16_t b, const aarch64.svuint16_t c) nofail keeps
@@ -3171,8 +3709,14 @@ public aarch64.svuint16_t sve_shrnb_nxv4i32(const aarch64.svuint32_t a, const in
 public aarch64.svuint16_t sve_shrnt_nxv4i32(const aarch64.svuint16_t a, const aarch64.svuint32_t b, const int c) nofail keeps
 public aarch64.svuint16_t sve_sli_nxv8i16(const aarch64.svuint16_t a, const aarch64.svuint16_t b, const int c) nofail keeps
 public aarch64.svuint16_t sve_splice_nxv8i16(const aarch64.svbool_t a, const aarch64.svuint16_t b, const aarch64.svuint16_t c) nofail keeps
+public aarch64.svuint16_t sve_sqcvtu_x2_nxv4i32(const aarch64.svint32_t a, const aarch64.svint32_t b) nofail keeps
+public aarch64.svuint16_t sve_sqcvtu_x4_nxv2i64(const aarch64.svint64_t a, const aarch64.svint64_t b, const aarch64.svint64_t c, const aarch64.svint64_t d) nofail keeps
 public aarch64.svuint16_t sve_sqcvtun_x2_nxv4i32(const aarch64.svint32_t a, const aarch64.svint32_t b) nofail keeps
+public aarch64.svuint16_t sve_sqcvtun_x4_nxv2i64(const aarch64.svint64_t a, const aarch64.svint64_t b, const aarch64.svint64_t c, const aarch64.svint64_t d) nofail keeps
+public aarch64.svuint16_t sve_sqrshru_x2_nxv4i32(const aarch64.svint32_t a, const aarch64.svint32_t b, const int c) nofail keeps
+public aarch64.svuint16_t sve_sqrshru_x4_nxv2i64(const aarch64.svint64_t a, const aarch64.svint64_t b, const aarch64.svint64_t c, const aarch64.svint64_t d, const int e) nofail keeps
 public aarch64.svuint16_t sve_sqrshrun_x2_nxv4i32(const aarch64.svint32_t a, const aarch64.svint32_t b, const int c) nofail keeps
+public aarch64.svuint16_t sve_sqrshrun_x4_nxv2i64(const aarch64.svint64_t a, const aarch64.svint64_t b, const aarch64.svint64_t c, const aarch64.svint64_t d, const int e) nofail keeps
 public aarch64.svuint16_t sve_sqrshrunb_nxv4i32(const aarch64.svint32_t a, const int b) nofail keeps
 public aarch64.svuint16_t sve_sqrshrunt_nxv4i32(const aarch64.svuint16_t a, const aarch64.svint32_t b, const int c) nofail keeps
 public aarch64.svuint16_t sve_sqshlu_nxv8i16(const aarch64.svbool_t a, const aarch64.svint16_t b, const int c) nofail keeps
@@ -3284,7 +3828,10 @@ public aarch64.svuint16_t sve_uqadd_nxv8i16(const aarch64.svbool_t a, const aarc
 public aarch64.svuint16_t sve_uqadd_nxv8i16(const aarch64.svbool_t a, const aarch64.svuint16_t b, const aarch64.svuint16_t c) nofail keeps
 public aarch64.svuint16_t sve_uqadd_x_nxv8i16(const aarch64.svuint16_t a, const aarch64.svint16_t b) nofail keeps
 public aarch64.svuint16_t sve_uqadd_x_nxv8i16(const aarch64.svuint16_t a, const aarch64.svuint16_t b) nofail keeps
+public aarch64.svuint16_t sve_uqcvt_x2_nxv4i32(const aarch64.svuint32_t a, const aarch64.svuint32_t b) nofail keeps
+public aarch64.svuint16_t sve_uqcvt_x4_nxv2i64(const aarch64.svuint64_t a, const aarch64.svuint64_t b, const aarch64.svuint64_t c, const aarch64.svuint64_t d) nofail keeps
 public aarch64.svuint16_t sve_uqcvtn_x2_nxv4i32(const aarch64.svuint32_t a, const aarch64.svuint32_t b) nofail keeps
+public aarch64.svuint16_t sve_uqcvtn_x4_nxv2i64(const aarch64.svuint64_t a, const aarch64.svuint64_t b, const aarch64.svuint64_t c, const aarch64.svuint64_t d) nofail keeps
 public aarch64.svuint16_t sve_uqdech_nxv8i16(const aarch64.svuint16_t a, const int b, const int c) nofail keeps
 public aarch64.svuint16_t sve_uqdecp_nxv8i16(const aarch64.svuint16_t a, const aarch64.svbool_t b) nofail keeps
 public aarch64.svuint16_t sve_uqinch_nxv8i16(const aarch64.svuint16_t a, const int b, const int c) nofail keeps
@@ -3292,7 +3839,10 @@ public aarch64.svuint16_t sve_uqincp_nxv8i16(const aarch64.svuint16_t a, const a
 public aarch64.svuint16_t sve_uqrshl_nxv8i16(const aarch64.svbool_t a, const aarch64.svint16_t b, const aarch64.svint16_t c) nofail keeps
 public aarch64.svuint16_t sve_uqrshl_nxv8i16(const aarch64.svbool_t a, const aarch64.svuint16_t b, const aarch64.svint16_t c) nofail keeps
 public aarch64.svuint16_t sve_uqrshl_u_nxv8i16(const aarch64.svbool_t a, const aarch64.svuint16_t b, const aarch64.svint16_t c) nofail keeps
+public aarch64.svuint16_t sve_uqrshr_x2_nxv4i32(const aarch64.svuint32_t a, const aarch64.svuint32_t b, const int c) nofail keeps
+public aarch64.svuint16_t sve_uqrshr_x4_nxv2i64(const aarch64.svuint64_t a, const aarch64.svuint64_t b, const aarch64.svuint64_t c, const aarch64.svuint64_t d, const int e) nofail keeps
 public aarch64.svuint16_t sve_uqrshrn_x2_nxv4i32(const aarch64.svuint32_t a, const aarch64.svuint32_t b, const int c) nofail keeps
+public aarch64.svuint16_t sve_uqrshrn_x4_nxv2i64(const aarch64.svuint64_t a, const aarch64.svuint64_t b, const aarch64.svuint64_t c, const aarch64.svuint64_t d, const int e) nofail keeps
 public aarch64.svuint16_t sve_uqrshrnb_nxv4i32(const aarch64.svuint32_t a, const int b) nofail keeps
 public aarch64.svuint16_t sve_uqrshrnt_nxv4i32(const aarch64.svuint16_t a, const aarch64.svuint32_t b, const int c) nofail keeps
 public aarch64.svuint16_t sve_uqshl_nxv8i16(const aarch64.svbool_t a, const aarch64.svint16_t b, const aarch64.svint16_t c) nofail keeps
@@ -3357,6 +3907,38 @@ public aarch64.svuint16_t sve_zipq1_nxv8i16(const aarch64.svuint16_t a, const aa
 public aarch64.svuint16_t sve_zipq2_nxv8i16(const aarch64.svuint16_t a, const aarch64.svuint16_t b) nofail keeps
 public aarch64.svuint16_t vector_insert_nxv8i16_v8i16(const aarch64.svuint16_t a, const aarch64.uint16x8_t b, const int c) nofail keeps
 public aarch64.svuint16_t vector_reverse_nxv8i16(const aarch64.svuint16_t a) nofail keeps
+public aarch64.svuint16x2_t sve_add_single_x2_nxv8i16(const aarch64.svuint16_t a, const aarch64.svuint16_t b, const aarch64.svuint16_t c) nofail keeps
+public aarch64.svuint16x2_t sve_sel_x2_nxv8i16(const aarch64.svcount_t a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d, const aarch64.svuint16_t e) nofail keeps
+public aarch64.svuint16x2_t sve_uclamp_single_x2_nxv8i16(const aarch64.svuint16_t a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d) nofail keeps
+public aarch64.svuint16x2_t sve_umax_single_x2_nxv8i16(const aarch64.svuint16_t a, const aarch64.svuint16_t b, const aarch64.svuint16_t c) nofail keeps
+public aarch64.svuint16x2_t sve_umax_x2_nxv8i16(const aarch64.svuint16_t a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d) nofail keeps
+public aarch64.svuint16x2_t sve_umin_single_x2_nxv8i16(const aarch64.svuint16_t a, const aarch64.svuint16_t b, const aarch64.svuint16_t c) nofail keeps
+public aarch64.svuint16x2_t sve_umin_x2_nxv8i16(const aarch64.svuint16_t a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d) nofail keeps
+public aarch64.svuint16x2_t sve_urshl_single_x2_nxv8i16(const aarch64.svuint16_t a, const aarch64.svuint16_t b, const aarch64.svuint16_t c) nofail keeps
+public aarch64.svuint16x2_t sve_urshl_x2_nxv8i16(const aarch64.svuint16_t a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d) nofail keeps
+public aarch64.svuint16x2_t sve_uunpk_x2_nxv8i16(const aarch64.svuint8_t a) nofail keeps
+public aarch64.svuint16x2_t sve_uzp_x2_nxv8i16(const aarch64.svuint16_t a, const aarch64.svuint16_t b) nofail keeps
+public aarch64.svuint16x2_t sve_uzpq_x2_nxv8i16(const aarch64.svuint16_t a, const aarch64.svuint16_t b) nofail keeps
+public aarch64.svuint16x2_t sve_zip_x2_nxv8i16(const aarch64.svuint16_t a, const aarch64.svuint16_t b) nofail keeps
+public aarch64.svuint16x2_t sve_zipq_x2_nxv8i16(const aarch64.svuint16_t a, const aarch64.svuint16_t b) nofail keeps
+public aarch64.svuint16x4_t sve_add_single_x4_nxv8i16(const aarch64.svuint16_t a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d, const aarch64.svuint16_t e) nofail keeps
+public aarch64.svuint16x4_t sve_sel_x4_nxv8i16(const aarch64.svcount_t a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d, const aarch64.svuint16_t e, const aarch64.svuint16_t f, const aarch64.svuint16_t g, const aarch64.svuint16_t h, const aarch64.svuint16_t i) nofail keeps
+public aarch64.svuint16x4_t sve_uclamp_single_x4_nxv8i16(const aarch64.svuint16_t a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d, const aarch64.svuint16_t e, const aarch64.svuint16_t f) nofail keeps
+public aarch64.svuint16x4_t sve_umax_single_x4_nxv8i16(const aarch64.svuint16_t a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d, const aarch64.svuint16_t e) nofail keeps
+public aarch64.svuint16x4_t sve_umax_x4_nxv8i16(const aarch64.svuint16_t a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d, const aarch64.svuint16_t e, const aarch64.svuint16_t f, const aarch64.svuint16_t g, const aarch64.svuint16_t h) nofail keeps
+public aarch64.svuint16x4_t sve_umin_single_x4_nxv8i16(const aarch64.svuint16_t a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d, const aarch64.svuint16_t e) nofail keeps
+public aarch64.svuint16x4_t sve_umin_x4_nxv8i16(const aarch64.svuint16_t a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d, const aarch64.svuint16_t e, const aarch64.svuint16_t f, const aarch64.svuint16_t g, const aarch64.svuint16_t h) nofail keeps
+public aarch64.svuint16x4_t sve_urshl_single_x4_nxv8i16(const aarch64.svuint16_t a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d, const aarch64.svuint16_t e) nofail keeps
+public aarch64.svuint16x4_t sve_urshl_x4_nxv8i16(const aarch64.svuint16_t a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d, const aarch64.svuint16_t e, const aarch64.svuint16_t f, const aarch64.svuint16_t g, const aarch64.svuint16_t h) nofail keeps
+public aarch64.svuint16x4_t sve_uunpk_x4_nxv8i16(const aarch64.svuint8_t a, const aarch64.svuint8_t b) nofail keeps
+public aarch64.svuint16x4_t sve_uzp_x4_nxv8i16(const aarch64.svuint16_t a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d) nofail keeps
+public aarch64.svuint16x4_t sve_uzpq_x4_nxv8i16(const aarch64.svuint16_t a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d) nofail keeps
+public aarch64.svuint16x4_t sve_zip_x4_nxv8i16(const aarch64.svuint16_t a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d) nofail keeps
+public aarch64.svuint16x4_t sve_zipq_x4_nxv8i16(const aarch64.svuint16_t a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d) nofail keeps
+public aarch64.svuint32_t sme_read_horiz_nxv4i32(const aarch64.svuint32_t a, const aarch64.svbool_t b, const int c, const uint d) nofail keeps
+public aarch64.svuint32_t sme_read_vert_nxv4i32(const aarch64.svuint32_t a, const aarch64.svbool_t b, const int c, const uint d) nofail keeps
+public aarch64.svuint32_t sme_readq_horiz_nxv4i32(const aarch64.svuint32_t a, const aarch64.svbool_t b, const int c, const uint d) nofail keeps
+public aarch64.svuint32_t sme_readq_vert_nxv4i32(const aarch64.svuint32_t a, const aarch64.svbool_t b, const int c, const uint d) nofail keeps
 public aarch64.svuint32_t sve_adclb_nxv4i32(const aarch64.svuint32_t a, const aarch64.svuint32_t b, const aarch64.svint32_t c) nofail keeps
 public aarch64.svuint32_t sve_adclb_nxv4i32(const aarch64.svuint32_t a, const aarch64.svuint32_t b, const aarch64.svuint32_t c) nofail keeps
 public aarch64.svuint32_t sve_adclt_nxv4i32(const aarch64.svuint32_t a, const aarch64.svuint32_t b, const aarch64.svint32_t c) nofail keeps
@@ -3750,6 +4332,40 @@ public aarch64.svuint32_t sve_zipq1_nxv4i32(const aarch64.svuint32_t a, const aa
 public aarch64.svuint32_t sve_zipq2_nxv4i32(const aarch64.svuint32_t a, const aarch64.svuint32_t b) nofail keeps
 public aarch64.svuint32_t vector_insert_nxv4i32_v4i32(const aarch64.svuint32_t a, const aarch64.uint32x4_t b, const int c) nofail keeps
 public aarch64.svuint32_t vector_reverse_nxv4i32(const aarch64.svuint32_t a) nofail keeps
+public aarch64.svuint32x2_t sve_add_single_x2_nxv4i32(const aarch64.svuint32_t a, const aarch64.svuint32_t b, const aarch64.svuint32_t c) nofail keeps
+public aarch64.svuint32x2_t sve_fcvtzu_x2_nxv4i32_nxv4f32(const aarch64.svfloat32_t a, const aarch64.svfloat32_t b) nofail keeps
+public aarch64.svuint32x2_t sve_sel_x2_nxv4i32(const aarch64.svcount_t a, const aarch64.svuint32_t b, const aarch64.svuint32_t c, const aarch64.svuint32_t d, const aarch64.svuint32_t e) nofail keeps
+public aarch64.svuint32x2_t sve_uclamp_single_x2_nxv4i32(const aarch64.svuint32_t a, const aarch64.svuint32_t b, const aarch64.svuint32_t c, const aarch64.svuint32_t d) nofail keeps
+public aarch64.svuint32x2_t sve_umax_single_x2_nxv4i32(const aarch64.svuint32_t a, const aarch64.svuint32_t b, const aarch64.svuint32_t c) nofail keeps
+public aarch64.svuint32x2_t sve_umax_x2_nxv4i32(const aarch64.svuint32_t a, const aarch64.svuint32_t b, const aarch64.svuint32_t c, const aarch64.svuint32_t d) nofail keeps
+public aarch64.svuint32x2_t sve_umin_single_x2_nxv4i32(const aarch64.svuint32_t a, const aarch64.svuint32_t b, const aarch64.svuint32_t c) nofail keeps
+public aarch64.svuint32x2_t sve_umin_x2_nxv4i32(const aarch64.svuint32_t a, const aarch64.svuint32_t b, const aarch64.svuint32_t c, const aarch64.svuint32_t d) nofail keeps
+public aarch64.svuint32x2_t sve_urshl_single_x2_nxv4i32(const aarch64.svuint32_t a, const aarch64.svuint32_t b, const aarch64.svuint32_t c) nofail keeps
+public aarch64.svuint32x2_t sve_urshl_x2_nxv4i32(const aarch64.svuint32_t a, const aarch64.svuint32_t b, const aarch64.svuint32_t c, const aarch64.svuint32_t d) nofail keeps
+public aarch64.svuint32x2_t sve_uunpk_x2_nxv4i32(const aarch64.svuint16_t a) nofail keeps
+public aarch64.svuint32x2_t sve_uzp_x2_nxv4i32(const aarch64.svuint32_t a, const aarch64.svuint32_t b) nofail keeps
+public aarch64.svuint32x2_t sve_uzpq_x2_nxv4i32(const aarch64.svuint32_t a, const aarch64.svuint32_t b) nofail keeps
+public aarch64.svuint32x2_t sve_zip_x2_nxv4i32(const aarch64.svuint32_t a, const aarch64.svuint32_t b) nofail keeps
+public aarch64.svuint32x2_t sve_zipq_x2_nxv4i32(const aarch64.svuint32_t a, const aarch64.svuint32_t b) nofail keeps
+public aarch64.svuint32x4_t sve_add_single_x4_nxv4i32(const aarch64.svuint32_t a, const aarch64.svuint32_t b, const aarch64.svuint32_t c, const aarch64.svuint32_t d, const aarch64.svuint32_t e) nofail keeps
+public aarch64.svuint32x4_t sve_fcvtzu_x4_nxv4i32_nxv4f32(const aarch64.svfloat32_t a, const aarch64.svfloat32_t b, const aarch64.svfloat32_t c, const aarch64.svfloat32_t d) nofail keeps
+public aarch64.svuint32x4_t sve_sel_x4_nxv4i32(const aarch64.svcount_t a, const aarch64.svuint32_t b, const aarch64.svuint32_t c, const aarch64.svuint32_t d, const aarch64.svuint32_t e, const aarch64.svuint32_t f, const aarch64.svuint32_t g, const aarch64.svuint32_t h, const aarch64.svuint32_t i) nofail keeps
+public aarch64.svuint32x4_t sve_uclamp_single_x4_nxv4i32(const aarch64.svuint32_t a, const aarch64.svuint32_t b, const aarch64.svuint32_t c, const aarch64.svuint32_t d, const aarch64.svuint32_t e, const aarch64.svuint32_t f) nofail keeps
+public aarch64.svuint32x4_t sve_umax_single_x4_nxv4i32(const aarch64.svuint32_t a, const aarch64.svuint32_t b, const aarch64.svuint32_t c, const aarch64.svuint32_t d, const aarch64.svuint32_t e) nofail keeps
+public aarch64.svuint32x4_t sve_umax_x4_nxv4i32(const aarch64.svuint32_t a, const aarch64.svuint32_t b, const aarch64.svuint32_t c, const aarch64.svuint32_t d, const aarch64.svuint32_t e, const aarch64.svuint32_t f, const aarch64.svuint32_t g, const aarch64.svuint32_t h) nofail keeps
+public aarch64.svuint32x4_t sve_umin_single_x4_nxv4i32(const aarch64.svuint32_t a, const aarch64.svuint32_t b, const aarch64.svuint32_t c, const aarch64.svuint32_t d, const aarch64.svuint32_t e) nofail keeps
+public aarch64.svuint32x4_t sve_umin_x4_nxv4i32(const aarch64.svuint32_t a, const aarch64.svuint32_t b, const aarch64.svuint32_t c, const aarch64.svuint32_t d, const aarch64.svuint32_t e, const aarch64.svuint32_t f, const aarch64.svuint32_t g, const aarch64.svuint32_t h) nofail keeps
+public aarch64.svuint32x4_t sve_urshl_single_x4_nxv4i32(const aarch64.svuint32_t a, const aarch64.svuint32_t b, const aarch64.svuint32_t c, const aarch64.svuint32_t d, const aarch64.svuint32_t e) nofail keeps
+public aarch64.svuint32x4_t sve_urshl_x4_nxv4i32(const aarch64.svuint32_t a, const aarch64.svuint32_t b, const aarch64.svuint32_t c, const aarch64.svuint32_t d, const aarch64.svuint32_t e, const aarch64.svuint32_t f, const aarch64.svuint32_t g, const aarch64.svuint32_t h) nofail keeps
+public aarch64.svuint32x4_t sve_uunpk_x4_nxv4i32(const aarch64.svuint16_t a, const aarch64.svuint16_t b) nofail keeps
+public aarch64.svuint32x4_t sve_uzp_x4_nxv4i32(const aarch64.svuint32_t a, const aarch64.svuint32_t b, const aarch64.svuint32_t c, const aarch64.svuint32_t d) nofail keeps
+public aarch64.svuint32x4_t sve_uzpq_x4_nxv4i32(const aarch64.svuint32_t a, const aarch64.svuint32_t b, const aarch64.svuint32_t c, const aarch64.svuint32_t d) nofail keeps
+public aarch64.svuint32x4_t sve_zip_x4_nxv4i32(const aarch64.svuint32_t a, const aarch64.svuint32_t b, const aarch64.svuint32_t c, const aarch64.svuint32_t d) nofail keeps
+public aarch64.svuint32x4_t sve_zipq_x4_nxv4i32(const aarch64.svuint32_t a, const aarch64.svuint32_t b, const aarch64.svuint32_t c, const aarch64.svuint32_t d) nofail keeps
+public aarch64.svuint64_t sme_read_horiz_nxv2i64(const aarch64.svuint64_t a, const aarch64.svbool_t b, const int c, const uint d) nofail keeps
+public aarch64.svuint64_t sme_read_vert_nxv2i64(const aarch64.svuint64_t a, const aarch64.svbool_t b, const int c, const uint d) nofail keeps
+public aarch64.svuint64_t sme_readq_horiz_nxv2i64(const aarch64.svuint64_t a, const aarch64.svbool_t b, const int c, const uint d) nofail keeps
+public aarch64.svuint64_t sme_readq_vert_nxv2i64(const aarch64.svuint64_t a, const aarch64.svbool_t b, const int c, const uint d) nofail keeps
 public aarch64.svuint64_t sve_adclb_nxv2i64(const aarch64.svuint64_t a, const aarch64.svuint64_t b, const aarch64.svint64_t c) nofail keeps
 public aarch64.svuint64_t sve_adclb_nxv2i64(const aarch64.svuint64_t a, const aarch64.svuint64_t b, const aarch64.svuint64_t c) nofail keeps
 public aarch64.svuint64_t sve_adclt_nxv2i64(const aarch64.svuint64_t a, const aarch64.svuint64_t b, const aarch64.svint64_t c) nofail keeps
@@ -4102,10 +4718,42 @@ public aarch64.svuint64_t sve_zipq1_nxv2i64(const aarch64.svuint64_t a, const aa
 public aarch64.svuint64_t sve_zipq2_nxv2i64(const aarch64.svuint64_t a, const aarch64.svuint64_t b) nofail keeps
 public aarch64.svuint64_t vector_insert_nxv2i64_v2i64(const aarch64.svuint64_t a, const aarch64.uint64x2_t b, const int c) nofail keeps
 public aarch64.svuint64_t vector_reverse_nxv2i64(const aarch64.svuint64_t a) nofail keeps
+public aarch64.svuint64x2_t sve_add_single_x2_nxv2i64(const aarch64.svuint64_t a, const aarch64.svuint64_t b, const aarch64.svuint64_t c) nofail keeps
 public aarch64.svuint64x2_t sve_pmlal_pair_x2(const aarch64.svuint64_t a, const aarch64.svuint64_t b, const aarch64.svuint64_t c, const aarch64.svint64_t d) nofail keeps
 public aarch64.svuint64x2_t sve_pmlal_pair_x2(const aarch64.svuint64_t a, const aarch64.svuint64_t b, const aarch64.svuint64_t c, const aarch64.svuint64_t d) nofail keeps
 public aarch64.svuint64x2_t sve_pmull_pair_x2(const aarch64.svuint64_t a, const aarch64.svint64_t b) nofail keeps
 public aarch64.svuint64x2_t sve_pmull_pair_x2(const aarch64.svuint64_t a, const aarch64.svuint64_t b) nofail keeps
+public aarch64.svuint64x2_t sve_sel_x2_nxv2i64(const aarch64.svcount_t a, const aarch64.svuint64_t b, const aarch64.svuint64_t c, const aarch64.svuint64_t d, const aarch64.svuint64_t e) nofail keeps
+public aarch64.svuint64x2_t sve_uclamp_single_x2_nxv2i64(const aarch64.svuint64_t a, const aarch64.svuint64_t b, const aarch64.svuint64_t c, const aarch64.svuint64_t d) nofail keeps
+public aarch64.svuint64x2_t sve_umax_single_x2_nxv2i64(const aarch64.svuint64_t a, const aarch64.svuint64_t b, const aarch64.svuint64_t c) nofail keeps
+public aarch64.svuint64x2_t sve_umax_x2_nxv2i64(const aarch64.svuint64_t a, const aarch64.svuint64_t b, const aarch64.svuint64_t c, const aarch64.svuint64_t d) nofail keeps
+public aarch64.svuint64x2_t sve_umin_single_x2_nxv2i64(const aarch64.svuint64_t a, const aarch64.svuint64_t b, const aarch64.svuint64_t c) nofail keeps
+public aarch64.svuint64x2_t sve_umin_x2_nxv2i64(const aarch64.svuint64_t a, const aarch64.svuint64_t b, const aarch64.svuint64_t c, const aarch64.svuint64_t d) nofail keeps
+public aarch64.svuint64x2_t sve_urshl_single_x2_nxv2i64(const aarch64.svuint64_t a, const aarch64.svuint64_t b, const aarch64.svuint64_t c) nofail keeps
+public aarch64.svuint64x2_t sve_urshl_x2_nxv2i64(const aarch64.svuint64_t a, const aarch64.svuint64_t b, const aarch64.svuint64_t c, const aarch64.svuint64_t d) nofail keeps
+public aarch64.svuint64x2_t sve_uunpk_x2_nxv2i64(const aarch64.svuint32_t a) nofail keeps
+public aarch64.svuint64x2_t sve_uzp_x2_nxv2i64(const aarch64.svuint64_t a, const aarch64.svuint64_t b) nofail keeps
+public aarch64.svuint64x2_t sve_uzpq_x2_nxv2i64(const aarch64.svuint64_t a, const aarch64.svuint64_t b) nofail keeps
+public aarch64.svuint64x2_t sve_zip_x2_nxv2i64(const aarch64.svuint64_t a, const aarch64.svuint64_t b) nofail keeps
+public aarch64.svuint64x2_t sve_zipq_x2_nxv2i64(const aarch64.svuint64_t a, const aarch64.svuint64_t b) nofail keeps
+public aarch64.svuint64x4_t sve_add_single_x4_nxv2i64(const aarch64.svuint64_t a, const aarch64.svuint64_t b, const aarch64.svuint64_t c, const aarch64.svuint64_t d, const aarch64.svuint64_t e) nofail keeps
+public aarch64.svuint64x4_t sve_sel_x4_nxv2i64(const aarch64.svcount_t a, const aarch64.svuint64_t b, const aarch64.svuint64_t c, const aarch64.svuint64_t d, const aarch64.svuint64_t e, const aarch64.svuint64_t f, const aarch64.svuint64_t g, const aarch64.svuint64_t h, const aarch64.svuint64_t i) nofail keeps
+public aarch64.svuint64x4_t sve_uclamp_single_x4_nxv2i64(const aarch64.svuint64_t a, const aarch64.svuint64_t b, const aarch64.svuint64_t c, const aarch64.svuint64_t d, const aarch64.svuint64_t e, const aarch64.svuint64_t f) nofail keeps
+public aarch64.svuint64x4_t sve_umax_single_x4_nxv2i64(const aarch64.svuint64_t a, const aarch64.svuint64_t b, const aarch64.svuint64_t c, const aarch64.svuint64_t d, const aarch64.svuint64_t e) nofail keeps
+public aarch64.svuint64x4_t sve_umax_x4_nxv2i64(const aarch64.svuint64_t a, const aarch64.svuint64_t b, const aarch64.svuint64_t c, const aarch64.svuint64_t d, const aarch64.svuint64_t e, const aarch64.svuint64_t f, const aarch64.svuint64_t g, const aarch64.svuint64_t h) nofail keeps
+public aarch64.svuint64x4_t sve_umin_single_x4_nxv2i64(const aarch64.svuint64_t a, const aarch64.svuint64_t b, const aarch64.svuint64_t c, const aarch64.svuint64_t d, const aarch64.svuint64_t e) nofail keeps
+public aarch64.svuint64x4_t sve_umin_x4_nxv2i64(const aarch64.svuint64_t a, const aarch64.svuint64_t b, const aarch64.svuint64_t c, const aarch64.svuint64_t d, const aarch64.svuint64_t e, const aarch64.svuint64_t f, const aarch64.svuint64_t g, const aarch64.svuint64_t h) nofail keeps
+public aarch64.svuint64x4_t sve_urshl_single_x4_nxv2i64(const aarch64.svuint64_t a, const aarch64.svuint64_t b, const aarch64.svuint64_t c, const aarch64.svuint64_t d, const aarch64.svuint64_t e) nofail keeps
+public aarch64.svuint64x4_t sve_urshl_x4_nxv2i64(const aarch64.svuint64_t a, const aarch64.svuint64_t b, const aarch64.svuint64_t c, const aarch64.svuint64_t d, const aarch64.svuint64_t e, const aarch64.svuint64_t f, const aarch64.svuint64_t g, const aarch64.svuint64_t h) nofail keeps
+public aarch64.svuint64x4_t sve_uunpk_x4_nxv2i64(const aarch64.svuint32_t a, const aarch64.svuint32_t b) nofail keeps
+public aarch64.svuint64x4_t sve_uzp_x4_nxv2i64(const aarch64.svuint64_t a, const aarch64.svuint64_t b, const aarch64.svuint64_t c, const aarch64.svuint64_t d) nofail keeps
+public aarch64.svuint64x4_t sve_uzpq_x4_nxv2i64(const aarch64.svuint64_t a, const aarch64.svuint64_t b, const aarch64.svuint64_t c, const aarch64.svuint64_t d) nofail keeps
+public aarch64.svuint64x4_t sve_zip_x4_nxv2i64(const aarch64.svuint64_t a, const aarch64.svuint64_t b, const aarch64.svuint64_t c, const aarch64.svuint64_t d) nofail keeps
+public aarch64.svuint64x4_t sve_zipq_x4_nxv2i64(const aarch64.svuint64_t a, const aarch64.svuint64_t b, const aarch64.svuint64_t c, const aarch64.svuint64_t d) nofail keeps
+public aarch64.svuint8_t sme_read_horiz_nxv16i8(const aarch64.svuint8_t a, const aarch64.svbool_t b, const int c, const uint d) nofail keeps
+public aarch64.svuint8_t sme_read_vert_nxv16i8(const aarch64.svuint8_t a, const aarch64.svbool_t b, const int c, const uint d) nofail keeps
+public aarch64.svuint8_t sme_readq_horiz_nxv16i8(const aarch64.svuint8_t a, const aarch64.svbool_t b, const int c, const uint d) nofail keeps
+public aarch64.svuint8_t sme_readq_vert_nxv16i8(const aarch64.svuint8_t a, const aarch64.svbool_t b, const int c, const uint d) nofail keeps
 public aarch64.svuint8_t sve_add_nxv16i8(const aarch64.svbool_t a, const aarch64.svint8_t b, const aarch64.svuint8_t c) nofail keeps
 public aarch64.svuint8_t sve_add_nxv16i8(const aarch64.svbool_t a, const aarch64.svuint8_t b, const aarch64.svint8_t c) nofail keeps
 public aarch64.svuint8_t sve_add_nxv16i8(const aarch64.svbool_t a, const aarch64.svuint8_t b, const aarch64.svuint8_t c) nofail keeps
@@ -4258,6 +4906,10 @@ public aarch64.svuint8_t sve_shrnb_nxv8i16(const aarch64.svuint16_t a, const int
 public aarch64.svuint8_t sve_shrnt_nxv8i16(const aarch64.svuint8_t a, const aarch64.svuint16_t b, const int c) nofail keeps
 public aarch64.svuint8_t sve_sli_nxv16i8(const aarch64.svuint8_t a, const aarch64.svuint8_t b, const int c) nofail keeps
 public aarch64.svuint8_t sve_splice_nxv16i8(const aarch64.svbool_t a, const aarch64.svuint8_t b, const aarch64.svuint8_t c) nofail keeps
+public aarch64.svuint8_t sve_sqcvtu_x4_nxv4i32(const aarch64.svint32_t a, const aarch64.svint32_t b, const aarch64.svint32_t c, const aarch64.svint32_t d) nofail keeps
+public aarch64.svuint8_t sve_sqcvtun_x4_nxv4i32(const aarch64.svint32_t a, const aarch64.svint32_t b, const aarch64.svint32_t c, const aarch64.svint32_t d) nofail keeps
+public aarch64.svuint8_t sve_sqrshru_x4_nxv4i32(const aarch64.svint32_t a, const aarch64.svint32_t b, const aarch64.svint32_t c, const aarch64.svint32_t d, const int e) nofail keeps
+public aarch64.svuint8_t sve_sqrshrun_x4_nxv4i32(const aarch64.svint32_t a, const aarch64.svint32_t b, const aarch64.svint32_t c, const aarch64.svint32_t d, const int e) nofail keeps
 public aarch64.svuint8_t sve_sqrshrunb_nxv8i16(const aarch64.svint16_t a, const int b) nofail keeps
 public aarch64.svuint8_t sve_sqrshrunt_nxv8i16(const aarch64.svuint8_t a, const aarch64.svint16_t b, const int c) nofail keeps
 public aarch64.svuint8_t sve_sqshlu_nxv16i8(const aarch64.svbool_t a, const aarch64.svint8_t b, const int c) nofail keeps
@@ -4339,9 +4991,13 @@ public aarch64.svuint8_t sve_uqadd_nxv16i8(const aarch64.svbool_t a, const aarch
 public aarch64.svuint8_t sve_uqadd_nxv16i8(const aarch64.svbool_t a, const aarch64.svuint8_t b, const aarch64.svuint8_t c) nofail keeps
 public aarch64.svuint8_t sve_uqadd_x_nxv16i8(const aarch64.svuint8_t a, const aarch64.svint8_t b) nofail keeps
 public aarch64.svuint8_t sve_uqadd_x_nxv16i8(const aarch64.svuint8_t a, const aarch64.svuint8_t b) nofail keeps
+public aarch64.svuint8_t sve_uqcvt_x4_nxv4i32(const aarch64.svuint32_t a, const aarch64.svuint32_t b, const aarch64.svuint32_t c, const aarch64.svuint32_t d) nofail keeps
+public aarch64.svuint8_t sve_uqcvtn_x4_nxv4i32(const aarch64.svuint32_t a, const aarch64.svuint32_t b, const aarch64.svuint32_t c, const aarch64.svuint32_t d) nofail keeps
 public aarch64.svuint8_t sve_uqrshl_nxv16i8(const aarch64.svbool_t a, const aarch64.svint8_t b, const aarch64.svint8_t c) nofail keeps
 public aarch64.svuint8_t sve_uqrshl_nxv16i8(const aarch64.svbool_t a, const aarch64.svuint8_t b, const aarch64.svint8_t c) nofail keeps
 public aarch64.svuint8_t sve_uqrshl_u_nxv16i8(const aarch64.svbool_t a, const aarch64.svuint8_t b, const aarch64.svint8_t c) nofail keeps
+public aarch64.svuint8_t sve_uqrshr_x4_nxv4i32(const aarch64.svuint32_t a, const aarch64.svuint32_t b, const aarch64.svuint32_t c, const aarch64.svuint32_t d, const int e) nofail keeps
+public aarch64.svuint8_t sve_uqrshrn_x4_nxv4i32(const aarch64.svuint32_t a, const aarch64.svuint32_t b, const aarch64.svuint32_t c, const aarch64.svuint32_t d, const int e) nofail keeps
 public aarch64.svuint8_t sve_uqrshrnb_nxv8i16(const aarch64.svuint16_t a, const int b) nofail keeps
 public aarch64.svuint8_t sve_uqrshrnt_nxv8i16(const aarch64.svuint8_t a, const aarch64.svuint16_t b, const int c) nofail keeps
 public aarch64.svuint8_t sve_uqshl_nxv16i8(const aarch64.svbool_t a, const aarch64.svint8_t b, const aarch64.svint8_t c) nofail keeps
@@ -4392,14 +5048,40 @@ public aarch64.svuint8_t sve_zipq1_nxv16i8(const aarch64.svuint8_t a, const aarc
 public aarch64.svuint8_t sve_zipq2_nxv16i8(const aarch64.svuint8_t a, const aarch64.svuint8_t b) nofail keeps
 public aarch64.svuint8_t vector_insert_nxv16i8_v16i8(const aarch64.svuint8_t a, const aarch64.uint8x16_t b, const int c) nofail keeps
 public aarch64.svuint8_t vector_reverse_nxv16i8(const aarch64.svuint8_t a) nofail keeps
+public aarch64.svuint8x2_t sve_add_single_x2_nxv16i8(const aarch64.svuint8_t a, const aarch64.svuint8_t b, const aarch64.svuint8_t c) nofail keeps
 public aarch64.svuint8x2_t sve_aesd_lane_x2(const aarch64.svuint8_t a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const int d) nofail keeps
 public aarch64.svuint8x2_t sve_aesdimc_lane_x2(const aarch64.svuint8_t a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const int d) nofail keeps
 public aarch64.svuint8x2_t sve_aese_lane_x2(const aarch64.svuint8_t a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const int d) nofail keeps
 public aarch64.svuint8x2_t sve_aesemc_lane_x2(const aarch64.svuint8_t a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const int d) nofail keeps
+public aarch64.svuint8x2_t sve_sel_x2_nxv16i8(const aarch64.svcount_t a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const aarch64.svuint8_t d, const aarch64.svuint8_t e) nofail keeps
+public aarch64.svuint8x2_t sve_uclamp_single_x2_nxv16i8(const aarch64.svuint8_t a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const aarch64.svuint8_t d) nofail keeps
+public aarch64.svuint8x2_t sve_umax_single_x2_nxv16i8(const aarch64.svuint8_t a, const aarch64.svuint8_t b, const aarch64.svuint8_t c) nofail keeps
+public aarch64.svuint8x2_t sve_umax_x2_nxv16i8(const aarch64.svuint8_t a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const aarch64.svuint8_t d) nofail keeps
+public aarch64.svuint8x2_t sve_umin_single_x2_nxv16i8(const aarch64.svuint8_t a, const aarch64.svuint8_t b, const aarch64.svuint8_t c) nofail keeps
+public aarch64.svuint8x2_t sve_umin_x2_nxv16i8(const aarch64.svuint8_t a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const aarch64.svuint8_t d) nofail keeps
+public aarch64.svuint8x2_t sve_urshl_single_x2_nxv16i8(const aarch64.svuint8_t a, const aarch64.svuint8_t b, const aarch64.svuint8_t c) nofail keeps
+public aarch64.svuint8x2_t sve_urshl_x2_nxv16i8(const aarch64.svuint8_t a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const aarch64.svuint8_t d) nofail keeps
+public aarch64.svuint8x2_t sve_uzp_x2_nxv16i8(const aarch64.svuint8_t a, const aarch64.svuint8_t b) nofail keeps
+public aarch64.svuint8x2_t sve_uzpq_x2_nxv16i8(const aarch64.svuint8_t a, const aarch64.svuint8_t b) nofail keeps
+public aarch64.svuint8x2_t sve_zip_x2_nxv16i8(const aarch64.svuint8_t a, const aarch64.svuint8_t b) nofail keeps
+public aarch64.svuint8x2_t sve_zipq_x2_nxv16i8(const aarch64.svuint8_t a, const aarch64.svuint8_t b) nofail keeps
+public aarch64.svuint8x4_t sve_add_single_x4_nxv16i8(const aarch64.svuint8_t a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const aarch64.svuint8_t d, const aarch64.svuint8_t e) nofail keeps
 public aarch64.svuint8x4_t sve_aesd_lane_x4(const aarch64.svuint8_t a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const aarch64.svuint8_t d, const aarch64.svuint8_t e, const int f) nofail keeps
 public aarch64.svuint8x4_t sve_aesdimc_lane_x4(const aarch64.svuint8_t a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const aarch64.svuint8_t d, const aarch64.svuint8_t e, const int f) nofail keeps
 public aarch64.svuint8x4_t sve_aese_lane_x4(const aarch64.svuint8_t a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const aarch64.svuint8_t d, const aarch64.svuint8_t e, const int f) nofail keeps
 public aarch64.svuint8x4_t sve_aesemc_lane_x4(const aarch64.svuint8_t a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const aarch64.svuint8_t d, const aarch64.svuint8_t e, const int f) nofail keeps
+public aarch64.svuint8x4_t sve_sel_x4_nxv16i8(const aarch64.svcount_t a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const aarch64.svuint8_t d, const aarch64.svuint8_t e, const aarch64.svuint8_t f, const aarch64.svuint8_t g, const aarch64.svuint8_t h, const aarch64.svuint8_t i) nofail keeps
+public aarch64.svuint8x4_t sve_uclamp_single_x4_nxv16i8(const aarch64.svuint8_t a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const aarch64.svuint8_t d, const aarch64.svuint8_t e, const aarch64.svuint8_t f) nofail keeps
+public aarch64.svuint8x4_t sve_umax_single_x4_nxv16i8(const aarch64.svuint8_t a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const aarch64.svuint8_t d, const aarch64.svuint8_t e) nofail keeps
+public aarch64.svuint8x4_t sve_umax_x4_nxv16i8(const aarch64.svuint8_t a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const aarch64.svuint8_t d, const aarch64.svuint8_t e, const aarch64.svuint8_t f, const aarch64.svuint8_t g, const aarch64.svuint8_t h) nofail keeps
+public aarch64.svuint8x4_t sve_umin_single_x4_nxv16i8(const aarch64.svuint8_t a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const aarch64.svuint8_t d, const aarch64.svuint8_t e) nofail keeps
+public aarch64.svuint8x4_t sve_umin_x4_nxv16i8(const aarch64.svuint8_t a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const aarch64.svuint8_t d, const aarch64.svuint8_t e, const aarch64.svuint8_t f, const aarch64.svuint8_t g, const aarch64.svuint8_t h) nofail keeps
+public aarch64.svuint8x4_t sve_urshl_single_x4_nxv16i8(const aarch64.svuint8_t a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const aarch64.svuint8_t d, const aarch64.svuint8_t e) nofail keeps
+public aarch64.svuint8x4_t sve_urshl_x4_nxv16i8(const aarch64.svuint8_t a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const aarch64.svuint8_t d, const aarch64.svuint8_t e, const aarch64.svuint8_t f, const aarch64.svuint8_t g, const aarch64.svuint8_t h) nofail keeps
+public aarch64.svuint8x4_t sve_uzp_x4_nxv16i8(const aarch64.svuint8_t a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const aarch64.svuint8_t d) nofail keeps
+public aarch64.svuint8x4_t sve_uzpq_x4_nxv16i8(const aarch64.svuint8_t a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const aarch64.svuint8_t d) nofail keeps
+public aarch64.svuint8x4_t sve_zip_x4_nxv16i8(const aarch64.svuint8_t a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const aarch64.svuint8_t d) nofail keeps
+public aarch64.svuint8x4_t sve_zipq_x4_nxv16i8(const aarch64.svuint8_t a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const aarch64.svuint8_t d) nofail keeps
 public aarch64.uint16x4_t neon_facge_v4i16_v4f16(const aarch64.float16x4_t a, const aarch64.float16x4_t b) nofail keeps
 public aarch64.uint16x4_t neon_facgt_v4i16_v4f16(const aarch64.float16x4_t a, const aarch64.float16x4_t b) nofail keeps
 public aarch64.uint16x4_t neon_fcvtau_v4i16_v4f16(const aarch64.float16x4_t a) nofail keeps
@@ -5331,9 +6013,761 @@ public void neon_st4lane_v8i8(const aarch64.uint8x8_t a, const aarch64.uint8x8_t
 public void prefetch(const pointer a, const int b, const int c, const int d, const int e) nofail keeps
 public void range_prefetch(const pointer a, const int b, const int c, const ulong d) nofail keeps
 public void set_fpmr(const ulong a) nofail keeps
+public void sme_add_write_single_za_vg1x2_nxv2i64(const uint a, const aarch64.svint64_t b, const aarch64.svint64_t c, const aarch64.svint64_t d) nofail keeps
+public void sme_add_write_single_za_vg1x2_nxv2i64(const uint a, const aarch64.svuint64_t b, const aarch64.svuint64_t c, const aarch64.svuint64_t d) nofail keeps
+public void sme_add_write_single_za_vg1x2_nxv4i32(const uint a, const aarch64.svint32_t b, const aarch64.svint32_t c, const aarch64.svint32_t d) nofail keeps
+public void sme_add_write_single_za_vg1x2_nxv4i32(const uint a, const aarch64.svuint32_t b, const aarch64.svuint32_t c, const aarch64.svuint32_t d) nofail keeps
+public void sme_add_write_single_za_vg1x4_nxv2i64(const uint a, const aarch64.svint64_t b, const aarch64.svint64_t c, const aarch64.svint64_t d, const aarch64.svint64_t e, const aarch64.svint64_t f) nofail keeps
+public void sme_add_write_single_za_vg1x4_nxv2i64(const uint a, const aarch64.svuint64_t b, const aarch64.svuint64_t c, const aarch64.svuint64_t d, const aarch64.svuint64_t e, const aarch64.svuint64_t f) nofail keeps
+public void sme_add_write_single_za_vg1x4_nxv4i32(const uint a, const aarch64.svint32_t b, const aarch64.svint32_t c, const aarch64.svint32_t d, const aarch64.svint32_t e, const aarch64.svint32_t f) nofail keeps
+public void sme_add_write_single_za_vg1x4_nxv4i32(const uint a, const aarch64.svuint32_t b, const aarch64.svuint32_t c, const aarch64.svuint32_t d, const aarch64.svuint32_t e, const aarch64.svuint32_t f) nofail keeps
+public void sme_add_write_za_vg1x2_nxv2i64(const uint a, const aarch64.svint64_t b, const aarch64.svint64_t c, const aarch64.svint64_t d, const aarch64.svint64_t e) nofail keeps
+public void sme_add_write_za_vg1x2_nxv2i64(const uint a, const aarch64.svuint64_t b, const aarch64.svuint64_t c, const aarch64.svuint64_t d, const aarch64.svuint64_t e) nofail keeps
+public void sme_add_write_za_vg1x2_nxv4i32(const uint a, const aarch64.svint32_t b, const aarch64.svint32_t c, const aarch64.svint32_t d, const aarch64.svint32_t e) nofail keeps
+public void sme_add_write_za_vg1x2_nxv4i32(const uint a, const aarch64.svuint32_t b, const aarch64.svuint32_t c, const aarch64.svuint32_t d, const aarch64.svuint32_t e) nofail keeps
+public void sme_add_write_za_vg1x4_nxv2i64(const uint a, const aarch64.svint64_t b, const aarch64.svint64_t c, const aarch64.svint64_t d, const aarch64.svint64_t e, const aarch64.svint64_t f, const aarch64.svint64_t g, const aarch64.svint64_t h, const aarch64.svint64_t i) nofail keeps
+public void sme_add_write_za_vg1x4_nxv2i64(const uint a, const aarch64.svuint64_t b, const aarch64.svuint64_t c, const aarch64.svuint64_t d, const aarch64.svuint64_t e, const aarch64.svuint64_t f, const aarch64.svuint64_t g, const aarch64.svuint64_t h, const aarch64.svuint64_t i) nofail keeps
+public void sme_add_write_za_vg1x4_nxv4i32(const uint a, const aarch64.svint32_t b, const aarch64.svint32_t c, const aarch64.svint32_t d, const aarch64.svint32_t e, const aarch64.svint32_t f, const aarch64.svint32_t g, const aarch64.svint32_t h, const aarch64.svint32_t i) nofail keeps
+public void sme_add_write_za_vg1x4_nxv4i32(const uint a, const aarch64.svuint32_t b, const aarch64.svuint32_t c, const aarch64.svuint32_t d, const aarch64.svuint32_t e, const aarch64.svuint32_t f, const aarch64.svuint32_t g, const aarch64.svuint32_t h, const aarch64.svuint32_t i) nofail keeps
+public void sme_add_za16_vg1x2_nxv8bf16(const uint a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c) nofail keeps
+public void sme_add_za16_vg1x2_nxv8f16(const uint a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c) nofail keeps
+public void sme_add_za16_vg1x4_nxv8bf16(const uint a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d, const aarch64.svbfloat16_t e) nofail keeps
+public void sme_add_za16_vg1x4_nxv8f16(const uint a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d, const aarch64.svfloat16_t e) nofail keeps
+public void sme_add_za32_vg1x2_nxv4f32(const uint a, const aarch64.svfloat32_t b, const aarch64.svfloat32_t c) nofail keeps
+public void sme_add_za32_vg1x2_nxv4i32(const uint a, const aarch64.svint32_t b, const aarch64.svint32_t c) nofail keeps
+public void sme_add_za32_vg1x2_nxv4i32(const uint a, const aarch64.svuint32_t b, const aarch64.svuint32_t c) nofail keeps
+public void sme_add_za32_vg1x4_nxv4f32(const uint a, const aarch64.svfloat32_t b, const aarch64.svfloat32_t c, const aarch64.svfloat32_t d, const aarch64.svfloat32_t e) nofail keeps
+public void sme_add_za32_vg1x4_nxv4i32(const uint a, const aarch64.svint32_t b, const aarch64.svint32_t c, const aarch64.svint32_t d, const aarch64.svint32_t e) nofail keeps
+public void sme_add_za32_vg1x4_nxv4i32(const uint a, const aarch64.svuint32_t b, const aarch64.svuint32_t c, const aarch64.svuint32_t d, const aarch64.svuint32_t e) nofail keeps
+public void sme_add_za64_vg1x2_nxv2f64(const uint a, const aarch64.svfloat64_t b, const aarch64.svfloat64_t c) nofail keeps
+public void sme_add_za64_vg1x2_nxv2i64(const uint a, const aarch64.svint64_t b, const aarch64.svint64_t c) nofail keeps
+public void sme_add_za64_vg1x2_nxv2i64(const uint a, const aarch64.svuint64_t b, const aarch64.svuint64_t c) nofail keeps
+public void sme_add_za64_vg1x4_nxv2f64(const uint a, const aarch64.svfloat64_t b, const aarch64.svfloat64_t c, const aarch64.svfloat64_t d, const aarch64.svfloat64_t e) nofail keeps
+public void sme_add_za64_vg1x4_nxv2i64(const uint a, const aarch64.svint64_t b, const aarch64.svint64_t c, const aarch64.svint64_t d, const aarch64.svint64_t e) nofail keeps
+public void sme_add_za64_vg1x4_nxv2i64(const uint a, const aarch64.svuint64_t b, const aarch64.svuint64_t c, const aarch64.svuint64_t d, const aarch64.svuint64_t e) nofail keeps
+public void sme_addha_nxv2i64(const int a, const aarch64.svbool_t b, const aarch64.svbool_t c, const aarch64.svint64_t d) nofail keeps
+public void sme_addha_nxv2i64(const int a, const aarch64.svbool_t b, const aarch64.svbool_t c, const aarch64.svuint64_t d) nofail keeps
+public void sme_addha_nxv4i32(const int a, const aarch64.svbool_t b, const aarch64.svbool_t c, const aarch64.svint32_t d) nofail keeps
+public void sme_addha_nxv4i32(const int a, const aarch64.svbool_t b, const aarch64.svbool_t c, const aarch64.svuint32_t d) nofail keeps
+public void sme_addva_nxv2i64(const int a, const aarch64.svbool_t b, const aarch64.svbool_t c, const aarch64.svint64_t d) nofail keeps
+public void sme_addva_nxv2i64(const int a, const aarch64.svbool_t b, const aarch64.svbool_t c, const aarch64.svuint64_t d) nofail keeps
+public void sme_addva_nxv4i32(const int a, const aarch64.svbool_t b, const aarch64.svbool_t c, const aarch64.svint32_t d) nofail keeps
+public void sme_addva_nxv4i32(const int a, const aarch64.svbool_t b, const aarch64.svbool_t c, const aarch64.svuint32_t d) nofail keeps
+public void sme_bmopa_za32_nxv4i32(const int a, const aarch64.svbool_t b, const aarch64.svbool_t c, const aarch64.svint32_t d, const aarch64.svint32_t e) nofail keeps
+public void sme_bmopa_za32_nxv4i32(const int a, const aarch64.svbool_t b, const aarch64.svbool_t c, const aarch64.svuint32_t d, const aarch64.svuint32_t e) nofail keeps
+public void sme_bmops_za32_nxv4i32(const int a, const aarch64.svbool_t b, const aarch64.svbool_t c, const aarch64.svint32_t d, const aarch64.svint32_t e) nofail keeps
+public void sme_bmops_za32_nxv4i32(const int a, const aarch64.svbool_t b, const aarch64.svbool_t c, const aarch64.svuint32_t d, const aarch64.svuint32_t e) nofail keeps
+public void sme_fdot_lane_za32_vg1x2_nxv8bf16(const uint a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d, const int e) nofail keeps
+public void sme_fdot_lane_za32_vg1x2_nxv8f16(const uint a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d, const int e) nofail keeps
+public void sme_fdot_lane_za32_vg1x4_nxv8bf16(const uint a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d, const aarch64.svbfloat16_t e, const aarch64.svbfloat16_t f, const int g) nofail keeps
+public void sme_fdot_lane_za32_vg1x4_nxv8f16(const uint a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d, const aarch64.svfloat16_t e, const aarch64.svfloat16_t f, const int g) nofail keeps
+public void sme_fdot_single_za32_vg1x2_nxv8bf16(const uint a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d) nofail keeps
+public void sme_fdot_single_za32_vg1x2_nxv8f16(const uint a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d) nofail keeps
+public void sme_fdot_single_za32_vg1x4_nxv8bf16(const uint a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d, const aarch64.svbfloat16_t e, const aarch64.svbfloat16_t f) nofail keeps
+public void sme_fdot_single_za32_vg1x4_nxv8f16(const uint a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d, const aarch64.svfloat16_t e, const aarch64.svfloat16_t f) nofail keeps
+public void sme_fdot_za32_vg1x2_nxv8bf16(const uint a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d, const aarch64.svbfloat16_t e) nofail keeps
+public void sme_fdot_za32_vg1x2_nxv8f16(const uint a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d, const aarch64.svfloat16_t e) nofail keeps
+public void sme_fdot_za32_vg1x4_nxv8bf16(const uint a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d, const aarch64.svbfloat16_t e, const aarch64.svbfloat16_t f, const aarch64.svbfloat16_t g, const aarch64.svbfloat16_t h, const aarch64.svbfloat16_t i) nofail keeps
+public void sme_fdot_za32_vg1x4_nxv8f16(const uint a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d, const aarch64.svfloat16_t e, const aarch64.svfloat16_t f, const aarch64.svfloat16_t g, const aarch64.svfloat16_t h, const aarch64.svfloat16_t i) nofail keeps
+public void sme_fmla_lane_vg1x2_nxv2f64(const uint a, const aarch64.svfloat64_t b, const aarch64.svfloat64_t c, const aarch64.svfloat64_t d, const int e) nofail keeps
+public void sme_fmla_lane_vg1x2_nxv4f32(const uint a, const aarch64.svfloat32_t b, const aarch64.svfloat32_t c, const aarch64.svfloat32_t d, const int e) nofail keeps
+public void sme_fmla_lane_vg1x2_nxv8bf16(const uint a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d, const int e) nofail keeps
+public void sme_fmla_lane_vg1x2_nxv8f16(const uint a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d, const int e) nofail keeps
+public void sme_fmla_lane_vg1x4_nxv2f64(const uint a, const aarch64.svfloat64_t b, const aarch64.svfloat64_t c, const aarch64.svfloat64_t d, const aarch64.svfloat64_t e, const aarch64.svfloat64_t f, const int g) nofail keeps
+public void sme_fmla_lane_vg1x4_nxv4f32(const uint a, const aarch64.svfloat32_t b, const aarch64.svfloat32_t c, const aarch64.svfloat32_t d, const aarch64.svfloat32_t e, const aarch64.svfloat32_t f, const int g) nofail keeps
+public void sme_fmla_lane_vg1x4_nxv8bf16(const uint a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d, const aarch64.svbfloat16_t e, const aarch64.svbfloat16_t f, const int g) nofail keeps
+public void sme_fmla_lane_vg1x4_nxv8f16(const uint a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d, const aarch64.svfloat16_t e, const aarch64.svfloat16_t f, const int g) nofail keeps
+public void sme_fmla_single_vg1x2_nxv2f64(const uint a, const aarch64.svfloat64_t b, const aarch64.svfloat64_t c, const aarch64.svfloat64_t d) nofail keeps
+public void sme_fmla_single_vg1x2_nxv4f32(const uint a, const aarch64.svfloat32_t b, const aarch64.svfloat32_t c, const aarch64.svfloat32_t d) nofail keeps
+public void sme_fmla_single_vg1x2_nxv8bf16(const uint a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d) nofail keeps
+public void sme_fmla_single_vg1x2_nxv8f16(const uint a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d) nofail keeps
+public void sme_fmla_single_vg1x4_nxv2f64(const uint a, const aarch64.svfloat64_t b, const aarch64.svfloat64_t c, const aarch64.svfloat64_t d, const aarch64.svfloat64_t e, const aarch64.svfloat64_t f) nofail keeps
+public void sme_fmla_single_vg1x4_nxv4f32(const uint a, const aarch64.svfloat32_t b, const aarch64.svfloat32_t c, const aarch64.svfloat32_t d, const aarch64.svfloat32_t e, const aarch64.svfloat32_t f) nofail keeps
+public void sme_fmla_single_vg1x4_nxv8bf16(const uint a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d, const aarch64.svbfloat16_t e, const aarch64.svbfloat16_t f) nofail keeps
+public void sme_fmla_single_vg1x4_nxv8f16(const uint a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d, const aarch64.svfloat16_t e, const aarch64.svfloat16_t f) nofail keeps
+public void sme_fmla_vg1x2_nxv2f64(const uint a, const aarch64.svfloat64_t b, const aarch64.svfloat64_t c, const aarch64.svfloat64_t d, const aarch64.svfloat64_t e) nofail keeps
+public void sme_fmla_vg1x2_nxv4f32(const uint a, const aarch64.svfloat32_t b, const aarch64.svfloat32_t c, const aarch64.svfloat32_t d, const aarch64.svfloat32_t e) nofail keeps
+public void sme_fmla_vg1x2_nxv8bf16(const uint a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d, const aarch64.svbfloat16_t e) nofail keeps
+public void sme_fmla_vg1x2_nxv8f16(const uint a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d, const aarch64.svfloat16_t e) nofail keeps
+public void sme_fmla_vg1x4_nxv2f64(const uint a, const aarch64.svfloat64_t b, const aarch64.svfloat64_t c, const aarch64.svfloat64_t d, const aarch64.svfloat64_t e, const aarch64.svfloat64_t f, const aarch64.svfloat64_t g, const aarch64.svfloat64_t h, const aarch64.svfloat64_t i) nofail keeps
+public void sme_fmla_vg1x4_nxv4f32(const uint a, const aarch64.svfloat32_t b, const aarch64.svfloat32_t c, const aarch64.svfloat32_t d, const aarch64.svfloat32_t e, const aarch64.svfloat32_t f, const aarch64.svfloat32_t g, const aarch64.svfloat32_t h, const aarch64.svfloat32_t i) nofail keeps
+public void sme_fmla_vg1x4_nxv8bf16(const uint a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d, const aarch64.svbfloat16_t e, const aarch64.svbfloat16_t f, const aarch64.svbfloat16_t g, const aarch64.svbfloat16_t h, const aarch64.svbfloat16_t i) nofail keeps
+public void sme_fmla_vg1x4_nxv8f16(const uint a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d, const aarch64.svfloat16_t e, const aarch64.svfloat16_t f, const aarch64.svfloat16_t g, const aarch64.svfloat16_t h, const aarch64.svfloat16_t i) nofail keeps
+public void sme_fmlal_lane_vg2x1_nxv8bf16(const uint a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const int d) nofail keeps
+public void sme_fmlal_lane_vg2x1_nxv8f16(const uint a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const int d) nofail keeps
+public void sme_fmlal_lane_vg2x2_nxv8bf16(const uint a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d, const int e) nofail keeps
+public void sme_fmlal_lane_vg2x2_nxv8f16(const uint a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d, const int e) nofail keeps
+public void sme_fmlal_lane_vg2x4_nxv8bf16(const uint a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d, const aarch64.svbfloat16_t e, const aarch64.svbfloat16_t f, const int g) nofail keeps
+public void sme_fmlal_lane_vg2x4_nxv8f16(const uint a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d, const aarch64.svfloat16_t e, const aarch64.svfloat16_t f, const int g) nofail keeps
+public void sme_fmlal_single_vg2x1_nxv8bf16(const uint a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c) nofail keeps
+public void sme_fmlal_single_vg2x1_nxv8f16(const uint a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c) nofail keeps
+public void sme_fmlal_single_vg2x2_nxv8bf16(const uint a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d) nofail keeps
+public void sme_fmlal_single_vg2x2_nxv8f16(const uint a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d) nofail keeps
+public void sme_fmlal_single_vg2x4_nxv8bf16(const uint a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d, const aarch64.svbfloat16_t e, const aarch64.svbfloat16_t f) nofail keeps
+public void sme_fmlal_single_vg2x4_nxv8f16(const uint a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d, const aarch64.svfloat16_t e, const aarch64.svfloat16_t f) nofail keeps
+public void sme_fmlal_vg2x2_nxv8bf16(const uint a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d, const aarch64.svbfloat16_t e) nofail keeps
+public void sme_fmlal_vg2x2_nxv8f16(const uint a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d, const aarch64.svfloat16_t e) nofail keeps
+public void sme_fmlal_vg2x4_nxv8bf16(const uint a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d, const aarch64.svbfloat16_t e, const aarch64.svbfloat16_t f, const aarch64.svbfloat16_t g, const aarch64.svbfloat16_t h, const aarch64.svbfloat16_t i) nofail keeps
+public void sme_fmlal_vg2x4_nxv8f16(const uint a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d, const aarch64.svfloat16_t e, const aarch64.svfloat16_t f, const aarch64.svfloat16_t g, const aarch64.svfloat16_t h, const aarch64.svfloat16_t i) nofail keeps
+public void sme_fmls_lane_vg1x2_nxv2f64(const uint a, const aarch64.svfloat64_t b, const aarch64.svfloat64_t c, const aarch64.svfloat64_t d, const int e) nofail keeps
+public void sme_fmls_lane_vg1x2_nxv4f32(const uint a, const aarch64.svfloat32_t b, const aarch64.svfloat32_t c, const aarch64.svfloat32_t d, const int e) nofail keeps
+public void sme_fmls_lane_vg1x2_nxv8bf16(const uint a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d, const int e) nofail keeps
+public void sme_fmls_lane_vg1x2_nxv8f16(const uint a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d, const int e) nofail keeps
+public void sme_fmls_lane_vg1x4_nxv2f64(const uint a, const aarch64.svfloat64_t b, const aarch64.svfloat64_t c, const aarch64.svfloat64_t d, const aarch64.svfloat64_t e, const aarch64.svfloat64_t f, const int g) nofail keeps
+public void sme_fmls_lane_vg1x4_nxv4f32(const uint a, const aarch64.svfloat32_t b, const aarch64.svfloat32_t c, const aarch64.svfloat32_t d, const aarch64.svfloat32_t e, const aarch64.svfloat32_t f, const int g) nofail keeps
+public void sme_fmls_lane_vg1x4_nxv8bf16(const uint a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d, const aarch64.svbfloat16_t e, const aarch64.svbfloat16_t f, const int g) nofail keeps
+public void sme_fmls_lane_vg1x4_nxv8f16(const uint a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d, const aarch64.svfloat16_t e, const aarch64.svfloat16_t f, const int g) nofail keeps
+public void sme_fmls_single_vg1x2_nxv2f64(const uint a, const aarch64.svfloat64_t b, const aarch64.svfloat64_t c, const aarch64.svfloat64_t d) nofail keeps
+public void sme_fmls_single_vg1x2_nxv4f32(const uint a, const aarch64.svfloat32_t b, const aarch64.svfloat32_t c, const aarch64.svfloat32_t d) nofail keeps
+public void sme_fmls_single_vg1x2_nxv8bf16(const uint a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d) nofail keeps
+public void sme_fmls_single_vg1x2_nxv8f16(const uint a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d) nofail keeps
+public void sme_fmls_single_vg1x4_nxv2f64(const uint a, const aarch64.svfloat64_t b, const aarch64.svfloat64_t c, const aarch64.svfloat64_t d, const aarch64.svfloat64_t e, const aarch64.svfloat64_t f) nofail keeps
+public void sme_fmls_single_vg1x4_nxv4f32(const uint a, const aarch64.svfloat32_t b, const aarch64.svfloat32_t c, const aarch64.svfloat32_t d, const aarch64.svfloat32_t e, const aarch64.svfloat32_t f) nofail keeps
+public void sme_fmls_single_vg1x4_nxv8bf16(const uint a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d, const aarch64.svbfloat16_t e, const aarch64.svbfloat16_t f) nofail keeps
+public void sme_fmls_single_vg1x4_nxv8f16(const uint a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d, const aarch64.svfloat16_t e, const aarch64.svfloat16_t f) nofail keeps
+public void sme_fmls_vg1x2_nxv2f64(const uint a, const aarch64.svfloat64_t b, const aarch64.svfloat64_t c, const aarch64.svfloat64_t d, const aarch64.svfloat64_t e) nofail keeps
+public void sme_fmls_vg1x2_nxv4f32(const uint a, const aarch64.svfloat32_t b, const aarch64.svfloat32_t c, const aarch64.svfloat32_t d, const aarch64.svfloat32_t e) nofail keeps
+public void sme_fmls_vg1x2_nxv8bf16(const uint a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d, const aarch64.svbfloat16_t e) nofail keeps
+public void sme_fmls_vg1x2_nxv8f16(const uint a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d, const aarch64.svfloat16_t e) nofail keeps
+public void sme_fmls_vg1x4_nxv2f64(const uint a, const aarch64.svfloat64_t b, const aarch64.svfloat64_t c, const aarch64.svfloat64_t d, const aarch64.svfloat64_t e, const aarch64.svfloat64_t f, const aarch64.svfloat64_t g, const aarch64.svfloat64_t h, const aarch64.svfloat64_t i) nofail keeps
+public void sme_fmls_vg1x4_nxv4f32(const uint a, const aarch64.svfloat32_t b, const aarch64.svfloat32_t c, const aarch64.svfloat32_t d, const aarch64.svfloat32_t e, const aarch64.svfloat32_t f, const aarch64.svfloat32_t g, const aarch64.svfloat32_t h, const aarch64.svfloat32_t i) nofail keeps
+public void sme_fmls_vg1x4_nxv8bf16(const uint a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d, const aarch64.svbfloat16_t e, const aarch64.svbfloat16_t f, const aarch64.svbfloat16_t g, const aarch64.svbfloat16_t h, const aarch64.svbfloat16_t i) nofail keeps
+public void sme_fmls_vg1x4_nxv8f16(const uint a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d, const aarch64.svfloat16_t e, const aarch64.svfloat16_t f, const aarch64.svfloat16_t g, const aarch64.svfloat16_t h, const aarch64.svfloat16_t i) nofail keeps
+public void sme_fmlsl_lane_vg2x1_nxv8bf16(const uint a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const int d) nofail keeps
+public void sme_fmlsl_lane_vg2x1_nxv8f16(const uint a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const int d) nofail keeps
+public void sme_fmlsl_lane_vg2x2_nxv8bf16(const uint a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d, const int e) nofail keeps
+public void sme_fmlsl_lane_vg2x2_nxv8f16(const uint a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d, const int e) nofail keeps
+public void sme_fmlsl_lane_vg2x4_nxv8bf16(const uint a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d, const aarch64.svbfloat16_t e, const aarch64.svbfloat16_t f, const int g) nofail keeps
+public void sme_fmlsl_lane_vg2x4_nxv8f16(const uint a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d, const aarch64.svfloat16_t e, const aarch64.svfloat16_t f, const int g) nofail keeps
+public void sme_fmlsl_single_vg2x1_nxv8bf16(const uint a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c) nofail keeps
+public void sme_fmlsl_single_vg2x1_nxv8f16(const uint a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c) nofail keeps
+public void sme_fmlsl_single_vg2x2_nxv8bf16(const uint a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d) nofail keeps
+public void sme_fmlsl_single_vg2x2_nxv8f16(const uint a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d) nofail keeps
+public void sme_fmlsl_single_vg2x4_nxv8bf16(const uint a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d, const aarch64.svbfloat16_t e, const aarch64.svbfloat16_t f) nofail keeps
+public void sme_fmlsl_single_vg2x4_nxv8f16(const uint a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d, const aarch64.svfloat16_t e, const aarch64.svfloat16_t f) nofail keeps
+public void sme_fmlsl_vg2x2_nxv8bf16(const uint a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d, const aarch64.svbfloat16_t e) nofail keeps
+public void sme_fmlsl_vg2x2_nxv8f16(const uint a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d, const aarch64.svfloat16_t e) nofail keeps
+public void sme_fmlsl_vg2x4_nxv8bf16(const uint a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d, const aarch64.svbfloat16_t e, const aarch64.svbfloat16_t f, const aarch64.svbfloat16_t g, const aarch64.svbfloat16_t h, const aarch64.svbfloat16_t i) nofail keeps
+public void sme_fmlsl_vg2x4_nxv8f16(const uint a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d, const aarch64.svfloat16_t e, const aarch64.svfloat16_t f, const aarch64.svfloat16_t g, const aarch64.svfloat16_t h, const aarch64.svfloat16_t i) nofail keeps
+public void sme_fp8_fdot_lane_za16_vg1x2(const uint a, const aarch64.svmfloat8_t b, const aarch64.svmfloat8_t c, const aarch64.svmfloat8_t d, const int e) nofail keeps
+public void sme_fp8_fdot_lane_za16_vg1x4(const uint a, const aarch64.svmfloat8_t b, const aarch64.svmfloat8_t c, const aarch64.svmfloat8_t d, const aarch64.svmfloat8_t e, const aarch64.svmfloat8_t f, const int g) nofail keeps
+public void sme_fp8_fdot_lane_za32_vg1x2(const uint a, const aarch64.svmfloat8_t b, const aarch64.svmfloat8_t c, const aarch64.svmfloat8_t d, const int e) nofail keeps
+public void sme_fp8_fdot_lane_za32_vg1x4(const uint a, const aarch64.svmfloat8_t b, const aarch64.svmfloat8_t c, const aarch64.svmfloat8_t d, const aarch64.svmfloat8_t e, const aarch64.svmfloat8_t f, const int g) nofail keeps
+public void sme_fp8_fdot_multi_za16_vg1x2(const uint a, const aarch64.svmfloat8_t b, const aarch64.svmfloat8_t c, const aarch64.svmfloat8_t d, const aarch64.svmfloat8_t e) nofail keeps
+public void sme_fp8_fdot_multi_za16_vg1x4(const uint a, const aarch64.svmfloat8_t b, const aarch64.svmfloat8_t c, const aarch64.svmfloat8_t d, const aarch64.svmfloat8_t e, const aarch64.svmfloat8_t f, const aarch64.svmfloat8_t g, const aarch64.svmfloat8_t h, const aarch64.svmfloat8_t i) nofail keeps
+public void sme_fp8_fdot_multi_za32_vg1x2(const uint a, const aarch64.svmfloat8_t b, const aarch64.svmfloat8_t c, const aarch64.svmfloat8_t d, const aarch64.svmfloat8_t e) nofail keeps
+public void sme_fp8_fdot_multi_za32_vg1x4(const uint a, const aarch64.svmfloat8_t b, const aarch64.svmfloat8_t c, const aarch64.svmfloat8_t d, const aarch64.svmfloat8_t e, const aarch64.svmfloat8_t f, const aarch64.svmfloat8_t g, const aarch64.svmfloat8_t h, const aarch64.svmfloat8_t i) nofail keeps
+public void sme_fp8_fdot_single_za16_vg1x2(const uint a, const aarch64.svmfloat8_t b, const aarch64.svmfloat8_t c, const aarch64.svmfloat8_t d) nofail keeps
+public void sme_fp8_fdot_single_za16_vg1x4(const uint a, const aarch64.svmfloat8_t b, const aarch64.svmfloat8_t c, const aarch64.svmfloat8_t d, const aarch64.svmfloat8_t e, const aarch64.svmfloat8_t f) nofail keeps
+public void sme_fp8_fdot_single_za32_vg1x2(const uint a, const aarch64.svmfloat8_t b, const aarch64.svmfloat8_t c, const aarch64.svmfloat8_t d) nofail keeps
+public void sme_fp8_fdot_single_za32_vg1x4(const uint a, const aarch64.svmfloat8_t b, const aarch64.svmfloat8_t c, const aarch64.svmfloat8_t d, const aarch64.svmfloat8_t e, const aarch64.svmfloat8_t f) nofail keeps
+public void sme_fp8_fmlal_lane_za16_vg2x1(const uint a, const aarch64.svmfloat8_t b, const aarch64.svmfloat8_t c, const int d) nofail keeps
+public void sme_fp8_fmlal_lane_za16_vg2x2(const uint a, const aarch64.svmfloat8_t b, const aarch64.svmfloat8_t c, const aarch64.svmfloat8_t d, const int e) nofail keeps
+public void sme_fp8_fmlal_lane_za16_vg2x4(const uint a, const aarch64.svmfloat8_t b, const aarch64.svmfloat8_t c, const aarch64.svmfloat8_t d, const aarch64.svmfloat8_t e, const aarch64.svmfloat8_t f, const int g) nofail keeps
+public void sme_fp8_fmlal_multi_za16_vg2x2(const uint a, const aarch64.svmfloat8_t b, const aarch64.svmfloat8_t c, const aarch64.svmfloat8_t d, const aarch64.svmfloat8_t e) nofail keeps
+public void sme_fp8_fmlal_multi_za16_vg2x4(const uint a, const aarch64.svmfloat8_t b, const aarch64.svmfloat8_t c, const aarch64.svmfloat8_t d, const aarch64.svmfloat8_t e, const aarch64.svmfloat8_t f, const aarch64.svmfloat8_t g, const aarch64.svmfloat8_t h, const aarch64.svmfloat8_t i) nofail keeps
+public void sme_fp8_fmlal_single_za16_vg2x2(const uint a, const aarch64.svmfloat8_t b, const aarch64.svmfloat8_t c, const aarch64.svmfloat8_t d) nofail keeps
+public void sme_fp8_fmlal_single_za16_vg2x4(const uint a, const aarch64.svmfloat8_t b, const aarch64.svmfloat8_t c, const aarch64.svmfloat8_t d, const aarch64.svmfloat8_t e, const aarch64.svmfloat8_t f) nofail keeps
+public void sme_fp8_fmlal_za16_vg2x1(const uint a, const aarch64.svmfloat8_t b, const aarch64.svmfloat8_t c) nofail keeps
+public void sme_fp8_fmlall_lane_za32_vg4x1(const uint a, const aarch64.svmfloat8_t b, const aarch64.svmfloat8_t c, const int d) nofail keeps
+public void sme_fp8_fmlall_lane_za32_vg4x2(const uint a, const aarch64.svmfloat8_t b, const aarch64.svmfloat8_t c, const aarch64.svmfloat8_t d, const int e) nofail keeps
+public void sme_fp8_fmlall_lane_za32_vg4x4(const uint a, const aarch64.svmfloat8_t b, const aarch64.svmfloat8_t c, const aarch64.svmfloat8_t d, const aarch64.svmfloat8_t e, const aarch64.svmfloat8_t f, const int g) nofail keeps
+public void sme_fp8_fmlall_multi_za32_vg4x2(const uint a, const aarch64.svmfloat8_t b, const aarch64.svmfloat8_t c, const aarch64.svmfloat8_t d, const aarch64.svmfloat8_t e) nofail keeps
+public void sme_fp8_fmlall_multi_za32_vg4x4(const uint a, const aarch64.svmfloat8_t b, const aarch64.svmfloat8_t c, const aarch64.svmfloat8_t d, const aarch64.svmfloat8_t e, const aarch64.svmfloat8_t f, const aarch64.svmfloat8_t g, const aarch64.svmfloat8_t h, const aarch64.svmfloat8_t i) nofail keeps
+public void sme_fp8_fmlall_single_za32_vg4x2(const uint a, const aarch64.svmfloat8_t b, const aarch64.svmfloat8_t c, const aarch64.svmfloat8_t d) nofail keeps
+public void sme_fp8_fmlall_single_za32_vg4x4(const uint a, const aarch64.svmfloat8_t b, const aarch64.svmfloat8_t c, const aarch64.svmfloat8_t d, const aarch64.svmfloat8_t e, const aarch64.svmfloat8_t f) nofail keeps
+public void sme_fp8_fmlall_za32_vg4x1(const uint a, const aarch64.svmfloat8_t b, const aarch64.svmfloat8_t c) nofail keeps
+public void sme_fp8_fmop4a_za16_1x1_nxv16i8(const int a, const aarch64.svmfloat8_t b, const aarch64.svmfloat8_t c) nofail keeps
+public void sme_fp8_fmop4a_za16_1x2_nxv16i8(const int a, const aarch64.svmfloat8_t b, const aarch64.svmfloat8_t c, const aarch64.svmfloat8_t d) nofail keeps
+public void sme_fp8_fmop4a_za16_2x1_nxv16i8(const int a, const aarch64.svmfloat8_t b, const aarch64.svmfloat8_t c, const aarch64.svmfloat8_t d) nofail keeps
+public void sme_fp8_fmop4a_za16_2x2_nxv16i8(const int a, const aarch64.svmfloat8_t b, const aarch64.svmfloat8_t c, const aarch64.svmfloat8_t d, const aarch64.svmfloat8_t e) nofail keeps
+public void sme_fp8_fmop4a_za32_1x1_nxv16i8(const int a, const aarch64.svmfloat8_t b, const aarch64.svmfloat8_t c) nofail keeps
+public void sme_fp8_fmop4a_za32_1x2_nxv16i8(const int a, const aarch64.svmfloat8_t b, const aarch64.svmfloat8_t c, const aarch64.svmfloat8_t d) nofail keeps
+public void sme_fp8_fmop4a_za32_2x1_nxv16i8(const int a, const aarch64.svmfloat8_t b, const aarch64.svmfloat8_t c, const aarch64.svmfloat8_t d) nofail keeps
+public void sme_fp8_fmop4a_za32_2x2_nxv16i8(const int a, const aarch64.svmfloat8_t b, const aarch64.svmfloat8_t c, const aarch64.svmfloat8_t d, const aarch64.svmfloat8_t e) nofail keeps
+public void sme_fp8_fmopa_za16(const int a, const aarch64.svbool_t b, const aarch64.svbool_t c, const aarch64.svmfloat8_t d, const aarch64.svmfloat8_t e) nofail keeps
+public void sme_fp8_fmopa_za32(const int a, const aarch64.svbool_t b, const aarch64.svbool_t c, const aarch64.svmfloat8_t d, const aarch64.svmfloat8_t e) nofail keeps
+public void sme_fp8_fvdot_lane_za16_vg1x2(const uint a, const aarch64.svmfloat8_t b, const aarch64.svmfloat8_t c, const aarch64.svmfloat8_t d, const int e) nofail keeps
+public void sme_fp8_fvdotb_lane_za32_vg1x4(const uint a, const aarch64.svmfloat8_t b, const aarch64.svmfloat8_t c, const aarch64.svmfloat8_t d, const int e) nofail keeps
+public void sme_fp8_fvdott_lane_za32_vg1x4(const uint a, const aarch64.svmfloat8_t b, const aarch64.svmfloat8_t c, const aarch64.svmfloat8_t d, const int e) nofail keeps
+public void sme_ftmopa_za16_nxv16i8(const int a, const aarch64.svmfloat8_t b, const aarch64.svmfloat8_t c, const aarch64.svmfloat8_t d, const aarch64.svuint8_t e, const int f) nofail keeps
+public void sme_ftmopa_za16_nxv8bf16(const int a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d, const aarch64.svuint8_t e, const int f) nofail keeps
+public void sme_ftmopa_za16_nxv8f16(const int a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d, const aarch64.svuint8_t e, const int f) nofail keeps
+public void sme_ftmopa_za32_nxv16i8(const int a, const aarch64.svmfloat8_t b, const aarch64.svmfloat8_t c, const aarch64.svmfloat8_t d, const aarch64.svuint8_t e, const int f) nofail keeps
+public void sme_ftmopa_za32_nxv4f32(const int a, const aarch64.svfloat32_t b, const aarch64.svfloat32_t c, const aarch64.svfloat32_t d, const aarch64.svuint8_t e, const int f) nofail keeps
+public void sme_ftmopa_za32_nxv8bf16(const int a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d, const aarch64.svuint8_t e, const int f) nofail keeps
+public void sme_ftmopa_za32_nxv8f16(const int a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d, const aarch64.svuint8_t e, const int f) nofail keeps
+public void sme_fvdot_lane_za32_vg1x2_nxv8bf16(const uint a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d, const int e) nofail keeps
+public void sme_fvdot_lane_za32_vg1x2_nxv8f16(const uint a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d, const int e) nofail keeps
+public void sme_ld1b_horiz(const aarch64.svbool_t a, const pointer b, const int c, const int d) nofail keeps
+public void sme_ld1b_horiz(const aarch64.svbool_t a, const pointer b, const int c, const uint d) nofail keeps
+public void sme_ld1b_vert(const aarch64.svbool_t a, const pointer b, const int c, const int d) nofail keeps
+public void sme_ld1b_vert(const aarch64.svbool_t a, const pointer b, const int c, const uint d) nofail keeps
+public void sme_ld1d_horiz(const aarch64.svbool_t a, const pointer b, const int c, const int d) nofail keeps
+public void sme_ld1d_horiz(const aarch64.svbool_t a, const pointer b, const int c, const uint d) nofail keeps
+public void sme_ld1d_vert(const aarch64.svbool_t a, const pointer b, const int c, const int d) nofail keeps
+public void sme_ld1d_vert(const aarch64.svbool_t a, const pointer b, const int c, const uint d) nofail keeps
+public void sme_ld1h_horiz(const aarch64.svbool_t a, const pointer b, const int c, const int d) nofail keeps
+public void sme_ld1h_horiz(const aarch64.svbool_t a, const pointer b, const int c, const uint d) nofail keeps
+public void sme_ld1h_vert(const aarch64.svbool_t a, const pointer b, const int c, const int d) nofail keeps
+public void sme_ld1h_vert(const aarch64.svbool_t a, const pointer b, const int c, const uint d) nofail keeps
+public void sme_ld1q_horiz(const aarch64.svbool_t a, const pointer b, const int c, const int d) nofail keeps
+public void sme_ld1q_horiz(const aarch64.svbool_t a, const pointer b, const int c, const uint d) nofail keeps
+public void sme_ld1q_vert(const aarch64.svbool_t a, const pointer b, const int c, const int d) nofail keeps
+public void sme_ld1q_vert(const aarch64.svbool_t a, const pointer b, const int c, const uint d) nofail keeps
+public void sme_ld1w_horiz(const aarch64.svbool_t a, const pointer b, const int c, const int d) nofail keeps
+public void sme_ld1w_horiz(const aarch64.svbool_t a, const pointer b, const int c, const uint d) nofail keeps
+public void sme_ld1w_vert(const aarch64.svbool_t a, const pointer b, const int c, const int d) nofail keeps
+public void sme_ld1w_vert(const aarch64.svbool_t a, const pointer b, const int c, const uint d) nofail keeps
 public void sme_ldr(const uint a, const pointer b, const int c) nofail keeps
+public void sme_ldr_zt(const int a, const pointer b) nofail keeps
+public void sme_mop4a_1x1_nxv2f64(const int a, const aarch64.svfloat64_t b, const aarch64.svfloat64_t c) nofail keeps
+public void sme_mop4a_1x1_nxv4f32(const int a, const aarch64.svfloat32_t b, const aarch64.svfloat32_t c) nofail keeps
+public void sme_mop4a_1x1_nxv8bf16(const int a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c) nofail keeps
+public void sme_mop4a_1x1_nxv8f16(const int a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c) nofail keeps
+public void sme_mop4a_1x2_nxv2f64(const int a, const aarch64.svfloat64_t b, const aarch64.svfloat64_t c, const aarch64.svfloat64_t d) nofail keeps
+public void sme_mop4a_1x2_nxv4f32(const int a, const aarch64.svfloat32_t b, const aarch64.svfloat32_t c, const aarch64.svfloat32_t d) nofail keeps
+public void sme_mop4a_1x2_nxv8bf16(const int a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d) nofail keeps
+public void sme_mop4a_1x2_nxv8f16(const int a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d) nofail keeps
+public void sme_mop4a_2x1_nxv2f64(const int a, const aarch64.svfloat64_t b, const aarch64.svfloat64_t c, const aarch64.svfloat64_t d) nofail keeps
+public void sme_mop4a_2x1_nxv4f32(const int a, const aarch64.svfloat32_t b, const aarch64.svfloat32_t c, const aarch64.svfloat32_t d) nofail keeps
+public void sme_mop4a_2x1_nxv8bf16(const int a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d) nofail keeps
+public void sme_mop4a_2x1_nxv8f16(const int a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d) nofail keeps
+public void sme_mop4a_2x2_nxv2f64(const int a, const aarch64.svfloat64_t b, const aarch64.svfloat64_t c, const aarch64.svfloat64_t d, const aarch64.svfloat64_t e) nofail keeps
+public void sme_mop4a_2x2_nxv4f32(const int a, const aarch64.svfloat32_t b, const aarch64.svfloat32_t c, const aarch64.svfloat32_t d, const aarch64.svfloat32_t e) nofail keeps
+public void sme_mop4a_2x2_nxv8bf16(const int a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d, const aarch64.svbfloat16_t e) nofail keeps
+public void sme_mop4a_2x2_nxv8f16(const int a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d, const aarch64.svfloat16_t e) nofail keeps
+public void sme_mop4a_wide_1x1_nxv8bf16(const int a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c) nofail keeps
+public void sme_mop4a_wide_1x1_nxv8f16(const int a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c) nofail keeps
+public void sme_mop4a_wide_1x2_nxv8bf16(const int a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d) nofail keeps
+public void sme_mop4a_wide_1x2_nxv8f16(const int a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d) nofail keeps
+public void sme_mop4a_wide_2x1_nxv8bf16(const int a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d) nofail keeps
+public void sme_mop4a_wide_2x1_nxv8f16(const int a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d) nofail keeps
+public void sme_mop4a_wide_2x2_nxv8bf16(const int a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d, const aarch64.svbfloat16_t e) nofail keeps
+public void sme_mop4a_wide_2x2_nxv8f16(const int a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d, const aarch64.svfloat16_t e) nofail keeps
+public void sme_mop4s_1x1_nxv2f64(const int a, const aarch64.svfloat64_t b, const aarch64.svfloat64_t c) nofail keeps
+public void sme_mop4s_1x1_nxv4f32(const int a, const aarch64.svfloat32_t b, const aarch64.svfloat32_t c) nofail keeps
+public void sme_mop4s_1x1_nxv8bf16(const int a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c) nofail keeps
+public void sme_mop4s_1x1_nxv8f16(const int a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c) nofail keeps
+public void sme_mop4s_1x2_nxv2f64(const int a, const aarch64.svfloat64_t b, const aarch64.svfloat64_t c, const aarch64.svfloat64_t d) nofail keeps
+public void sme_mop4s_1x2_nxv4f32(const int a, const aarch64.svfloat32_t b, const aarch64.svfloat32_t c, const aarch64.svfloat32_t d) nofail keeps
+public void sme_mop4s_1x2_nxv8bf16(const int a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d) nofail keeps
+public void sme_mop4s_1x2_nxv8f16(const int a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d) nofail keeps
+public void sme_mop4s_2x1_nxv2f64(const int a, const aarch64.svfloat64_t b, const aarch64.svfloat64_t c, const aarch64.svfloat64_t d) nofail keeps
+public void sme_mop4s_2x1_nxv4f32(const int a, const aarch64.svfloat32_t b, const aarch64.svfloat32_t c, const aarch64.svfloat32_t d) nofail keeps
+public void sme_mop4s_2x1_nxv8bf16(const int a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d) nofail keeps
+public void sme_mop4s_2x1_nxv8f16(const int a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d) nofail keeps
+public void sme_mop4s_2x2_nxv2f64(const int a, const aarch64.svfloat64_t b, const aarch64.svfloat64_t c, const aarch64.svfloat64_t d, const aarch64.svfloat64_t e) nofail keeps
+public void sme_mop4s_2x2_nxv4f32(const int a, const aarch64.svfloat32_t b, const aarch64.svfloat32_t c, const aarch64.svfloat32_t d, const aarch64.svfloat32_t e) nofail keeps
+public void sme_mop4s_2x2_nxv8bf16(const int a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d, const aarch64.svbfloat16_t e) nofail keeps
+public void sme_mop4s_2x2_nxv8f16(const int a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d, const aarch64.svfloat16_t e) nofail keeps
+public void sme_mop4s_wide_1x1_nxv8bf16(const int a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c) nofail keeps
+public void sme_mop4s_wide_1x1_nxv8f16(const int a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c) nofail keeps
+public void sme_mop4s_wide_1x2_nxv8bf16(const int a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d) nofail keeps
+public void sme_mop4s_wide_1x2_nxv8f16(const int a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d) nofail keeps
+public void sme_mop4s_wide_2x1_nxv8bf16(const int a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d) nofail keeps
+public void sme_mop4s_wide_2x1_nxv8f16(const int a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d) nofail keeps
+public void sme_mop4s_wide_2x2_nxv8bf16(const int a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d, const aarch64.svbfloat16_t e) nofail keeps
+public void sme_mop4s_wide_2x2_nxv8f16(const int a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d, const aarch64.svfloat16_t e) nofail keeps
+public void sme_mopa_nxv2f64(const int a, const aarch64.svbool_t b, const aarch64.svbool_t c, const aarch64.svfloat64_t d, const aarch64.svfloat64_t e) nofail keeps
+public void sme_mopa_nxv4f32(const int a, const aarch64.svbool_t b, const aarch64.svbool_t c, const aarch64.svfloat32_t d, const aarch64.svfloat32_t e) nofail keeps
+public void sme_mopa_nxv8bf16(const int a, const aarch64.svbool_t b, const aarch64.svbool_t c, const aarch64.svbfloat16_t d, const aarch64.svbfloat16_t e) nofail keeps
+public void sme_mopa_nxv8f16(const int a, const aarch64.svbool_t b, const aarch64.svbool_t c, const aarch64.svfloat16_t d, const aarch64.svfloat16_t e) nofail keeps
+public void sme_mopa_wide_nxv8bf16(const int a, const aarch64.svbool_t b, const aarch64.svbool_t c, const aarch64.svbfloat16_t d, const aarch64.svbfloat16_t e) nofail keeps
+public void sme_mopa_wide_nxv8f16(const int a, const aarch64.svbool_t b, const aarch64.svbool_t c, const aarch64.svfloat16_t d, const aarch64.svfloat16_t e) nofail keeps
+public void sme_mops_nxv2f64(const int a, const aarch64.svbool_t b, const aarch64.svbool_t c, const aarch64.svfloat64_t d, const aarch64.svfloat64_t e) nofail keeps
+public void sme_mops_nxv4f32(const int a, const aarch64.svbool_t b, const aarch64.svbool_t c, const aarch64.svfloat32_t d, const aarch64.svfloat32_t e) nofail keeps
+public void sme_mops_nxv8bf16(const int a, const aarch64.svbool_t b, const aarch64.svbool_t c, const aarch64.svbfloat16_t d, const aarch64.svbfloat16_t e) nofail keeps
+public void sme_mops_nxv8f16(const int a, const aarch64.svbool_t b, const aarch64.svbool_t c, const aarch64.svfloat16_t d, const aarch64.svfloat16_t e) nofail keeps
+public void sme_mops_wide_nxv8bf16(const int a, const aarch64.svbool_t b, const aarch64.svbool_t c, const aarch64.svbfloat16_t d, const aarch64.svbfloat16_t e) nofail keeps
+public void sme_mops_wide_nxv8f16(const int a, const aarch64.svbool_t b, const aarch64.svbool_t c, const aarch64.svfloat16_t d, const aarch64.svfloat16_t e) nofail keeps
+public void sme_sdot_lane_za32_vg1x2_nxv16i8(const uint a, const aarch64.svint8_t b, const aarch64.svint8_t c, const aarch64.svint8_t d, const int e) nofail keeps
+public void sme_sdot_lane_za32_vg1x2_nxv8i16(const uint a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d, const int e) nofail keeps
+public void sme_sdot_lane_za32_vg1x4_nxv16i8(const uint a, const aarch64.svint8_t b, const aarch64.svint8_t c, const aarch64.svint8_t d, const aarch64.svint8_t e, const aarch64.svint8_t f, const int g) nofail keeps
+public void sme_sdot_lane_za32_vg1x4_nxv8i16(const uint a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d, const aarch64.svint16_t e, const aarch64.svint16_t f, const int g) nofail keeps
+public void sme_sdot_lane_za64_vg1x2_nxv8i16(const uint a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d, const int e) nofail keeps
+public void sme_sdot_lane_za64_vg1x4_nxv8i16(const uint a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d, const aarch64.svint16_t e, const aarch64.svint16_t f, const int g) nofail keeps
+public void sme_sdot_single_za32_vg1x2_nxv16i8(const uint a, const aarch64.svint8_t b, const aarch64.svint8_t c, const aarch64.svint8_t d) nofail keeps
+public void sme_sdot_single_za32_vg1x2_nxv8i16(const uint a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d) nofail keeps
+public void sme_sdot_single_za32_vg1x4_nxv16i8(const uint a, const aarch64.svint8_t b, const aarch64.svint8_t c, const aarch64.svint8_t d, const aarch64.svint8_t e, const aarch64.svint8_t f) nofail keeps
+public void sme_sdot_single_za32_vg1x4_nxv8i16(const uint a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d, const aarch64.svint16_t e, const aarch64.svint16_t f) nofail keeps
+public void sme_sdot_single_za64_vg1x2_nxv8i16(const uint a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d) nofail keeps
+public void sme_sdot_single_za64_vg1x4_nxv8i16(const uint a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d, const aarch64.svint16_t e, const aarch64.svint16_t f) nofail keeps
+public void sme_sdot_za32_vg1x2_nxv16i8(const uint a, const aarch64.svint8_t b, const aarch64.svint8_t c, const aarch64.svint8_t d, const aarch64.svint8_t e) nofail keeps
+public void sme_sdot_za32_vg1x2_nxv8i16(const uint a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d, const aarch64.svint16_t e) nofail keeps
+public void sme_sdot_za32_vg1x4_nxv16i8(const uint a, const aarch64.svint8_t b, const aarch64.svint8_t c, const aarch64.svint8_t d, const aarch64.svint8_t e, const aarch64.svint8_t f, const aarch64.svint8_t g, const aarch64.svint8_t h, const aarch64.svint8_t i) nofail keeps
+public void sme_sdot_za32_vg1x4_nxv8i16(const uint a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d, const aarch64.svint16_t e, const aarch64.svint16_t f, const aarch64.svint16_t g, const aarch64.svint16_t h, const aarch64.svint16_t i) nofail keeps
+public void sme_sdot_za64_vg1x2_nxv8i16(const uint a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d, const aarch64.svint16_t e) nofail keeps
+public void sme_sdot_za64_vg1x4_nxv8i16(const uint a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d, const aarch64.svint16_t e, const aarch64.svint16_t f, const aarch64.svint16_t g, const aarch64.svint16_t h, const aarch64.svint16_t i) nofail keeps
+public void sme_smla_za32_lane_vg4x1_nxv16i8(const uint a, const aarch64.svint8_t b, const aarch64.svint8_t c, const int d) nofail keeps
+public void sme_smla_za32_lane_vg4x2_nxv16i8(const uint a, const aarch64.svint8_t b, const aarch64.svint8_t c, const aarch64.svint8_t d, const int e) nofail keeps
+public void sme_smla_za32_lane_vg4x4_nxv16i8(const uint a, const aarch64.svint8_t b, const aarch64.svint8_t c, const aarch64.svint8_t d, const aarch64.svint8_t e, const aarch64.svint8_t f, const int g) nofail keeps
+public void sme_smla_za32_single_vg4x1_nxv16i8(const uint a, const aarch64.svint8_t b, const aarch64.svint8_t c) nofail keeps
+public void sme_smla_za32_single_vg4x2_nxv16i8(const uint a, const aarch64.svint8_t b, const aarch64.svint8_t c, const aarch64.svint8_t d) nofail keeps
+public void sme_smla_za32_single_vg4x4_nxv16i8(const uint a, const aarch64.svint8_t b, const aarch64.svint8_t c, const aarch64.svint8_t d, const aarch64.svint8_t e, const aarch64.svint8_t f) nofail keeps
+public void sme_smla_za32_vg4x2_nxv16i8(const uint a, const aarch64.svint8_t b, const aarch64.svint8_t c, const aarch64.svint8_t d, const aarch64.svint8_t e) nofail keeps
+public void sme_smla_za32_vg4x4_nxv16i8(const uint a, const aarch64.svint8_t b, const aarch64.svint8_t c, const aarch64.svint8_t d, const aarch64.svint8_t e, const aarch64.svint8_t f, const aarch64.svint8_t g, const aarch64.svint8_t h, const aarch64.svint8_t i) nofail keeps
+public void sme_smla_za64_lane_vg4x1_nxv8i16(const uint a, const aarch64.svint16_t b, const aarch64.svint16_t c, const int d) nofail keeps
+public void sme_smla_za64_lane_vg4x2_nxv8i16(const uint a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d, const int e) nofail keeps
+public void sme_smla_za64_lane_vg4x4_nxv8i16(const uint a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d, const aarch64.svint16_t e, const aarch64.svint16_t f, const int g) nofail keeps
+public void sme_smla_za64_single_vg4x1_nxv8i16(const uint a, const aarch64.svint16_t b, const aarch64.svint16_t c) nofail keeps
+public void sme_smla_za64_single_vg4x2_nxv8i16(const uint a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d) nofail keeps
+public void sme_smla_za64_single_vg4x4_nxv8i16(const uint a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d, const aarch64.svint16_t e, const aarch64.svint16_t f) nofail keeps
+public void sme_smla_za64_vg4x2_nxv8i16(const uint a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d, const aarch64.svint16_t e) nofail keeps
+public void sme_smla_za64_vg4x4_nxv8i16(const uint a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d, const aarch64.svint16_t e, const aarch64.svint16_t f, const aarch64.svint16_t g, const aarch64.svint16_t h, const aarch64.svint16_t i) nofail keeps
+public void sme_smlal_lane_vg2x1_nxv8i16(const uint a, const aarch64.svint16_t b, const aarch64.svint16_t c, const int d) nofail keeps
+public void sme_smlal_lane_vg2x2_nxv8i16(const uint a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d, const int e) nofail keeps
+public void sme_smlal_lane_vg2x4_nxv8i16(const uint a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d, const aarch64.svint16_t e, const aarch64.svint16_t f, const int g) nofail keeps
+public void sme_smlal_single_vg2x1_nxv8i16(const uint a, const aarch64.svint16_t b, const aarch64.svint16_t c) nofail keeps
+public void sme_smlal_single_vg2x2_nxv8i16(const uint a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d) nofail keeps
+public void sme_smlal_single_vg2x4_nxv8i16(const uint a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d, const aarch64.svint16_t e, const aarch64.svint16_t f) nofail keeps
+public void sme_smlal_vg2x2_nxv8i16(const uint a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d, const aarch64.svint16_t e) nofail keeps
+public void sme_smlal_vg2x4_nxv8i16(const uint a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d, const aarch64.svint16_t e, const aarch64.svint16_t f, const aarch64.svint16_t g, const aarch64.svint16_t h, const aarch64.svint16_t i) nofail keeps
+public void sme_smls_za32_lane_vg4x1_nxv16i8(const uint a, const aarch64.svint8_t b, const aarch64.svint8_t c, const int d) nofail keeps
+public void sme_smls_za32_lane_vg4x2_nxv16i8(const uint a, const aarch64.svint8_t b, const aarch64.svint8_t c, const aarch64.svint8_t d, const int e) nofail keeps
+public void sme_smls_za32_lane_vg4x4_nxv16i8(const uint a, const aarch64.svint8_t b, const aarch64.svint8_t c, const aarch64.svint8_t d, const aarch64.svint8_t e, const aarch64.svint8_t f, const int g) nofail keeps
+public void sme_smls_za32_single_vg4x1_nxv16i8(const uint a, const aarch64.svint8_t b, const aarch64.svint8_t c) nofail keeps
+public void sme_smls_za32_single_vg4x2_nxv16i8(const uint a, const aarch64.svint8_t b, const aarch64.svint8_t c, const aarch64.svint8_t d) nofail keeps
+public void sme_smls_za32_single_vg4x4_nxv16i8(const uint a, const aarch64.svint8_t b, const aarch64.svint8_t c, const aarch64.svint8_t d, const aarch64.svint8_t e, const aarch64.svint8_t f) nofail keeps
+public void sme_smls_za32_vg4x2_nxv16i8(const uint a, const aarch64.svint8_t b, const aarch64.svint8_t c, const aarch64.svint8_t d, const aarch64.svint8_t e) nofail keeps
+public void sme_smls_za32_vg4x4_nxv16i8(const uint a, const aarch64.svint8_t b, const aarch64.svint8_t c, const aarch64.svint8_t d, const aarch64.svint8_t e, const aarch64.svint8_t f, const aarch64.svint8_t g, const aarch64.svint8_t h, const aarch64.svint8_t i) nofail keeps
+public void sme_smls_za64_lane_vg4x1_nxv8i16(const uint a, const aarch64.svint16_t b, const aarch64.svint16_t c, const int d) nofail keeps
+public void sme_smls_za64_lane_vg4x2_nxv8i16(const uint a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d, const int e) nofail keeps
+public void sme_smls_za64_lane_vg4x4_nxv8i16(const uint a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d, const aarch64.svint16_t e, const aarch64.svint16_t f, const int g) nofail keeps
+public void sme_smls_za64_single_vg4x1_nxv8i16(const uint a, const aarch64.svint16_t b, const aarch64.svint16_t c) nofail keeps
+public void sme_smls_za64_single_vg4x2_nxv8i16(const uint a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d) nofail keeps
+public void sme_smls_za64_single_vg4x4_nxv8i16(const uint a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d, const aarch64.svint16_t e, const aarch64.svint16_t f) nofail keeps
+public void sme_smls_za64_vg4x2_nxv8i16(const uint a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d, const aarch64.svint16_t e) nofail keeps
+public void sme_smls_za64_vg4x4_nxv8i16(const uint a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d, const aarch64.svint16_t e, const aarch64.svint16_t f, const aarch64.svint16_t g, const aarch64.svint16_t h, const aarch64.svint16_t i) nofail keeps
+public void sme_smlsl_lane_vg2x1_nxv8i16(const uint a, const aarch64.svint16_t b, const aarch64.svint16_t c, const int d) nofail keeps
+public void sme_smlsl_lane_vg2x2_nxv8i16(const uint a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d, const int e) nofail keeps
+public void sme_smlsl_lane_vg2x4_nxv8i16(const uint a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d, const aarch64.svint16_t e, const aarch64.svint16_t f, const int g) nofail keeps
+public void sme_smlsl_single_vg2x1_nxv8i16(const uint a, const aarch64.svint16_t b, const aarch64.svint16_t c) nofail keeps
+public void sme_smlsl_single_vg2x2_nxv8i16(const uint a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d) nofail keeps
+public void sme_smlsl_single_vg2x4_nxv8i16(const uint a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d, const aarch64.svint16_t e, const aarch64.svint16_t f) nofail keeps
+public void sme_smlsl_vg2x2_nxv8i16(const uint a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d, const aarch64.svint16_t e) nofail keeps
+public void sme_smlsl_vg2x4_nxv8i16(const uint a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d, const aarch64.svint16_t e, const aarch64.svint16_t f, const aarch64.svint16_t g, const aarch64.svint16_t h, const aarch64.svint16_t i) nofail keeps
+public void sme_smop4a_wide_1x1_nxv16i8(const int a, const aarch64.svint8_t b, const aarch64.svint8_t c) nofail keeps
+public void sme_smop4a_wide_1x1_nxv8i16(const int a, const aarch64.svint16_t b, const aarch64.svint16_t c) nofail keeps
+public void sme_smop4a_wide_1x2_nxv16i8(const int a, const aarch64.svint8_t b, const aarch64.svint8_t c, const aarch64.svint8_t d) nofail keeps
+public void sme_smop4a_wide_1x2_nxv8i16(const int a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d) nofail keeps
+public void sme_smop4a_wide_2x1_nxv16i8(const int a, const aarch64.svint8_t b, const aarch64.svint8_t c, const aarch64.svint8_t d) nofail keeps
+public void sme_smop4a_wide_2x1_nxv8i16(const int a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d) nofail keeps
+public void sme_smop4a_wide_2x2_nxv16i8(const int a, const aarch64.svint8_t b, const aarch64.svint8_t c, const aarch64.svint8_t d, const aarch64.svint8_t e) nofail keeps
+public void sme_smop4a_wide_2x2_nxv8i16(const int a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d, const aarch64.svint16_t e) nofail keeps
+public void sme_smop4a_za64_wide_1x1_nxv8i16(const int a, const aarch64.svint16_t b, const aarch64.svint16_t c) nofail keeps
+public void sme_smop4a_za64_wide_1x2_nxv8i16(const int a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d) nofail keeps
+public void sme_smop4a_za64_wide_2x1_nxv8i16(const int a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d) nofail keeps
+public void sme_smop4a_za64_wide_2x2_nxv8i16(const int a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d, const aarch64.svint16_t e) nofail keeps
+public void sme_smop4s_wide_1x1_nxv16i8(const int a, const aarch64.svint8_t b, const aarch64.svint8_t c) nofail keeps
+public void sme_smop4s_wide_1x1_nxv8i16(const int a, const aarch64.svint16_t b, const aarch64.svint16_t c) nofail keeps
+public void sme_smop4s_wide_1x2_nxv16i8(const int a, const aarch64.svint8_t b, const aarch64.svint8_t c, const aarch64.svint8_t d) nofail keeps
+public void sme_smop4s_wide_1x2_nxv8i16(const int a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d) nofail keeps
+public void sme_smop4s_wide_2x1_nxv16i8(const int a, const aarch64.svint8_t b, const aarch64.svint8_t c, const aarch64.svint8_t d) nofail keeps
+public void sme_smop4s_wide_2x1_nxv8i16(const int a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d) nofail keeps
+public void sme_smop4s_wide_2x2_nxv16i8(const int a, const aarch64.svint8_t b, const aarch64.svint8_t c, const aarch64.svint8_t d, const aarch64.svint8_t e) nofail keeps
+public void sme_smop4s_wide_2x2_nxv8i16(const int a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d, const aarch64.svint16_t e) nofail keeps
+public void sme_smop4s_za64_wide_1x1_nxv8i16(const int a, const aarch64.svint16_t b, const aarch64.svint16_t c) nofail keeps
+public void sme_smop4s_za64_wide_1x2_nxv8i16(const int a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d) nofail keeps
+public void sme_smop4s_za64_wide_2x1_nxv8i16(const int a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d) nofail keeps
+public void sme_smop4s_za64_wide_2x2_nxv8i16(const int a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d, const aarch64.svint16_t e) nofail keeps
+public void sme_smopa_wide_nxv16i8(const int a, const aarch64.svbool_t b, const aarch64.svbool_t c, const aarch64.svint8_t d, const aarch64.svint8_t e) nofail keeps
+public void sme_smopa_wide_nxv8i16(const int a, const aarch64.svbool_t b, const aarch64.svbool_t c, const aarch64.svint16_t d, const aarch64.svint16_t e) nofail keeps
+public void sme_smopa_za32_nxv8i16(const int a, const aarch64.svbool_t b, const aarch64.svbool_t c, const aarch64.svint16_t d, const aarch64.svint16_t e) nofail keeps
+public void sme_smops_wide_nxv16i8(const int a, const aarch64.svbool_t b, const aarch64.svbool_t c, const aarch64.svint8_t d, const aarch64.svint8_t e) nofail keeps
+public void sme_smops_wide_nxv8i16(const int a, const aarch64.svbool_t b, const aarch64.svbool_t c, const aarch64.svint16_t d, const aarch64.svint16_t e) nofail keeps
+public void sme_smops_za32_nxv8i16(const int a, const aarch64.svbool_t b, const aarch64.svbool_t c, const aarch64.svint16_t d, const aarch64.svint16_t e) nofail keeps
+public void sme_st1b_horiz(const aarch64.svbool_t a, const pointer b, const int c, const int d) nofail keeps
+public void sme_st1b_horiz(const aarch64.svbool_t a, const pointer b, const int c, const uint d) nofail keeps
+public void sme_st1b_vert(const aarch64.svbool_t a, const pointer b, const int c, const int d) nofail keeps
+public void sme_st1b_vert(const aarch64.svbool_t a, const pointer b, const int c, const uint d) nofail keeps
+public void sme_st1d_horiz(const aarch64.svbool_t a, const pointer b, const int c, const int d) nofail keeps
+public void sme_st1d_horiz(const aarch64.svbool_t a, const pointer b, const int c, const uint d) nofail keeps
+public void sme_st1d_vert(const aarch64.svbool_t a, const pointer b, const int c, const int d) nofail keeps
+public void sme_st1d_vert(const aarch64.svbool_t a, const pointer b, const int c, const uint d) nofail keeps
+public void sme_st1h_horiz(const aarch64.svbool_t a, const pointer b, const int c, const int d) nofail keeps
+public void sme_st1h_horiz(const aarch64.svbool_t a, const pointer b, const int c, const uint d) nofail keeps
+public void sme_st1h_vert(const aarch64.svbool_t a, const pointer b, const int c, const int d) nofail keeps
+public void sme_st1h_vert(const aarch64.svbool_t a, const pointer b, const int c, const uint d) nofail keeps
+public void sme_st1q_horiz(const aarch64.svbool_t a, const pointer b, const int c, const int d) nofail keeps
+public void sme_st1q_horiz(const aarch64.svbool_t a, const pointer b, const int c, const uint d) nofail keeps
+public void sme_st1q_vert(const aarch64.svbool_t a, const pointer b, const int c, const int d) nofail keeps
+public void sme_st1q_vert(const aarch64.svbool_t a, const pointer b, const int c, const uint d) nofail keeps
+public void sme_st1w_horiz(const aarch64.svbool_t a, const pointer b, const int c, const int d) nofail keeps
+public void sme_st1w_horiz(const aarch64.svbool_t a, const pointer b, const int c, const uint d) nofail keeps
+public void sme_st1w_vert(const aarch64.svbool_t a, const pointer b, const int c, const int d) nofail keeps
+public void sme_st1w_vert(const aarch64.svbool_t a, const pointer b, const int c, const uint d) nofail keeps
+public void sme_stmopa_za32_nxv16i8(const int a, const aarch64.svint8_t b, const aarch64.svint8_t c, const aarch64.svint8_t d, const aarch64.svuint8_t e, const int f) nofail keeps
+public void sme_stmopa_za32_nxv8i16(const int a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d, const aarch64.svuint8_t e, const int f) nofail keeps
 public void sme_str(const uint a, const pointer b, const int c) nofail keeps
+public void sme_str_zt(const int a, const pointer b) nofail keeps
+public void sme_sub_write_single_za_vg1x2_nxv2i64(const uint a, const aarch64.svint64_t b, const aarch64.svint64_t c, const aarch64.svint64_t d) nofail keeps
+public void sme_sub_write_single_za_vg1x2_nxv2i64(const uint a, const aarch64.svuint64_t b, const aarch64.svuint64_t c, const aarch64.svuint64_t d) nofail keeps
+public void sme_sub_write_single_za_vg1x2_nxv4i32(const uint a, const aarch64.svint32_t b, const aarch64.svint32_t c, const aarch64.svint32_t d) nofail keeps
+public void sme_sub_write_single_za_vg1x2_nxv4i32(const uint a, const aarch64.svuint32_t b, const aarch64.svuint32_t c, const aarch64.svuint32_t d) nofail keeps
+public void sme_sub_write_single_za_vg1x4_nxv2i64(const uint a, const aarch64.svint64_t b, const aarch64.svint64_t c, const aarch64.svint64_t d, const aarch64.svint64_t e, const aarch64.svint64_t f) nofail keeps
+public void sme_sub_write_single_za_vg1x4_nxv2i64(const uint a, const aarch64.svuint64_t b, const aarch64.svuint64_t c, const aarch64.svuint64_t d, const aarch64.svuint64_t e, const aarch64.svuint64_t f) nofail keeps
+public void sme_sub_write_single_za_vg1x4_nxv4i32(const uint a, const aarch64.svint32_t b, const aarch64.svint32_t c, const aarch64.svint32_t d, const aarch64.svint32_t e, const aarch64.svint32_t f) nofail keeps
+public void sme_sub_write_single_za_vg1x4_nxv4i32(const uint a, const aarch64.svuint32_t b, const aarch64.svuint32_t c, const aarch64.svuint32_t d, const aarch64.svuint32_t e, const aarch64.svuint32_t f) nofail keeps
+public void sme_sub_write_za_vg1x2_nxv2i64(const uint a, const aarch64.svint64_t b, const aarch64.svint64_t c, const aarch64.svint64_t d, const aarch64.svint64_t e) nofail keeps
+public void sme_sub_write_za_vg1x2_nxv2i64(const uint a, const aarch64.svuint64_t b, const aarch64.svuint64_t c, const aarch64.svuint64_t d, const aarch64.svuint64_t e) nofail keeps
+public void sme_sub_write_za_vg1x2_nxv4i32(const uint a, const aarch64.svint32_t b, const aarch64.svint32_t c, const aarch64.svint32_t d, const aarch64.svint32_t e) nofail keeps
+public void sme_sub_write_za_vg1x2_nxv4i32(const uint a, const aarch64.svuint32_t b, const aarch64.svuint32_t c, const aarch64.svuint32_t d, const aarch64.svuint32_t e) nofail keeps
+public void sme_sub_write_za_vg1x4_nxv2i64(const uint a, const aarch64.svint64_t b, const aarch64.svint64_t c, const aarch64.svint64_t d, const aarch64.svint64_t e, const aarch64.svint64_t f, const aarch64.svint64_t g, const aarch64.svint64_t h, const aarch64.svint64_t i) nofail keeps
+public void sme_sub_write_za_vg1x4_nxv2i64(const uint a, const aarch64.svuint64_t b, const aarch64.svuint64_t c, const aarch64.svuint64_t d, const aarch64.svuint64_t e, const aarch64.svuint64_t f, const aarch64.svuint64_t g, const aarch64.svuint64_t h, const aarch64.svuint64_t i) nofail keeps
+public void sme_sub_write_za_vg1x4_nxv4i32(const uint a, const aarch64.svint32_t b, const aarch64.svint32_t c, const aarch64.svint32_t d, const aarch64.svint32_t e, const aarch64.svint32_t f, const aarch64.svint32_t g, const aarch64.svint32_t h, const aarch64.svint32_t i) nofail keeps
+public void sme_sub_write_za_vg1x4_nxv4i32(const uint a, const aarch64.svuint32_t b, const aarch64.svuint32_t c, const aarch64.svuint32_t d, const aarch64.svuint32_t e, const aarch64.svuint32_t f, const aarch64.svuint32_t g, const aarch64.svuint32_t h, const aarch64.svuint32_t i) nofail keeps
+public void sme_sub_za16_vg1x2_nxv8bf16(const uint a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c) nofail keeps
+public void sme_sub_za16_vg1x2_nxv8f16(const uint a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c) nofail keeps
+public void sme_sub_za16_vg1x4_nxv8bf16(const uint a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d, const aarch64.svbfloat16_t e) nofail keeps
+public void sme_sub_za16_vg1x4_nxv8f16(const uint a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d, const aarch64.svfloat16_t e) nofail keeps
+public void sme_sub_za32_vg1x2_nxv4f32(const uint a, const aarch64.svfloat32_t b, const aarch64.svfloat32_t c) nofail keeps
+public void sme_sub_za32_vg1x2_nxv4i32(const uint a, const aarch64.svint32_t b, const aarch64.svint32_t c) nofail keeps
+public void sme_sub_za32_vg1x2_nxv4i32(const uint a, const aarch64.svuint32_t b, const aarch64.svuint32_t c) nofail keeps
+public void sme_sub_za32_vg1x4_nxv4f32(const uint a, const aarch64.svfloat32_t b, const aarch64.svfloat32_t c, const aarch64.svfloat32_t d, const aarch64.svfloat32_t e) nofail keeps
+public void sme_sub_za32_vg1x4_nxv4i32(const uint a, const aarch64.svint32_t b, const aarch64.svint32_t c, const aarch64.svint32_t d, const aarch64.svint32_t e) nofail keeps
+public void sme_sub_za32_vg1x4_nxv4i32(const uint a, const aarch64.svuint32_t b, const aarch64.svuint32_t c, const aarch64.svuint32_t d, const aarch64.svuint32_t e) nofail keeps
+public void sme_sub_za64_vg1x2_nxv2f64(const uint a, const aarch64.svfloat64_t b, const aarch64.svfloat64_t c) nofail keeps
+public void sme_sub_za64_vg1x2_nxv2i64(const uint a, const aarch64.svint64_t b, const aarch64.svint64_t c) nofail keeps
+public void sme_sub_za64_vg1x2_nxv2i64(const uint a, const aarch64.svuint64_t b, const aarch64.svuint64_t c) nofail keeps
+public void sme_sub_za64_vg1x4_nxv2f64(const uint a, const aarch64.svfloat64_t b, const aarch64.svfloat64_t c, const aarch64.svfloat64_t d, const aarch64.svfloat64_t e) nofail keeps
+public void sme_sub_za64_vg1x4_nxv2i64(const uint a, const aarch64.svint64_t b, const aarch64.svint64_t c, const aarch64.svint64_t d, const aarch64.svint64_t e) nofail keeps
+public void sme_sub_za64_vg1x4_nxv2i64(const uint a, const aarch64.svuint64_t b, const aarch64.svuint64_t c, const aarch64.svuint64_t d, const aarch64.svuint64_t e) nofail keeps
+public void sme_sudot_lane_za32_vg1x2_nxv16i8(const uint a, const aarch64.svint8_t b, const aarch64.svint8_t c, const aarch64.svuint8_t d, const int e) nofail keeps
+public void sme_sudot_lane_za32_vg1x4_nxv16i8(const uint a, const aarch64.svint8_t b, const aarch64.svint8_t c, const aarch64.svint8_t d, const aarch64.svint8_t e, const aarch64.svuint8_t f, const int g) nofail keeps
+public void sme_sudot_single_za32_vg1x2_nxv16i8(const uint a, const aarch64.svint8_t b, const aarch64.svint8_t c, const aarch64.svuint8_t d) nofail keeps
+public void sme_sudot_single_za32_vg1x4_nxv16i8(const uint a, const aarch64.svint8_t b, const aarch64.svint8_t c, const aarch64.svint8_t d, const aarch64.svint8_t e, const aarch64.svuint8_t f) nofail keeps
+public void sme_sumla_za32_lane_vg4x1_nxv16i8(const uint a, const aarch64.svint8_t b, const aarch64.svuint8_t c, const int d) nofail keeps
+public void sme_sumla_za32_lane_vg4x2_nxv16i8(const uint a, const aarch64.svint8_t b, const aarch64.svint8_t c, const aarch64.svuint8_t d, const int e) nofail keeps
+public void sme_sumla_za32_lane_vg4x4_nxv16i8(const uint a, const aarch64.svint8_t b, const aarch64.svint8_t c, const aarch64.svint8_t d, const aarch64.svint8_t e, const aarch64.svuint8_t f, const int g) nofail keeps
+public void sme_sumla_za32_single_vg4x2_nxv16i8(const uint a, const aarch64.svint8_t b, const aarch64.svint8_t c, const aarch64.svuint8_t d) nofail keeps
+public void sme_sumla_za32_single_vg4x4_nxv16i8(const uint a, const aarch64.svint8_t b, const aarch64.svint8_t c, const aarch64.svint8_t d, const aarch64.svint8_t e, const aarch64.svuint8_t f) nofail keeps
+public void sme_sumop4a_wide_1x1_nxv16i8(const int a, const aarch64.svint8_t b, const aarch64.svuint8_t c) nofail keeps
+public void sme_sumop4a_wide_1x2_nxv16i8(const int a, const aarch64.svint8_t b, const aarch64.svuint8_t c, const aarch64.svuint8_t d) nofail keeps
+public void sme_sumop4a_wide_2x1_nxv16i8(const int a, const aarch64.svint8_t b, const aarch64.svint8_t c, const aarch64.svuint8_t d) nofail keeps
+public void sme_sumop4a_wide_2x2_nxv16i8(const int a, const aarch64.svint8_t b, const aarch64.svint8_t c, const aarch64.svuint8_t d, const aarch64.svuint8_t e) nofail keeps
+public void sme_sumop4a_za64_wide_1x1_nxv8i16(const int a, const aarch64.svint16_t b, const aarch64.svuint16_t c) nofail keeps
+public void sme_sumop4a_za64_wide_1x2_nxv8i16(const int a, const aarch64.svint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d) nofail keeps
+public void sme_sumop4a_za64_wide_2x1_nxv8i16(const int a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svuint16_t d) nofail keeps
+public void sme_sumop4a_za64_wide_2x2_nxv8i16(const int a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svuint16_t d, const aarch64.svuint16_t e) nofail keeps
+public void sme_sumop4s_wide_1x1_nxv16i8(const int a, const aarch64.svint8_t b, const aarch64.svuint8_t c) nofail keeps
+public void sme_sumop4s_wide_1x2_nxv16i8(const int a, const aarch64.svint8_t b, const aarch64.svuint8_t c, const aarch64.svuint8_t d) nofail keeps
+public void sme_sumop4s_wide_2x1_nxv16i8(const int a, const aarch64.svint8_t b, const aarch64.svint8_t c, const aarch64.svuint8_t d) nofail keeps
+public void sme_sumop4s_wide_2x2_nxv16i8(const int a, const aarch64.svint8_t b, const aarch64.svint8_t c, const aarch64.svuint8_t d, const aarch64.svuint8_t e) nofail keeps
+public void sme_sumop4s_za64_wide_1x1_nxv8i16(const int a, const aarch64.svint16_t b, const aarch64.svuint16_t c) nofail keeps
+public void sme_sumop4s_za64_wide_1x2_nxv8i16(const int a, const aarch64.svint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d) nofail keeps
+public void sme_sumop4s_za64_wide_2x1_nxv8i16(const int a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svuint16_t d) nofail keeps
+public void sme_sumop4s_za64_wide_2x2_nxv8i16(const int a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svuint16_t d, const aarch64.svuint16_t e) nofail keeps
+public void sme_sumopa_wide_nxv16i8(const int a, const aarch64.svbool_t b, const aarch64.svbool_t c, const aarch64.svint8_t d, const aarch64.svuint8_t e) nofail keeps
+public void sme_sumopa_wide_nxv8i16(const int a, const aarch64.svbool_t b, const aarch64.svbool_t c, const aarch64.svint16_t d, const aarch64.svuint16_t e) nofail keeps
+public void sme_sumops_wide_nxv16i8(const int a, const aarch64.svbool_t b, const aarch64.svbool_t c, const aarch64.svint8_t d, const aarch64.svuint8_t e) nofail keeps
+public void sme_sumops_wide_nxv8i16(const int a, const aarch64.svbool_t b, const aarch64.svbool_t c, const aarch64.svint16_t d, const aarch64.svuint16_t e) nofail keeps
+public void sme_sutmopa_za32_nxv16i8(const int a, const aarch64.svint8_t b, const aarch64.svint8_t c, const aarch64.svuint8_t d, const aarch64.svuint8_t e, const int f) nofail keeps
+public void sme_suvdot_lane_za32_vg1x4_nxv16i8(const uint a, const aarch64.svint8_t b, const aarch64.svint8_t c, const aarch64.svint8_t d, const aarch64.svint8_t e, const aarch64.svint8_t f, const int g) nofail keeps
+public void sme_svdot_lane_za32_vg1x2_nxv8i16(const uint a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d, const int e) nofail keeps
+public void sme_svdot_lane_za32_vg1x4_nxv16i8(const uint a, const aarch64.svint8_t b, const aarch64.svint8_t c, const aarch64.svint8_t d, const aarch64.svint8_t e, const aarch64.svint8_t f, const int g) nofail keeps
+public void sme_svdot_lane_za64_vg1x4_nxv8i16(const uint a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d, const aarch64.svint16_t e, const aarch64.svint16_t f, const int g) nofail keeps
+public void sme_udot_lane_za32_vg1x2_nxv16i8(const uint a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const aarch64.svuint8_t d, const int e) nofail keeps
+public void sme_udot_lane_za32_vg1x2_nxv8i16(const uint a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d, const int e) nofail keeps
+public void sme_udot_lane_za32_vg1x4_nxv16i8(const uint a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const aarch64.svuint8_t d, const aarch64.svuint8_t e, const aarch64.svuint8_t f, const int g) nofail keeps
+public void sme_udot_lane_za32_vg1x4_nxv8i16(const uint a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d, const aarch64.svuint16_t e, const aarch64.svuint16_t f, const int g) nofail keeps
+public void sme_udot_lane_za64_vg1x2_nxv8i16(const uint a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d, const int e) nofail keeps
+public void sme_udot_lane_za64_vg1x4_nxv8i16(const uint a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d, const aarch64.svuint16_t e, const aarch64.svuint16_t f, const int g) nofail keeps
+public void sme_udot_single_za32_vg1x2_nxv16i8(const uint a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const aarch64.svuint8_t d) nofail keeps
+public void sme_udot_single_za32_vg1x2_nxv8i16(const uint a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d) nofail keeps
+public void sme_udot_single_za32_vg1x4_nxv16i8(const uint a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const aarch64.svuint8_t d, const aarch64.svuint8_t e, const aarch64.svuint8_t f) nofail keeps
+public void sme_udot_single_za32_vg1x4_nxv8i16(const uint a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d, const aarch64.svuint16_t e, const aarch64.svuint16_t f) nofail keeps
+public void sme_udot_single_za64_vg1x2_nxv8i16(const uint a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d) nofail keeps
+public void sme_udot_single_za64_vg1x4_nxv8i16(const uint a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d, const aarch64.svuint16_t e, const aarch64.svuint16_t f) nofail keeps
+public void sme_udot_za32_vg1x2_nxv16i8(const uint a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const aarch64.svuint8_t d, const aarch64.svuint8_t e) nofail keeps
+public void sme_udot_za32_vg1x2_nxv8i16(const uint a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d, const aarch64.svuint16_t e) nofail keeps
+public void sme_udot_za32_vg1x4_nxv16i8(const uint a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const aarch64.svuint8_t d, const aarch64.svuint8_t e, const aarch64.svuint8_t f, const aarch64.svuint8_t g, const aarch64.svuint8_t h, const aarch64.svuint8_t i) nofail keeps
+public void sme_udot_za32_vg1x4_nxv8i16(const uint a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d, const aarch64.svuint16_t e, const aarch64.svuint16_t f, const aarch64.svuint16_t g, const aarch64.svuint16_t h, const aarch64.svuint16_t i) nofail keeps
+public void sme_udot_za64_vg1x2_nxv8i16(const uint a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d, const aarch64.svuint16_t e) nofail keeps
+public void sme_udot_za64_vg1x4_nxv8i16(const uint a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d, const aarch64.svuint16_t e, const aarch64.svuint16_t f, const aarch64.svuint16_t g, const aarch64.svuint16_t h, const aarch64.svuint16_t i) nofail keeps
+public void sme_umla_za32_lane_vg4x1_nxv16i8(const uint a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const int d) nofail keeps
+public void sme_umla_za32_lane_vg4x2_nxv16i8(const uint a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const aarch64.svuint8_t d, const int e) nofail keeps
+public void sme_umla_za32_lane_vg4x4_nxv16i8(const uint a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const aarch64.svuint8_t d, const aarch64.svuint8_t e, const aarch64.svuint8_t f, const int g) nofail keeps
+public void sme_umla_za32_single_vg4x1_nxv16i8(const uint a, const aarch64.svuint8_t b, const aarch64.svuint8_t c) nofail keeps
+public void sme_umla_za32_single_vg4x2_nxv16i8(const uint a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const aarch64.svuint8_t d) nofail keeps
+public void sme_umla_za32_single_vg4x4_nxv16i8(const uint a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const aarch64.svuint8_t d, const aarch64.svuint8_t e, const aarch64.svuint8_t f) nofail keeps
+public void sme_umla_za32_vg4x2_nxv16i8(const uint a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const aarch64.svuint8_t d, const aarch64.svuint8_t e) nofail keeps
+public void sme_umla_za32_vg4x4_nxv16i8(const uint a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const aarch64.svuint8_t d, const aarch64.svuint8_t e, const aarch64.svuint8_t f, const aarch64.svuint8_t g, const aarch64.svuint8_t h, const aarch64.svuint8_t i) nofail keeps
+public void sme_umla_za64_lane_vg4x1_nxv8i16(const uint a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const int d) nofail keeps
+public void sme_umla_za64_lane_vg4x2_nxv8i16(const uint a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d, const int e) nofail keeps
+public void sme_umla_za64_lane_vg4x4_nxv8i16(const uint a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d, const aarch64.svuint16_t e, const aarch64.svuint16_t f, const int g) nofail keeps
+public void sme_umla_za64_single_vg4x1_nxv8i16(const uint a, const aarch64.svuint16_t b, const aarch64.svuint16_t c) nofail keeps
+public void sme_umla_za64_single_vg4x2_nxv8i16(const uint a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d) nofail keeps
+public void sme_umla_za64_single_vg4x4_nxv8i16(const uint a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d, const aarch64.svuint16_t e, const aarch64.svuint16_t f) nofail keeps
+public void sme_umla_za64_vg4x2_nxv8i16(const uint a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d, const aarch64.svuint16_t e) nofail keeps
+public void sme_umla_za64_vg4x4_nxv8i16(const uint a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d, const aarch64.svuint16_t e, const aarch64.svuint16_t f, const aarch64.svuint16_t g, const aarch64.svuint16_t h, const aarch64.svuint16_t i) nofail keeps
+public void sme_umlal_lane_vg2x1_nxv8i16(const uint a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const int d) nofail keeps
+public void sme_umlal_lane_vg2x2_nxv8i16(const uint a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d, const int e) nofail keeps
+public void sme_umlal_lane_vg2x4_nxv8i16(const uint a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d, const aarch64.svuint16_t e, const aarch64.svuint16_t f, const int g) nofail keeps
+public void sme_umlal_single_vg2x1_nxv8i16(const uint a, const aarch64.svuint16_t b, const aarch64.svuint16_t c) nofail keeps
+public void sme_umlal_single_vg2x2_nxv8i16(const uint a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d) nofail keeps
+public void sme_umlal_single_vg2x4_nxv8i16(const uint a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d, const aarch64.svuint16_t e, const aarch64.svuint16_t f) nofail keeps
+public void sme_umlal_vg2x2_nxv8i16(const uint a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d, const aarch64.svuint16_t e) nofail keeps
+public void sme_umlal_vg2x4_nxv8i16(const uint a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d, const aarch64.svuint16_t e, const aarch64.svuint16_t f, const aarch64.svuint16_t g, const aarch64.svuint16_t h, const aarch64.svuint16_t i) nofail keeps
+public void sme_umls_za32_lane_vg4x1_nxv16i8(const uint a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const int d) nofail keeps
+public void sme_umls_za32_lane_vg4x2_nxv16i8(const uint a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const aarch64.svuint8_t d, const int e) nofail keeps
+public void sme_umls_za32_lane_vg4x4_nxv16i8(const uint a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const aarch64.svuint8_t d, const aarch64.svuint8_t e, const aarch64.svuint8_t f, const int g) nofail keeps
+public void sme_umls_za32_single_vg4x1_nxv16i8(const uint a, const aarch64.svuint8_t b, const aarch64.svuint8_t c) nofail keeps
+public void sme_umls_za32_single_vg4x2_nxv16i8(const uint a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const aarch64.svuint8_t d) nofail keeps
+public void sme_umls_za32_single_vg4x4_nxv16i8(const uint a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const aarch64.svuint8_t d, const aarch64.svuint8_t e, const aarch64.svuint8_t f) nofail keeps
+public void sme_umls_za32_vg4x2_nxv16i8(const uint a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const aarch64.svuint8_t d, const aarch64.svuint8_t e) nofail keeps
+public void sme_umls_za32_vg4x4_nxv16i8(const uint a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const aarch64.svuint8_t d, const aarch64.svuint8_t e, const aarch64.svuint8_t f, const aarch64.svuint8_t g, const aarch64.svuint8_t h, const aarch64.svuint8_t i) nofail keeps
+public void sme_umls_za64_lane_vg4x1_nxv8i16(const uint a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const int d) nofail keeps
+public void sme_umls_za64_lane_vg4x2_nxv8i16(const uint a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d, const int e) nofail keeps
+public void sme_umls_za64_lane_vg4x4_nxv8i16(const uint a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d, const aarch64.svuint16_t e, const aarch64.svuint16_t f, const int g) nofail keeps
+public void sme_umls_za64_single_vg4x1_nxv8i16(const uint a, const aarch64.svuint16_t b, const aarch64.svuint16_t c) nofail keeps
+public void sme_umls_za64_single_vg4x2_nxv8i16(const uint a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d) nofail keeps
+public void sme_umls_za64_single_vg4x4_nxv8i16(const uint a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d, const aarch64.svuint16_t e, const aarch64.svuint16_t f) nofail keeps
+public void sme_umls_za64_vg4x2_nxv8i16(const uint a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d, const aarch64.svuint16_t e) nofail keeps
+public void sme_umls_za64_vg4x4_nxv8i16(const uint a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d, const aarch64.svuint16_t e, const aarch64.svuint16_t f, const aarch64.svuint16_t g, const aarch64.svuint16_t h, const aarch64.svuint16_t i) nofail keeps
+public void sme_umlsl_lane_vg2x1_nxv8i16(const uint a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const int d) nofail keeps
+public void sme_umlsl_lane_vg2x2_nxv8i16(const uint a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d, const int e) nofail keeps
+public void sme_umlsl_lane_vg2x4_nxv8i16(const uint a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d, const aarch64.svuint16_t e, const aarch64.svuint16_t f, const int g) nofail keeps
+public void sme_umlsl_single_vg2x1_nxv8i16(const uint a, const aarch64.svuint16_t b, const aarch64.svuint16_t c) nofail keeps
+public void sme_umlsl_single_vg2x2_nxv8i16(const uint a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d) nofail keeps
+public void sme_umlsl_single_vg2x4_nxv8i16(const uint a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d, const aarch64.svuint16_t e, const aarch64.svuint16_t f) nofail keeps
+public void sme_umlsl_vg2x2_nxv8i16(const uint a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d, const aarch64.svuint16_t e) nofail keeps
+public void sme_umlsl_vg2x4_nxv8i16(const uint a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d, const aarch64.svuint16_t e, const aarch64.svuint16_t f, const aarch64.svuint16_t g, const aarch64.svuint16_t h, const aarch64.svuint16_t i) nofail keeps
+public void sme_umop4a_wide_1x1_nxv16i8(const int a, const aarch64.svuint8_t b, const aarch64.svuint8_t c) nofail keeps
+public void sme_umop4a_wide_1x1_nxv8i16(const int a, const aarch64.svuint16_t b, const aarch64.svuint16_t c) nofail keeps
+public void sme_umop4a_wide_1x2_nxv16i8(const int a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const aarch64.svuint8_t d) nofail keeps
+public void sme_umop4a_wide_1x2_nxv8i16(const int a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d) nofail keeps
+public void sme_umop4a_wide_2x1_nxv16i8(const int a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const aarch64.svuint8_t d) nofail keeps
+public void sme_umop4a_wide_2x1_nxv8i16(const int a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d) nofail keeps
+public void sme_umop4a_wide_2x2_nxv16i8(const int a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const aarch64.svuint8_t d, const aarch64.svuint8_t e) nofail keeps
+public void sme_umop4a_wide_2x2_nxv8i16(const int a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d, const aarch64.svuint16_t e) nofail keeps
+public void sme_umop4a_za64_wide_1x1_nxv8i16(const int a, const aarch64.svuint16_t b, const aarch64.svuint16_t c) nofail keeps
+public void sme_umop4a_za64_wide_1x2_nxv8i16(const int a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d) nofail keeps
+public void sme_umop4a_za64_wide_2x1_nxv8i16(const int a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d) nofail keeps
+public void sme_umop4a_za64_wide_2x2_nxv8i16(const int a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d, const aarch64.svuint16_t e) nofail keeps
+public void sme_umop4s_wide_1x1_nxv16i8(const int a, const aarch64.svuint8_t b, const aarch64.svuint8_t c) nofail keeps
+public void sme_umop4s_wide_1x1_nxv8i16(const int a, const aarch64.svuint16_t b, const aarch64.svuint16_t c) nofail keeps
+public void sme_umop4s_wide_1x2_nxv16i8(const int a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const aarch64.svuint8_t d) nofail keeps
+public void sme_umop4s_wide_1x2_nxv8i16(const int a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d) nofail keeps
+public void sme_umop4s_wide_2x1_nxv16i8(const int a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const aarch64.svuint8_t d) nofail keeps
+public void sme_umop4s_wide_2x1_nxv8i16(const int a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d) nofail keeps
+public void sme_umop4s_wide_2x2_nxv16i8(const int a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const aarch64.svuint8_t d, const aarch64.svuint8_t e) nofail keeps
+public void sme_umop4s_wide_2x2_nxv8i16(const int a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d, const aarch64.svuint16_t e) nofail keeps
+public void sme_umop4s_za64_wide_1x1_nxv8i16(const int a, const aarch64.svuint16_t b, const aarch64.svuint16_t c) nofail keeps
+public void sme_umop4s_za64_wide_1x2_nxv8i16(const int a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d) nofail keeps
+public void sme_umop4s_za64_wide_2x1_nxv8i16(const int a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d) nofail keeps
+public void sme_umop4s_za64_wide_2x2_nxv8i16(const int a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d, const aarch64.svuint16_t e) nofail keeps
+public void sme_umopa_wide_nxv16i8(const int a, const aarch64.svbool_t b, const aarch64.svbool_t c, const aarch64.svuint8_t d, const aarch64.svuint8_t e) nofail keeps
+public void sme_umopa_wide_nxv8i16(const int a, const aarch64.svbool_t b, const aarch64.svbool_t c, const aarch64.svuint16_t d, const aarch64.svuint16_t e) nofail keeps
+public void sme_umopa_za32_nxv8i16(const int a, const aarch64.svbool_t b, const aarch64.svbool_t c, const aarch64.svuint16_t d, const aarch64.svuint16_t e) nofail keeps
+public void sme_umops_wide_nxv16i8(const int a, const aarch64.svbool_t b, const aarch64.svbool_t c, const aarch64.svuint8_t d, const aarch64.svuint8_t e) nofail keeps
+public void sme_umops_wide_nxv8i16(const int a, const aarch64.svbool_t b, const aarch64.svbool_t c, const aarch64.svuint16_t d, const aarch64.svuint16_t e) nofail keeps
+public void sme_umops_za32_nxv8i16(const int a, const aarch64.svbool_t b, const aarch64.svbool_t c, const aarch64.svuint16_t d, const aarch64.svuint16_t e) nofail keeps
+public void sme_usdot_lane_za32_vg1x2_nxv16i8(const uint a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const aarch64.svint8_t d, const int e) nofail keeps
+public void sme_usdot_lane_za32_vg1x4_nxv16i8(const uint a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const aarch64.svuint8_t d, const aarch64.svuint8_t e, const aarch64.svint8_t f, const int g) nofail keeps
+public void sme_usdot_single_za32_vg1x2_nxv16i8(const uint a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const aarch64.svint8_t d) nofail keeps
+public void sme_usdot_single_za32_vg1x4_nxv16i8(const uint a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const aarch64.svuint8_t d, const aarch64.svuint8_t e, const aarch64.svint8_t f) nofail keeps
+public void sme_usdot_za32_vg1x2_nxv16i8(const uint a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const aarch64.svint8_t d, const aarch64.svint8_t e) nofail keeps
+public void sme_usdot_za32_vg1x4_nxv16i8(const uint a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const aarch64.svuint8_t d, const aarch64.svuint8_t e, const aarch64.svint8_t f, const aarch64.svint8_t g, const aarch64.svint8_t h, const aarch64.svint8_t i) nofail keeps
+public void sme_usmla_za32_lane_vg4x1_nxv16i8(const uint a, const aarch64.svuint8_t b, const aarch64.svint8_t c, const int d) nofail keeps
+public void sme_usmla_za32_lane_vg4x2_nxv16i8(const uint a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const aarch64.svint8_t d, const int e) nofail keeps
+public void sme_usmla_za32_lane_vg4x4_nxv16i8(const uint a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const aarch64.svuint8_t d, const aarch64.svuint8_t e, const aarch64.svint8_t f, const int g) nofail keeps
+public void sme_usmla_za32_single_vg4x1_nxv16i8(const uint a, const aarch64.svuint8_t b, const aarch64.svint8_t c) nofail keeps
+public void sme_usmla_za32_single_vg4x2_nxv16i8(const uint a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const aarch64.svint8_t d) nofail keeps
+public void sme_usmla_za32_single_vg4x4_nxv16i8(const uint a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const aarch64.svuint8_t d, const aarch64.svuint8_t e, const aarch64.svint8_t f) nofail keeps
+public void sme_usmla_za32_vg4x2_nxv16i8(const uint a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const aarch64.svint8_t d, const aarch64.svint8_t e) nofail keeps
+public void sme_usmla_za32_vg4x4_nxv16i8(const uint a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const aarch64.svuint8_t d, const aarch64.svuint8_t e, const aarch64.svint8_t f, const aarch64.svint8_t g, const aarch64.svint8_t h, const aarch64.svint8_t i) nofail keeps
+public void sme_usmop4a_wide_1x1_nxv16i8(const int a, const aarch64.svuint8_t b, const aarch64.svint8_t c) nofail keeps
+public void sme_usmop4a_wide_1x2_nxv16i8(const int a, const aarch64.svuint8_t b, const aarch64.svint8_t c, const aarch64.svint8_t d) nofail keeps
+public void sme_usmop4a_wide_2x1_nxv16i8(const int a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const aarch64.svint8_t d) nofail keeps
+public void sme_usmop4a_wide_2x2_nxv16i8(const int a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const aarch64.svint8_t d, const aarch64.svint8_t e) nofail keeps
+public void sme_usmop4a_za64_wide_1x1_nxv8i16(const int a, const aarch64.svuint16_t b, const aarch64.svint16_t c) nofail keeps
+public void sme_usmop4a_za64_wide_1x2_nxv8i16(const int a, const aarch64.svuint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d) nofail keeps
+public void sme_usmop4a_za64_wide_2x1_nxv8i16(const int a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svint16_t d) nofail keeps
+public void sme_usmop4a_za64_wide_2x2_nxv8i16(const int a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svint16_t d, const aarch64.svint16_t e) nofail keeps
+public void sme_usmop4s_wide_1x1_nxv16i8(const int a, const aarch64.svuint8_t b, const aarch64.svint8_t c) nofail keeps
+public void sme_usmop4s_wide_1x2_nxv16i8(const int a, const aarch64.svuint8_t b, const aarch64.svint8_t c, const aarch64.svint8_t d) nofail keeps
+public void sme_usmop4s_wide_2x1_nxv16i8(const int a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const aarch64.svint8_t d) nofail keeps
+public void sme_usmop4s_wide_2x2_nxv16i8(const int a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const aarch64.svint8_t d, const aarch64.svint8_t e) nofail keeps
+public void sme_usmop4s_za64_wide_1x1_nxv8i16(const int a, const aarch64.svuint16_t b, const aarch64.svint16_t c) nofail keeps
+public void sme_usmop4s_za64_wide_1x2_nxv8i16(const int a, const aarch64.svuint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d) nofail keeps
+public void sme_usmop4s_za64_wide_2x1_nxv8i16(const int a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svint16_t d) nofail keeps
+public void sme_usmop4s_za64_wide_2x2_nxv8i16(const int a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svint16_t d, const aarch64.svint16_t e) nofail keeps
+public void sme_usmopa_wide_nxv16i8(const int a, const aarch64.svbool_t b, const aarch64.svbool_t c, const aarch64.svuint8_t d, const aarch64.svint8_t e) nofail keeps
+public void sme_usmopa_wide_nxv8i16(const int a, const aarch64.svbool_t b, const aarch64.svbool_t c, const aarch64.svuint16_t d, const aarch64.svint16_t e) nofail keeps
+public void sme_usmops_wide_nxv16i8(const int a, const aarch64.svbool_t b, const aarch64.svbool_t c, const aarch64.svuint8_t d, const aarch64.svint8_t e) nofail keeps
+public void sme_usmops_wide_nxv8i16(const int a, const aarch64.svbool_t b, const aarch64.svbool_t c, const aarch64.svuint16_t d, const aarch64.svint16_t e) nofail keeps
+public void sme_ustmopa_za32_nxv16i8(const int a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const aarch64.svint8_t d, const aarch64.svuint8_t e, const int f) nofail keeps
+public void sme_usvdot_lane_za32_vg1x4_nxv16i8(const uint a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const aarch64.svuint8_t d, const aarch64.svuint8_t e, const aarch64.svuint8_t f, const int g) nofail keeps
+public void sme_utmopa_za32_nxv16i8(const int a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const aarch64.svuint8_t d, const aarch64.svuint8_t e, const int f) nofail keeps
+public void sme_utmopa_za32_nxv8i16(const int a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d, const aarch64.svuint8_t e, const int f) nofail keeps
+public void sme_uvdot_lane_za32_vg1x2_nxv8i16(const uint a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d, const int e) nofail keeps
+public void sme_uvdot_lane_za32_vg1x4_nxv16i8(const uint a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const aarch64.svuint8_t d, const aarch64.svuint8_t e, const aarch64.svuint8_t f, const int g) nofail keeps
+public void sme_uvdot_lane_za64_vg1x4_nxv8i16(const uint a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d, const aarch64.svuint16_t e, const aarch64.svuint16_t f, const int g) nofail keeps
+public void sme_write_hor_vg2_nxv16i8(const int a, const uint b, const aarch64.svint8_t c, const aarch64.svint8_t d) nofail keeps
+public void sme_write_hor_vg2_nxv16i8(const int a, const uint b, const aarch64.svmfloat8_t c, const aarch64.svmfloat8_t d) nofail keeps
+public void sme_write_hor_vg2_nxv16i8(const int a, const uint b, const aarch64.svuint8_t c, const aarch64.svuint8_t d) nofail keeps
+public void sme_write_hor_vg2_nxv2f64(const int a, const uint b, const aarch64.svfloat64_t c, const aarch64.svfloat64_t d) nofail keeps
+public void sme_write_hor_vg2_nxv2i64(const int a, const uint b, const aarch64.svint64_t c, const aarch64.svint64_t d) nofail keeps
+public void sme_write_hor_vg2_nxv2i64(const int a, const uint b, const aarch64.svuint64_t c, const aarch64.svuint64_t d) nofail keeps
+public void sme_write_hor_vg2_nxv4f32(const int a, const uint b, const aarch64.svfloat32_t c, const aarch64.svfloat32_t d) nofail keeps
+public void sme_write_hor_vg2_nxv4i32(const int a, const uint b, const aarch64.svint32_t c, const aarch64.svint32_t d) nofail keeps
+public void sme_write_hor_vg2_nxv4i32(const int a, const uint b, const aarch64.svuint32_t c, const aarch64.svuint32_t d) nofail keeps
+public void sme_write_hor_vg2_nxv8bf16(const int a, const uint b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d) nofail keeps
+public void sme_write_hor_vg2_nxv8f16(const int a, const uint b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d) nofail keeps
+public void sme_write_hor_vg2_nxv8i16(const int a, const uint b, const aarch64.svint16_t c, const aarch64.svint16_t d) nofail keeps
+public void sme_write_hor_vg2_nxv8i16(const int a, const uint b, const aarch64.svuint16_t c, const aarch64.svuint16_t d) nofail keeps
+public void sme_write_hor_vg4_nxv16i8(const int a, const uint b, const aarch64.svint8_t c, const aarch64.svint8_t d, const aarch64.svint8_t e, const aarch64.svint8_t f) nofail keeps
+public void sme_write_hor_vg4_nxv16i8(const int a, const uint b, const aarch64.svmfloat8_t c, const aarch64.svmfloat8_t d, const aarch64.svmfloat8_t e, const aarch64.svmfloat8_t f) nofail keeps
+public void sme_write_hor_vg4_nxv16i8(const int a, const uint b, const aarch64.svuint8_t c, const aarch64.svuint8_t d, const aarch64.svuint8_t e, const aarch64.svuint8_t f) nofail keeps
+public void sme_write_hor_vg4_nxv2f64(const int a, const uint b, const aarch64.svfloat64_t c, const aarch64.svfloat64_t d, const aarch64.svfloat64_t e, const aarch64.svfloat64_t f) nofail keeps
+public void sme_write_hor_vg4_nxv2i64(const int a, const uint b, const aarch64.svint64_t c, const aarch64.svint64_t d, const aarch64.svint64_t e, const aarch64.svint64_t f) nofail keeps
+public void sme_write_hor_vg4_nxv2i64(const int a, const uint b, const aarch64.svuint64_t c, const aarch64.svuint64_t d, const aarch64.svuint64_t e, const aarch64.svuint64_t f) nofail keeps
+public void sme_write_hor_vg4_nxv4f32(const int a, const uint b, const aarch64.svfloat32_t c, const aarch64.svfloat32_t d, const aarch64.svfloat32_t e, const aarch64.svfloat32_t f) nofail keeps
+public void sme_write_hor_vg4_nxv4i32(const int a, const uint b, const aarch64.svint32_t c, const aarch64.svint32_t d, const aarch64.svint32_t e, const aarch64.svint32_t f) nofail keeps
+public void sme_write_hor_vg4_nxv4i32(const int a, const uint b, const aarch64.svuint32_t c, const aarch64.svuint32_t d, const aarch64.svuint32_t e, const aarch64.svuint32_t f) nofail keeps
+public void sme_write_hor_vg4_nxv8bf16(const int a, const uint b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d, const aarch64.svbfloat16_t e, const aarch64.svbfloat16_t f) nofail keeps
+public void sme_write_hor_vg4_nxv8f16(const int a, const uint b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d, const aarch64.svfloat16_t e, const aarch64.svfloat16_t f) nofail keeps
+public void sme_write_hor_vg4_nxv8i16(const int a, const uint b, const aarch64.svint16_t c, const aarch64.svint16_t d, const aarch64.svint16_t e, const aarch64.svint16_t f) nofail keeps
+public void sme_write_hor_vg4_nxv8i16(const int a, const uint b, const aarch64.svuint16_t c, const aarch64.svuint16_t d, const aarch64.svuint16_t e, const aarch64.svuint16_t f) nofail keeps
+public void sme_write_horiz_nxv16i8(const int a, const uint b, const aarch64.svbool_t c, const aarch64.svint8_t d) nofail keeps
+public void sme_write_horiz_nxv16i8(const int a, const uint b, const aarch64.svbool_t c, const aarch64.svmfloat8_t d) nofail keeps
+public void sme_write_horiz_nxv16i8(const int a, const uint b, const aarch64.svbool_t c, const aarch64.svuint8_t d) nofail keeps
+public void sme_write_horiz_nxv2f64(const int a, const uint b, const aarch64.svbool_t c, const aarch64.svfloat64_t d) nofail keeps
+public void sme_write_horiz_nxv2i64(const int a, const uint b, const aarch64.svbool_t c, const aarch64.svint64_t d) nofail keeps
+public void sme_write_horiz_nxv2i64(const int a, const uint b, const aarch64.svbool_t c, const aarch64.svuint64_t d) nofail keeps
+public void sme_write_horiz_nxv4f32(const int a, const uint b, const aarch64.svbool_t c, const aarch64.svfloat32_t d) nofail keeps
+public void sme_write_horiz_nxv4i32(const int a, const uint b, const aarch64.svbool_t c, const aarch64.svint32_t d) nofail keeps
+public void sme_write_horiz_nxv4i32(const int a, const uint b, const aarch64.svbool_t c, const aarch64.svuint32_t d) nofail keeps
+public void sme_write_horiz_nxv8bf16(const int a, const uint b, const aarch64.svbool_t c, const aarch64.svbfloat16_t d) nofail keeps
+public void sme_write_horiz_nxv8f16(const int a, const uint b, const aarch64.svbool_t c, const aarch64.svfloat16_t d) nofail keeps
+public void sme_write_horiz_nxv8i16(const int a, const uint b, const aarch64.svbool_t c, const aarch64.svint16_t d) nofail keeps
+public void sme_write_horiz_nxv8i16(const int a, const uint b, const aarch64.svbool_t c, const aarch64.svuint16_t d) nofail keeps
+public void sme_write_lane_zt_nxv16i8(const int a, const aarch64.svint8_t b, const int c) nofail keeps
+public void sme_write_lane_zt_nxv16i8(const int a, const aarch64.svuint8_t b, const int c) nofail keeps
+public void sme_write_lane_zt_nxv2f64(const int a, const aarch64.svfloat64_t b, const int c) nofail keeps
+public void sme_write_lane_zt_nxv2i64(const int a, const aarch64.svint64_t b, const int c) nofail keeps
+public void sme_write_lane_zt_nxv2i64(const int a, const aarch64.svuint64_t b, const int c) nofail keeps
+public void sme_write_lane_zt_nxv4f32(const int a, const aarch64.svfloat32_t b, const int c) nofail keeps
+public void sme_write_lane_zt_nxv4i32(const int a, const aarch64.svint32_t b, const int c) nofail keeps
+public void sme_write_lane_zt_nxv4i32(const int a, const aarch64.svuint32_t b, const int c) nofail keeps
+public void sme_write_lane_zt_nxv8bf16(const int a, const aarch64.svbfloat16_t b, const int c) nofail keeps
+public void sme_write_lane_zt_nxv8f16(const int a, const aarch64.svfloat16_t b, const int c) nofail keeps
+public void sme_write_lane_zt_nxv8i16(const int a, const aarch64.svint16_t b, const int c) nofail keeps
+public void sme_write_lane_zt_nxv8i16(const int a, const aarch64.svuint16_t b, const int c) nofail keeps
+public void sme_write_ver_vg2_nxv16i8(const int a, const uint b, const aarch64.svint8_t c, const aarch64.svint8_t d) nofail keeps
+public void sme_write_ver_vg2_nxv16i8(const int a, const uint b, const aarch64.svmfloat8_t c, const aarch64.svmfloat8_t d) nofail keeps
+public void sme_write_ver_vg2_nxv16i8(const int a, const uint b, const aarch64.svuint8_t c, const aarch64.svuint8_t d) nofail keeps
+public void sme_write_ver_vg2_nxv2f64(const int a, const uint b, const aarch64.svfloat64_t c, const aarch64.svfloat64_t d) nofail keeps
+public void sme_write_ver_vg2_nxv2i64(const int a, const uint b, const aarch64.svint64_t c, const aarch64.svint64_t d) nofail keeps
+public void sme_write_ver_vg2_nxv2i64(const int a, const uint b, const aarch64.svuint64_t c, const aarch64.svuint64_t d) nofail keeps
+public void sme_write_ver_vg2_nxv4f32(const int a, const uint b, const aarch64.svfloat32_t c, const aarch64.svfloat32_t d) nofail keeps
+public void sme_write_ver_vg2_nxv4i32(const int a, const uint b, const aarch64.svint32_t c, const aarch64.svint32_t d) nofail keeps
+public void sme_write_ver_vg2_nxv4i32(const int a, const uint b, const aarch64.svuint32_t c, const aarch64.svuint32_t d) nofail keeps
+public void sme_write_ver_vg2_nxv8bf16(const int a, const uint b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d) nofail keeps
+public void sme_write_ver_vg2_nxv8f16(const int a, const uint b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d) nofail keeps
+public void sme_write_ver_vg2_nxv8i16(const int a, const uint b, const aarch64.svint16_t c, const aarch64.svint16_t d) nofail keeps
+public void sme_write_ver_vg2_nxv8i16(const int a, const uint b, const aarch64.svuint16_t c, const aarch64.svuint16_t d) nofail keeps
+public void sme_write_ver_vg4_nxv16i8(const int a, const uint b, const aarch64.svint8_t c, const aarch64.svint8_t d, const aarch64.svint8_t e, const aarch64.svint8_t f) nofail keeps
+public void sme_write_ver_vg4_nxv16i8(const int a, const uint b, const aarch64.svmfloat8_t c, const aarch64.svmfloat8_t d, const aarch64.svmfloat8_t e, const aarch64.svmfloat8_t f) nofail keeps
+public void sme_write_ver_vg4_nxv16i8(const int a, const uint b, const aarch64.svuint8_t c, const aarch64.svuint8_t d, const aarch64.svuint8_t e, const aarch64.svuint8_t f) nofail keeps
+public void sme_write_ver_vg4_nxv2f64(const int a, const uint b, const aarch64.svfloat64_t c, const aarch64.svfloat64_t d, const aarch64.svfloat64_t e, const aarch64.svfloat64_t f) nofail keeps
+public void sme_write_ver_vg4_nxv2i64(const int a, const uint b, const aarch64.svint64_t c, const aarch64.svint64_t d, const aarch64.svint64_t e, const aarch64.svint64_t f) nofail keeps
+public void sme_write_ver_vg4_nxv2i64(const int a, const uint b, const aarch64.svuint64_t c, const aarch64.svuint64_t d, const aarch64.svuint64_t e, const aarch64.svuint64_t f) nofail keeps
+public void sme_write_ver_vg4_nxv4f32(const int a, const uint b, const aarch64.svfloat32_t c, const aarch64.svfloat32_t d, const aarch64.svfloat32_t e, const aarch64.svfloat32_t f) nofail keeps
+public void sme_write_ver_vg4_nxv4i32(const int a, const uint b, const aarch64.svint32_t c, const aarch64.svint32_t d, const aarch64.svint32_t e, const aarch64.svint32_t f) nofail keeps
+public void sme_write_ver_vg4_nxv4i32(const int a, const uint b, const aarch64.svuint32_t c, const aarch64.svuint32_t d, const aarch64.svuint32_t e, const aarch64.svuint32_t f) nofail keeps
+public void sme_write_ver_vg4_nxv8bf16(const int a, const uint b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d, const aarch64.svbfloat16_t e, const aarch64.svbfloat16_t f) nofail keeps
+public void sme_write_ver_vg4_nxv8f16(const int a, const uint b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d, const aarch64.svfloat16_t e, const aarch64.svfloat16_t f) nofail keeps
+public void sme_write_ver_vg4_nxv8i16(const int a, const uint b, const aarch64.svint16_t c, const aarch64.svint16_t d, const aarch64.svint16_t e, const aarch64.svint16_t f) nofail keeps
+public void sme_write_ver_vg4_nxv8i16(const int a, const uint b, const aarch64.svuint16_t c, const aarch64.svuint16_t d, const aarch64.svuint16_t e, const aarch64.svuint16_t f) nofail keeps
+public void sme_write_vert_nxv16i8(const int a, const uint b, const aarch64.svbool_t c, const aarch64.svint8_t d) nofail keeps
+public void sme_write_vert_nxv16i8(const int a, const uint b, const aarch64.svbool_t c, const aarch64.svmfloat8_t d) nofail keeps
+public void sme_write_vert_nxv16i8(const int a, const uint b, const aarch64.svbool_t c, const aarch64.svuint8_t d) nofail keeps
+public void sme_write_vert_nxv2f64(const int a, const uint b, const aarch64.svbool_t c, const aarch64.svfloat64_t d) nofail keeps
+public void sme_write_vert_nxv2i64(const int a, const uint b, const aarch64.svbool_t c, const aarch64.svint64_t d) nofail keeps
+public void sme_write_vert_nxv2i64(const int a, const uint b, const aarch64.svbool_t c, const aarch64.svuint64_t d) nofail keeps
+public void sme_write_vert_nxv4f32(const int a, const uint b, const aarch64.svbool_t c, const aarch64.svfloat32_t d) nofail keeps
+public void sme_write_vert_nxv4i32(const int a, const uint b, const aarch64.svbool_t c, const aarch64.svint32_t d) nofail keeps
+public void sme_write_vert_nxv4i32(const int a, const uint b, const aarch64.svbool_t c, const aarch64.svuint32_t d) nofail keeps
+public void sme_write_vert_nxv8bf16(const int a, const uint b, const aarch64.svbool_t c, const aarch64.svbfloat16_t d) nofail keeps
+public void sme_write_vert_nxv8f16(const int a, const uint b, const aarch64.svbool_t c, const aarch64.svfloat16_t d) nofail keeps
+public void sme_write_vert_nxv8i16(const int a, const uint b, const aarch64.svbool_t c, const aarch64.svint16_t d) nofail keeps
+public void sme_write_vert_nxv8i16(const int a, const uint b, const aarch64.svbool_t c, const aarch64.svuint16_t d) nofail keeps
+public void sme_write_vg1x2_nxv16i8(const uint a, const aarch64.svint8_t b, const aarch64.svint8_t c) nofail keeps
+public void sme_write_vg1x2_nxv16i8(const uint a, const aarch64.svmfloat8_t b, const aarch64.svmfloat8_t c) nofail keeps
+public void sme_write_vg1x2_nxv16i8(const uint a, const aarch64.svuint8_t b, const aarch64.svuint8_t c) nofail keeps
+public void sme_write_vg1x2_nxv2f64(const uint a, const aarch64.svfloat64_t b, const aarch64.svfloat64_t c) nofail keeps
+public void sme_write_vg1x2_nxv2i64(const uint a, const aarch64.svint64_t b, const aarch64.svint64_t c) nofail keeps
+public void sme_write_vg1x2_nxv2i64(const uint a, const aarch64.svuint64_t b, const aarch64.svuint64_t c) nofail keeps
+public void sme_write_vg1x2_nxv4f32(const uint a, const aarch64.svfloat32_t b, const aarch64.svfloat32_t c) nofail keeps
+public void sme_write_vg1x2_nxv4i32(const uint a, const aarch64.svint32_t b, const aarch64.svint32_t c) nofail keeps
+public void sme_write_vg1x2_nxv4i32(const uint a, const aarch64.svuint32_t b, const aarch64.svuint32_t c) nofail keeps
+public void sme_write_vg1x2_nxv8bf16(const uint a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c) nofail keeps
+public void sme_write_vg1x2_nxv8f16(const uint a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c) nofail keeps
+public void sme_write_vg1x2_nxv8i16(const uint a, const aarch64.svint16_t b, const aarch64.svint16_t c) nofail keeps
+public void sme_write_vg1x2_nxv8i16(const uint a, const aarch64.svuint16_t b, const aarch64.svuint16_t c) nofail keeps
+public void sme_write_vg1x4_nxv16i8(const uint a, const aarch64.svint8_t b, const aarch64.svint8_t c, const aarch64.svint8_t d, const aarch64.svint8_t e) nofail keeps
+public void sme_write_vg1x4_nxv16i8(const uint a, const aarch64.svmfloat8_t b, const aarch64.svmfloat8_t c, const aarch64.svmfloat8_t d, const aarch64.svmfloat8_t e) nofail keeps
+public void sme_write_vg1x4_nxv16i8(const uint a, const aarch64.svuint8_t b, const aarch64.svuint8_t c, const aarch64.svuint8_t d, const aarch64.svuint8_t e) nofail keeps
+public void sme_write_vg1x4_nxv2f64(const uint a, const aarch64.svfloat64_t b, const aarch64.svfloat64_t c, const aarch64.svfloat64_t d, const aarch64.svfloat64_t e) nofail keeps
+public void sme_write_vg1x4_nxv2i64(const uint a, const aarch64.svint64_t b, const aarch64.svint64_t c, const aarch64.svint64_t d, const aarch64.svint64_t e) nofail keeps
+public void sme_write_vg1x4_nxv2i64(const uint a, const aarch64.svuint64_t b, const aarch64.svuint64_t c, const aarch64.svuint64_t d, const aarch64.svuint64_t e) nofail keeps
+public void sme_write_vg1x4_nxv4f32(const uint a, const aarch64.svfloat32_t b, const aarch64.svfloat32_t c, const aarch64.svfloat32_t d, const aarch64.svfloat32_t e) nofail keeps
+public void sme_write_vg1x4_nxv4i32(const uint a, const aarch64.svint32_t b, const aarch64.svint32_t c, const aarch64.svint32_t d, const aarch64.svint32_t e) nofail keeps
+public void sme_write_vg1x4_nxv4i32(const uint a, const aarch64.svuint32_t b, const aarch64.svuint32_t c, const aarch64.svuint32_t d, const aarch64.svuint32_t e) nofail keeps
+public void sme_write_vg1x4_nxv8bf16(const uint a, const aarch64.svbfloat16_t b, const aarch64.svbfloat16_t c, const aarch64.svbfloat16_t d, const aarch64.svbfloat16_t e) nofail keeps
+public void sme_write_vg1x4_nxv8f16(const uint a, const aarch64.svfloat16_t b, const aarch64.svfloat16_t c, const aarch64.svfloat16_t d, const aarch64.svfloat16_t e) nofail keeps
+public void sme_write_vg1x4_nxv8i16(const uint a, const aarch64.svint16_t b, const aarch64.svint16_t c, const aarch64.svint16_t d, const aarch64.svint16_t e) nofail keeps
+public void sme_write_vg1x4_nxv8i16(const uint a, const aarch64.svuint16_t b, const aarch64.svuint16_t c, const aarch64.svuint16_t d, const aarch64.svuint16_t e) nofail keeps
+public void sme_write_zt_nxv16i8(const int a, const aarch64.svint8_t b) nofail keeps
+public void sme_write_zt_nxv16i8(const int a, const aarch64.svuint8_t b) nofail keeps
+public void sme_write_zt_nxv2f64(const int a, const aarch64.svfloat64_t b) nofail keeps
+public void sme_write_zt_nxv2i64(const int a, const aarch64.svint64_t b) nofail keeps
+public void sme_write_zt_nxv2i64(const int a, const aarch64.svuint64_t b) nofail keeps
+public void sme_write_zt_nxv4f32(const int a, const aarch64.svfloat32_t b) nofail keeps
+public void sme_write_zt_nxv4i32(const int a, const aarch64.svint32_t b) nofail keeps
+public void sme_write_zt_nxv4i32(const int a, const aarch64.svuint32_t b) nofail keeps
+public void sme_write_zt_nxv8bf16(const int a, const aarch64.svbfloat16_t b) nofail keeps
+public void sme_write_zt_nxv8f16(const int a, const aarch64.svfloat16_t b) nofail keeps
+public void sme_write_zt_nxv8i16(const int a, const aarch64.svint16_t b) nofail keeps
+public void sme_write_zt_nxv8i16(const int a, const aarch64.svuint16_t b) nofail keeps
+public void sme_writeq_horiz_nxv16i8(const int a, const uint b, const aarch64.svbool_t c, const aarch64.svint8_t d) nofail keeps
+public void sme_writeq_horiz_nxv16i8(const int a, const uint b, const aarch64.svbool_t c, const aarch64.svmfloat8_t d) nofail keeps
+public void sme_writeq_horiz_nxv16i8(const int a, const uint b, const aarch64.svbool_t c, const aarch64.svuint8_t d) nofail keeps
+public void sme_writeq_horiz_nxv2f64(const int a, const uint b, const aarch64.svbool_t c, const aarch64.svfloat64_t d) nofail keeps
+public void sme_writeq_horiz_nxv2i64(const int a, const uint b, const aarch64.svbool_t c, const aarch64.svint64_t d) nofail keeps
+public void sme_writeq_horiz_nxv2i64(const int a, const uint b, const aarch64.svbool_t c, const aarch64.svuint64_t d) nofail keeps
+public void sme_writeq_horiz_nxv4f32(const int a, const uint b, const aarch64.svbool_t c, const aarch64.svfloat32_t d) nofail keeps
+public void sme_writeq_horiz_nxv4i32(const int a, const uint b, const aarch64.svbool_t c, const aarch64.svint32_t d) nofail keeps
+public void sme_writeq_horiz_nxv4i32(const int a, const uint b, const aarch64.svbool_t c, const aarch64.svuint32_t d) nofail keeps
+public void sme_writeq_horiz_nxv8bf16(const int a, const uint b, const aarch64.svbool_t c, const aarch64.svbfloat16_t d) nofail keeps
+public void sme_writeq_horiz_nxv8f16(const int a, const uint b, const aarch64.svbool_t c, const aarch64.svfloat16_t d) nofail keeps
+public void sme_writeq_horiz_nxv8i16(const int a, const uint b, const aarch64.svbool_t c, const aarch64.svint16_t d) nofail keeps
+public void sme_writeq_horiz_nxv8i16(const int a, const uint b, const aarch64.svbool_t c, const aarch64.svuint16_t d) nofail keeps
+public void sme_writeq_vert_nxv16i8(const int a, const uint b, const aarch64.svbool_t c, const aarch64.svint8_t d) nofail keeps
+public void sme_writeq_vert_nxv16i8(const int a, const uint b, const aarch64.svbool_t c, const aarch64.svmfloat8_t d) nofail keeps
+public void sme_writeq_vert_nxv16i8(const int a, const uint b, const aarch64.svbool_t c, const aarch64.svuint8_t d) nofail keeps
+public void sme_writeq_vert_nxv2f64(const int a, const uint b, const aarch64.svbool_t c, const aarch64.svfloat64_t d) nofail keeps
+public void sme_writeq_vert_nxv2i64(const int a, const uint b, const aarch64.svbool_t c, const aarch64.svint64_t d) nofail keeps
+public void sme_writeq_vert_nxv2i64(const int a, const uint b, const aarch64.svbool_t c, const aarch64.svuint64_t d) nofail keeps
+public void sme_writeq_vert_nxv4f32(const int a, const uint b, const aarch64.svbool_t c, const aarch64.svfloat32_t d) nofail keeps
+public void sme_writeq_vert_nxv4i32(const int a, const uint b, const aarch64.svbool_t c, const aarch64.svint32_t d) nofail keeps
+public void sme_writeq_vert_nxv4i32(const int a, const uint b, const aarch64.svbool_t c, const aarch64.svuint32_t d) nofail keeps
+public void sme_writeq_vert_nxv8bf16(const int a, const uint b, const aarch64.svbool_t c, const aarch64.svbfloat16_t d) nofail keeps
+public void sme_writeq_vert_nxv8f16(const int a, const uint b, const aarch64.svbool_t c, const aarch64.svfloat16_t d) nofail keeps
+public void sme_writeq_vert_nxv8i16(const int a, const uint b, const aarch64.svbool_t c, const aarch64.svint16_t d) nofail keeps
+public void sme_writeq_vert_nxv8i16(const int a, const uint b, const aarch64.svbool_t c, const aarch64.svuint16_t d) nofail keeps
 public void sme_zero(const int a) nofail keeps
+public void sme_zero_za64_vg1x2(const uint a) nofail keeps
+public void sme_zero_za64_vg1x4(const uint a) nofail keeps
+public void sme_zero_za64_vg2x1(const uint a) nofail keeps
+public void sme_zero_za64_vg2x2(const uint a) nofail keeps
+public void sme_zero_za64_vg2x4(const uint a) nofail keeps
+public void sme_zero_za64_vg4x1(const uint a) nofail keeps
+public void sme_zero_za64_vg4x2(const uint a) nofail keeps
+public void sme_zero_za64_vg4x4(const uint a) nofail keeps
+public void sme_zero_zt(const int a) nofail keeps
 public void st64b(const pointer a, const ulong b, const ulong c, const ulong d, const ulong e, const ulong f, const ulong g, const ulong h, const ulong i) nofail keeps
 public void stg(const pointer a, const pointer b) nofail keeps
 public void sve_prf_nxv16i1(const aarch64.svbool_t a, const pointer b, const int c) nofail keeps

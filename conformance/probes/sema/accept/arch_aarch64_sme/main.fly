@@ -1,0 +1,30 @@
+import fly.arch.aarch64
+import fly.assert
+import fly.mem
+
+// The matrix instructions of a 64-bit ARM processor, SME (fly-lang/fly#608): the function that
+// uses them enters the mode of the processor they work in and gets the matrix new, zeroed, and
+// leaves both as it found them. An `inline` function works on the matrix of its caller.
+inline void twice(const aarch64.svbool_t all, const aarch64.svint32_t v) {
+    aarch64.svaddha_za32_s32_m(0, all, all, v)
+    aarch64.svaddha_za32_s32_m(0, all, all, v)
+}
+
+// the first number of the first row after adding `n` to every row twice
+int first(const int n, const pointer room) {
+    aarch64.svbool_t all = aarch64.svptrue_b32()
+    aarch64.svzero_za()
+    twice(all, aarch64.svdup_n_s32(n))
+    aarch64.svst1_hor_za32(0, 0, all, room)
+    return mem.readInt(room, 0)
+}
+
+void main() {
+    if aarch64.has("sme") {
+        // a row is 64 bytes at most times 4: the registers of the mode may be longer than the others
+        pointer room = mem.alloc(1024)
+        assert.assertTrue(first(21, room) == 42, 1)
+        assert.assertTrue(first(1, room) == 2, 2)
+        mem.free(room, 1024)
+    }
+}

@@ -4,7 +4,7 @@ import fly.compiler.sema.*
 import fly.compiler.ast.ASTFunction
 import fly.compiler.ast.ASTModule
 import fly.compiler.target.*
-import fly.compiler.basic.CodeGenOptions
+import fly.compiler.basic.*
 import fly.compiler.codegen.CodeGenOwn
 import fly.compiler.codegen.CodeGenLLVM
 import fly.compiler.codegen.CodeGenDebug
@@ -62,6 +62,7 @@ public class CodeGenModule {
     List<pointer> inlineFns     // the `inline` functions with a body here (markInline)
     List<SemaFunctionBase> inlineOf
     bool featuresSpread         // spreadFeatures has run
+    bool modesStamped           // stampModes has said what it had to say
     bool doorsMade              // checkProcessor has run
     List<pointer> bodies        // the functions with a body here and, at the same place,
     List<SemaFunctionBase> bodyOf   // those of the source they are of (noteBody)
@@ -237,6 +238,7 @@ public class CodeGenModule {
         this.bodyOf = new List<SemaFunctionBase>()
         this.inlineOf = new List<SemaFunctionBase>()
         this.featuresSpread = false
+        this.modesStamped = false
         LLVM llvm = this.cg.getLLVM()
         pointer c
         llvm.contextCreate(c)
@@ -7039,7 +7041,7 @@ public class CodeGenModule {
         LLVM llvm = this.cg.getLLVM()
         int i = 0
         while i < this.featureFns.size() {
-            string all = "{ti.getFeatures()}{this.featureSets.get(i)}"
+            string all = "{ti.getFeatures()}{this.stampModes(this.featureFns.get(i), this.featureSets.get(i))}"
             if str.startsWith(all, ",") {
                 all = str.substring(all, 1, str.len(all))
             }
@@ -7053,6 +7055,63 @@ public class CodeGenModule {
             }
             i++
         }
+        this.modesStamped = true
+    }
+
+    // stampModes — the matrix extension of ARM, SME (fly-lang/fly#608): its instructions work in a
+    // mode of the processor, the streaming one, and on registers that are on only when asked, ZA
+    // and ZT0. The functions of the library say so beside their features: `streaming`, `za`, `zt0`,
+    // and `not-streaming` for an instruction that does not work in that mode. A function of the
+    // program that uses them enters the mode and gets the registers new, zeroed, and leaves both
+    // as it found them; an `inline` one works in the mode and on the registers of its caller.
+    // Gives the features of `set` without these names.
+    string stampModes(const pointer fn, const string set) {
+        string plain = ""
+        bool streaming = false
+        bool never = false
+        bool za = false
+        bool zt0 = false
+        for f in str.pieces(set, ",") {
+            if str.equals(f, "+streaming") {
+                streaming = true
+            } elsif str.equals(f, "+not-streaming") {
+                never = true
+            } elsif str.equals(f, "+za") {
+                za = true
+            } elsif str.equals(f, "+zt0") {
+                zt0 = true
+            } elsif str.isEmpty(f) == false {
+                plain += ",{f}"
+            }
+        }
+        bool shared = false
+        for f in this.inlineFns {
+            if f == fn {
+                shared = true
+            }
+        }
+        LLVM llvm = this.cg.getLLVM()
+        if streaming && never && shared == false && this.modesStamped == false {
+            string name = ""
+            int k = 0
+            while k < this.bodies.size() {
+                if this.bodies.get(k) == fn {
+                    name = this.bodyOf.get(k).getName()
+                }
+                k++
+            }
+            diagReport(DiagID.streaming_mode_mix, name)
+        }
+        if streaming {
+            llvm.addFunctionStringAttr(fn, shared ? "aarch64_pstate_sm_enabled" : "aarch64_pstate_sm_body", "")
+        }
+        if za {
+            llvm.addFunctionStringAttr(fn, shared ? "aarch64_inout_za" : "aarch64_new_za", "")
+        }
+        if zt0 {
+            llvm.addFunctionStringAttr(fn, shared ? "aarch64_inout_zt0" : "aarch64_new_zt0", "")
+        }
+        return plain
     }
 
     // stampTargetCpu — each function with a body names the processor --target-cpu
