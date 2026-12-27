@@ -9,7 +9,7 @@ namespace fly.compiler.target
 // a row is in ProcessorFunction.fly.
 // ─────────────────────────────────────────────────────────────────────────────
 
-// The 107 functions, one a row: the name is that of LLVM with `_` for each `.`.
+// The 109 functions, one a row: the name is that of LLVM with `_` for each `.`.
 public string wasmFunctions() {
     return "
 abs_v16i8|abs.v16i8|v16i8(v16i8,i1!)|simd128
@@ -37,6 +37,7 @@ extadd_pairwise_signed_v4i32|wasm.extadd.pairwise.signed.v4i32|v4i32(v8i16)|simd
 extadd_pairwise_signed_v8i16|wasm.extadd.pairwise.signed.v8i16|v8i16(v16i8)|simd128
 extadd_pairwise_unsigned_v4i32|wasm.extadd.pairwise.unsigned.v4i32|v4i32(v8i16)|simd128
 extadd_pairwise_unsigned_v8i16|wasm.extadd.pairwise.unsigned.v8i16|v8i16(v16i8)|simd128
+extract_lane_f16x8|wasm.extract.lane.f16x8|f32(v8f16,i32)|fp16
 fabs_v2f64|fabs.v2f64|v2f64(v2f64)|simd128
 fabs_v4f32|fabs.v4f32|v4f32(v4f32)|simd128
 fabs_v8f16|fabs.v8f16|v8f16(v8f16)|fp16
@@ -91,6 +92,7 @@ relaxed_trunc_signed|wasm.relaxed.trunc.signed|v4i32(v4f32)|relaxed-simd
 relaxed_trunc_signed_zero|wasm.relaxed.trunc.signed.zero|v4i32(v2f64)|relaxed-simd
 relaxed_trunc_unsigned|wasm.relaxed.trunc.unsigned|v4i32(v4f32)|relaxed-simd
 relaxed_trunc_unsigned_zero|wasm.relaxed.trunc.unsigned.zero|v4i32(v2f64)|relaxed-simd
+replace_lane_f16x8|wasm.replace.lane.f16x8|v8f16(v8f16,i32,f32)|fp16
 sadd_sat_v16i8|sadd.sat.v16i8|v16i8(v16i8,v16i8)|simd128
 sadd_sat_v8i16|sadd.sat.v8i16|v8i16(v8i16,v8i16)|simd128
 smax_v16i8|smax.v16i8|v16i8(v16i8,v16i8)|simd128

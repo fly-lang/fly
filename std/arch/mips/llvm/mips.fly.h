@@ -375,6 +375,7 @@ public mips.v4i32 insert_w(const mips.v4i32 a, const uint b, const int c) nofail
 public mips.v4i32 insve_w(const mips.v4i32 a, const uint b, const mips.v4i32 c) nofail keeps
 public mips.v4i32 ld_w(const pointer a, const int b) nofail keeps
 public mips.v4i32 ldi_w(const int a) nofail keeps
+public mips.v4i32 ldr_w(const pointer a, const int b) nofail keeps
 public mips.v4i32 madd_q_w(const mips.v4i32 a, const mips.v4i32 b, const mips.v4i32 c) nofail keeps
 public mips.v4i32 maddr_q_w(const mips.v4i32 a, const mips.v4i32 b, const mips.v4i32 c) nofail keeps
 public mips.v4i32 maddv_w(const mips.v4i32 a, const mips.v4i32 b, const mips.v4i32 c) nofail keeps
@@ -535,3 +536,4 @@ public void st_d(const mips.v2i64 a, const pointer b, const int c) nofail keeps
 public void st_h(const mips.v8i16 a, const pointer b, const int c) nofail keeps
 public void st_w(const mips.v4i32 a, const pointer b, const int c) nofail keeps
 public void str_d(const mips.v2i64 a, const pointer b, const int c) nofail keeps
+public void str_w(const mips.v4i32 a, const pointer b, const int c) nofail keeps

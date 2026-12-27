@@ -19,6 +19,16 @@ public struct __m128d {
     double d1
 }
 
+// _Float16 — one number of 16 bits, as the processor keeps it.
+public struct _Float16 {
+    short bits
+}
+
+// __bf16 — one number of 16 bits in the form of the brain floating point.
+public struct __bf16 {
+    short bits
+}
+
 public struct __m128i {
     long l0
     long l1
@@ -988,6 +998,34 @@ public inline void _aand_i64(const pointer a0, const long a1) {
     fly.llvm.x86.aand64(a0, a1)
 }
 
+public inline byte _addcarry_u32(const byte a0, const uint a1, const uint a2, const pointer a3) {
+    return fly.llvm.x86.addcarryx_u32(a0, fly.llvm.vec.convert_u32_i32(a1), fly.llvm.vec.convert_u32_i32(a2), a3)
+}
+
+public inline byte _addcarry_u64(const byte a0, const ulong a1, const ulong a2, const pointer a3) {
+    return fly.llvm.x86.addcarryx_u64(a0, fly.llvm.vec.convert_u64_i64(a1), fly.llvm.vec.convert_u64_i64(a2), a3)
+}
+
+public inline byte _addcarryx_u32(const byte a0, const uint a1, const uint a2, const pointer a3) {
+    fly.llvm.x86.needs("adx")
+    return fly.llvm.x86.addcarryx_u32(a0, fly.llvm.vec.convert_u32_i32(a1), fly.llvm.vec.convert_u32_i32(a2), a3)
+}
+
+public inline byte _addcarryx_u64(const byte a0, const ulong a1, const ulong a2, const pointer a3) {
+    fly.llvm.x86.needs("adx")
+    return fly.llvm.x86.addcarryx_u64(a0, fly.llvm.vec.convert_u64_i64(a1), fly.llvm.vec.convert_u64_i64(a2), a3)
+}
+
+public inline uint _andn_u32(const uint a0, const uint a1) {
+    fly.llvm.x86.needs("bmi")
+    return ((a0 ^ (uint)4294967295) & a1)
+}
+
+public inline ulong _andn_u64(const ulong a0, const ulong a1) {
+    fly.llvm.x86.needs("bmi")
+    return ((a0 ^ 18446744073709551615) & a1)
+}
+
 public inline void _aor_i32(const pointer a0, const int a1) {
     fly.llvm.x86.needs("raoint")
     fly.llvm.x86.aor32(a0, a1)
@@ -1040,6 +1078,36 @@ public inline int _bit_scan_reverse(const int a0) {
     return __bsrd(a0)
 }
 
+public inline uint _blsi_u32(const uint a0) {
+    fly.llvm.x86.needs("bmi")
+    return (a0 & fly.llvm.vec.neg_u32(a0))
+}
+
+public inline ulong _blsi_u64(const ulong a0) {
+    fly.llvm.x86.needs("bmi")
+    return (a0 & fly.llvm.vec.neg_u64(a0))
+}
+
+public inline uint _blsmsk_u32(const uint a0) {
+    fly.llvm.x86.needs("bmi")
+    return (a0 ^ fly.llvm.vec.sub_u32(a0, (uint)1))
+}
+
+public inline ulong _blsmsk_u64(const ulong a0) {
+    fly.llvm.x86.needs("bmi")
+    return (a0 ^ fly.llvm.vec.sub_u64(a0, (ulong)1))
+}
+
+public inline uint _blsr_u32(const uint a0) {
+    fly.llvm.x86.needs("bmi")
+    return (a0 & fly.llvm.vec.sub_u32(a0, (uint)1))
+}
+
+public inline ulong _blsr_u64(const ulong a0) {
+    fly.llvm.x86.needs("bmi")
+    return (a0 & fly.llvm.vec.sub_u64(a0, (ulong)1))
+}
+
 public inline int _bswap(const int a0) {
     return fly.llvm.vec.convert_u32_i32(fly.llvm.vec.bswap_u32(fly.llvm.vec.convert_i32_u32(a0)))
 }
@@ -1058,6 +1126,14 @@ public inline ulong _bzhi_u64(const ulong a0, const ulong a1) {
     fly.llvm.x86.needs("bmi2")
     return fly.llvm.vec.convert_i64_u64(fly.llvm.x86.bzhi_di(fly.llvm.vec.convert_u64_i64(a0),
             fly.llvm.vec.convert_u64_i64(a1)))
+}
+
+public inline uint _castf32_u32(const float a0) {
+    return fly.llvm.vec.bits_f32_u32(a0)
+}
+
+public inline ulong _castf64_u64(const double a0) {
+    return fly.llvm.vec.bits_f64_u64(a0)
 }
 
 public inline float _castu32_f32(const uint a0) {
@@ -1115,6 +1191,18 @@ public inline uint _cvtmask8_u32(const byte a0) {
     return (uint)fly.llvm.x86.kmovb(a0)
 }
 
+public inline float _cvtsh_ss(const ushort a0) {
+    fly.llvm.x86.needs("f16c")
+    return fly.llvm.vec.convert_f16_f32(fly.llvm.vec.convert_u16_i16(a0))
+}
+
+public inline ushort _cvtss_sh(const float a0, const int a1) {
+    fly.llvm.x86.needs("f16c")
+    fly.llvm.vec.fixed(a1, "0-255")
+    return fly.llvm.vec.convert_i16_u16(fly.llvm.vec.get_v8i16(fly.llvm.x86.vcvtps2ph(fly.llvm.vec.set_v4f32(a0,
+            (float)0.0, (float)0.0, (float)0.0), a1), 0))
+}
+
 public inline ushort _cvtu32_mask16(const uint a0) {
     fly.llvm.x86.needs("avx512f")
     return fly.llvm.x86.kmovw(fly.llvm.vec.convert_u16_i16(fly.llvm.vec.convert_u32_u16(a0)))
@@ -1133,6 +1221,16 @@ public inline byte _cvtu32_mask8(const uint a0) {
 public inline ulong _cvtu64_mask64(const ulong a0) {
     fly.llvm.x86.needs("avx512bw")
     return fly.llvm.vec.convert_i64_u64(fly.llvm.x86.kmovq(fly.llvm.vec.convert_u64_i64(a0)))
+}
+
+public inline void _directstoreu_u32(const pointer a0, const uint a1) {
+    fly.llvm.x86.needs("movdiri")
+    fly.llvm.x86.directstore_u32(a0, fly.llvm.vec.convert_u32_i32(a1))
+}
+
+public inline void _directstoreu_u64(const pointer a0, const ulong a1) {
+    fly.llvm.x86.needs("movdiri")
+    fly.llvm.x86.directstore_u64(a0, fly.llvm.vec.convert_u64_i64(a1))
 }
 
 public inline int _enqcmd(const pointer a0, const pointer a1) {
@@ -1185,6 +1283,11 @@ public inline void _incsspq(const ulong a0) {
     fly.llvm.x86.incsspq(fly.llvm.vec.convert_u64_i64(a0))
 }
 
+public inline void _invpcid(const uint a0, const pointer a1) {
+    fly.llvm.x86.needs("invpcid")
+    fly.llvm.x86.invpcid(fly.llvm.vec.convert_u32_i32(a0), a1)
+}
+
 public inline ushort _kadd_mask16(const ushort a0, const ushort a1) {
     fly.llvm.x86.needs("avx512dq")
     return fly.llvm.x86.kaddhi(fly.llvm.vec.convert_u16_i16(a0), fly.llvm.vec.convert_u16_i16(a1))
@@ -1207,6 +1310,11 @@ public inline byte _kadd_mask8(const byte a0, const byte a1) {
     return fly.llvm.x86.kaddqi(a0, a1)
 }
 
+public inline ushort _kand_mask16(const ushort a0, const ushort a1) {
+    fly.llvm.x86.needs("avx512f")
+    return fly.llvm.x86.kandhi(fly.llvm.vec.convert_u16_i16(a0), fly.llvm.vec.convert_u16_i16(a1))
+}
+
 public inline uint _kand_mask32(const uint a0, const uint a1) {
     fly.llvm.x86.needs("avx512bw")
     return fly.llvm.vec.convert_i32_u32(fly.llvm.x86.kandsi(fly.llvm.vec.convert_u32_i32(a0),
@@ -1222,6 +1330,11 @@ public inline ulong _kand_mask64(const ulong a0, const ulong a1) {
 public inline byte _kand_mask8(const byte a0, const byte a1) {
     fly.llvm.x86.needs("avx512dq")
     return fly.llvm.x86.kandqi(a0, a1)
+}
+
+public inline ushort _kandn_mask16(const ushort a0, const ushort a1) {
+    fly.llvm.x86.needs("avx512f")
+    return fly.llvm.x86.kandnhi(fly.llvm.vec.convert_u16_i16(a0), fly.llvm.vec.convert_u16_i16(a1))
 }
 
 public inline uint _kandn_mask32(const uint a0, const uint a1) {
@@ -1241,6 +1354,11 @@ public inline byte _kandn_mask8(const byte a0, const byte a1) {
     return fly.llvm.x86.kandnqi(a0, a1)
 }
 
+public inline ushort _knot_mask16(const ushort a0) {
+    fly.llvm.x86.needs("avx512f")
+    return fly.llvm.x86.knothi(fly.llvm.vec.convert_u16_i16(a0))
+}
+
 public inline uint _knot_mask32(const uint a0) {
     fly.llvm.x86.needs("avx512bw")
     return fly.llvm.vec.convert_i32_u32(fly.llvm.x86.knotsi(fly.llvm.vec.convert_u32_i32(a0)))
@@ -1254,6 +1372,11 @@ public inline ulong _knot_mask64(const ulong a0) {
 public inline byte _knot_mask8(const byte a0) {
     fly.llvm.x86.needs("avx512dq")
     return fly.llvm.x86.knotqi(a0)
+}
+
+public inline ushort _kor_mask16(const ushort a0, const ushort a1) {
+    fly.llvm.x86.needs("avx512f")
+    return fly.llvm.x86.korhi(fly.llvm.vec.convert_u16_i16(a0), fly.llvm.vec.convert_u16_i16(a1))
 }
 
 public inline uint _kor_mask32(const uint a0, const uint a1) {
@@ -1473,6 +1596,11 @@ public inline byte _ktestz_mask8_u8(const byte a0, const byte a1) {
     return fly.llvm.vec.convert_i32_u8(fly.llvm.x86.ktestzqi(a0, a1))
 }
 
+public inline ushort _kxnor_mask16(const ushort a0, const ushort a1) {
+    fly.llvm.x86.needs("avx512f")
+    return fly.llvm.x86.kxnorhi(fly.llvm.vec.convert_u16_i16(a0), fly.llvm.vec.convert_u16_i16(a1))
+}
+
 public inline uint _kxnor_mask32(const uint a0, const uint a1) {
     fly.llvm.x86.needs("avx512bw")
     return fly.llvm.vec.convert_i32_u32(fly.llvm.x86.kxnorsi(fly.llvm.vec.convert_u32_i32(a0),
@@ -1488,6 +1616,11 @@ public inline ulong _kxnor_mask64(const ulong a0, const ulong a1) {
 public inline byte _kxnor_mask8(const byte a0, const byte a1) {
     fly.llvm.x86.needs("avx512dq")
     return fly.llvm.x86.kxnorqi(a0, a1)
+}
+
+public inline ushort _kxor_mask16(const ushort a0, const ushort a1) {
+    fly.llvm.x86.needs("avx512f")
+    return fly.llvm.x86.kxorhi(fly.llvm.vec.convert_u16_i16(a0), fly.llvm.vec.convert_u16_i16(a1))
 }
 
 public inline uint _kxor_mask32(const uint a0, const uint a1) {
@@ -1527,6 +1660,21 @@ public inline byte _load_mask8(const pointer a0) {
     return fly.llvm.x86.kmovb(fly.llvm.vec.load_byte(a0))
 }
 
+public inline short _loadbe_i16(const pointer a0) {
+    fly.llvm.x86.needs("movbe")
+    return fly.llvm.vec.convert_u16_i16(fly.llvm.vec.bswap_u16(fly.llvm.vec.load_ushort(a0)))
+}
+
+public inline int _loadbe_i32(const pointer a0) {
+    fly.llvm.x86.needs("movbe")
+    return fly.llvm.vec.convert_u32_i32(fly.llvm.vec.bswap_u32(fly.llvm.vec.load_uint(a0)))
+}
+
+public inline long _loadbe_i64(const pointer a0) {
+    fly.llvm.x86.needs("movbe")
+    return fly.llvm.vec.convert_u64_i64(fly.llvm.vec.bswap_u64(fly.llvm.vec.load_ulong(a0)))
+}
+
 public inline ulong _lrotl(const ulong a0, const int a1) {
     return __rolq(a0, a1)
 }
@@ -1541,6 +1689,395 @@ public inline uint _lzcnt_u32(const uint a0) {
 
 public inline ulong _lzcnt_u64(const ulong a0) {
     return fly.llvm.vec.convert_i64_u64(fly.llvm.x86.lzcnt_u64(fly.llvm.vec.convert_u64_i64(a0)))
+}
+
+public inline void _m_empty() {
+    fly.llvm.x86.needs("mmx")
+    fly.llvm.x86.emms()
+}
+
+public inline __m64 _m_from_int(const int a0) {
+    fly.llvm.x86.needs("sse2")
+    return fly.llvm.vec.set_v2i32(a0, 0)
+}
+
+public inline __m64 _m_from_int64(const long a0) {
+    fly.llvm.x86.needs("sse2")
+    return fly.llvm.vec.set_v1i64(a0)
+}
+
+public inline void _m_maskmovq(const __m64 a0, const __m64 a1, const pointer a2) {
+    fly.llvm.x86.needs("sse2")
+    __m128i d = fly.llvm.vec.shuffle_v2i32_v4i32(a0, _mm_setzero_si64(), {0, 1, -1, -1})
+    __m128i n = fly.llvm.vec.shuffle_v2i32_v4i32(a1, _mm_setzero_si64(), {0, 1, 2, 3})
+    pointer p = a2
+    ulong at = (ulong)a2 & 4095
+    if at >= 4081 && at <= 4088 {
+        p = a2 - 8
+        d = fly.llvm.x86.pslldqi128_byteshift(d, 8)
+        n = fly.llvm.x86.pslldqi128_byteshift(n, 8)
+    }
+    fly.llvm.x86.maskmovdqu(d, n, p)
+}
+
+public inline __m64 _m_packssdw(const __m64 a0, const __m64 a1) {
+    fly.llvm.x86.needs("sse2")
+    return __trunc64(fly.llvm.x86.packssdw128(fly.llvm.vec.shuffle_v1i64_v2i64(a0, a1, {0, 1}),
+            fly.llvm.vec.set_v4i32(0, 0, 0, 0)))
+}
+
+public inline __m64 _m_packsswb(const __m64 a0, const __m64 a1) {
+    fly.llvm.x86.needs("sse2")
+    return __trunc64(fly.llvm.x86.packsswb128(fly.llvm.vec.shuffle_v1i64_v2i64(a0, a1, {0, 1}),
+            fly.llvm.vec.set_v8i16((short)0, (short)0, (short)0, (short)0, (short)0, (short)0, (short)0, (short)0)))
+}
+
+public inline __m64 _m_packuswb(const __m64 a0, const __m64 a1) {
+    fly.llvm.x86.needs("sse2")
+    return __trunc64(fly.llvm.x86.packuswb128(fly.llvm.vec.shuffle_v1i64_v2i64(a0, a1, {0, 1}),
+            fly.llvm.vec.set_v8i16((short)0, (short)0, (short)0, (short)0, (short)0, (short)0, (short)0, (short)0)))
+}
+
+public inline __m64 _m_paddb(const __m64 a0, const __m64 a1) {
+    fly.llvm.x86.needs("sse2")
+    return fly.llvm.vec.add_v8u8(a0, a1)
+}
+
+public inline __m64 _m_paddd(const __m64 a0, const __m64 a1) {
+    fly.llvm.x86.needs("sse2")
+    return fly.llvm.vec.add_v2u32(a0, a1)
+}
+
+public inline __m64 _m_paddsb(const __m64 a0, const __m64 a1) {
+    fly.llvm.x86.needs("sse2")
+    return fly.llvm.vec.add_sat_v8i8(a0, a1)
+}
+
+public inline __m64 _m_paddsw(const __m64 a0, const __m64 a1) {
+    fly.llvm.x86.needs("sse2")
+    return fly.llvm.vec.add_sat_v4i16(a0, a1)
+}
+
+public inline __m64 _m_paddusb(const __m64 a0, const __m64 a1) {
+    fly.llvm.x86.needs("sse2")
+    return fly.llvm.vec.add_sat_v8u8(a0, a1)
+}
+
+public inline __m64 _m_paddusw(const __m64 a0, const __m64 a1) {
+    fly.llvm.x86.needs("sse2")
+    return fly.llvm.vec.add_sat_v4u16(a0, a1)
+}
+
+public inline __m64 _m_paddw(const __m64 a0, const __m64 a1) {
+    fly.llvm.x86.needs("sse2")
+    return fly.llvm.vec.add_v4u16(a0, a1)
+}
+
+public inline __m64 _m_pand(const __m64 a0, const __m64 a1) {
+    fly.llvm.x86.needs("sse2")
+    return fly.llvm.vec.and_v1u64(a0, a1)
+}
+
+public inline __m64 _m_pandn(const __m64 a0, const __m64 a1) {
+    fly.llvm.x86.needs("sse2")
+    return fly.llvm.vec.and_v1u64(fly.llvm.vec.not_v1u64(a0), a1)
+}
+
+public inline __m64 _m_pavgb(const __m64 a0, const __m64 a1) {
+    fly.llvm.x86.needs("sse2")
+    return __trunc64(fly.llvm.x86.pavgb128(__zext128(a0), __zext128(a1)))
+}
+
+public inline __m64 _m_pavgw(const __m64 a0, const __m64 a1) {
+    fly.llvm.x86.needs("sse2")
+    return __trunc64(fly.llvm.x86.pavgw128(__zext128(a0), __zext128(a1)))
+}
+
+public inline __m64 _m_pcmpeqb(const __m64 a0, const __m64 a1) {
+    fly.llvm.x86.needs("sse2")
+    return fly.llvm.vec.eq_v8i8(a0, a1)
+}
+
+public inline __m64 _m_pcmpeqd(const __m64 a0, const __m64 a1) {
+    fly.llvm.x86.needs("sse2")
+    return fly.llvm.vec.eq_v2i32(a0, a1)
+}
+
+public inline __m64 _m_pcmpeqw(const __m64 a0, const __m64 a1) {
+    fly.llvm.x86.needs("sse2")
+    return fly.llvm.vec.eq_v4i16(a0, a1)
+}
+
+public inline __m64 _m_pcmpgtb(const __m64 a0, const __m64 a1) {
+    fly.llvm.x86.needs("sse2")
+    return fly.llvm.vec.gt_v8i8(a0, a1)
+}
+
+public inline __m64 _m_pcmpgtd(const __m64 a0, const __m64 a1) {
+    fly.llvm.x86.needs("sse2")
+    return fly.llvm.vec.gt_v2i32(a0, a1)
+}
+
+public inline __m64 _m_pcmpgtw(const __m64 a0, const __m64 a1) {
+    fly.llvm.x86.needs("sse2")
+    return fly.llvm.vec.gt_v4i16(a0, a1)
+}
+
+public inline int _m_pextrw(const __m64 a0, const int a1) {
+    fly.llvm.vec.fixed(a1, "0-3")
+    fly.llvm.x86.needs("sse")
+    return (int)fly.llvm.vec.convert_i16_u16(fly.llvm.x86.vec_ext_v4hi(a0, a1))
+}
+
+public inline __m64 _m_pinsrw(const __m64 a0, const int a1, const int a2) {
+    fly.llvm.vec.fixed(a2, "0-3")
+    fly.llvm.x86.needs("sse")
+    return fly.llvm.x86.vec_set_v4hi(a0, fly.llvm.vec.convert_i32_i16(a1), a2)
+}
+
+public inline __m64 _m_pmaddwd(const __m64 a0, const __m64 a1) {
+    fly.llvm.x86.needs("sse2")
+    return __trunc64(fly.llvm.x86.pmaddwd128(__zext128(a0), __zext128(a1)))
+}
+
+public inline __m64 _m_pmaxsw(const __m64 a0, const __m64 a1) {
+    fly.llvm.x86.needs("sse2")
+    return fly.llvm.vec.max_v4i16(a0, a1)
+}
+
+public inline __m64 _m_pmaxub(const __m64 a0, const __m64 a1) {
+    fly.llvm.x86.needs("sse2")
+    return fly.llvm.vec.max_v8u8(a0, a1)
+}
+
+public inline __m64 _m_pminsw(const __m64 a0, const __m64 a1) {
+    fly.llvm.x86.needs("sse2")
+    return fly.llvm.vec.min_v4i16(a0, a1)
+}
+
+public inline __m64 _m_pminub(const __m64 a0, const __m64 a1) {
+    fly.llvm.x86.needs("sse2")
+    return fly.llvm.vec.min_v8u8(a0, a1)
+}
+
+public inline int _m_pmovmskb(const __m64 a0) {
+    fly.llvm.x86.needs("sse2")
+    return fly.llvm.x86.pmovmskb128(__zext128(a0))
+}
+
+public inline __m64 _m_pmulhuw(const __m64 a0, const __m64 a1) {
+    fly.llvm.x86.needs("sse2")
+    return __trunc64(fly.llvm.x86.pmulhuw128(__zext128(a0), __zext128(a1)))
+}
+
+public inline __m64 _m_pmulhw(const __m64 a0, const __m64 a1) {
+    fly.llvm.x86.needs("sse2")
+    return __trunc64(fly.llvm.x86.pmulhw128(__zext128(a0), __zext128(a1)))
+}
+
+public inline __m64 _m_pmullw(const __m64 a0, const __m64 a1) {
+    fly.llvm.x86.needs("sse2")
+    return fly.llvm.vec.mul_v4u16(a0, a1)
+}
+
+public inline __m64 _m_por(const __m64 a0, const __m64 a1) {
+    fly.llvm.x86.needs("sse2")
+    return fly.llvm.vec.or_v1u64(a0, a1)
+}
+
+public inline void _m_prefetch(const pointer a0) {
+    fly.llvm.vec.prefetch(a0, 0, 3)
+}
+
+public inline void _m_prefetchit0(const pointer a0) {
+    fly.llvm.x86.needs("prefetchi")
+    fly.llvm.vec.prefetch_code(a0, 0, 3)
+}
+
+public inline void _m_prefetchit1(const pointer a0) {
+    fly.llvm.x86.needs("prefetchi")
+    fly.llvm.vec.prefetch_code(a0, 0, 2)
+}
+
+public inline void _m_prefetchrs(const pointer a0) {
+    fly.llvm.x86.needs("movrs")
+    fly.llvm.x86.prefetchrs(a0)
+}
+
+public inline void _m_prefetchw(const pointer a0) {
+    fly.llvm.x86.needs("prfchw")
+    fly.llvm.vec.prefetch(a0, 1, 3)
+}
+
+public inline __m64 _m_psadbw(const __m64 a0, const __m64 a1) {
+    fly.llvm.x86.needs("sse2")
+    return __trunc64(fly.llvm.x86.psadbw128(__zext128(a0), __zext128(a1)))
+}
+
+public inline __m64 _m_pshufw(const __m64 a0, const int a1) {
+    fly.llvm.vec.fixed(a1)
+    return fly.llvm.vec.shuffle_v4i16_v4i16(a0, fly.llvm.vec.set_v4i16((short)0, (short)0, (short)0, (short)0),
+            {a1 & 3, ((a1 >> 2) & 3), ((a1 >> 4) & 3), ((a1 >> 6) & 3)})
+}
+
+public inline __m64 _m_pslld(const __m64 a0, const __m64 a1) {
+    fly.llvm.x86.needs("sse2")
+    return __trunc64(fly.llvm.x86.pslld128(__zext128(a0), __zext128(a1)))
+}
+
+public inline __m64 _m_pslldi(const __m64 a0, const int a1) {
+    fly.llvm.x86.needs("sse2")
+    return __trunc64(fly.llvm.x86.pslldi128(__zext128(a0), a1))
+}
+
+public inline __m64 _m_psllq(const __m64 a0, const __m64 a1) {
+    fly.llvm.x86.needs("sse2")
+    return __trunc64(fly.llvm.x86.psllq128(__zext128(a0), __zext128(a1)))
+}
+
+public inline __m64 _m_psllqi(const __m64 a0, const int a1) {
+    fly.llvm.x86.needs("sse2")
+    return __trunc64(fly.llvm.x86.psllqi128(__zext128(a0), a1))
+}
+
+public inline __m64 _m_psllw(const __m64 a0, const __m64 a1) {
+    fly.llvm.x86.needs("sse2")
+    return __trunc64(fly.llvm.x86.psllw128(__zext128(a0), __zext128(a1)))
+}
+
+public inline __m64 _m_psllwi(const __m64 a0, const int a1) {
+    fly.llvm.x86.needs("sse2")
+    return __trunc64(fly.llvm.x86.psllwi128(__zext128(a0), a1))
+}
+
+public inline __m64 _m_psrad(const __m64 a0, const __m64 a1) {
+    fly.llvm.x86.needs("sse2")
+    return __trunc64(fly.llvm.x86.psrad128(__zext128(a0), __zext128(a1)))
+}
+
+public inline __m64 _m_psradi(const __m64 a0, const int a1) {
+    fly.llvm.x86.needs("sse2")
+    return __trunc64(fly.llvm.x86.psradi128(__zext128(a0), a1))
+}
+
+public inline __m64 _m_psraw(const __m64 a0, const __m64 a1) {
+    fly.llvm.x86.needs("sse2")
+    return __trunc64(fly.llvm.x86.psraw128(__zext128(a0), __zext128(a1)))
+}
+
+public inline __m64 _m_psrawi(const __m64 a0, const int a1) {
+    fly.llvm.x86.needs("sse2")
+    return __trunc64(fly.llvm.x86.psrawi128(__zext128(a0), a1))
+}
+
+public inline __m64 _m_psrld(const __m64 a0, const __m64 a1) {
+    fly.llvm.x86.needs("sse2")
+    return __trunc64(fly.llvm.x86.psrld128(__zext128(a0), __zext128(a1)))
+}
+
+public inline __m64 _m_psrldi(const __m64 a0, const int a1) {
+    fly.llvm.x86.needs("sse2")
+    return __trunc64(fly.llvm.x86.psrldi128(__zext128(a0), a1))
+}
+
+public inline __m64 _m_psrlq(const __m64 a0, const __m64 a1) {
+    fly.llvm.x86.needs("sse2")
+    return __trunc64(fly.llvm.x86.psrlq128(__zext128(a0), __zext128(a1)))
+}
+
+public inline __m64 _m_psrlqi(const __m64 a0, const int a1) {
+    fly.llvm.x86.needs("sse2")
+    return __trunc64(fly.llvm.x86.psrlqi128(__zext128(a0), a1))
+}
+
+public inline __m64 _m_psrlw(const __m64 a0, const __m64 a1) {
+    fly.llvm.x86.needs("sse2")
+    return __trunc64(fly.llvm.x86.psrlw128(__zext128(a0), __zext128(a1)))
+}
+
+public inline __m64 _m_psrlwi(const __m64 a0, const int a1) {
+    fly.llvm.x86.needs("sse2")
+    return __trunc64(fly.llvm.x86.psrlwi128(__zext128(a0), a1))
+}
+
+public inline __m64 _m_psubb(const __m64 a0, const __m64 a1) {
+    fly.llvm.x86.needs("sse2")
+    return fly.llvm.vec.sub_v8u8(a0, a1)
+}
+
+public inline __m64 _m_psubd(const __m64 a0, const __m64 a1) {
+    fly.llvm.x86.needs("sse2")
+    return fly.llvm.vec.sub_v2u32(a0, a1)
+}
+
+public inline __m64 _m_psubsb(const __m64 a0, const __m64 a1) {
+    fly.llvm.x86.needs("sse2")
+    return fly.llvm.vec.sub_sat_v8i8(a0, a1)
+}
+
+public inline __m64 _m_psubsw(const __m64 a0, const __m64 a1) {
+    fly.llvm.x86.needs("sse2")
+    return fly.llvm.vec.sub_sat_v4i16(a0, a1)
+}
+
+public inline __m64 _m_psubusb(const __m64 a0, const __m64 a1) {
+    fly.llvm.x86.needs("sse2")
+    return fly.llvm.vec.sub_sat_v8u8(a0, a1)
+}
+
+public inline __m64 _m_psubusw(const __m64 a0, const __m64 a1) {
+    fly.llvm.x86.needs("sse2")
+    return fly.llvm.vec.sub_sat_v4u16(a0, a1)
+}
+
+public inline __m64 _m_psubw(const __m64 a0, const __m64 a1) {
+    fly.llvm.x86.needs("sse2")
+    return fly.llvm.vec.sub_v4u16(a0, a1)
+}
+
+public inline __m64 _m_punpckhbw(const __m64 a0, const __m64 a1) {
+    fly.llvm.x86.needs("sse2")
+    return fly.llvm.vec.shuffle_v8i8_v8i8(a0, a1, {4, 12, 5, 13, 6, 14, 7, 15})
+}
+
+public inline __m64 _m_punpckhdq(const __m64 a0, const __m64 a1) {
+    fly.llvm.x86.needs("sse2")
+    return fly.llvm.vec.shuffle_v2i32_v2i32(a0, a1, {1, 3})
+}
+
+public inline __m64 _m_punpckhwd(const __m64 a0, const __m64 a1) {
+    fly.llvm.x86.needs("sse2")
+    return fly.llvm.vec.shuffle_v4i16_v4i16(a0, a1, {2, 6, 3, 7})
+}
+
+public inline __m64 _m_punpcklbw(const __m64 a0, const __m64 a1) {
+    fly.llvm.x86.needs("sse2")
+    return fly.llvm.vec.shuffle_v8i8_v8i8(a0, a1, {0, 8, 1, 9, 2, 10, 3, 11})
+}
+
+public inline __m64 _m_punpckldq(const __m64 a0, const __m64 a1) {
+    fly.llvm.x86.needs("sse2")
+    return fly.llvm.vec.shuffle_v2i32_v2i32(a0, a1, {0, 2})
+}
+
+public inline __m64 _m_punpcklwd(const __m64 a0, const __m64 a1) {
+    fly.llvm.x86.needs("sse2")
+    return fly.llvm.vec.shuffle_v4i16_v4i16(a0, a1, {0, 4, 1, 5})
+}
+
+public inline __m64 _m_pxor(const __m64 a0, const __m64 a1) {
+    fly.llvm.x86.needs("sse2")
+    return fly.llvm.vec.xor_v1u64(a0, a1)
+}
+
+public inline int _m_to_int(const __m64 a0) {
+    fly.llvm.x86.needs("sse2")
+    return fly.llvm.vec.get_v2i32(a0, 0)
+}
+
+public inline long _m_to_int64(const __m64 a0) {
+    fly.llvm.x86.needs("sse2")
+    return fly.llvm.vec.get_v1i64(a0, 0)
 }
 
 public inline void _mm256_2intersect_epi32(const __m256i a0, const __m256i a1, const pointer a2, const pointer a3) {
@@ -1751,6 +2288,16 @@ public inline __m256i _mm256_avg_epu16(const __m256i a0, const __m256i a1) {
 public inline __m256i _mm256_avg_epu8(const __m256i a0, const __m256i a1) {
     fly.llvm.x86.needs("avx2")
     return fly.llvm.x86.pavgb256(a0, a1)
+}
+
+public inline __m256 _mm256_bcstnebf16_ps(const pointer a0) {
+    fly.llvm.x86.needs("avxneconvert")
+    return fly.llvm.x86.vbcstnebf162ps256(a0)
+}
+
+public inline __m256 _mm256_bcstnesh_ps(const pointer a0) {
+    fly.llvm.x86.needs("avxneconvert")
+    return fly.llvm.x86.vbcstnesh2ps256(a0)
 }
 
 public inline uint _mm256_bitshuffle_epi64_mask(const __m256i a0, const __m256i a1) {
@@ -2776,6 +3323,11 @@ public inline __m256d _mm256_cvtph_pd(const __m128h a0) {
     return fly.llvm.x86.vcvtph2pd256_mask(a0, _mm256_undefined_pd(), fly.llvm.vec.convert_i32_u8(-1))
 }
 
+public inline __m256 _mm256_cvtph_ps(const __m128i a0) {
+    fly.llvm.x86.needs("f16c")
+    return fly.llvm.vec.convert_v8f16_v8f32(a0)
+}
+
 public inline __m256i _mm256_cvtps_epi32(const __m256 a0) {
     fly.llvm.x86.needs("avx")
     return fly.llvm.x86.cvtps2dq256(a0)
@@ -2841,6 +3393,13 @@ public inline __m128i _mm256_cvts_ph_hf8(const __m256h a0) {
             fly.llvm.vec.convert_u16_i16(fly.llvm.vec.convert_i32_u16(-1)))
 }
 
+public inline __bf16 _mm256_cvtsbh_bf16(const __m256bh a0) {
+    fly.llvm.x86.needs("avx10.2")
+    __bf16 r
+    r.bits = fly.llvm.vec.get_v16bf16(a0, 0)
+    return r
+}
+
 public inline double _mm256_cvtsd_f64(const __m256d a0) {
     fly.llvm.x86.needs("avx")
     return fly.llvm.vec.get_v4f64(a0, 0)
@@ -2875,6 +3434,13 @@ public inline __m128i _mm256_cvtsepi64_epi32(const __m256i a0) {
 public inline __m128i _mm256_cvtsepi64_epi8(const __m256i a0) {
     fly.llvm.x86.needs("avx512vl")
     return fly.llvm.x86.pmovsqb256_mask(a0, _mm_undefined_si128(), fly.llvm.vec.convert_i32_u8(-1))
+}
+
+public inline _Float16 _mm256_cvtsh_h(const __m256h a0) {
+    fly.llvm.x86.needs("avx512fp16,avx512vl")
+    _Float16 r
+    r.bits = fly.llvm.vec.get_v16f16(a0, 0)
+    return r
 }
 
 public inline int _mm256_cvtsi256_si32(const __m256i a0) {
@@ -10630,6 +11196,13 @@ public inline byte _mm256_reduce_add_epi8(const __m256i a0) {
     return fly.llvm.vec.addAll_v32i8(a0)
 }
 
+public inline _Float16 _mm256_reduce_add_ph(const __m256h a0) {
+    fly.llvm.x86.needs("avx512fp16,avx512vl")
+    _Float16 r
+    r.bits = fly.llvm.x86.reduce_fadd_ph256((short)-32768, a0)
+    return r
+}
+
 public inline short _mm256_reduce_and_epi16(const __m256i a0) {
     fly.llvm.x86.needs("avx512vl,avx512bw")
     return fly.llvm.vec.andAll_v16i16(a0)
@@ -10660,6 +11233,13 @@ public inline byte _mm256_reduce_max_epu8(const __m256i a0) {
     return fly.llvm.vec.maxAll_v32u8(a0)
 }
 
+public inline _Float16 _mm256_reduce_max_ph(const __m256h a0) {
+    fly.llvm.x86.needs("avx512fp16,avx512vl")
+    _Float16 r
+    r.bits = fly.llvm.x86.reduce_fmax_ph256(a0)
+    return r
+}
+
 public inline short _mm256_reduce_min_epi16(const __m256i a0) {
     fly.llvm.x86.needs("avx512vl,avx512bw")
     return fly.llvm.vec.minAll_v16i16(a0)
@@ -10680,6 +11260,13 @@ public inline byte _mm256_reduce_min_epu8(const __m256i a0) {
     return fly.llvm.vec.minAll_v32u8(a0)
 }
 
+public inline _Float16 _mm256_reduce_min_ph(const __m256h a0) {
+    fly.llvm.x86.needs("avx512fp16,avx512vl")
+    _Float16 r
+    r.bits = fly.llvm.x86.reduce_fmin_ph256(a0)
+    return r
+}
+
 public inline short _mm256_reduce_mul_epi16(const __m256i a0) {
     fly.llvm.x86.needs("avx512vl,avx512bw")
     return fly.llvm.vec.mulAll_v16i16(a0)
@@ -10688,6 +11275,13 @@ public inline short _mm256_reduce_mul_epi16(const __m256i a0) {
 public inline byte _mm256_reduce_mul_epi8(const __m256i a0) {
     fly.llvm.x86.needs("avx512vl,avx512bw")
     return fly.llvm.vec.mulAll_v32i8(a0)
+}
+
+public inline _Float16 _mm256_reduce_mul_ph(const __m256h a0) {
+    fly.llvm.x86.needs("avx512fp16,avx512vl")
+    _Float16 r
+    r.bits = fly.llvm.x86.reduce_fmul_ph256((short)15360, a0)
+    return r
 }
 
 public inline short _mm256_reduce_or_epi16(const __m256i a0) {
@@ -10883,9 +11477,19 @@ public inline __m256i _mm256_set1_epi8(const byte a0) {
             a0, a0, a0, a0, a0, a0, a0, a0, a0)
 }
 
+public inline __m256bh _mm256_set1_pbh(const __bf16 a0) {
+    fly.llvm.x86.needs("avx10.2")
+    return fly.llvm.vec.every_v16bf16(a0.bits)
+}
+
 public inline __m256d _mm256_set1_pd(const double a0) {
     fly.llvm.x86.needs("avx")
     return _mm256_set_pd(a0, a0, a0, a0)
+}
+
+public inline __m256h _mm256_set1_ph(const _Float16 a0) {
+    fly.llvm.x86.needs("avx512fp16,avx512vl")
+    return fly.llvm.vec.every_v16f16(a0.bits)
 }
 
 public inline __m256 _mm256_set1_ps(const float a0) {
@@ -10936,9 +11540,27 @@ public inline __m256i _mm256_set_m128i(const __m128i a0, const __m128i a1) {
     return fly.llvm.vec.shuffle_v2i64_v4i64(a1, a0, {0, 1, 2, 3})
 }
 
+public inline __m256bh _mm256_set_pbh(const __bf16 a0, const __bf16 a1, const __bf16 a2, const __bf16 a3,
+            const __bf16 a4, const __bf16 a5, const __bf16 a6, const __bf16 a7, const __bf16 a8, const __bf16 a9,
+            const __bf16 a10, const __bf16 a11, const __bf16 a12, const __bf16 a13, const __bf16 a14,
+            const __bf16 a15) {
+    fly.llvm.x86.needs("avx10.2")
+    return fly.llvm.vec.set_v16bf16(a0.bits, a1.bits, a2.bits, a3.bits, a4.bits, a5.bits, a6.bits, a7.bits, a8.bits,
+            a9.bits, a10.bits, a11.bits, a12.bits, a13.bits, a14.bits, a15.bits)
+}
+
 public inline __m256d _mm256_set_pd(const double a0, const double a1, const double a2, const double a3) {
     fly.llvm.x86.needs("avx")
     return fly.llvm.vec.set_v4f64(a3, a2, a1, a0)
+}
+
+public inline __m256h _mm256_set_ph(const _Float16 a0, const _Float16 a1, const _Float16 a2, const _Float16 a3,
+            const _Float16 a4, const _Float16 a5, const _Float16 a6, const _Float16 a7, const _Float16 a8,
+            const _Float16 a9, const _Float16 a10, const _Float16 a11, const _Float16 a12, const _Float16 a13,
+            const _Float16 a14, const _Float16 a15) {
+    fly.llvm.x86.needs("avx512fp16,avx512vl")
+    return fly.llvm.vec.set_v16f16(a15.bits, a14.bits, a13.bits, a12.bits, a11.bits, a10.bits, a9.bits, a8.bits,
+            a7.bits, a6.bits, a5.bits, a4.bits, a3.bits, a2.bits, a1.bits, a0.bits)
 }
 
 public inline __m256 _mm256_set_ps(const float a0, const float a1, const float a2, const float a3, const float a4,
@@ -10990,9 +11612,27 @@ public inline __m256i _mm256_setr_m128i(const __m128i a0, const __m128i a1) {
     return _mm256_set_m128i(a1, a0)
 }
 
+public inline __m256bh _mm256_setr_pbh(const __bf16 a0, const __bf16 a1, const __bf16 a2, const __bf16 a3,
+            const __bf16 a4, const __bf16 a5, const __bf16 a6, const __bf16 a7, const __bf16 a8, const __bf16 a9,
+            const __bf16 a10, const __bf16 a11, const __bf16 a12, const __bf16 a13, const __bf16 a14,
+            const __bf16 a15) {
+    fly.llvm.x86.needs("avx10.2")
+    return fly.llvm.vec.set_v16bf16(a15.bits, a14.bits, a13.bits, a12.bits, a11.bits, a10.bits, a9.bits, a8.bits,
+            a7.bits, a6.bits, a5.bits, a4.bits, a3.bits, a2.bits, a1.bits, a0.bits)
+}
+
 public inline __m256d _mm256_setr_pd(const double a0, const double a1, const double a2, const double a3) {
     fly.llvm.x86.needs("avx")
     return _mm256_set_pd(a3, a2, a1, a0)
+}
+
+public inline __m256h _mm256_setr_ph(const _Float16 a0, const _Float16 a1, const _Float16 a2, const _Float16 a3,
+            const _Float16 a4, const _Float16 a5, const _Float16 a6, const _Float16 a7, const _Float16 a8,
+            const _Float16 a9, const _Float16 a10, const _Float16 a11, const _Float16 a12, const _Float16 a13,
+            const _Float16 a14, const _Float16 a15) {
+    fly.llvm.x86.needs("avx512fp16,avx512vl")
+    return fly.llvm.vec.set_v16f16(a0.bits, a1.bits, a2.bits, a3.bits, a4.bits, a5.bits, a6.bits, a7.bits, a8.bits,
+            a9.bits, a10.bits, a11.bits, a12.bits, a13.bits, a14.bits, a15.bits)
 }
 
 public inline __m256 _mm256_setr_ps(const float a0, const float a1, const float a2, const float a3, const float a4,
@@ -11745,6 +12385,16 @@ public inline __m256i _mm256_xor_si256(const __m256i a0, const __m256i a1) {
     return fly.llvm.vec.xor_v4u64(a0, a1)
 }
 
+public inline void _mm256_zeroall() {
+    fly.llvm.x86.needs("avx")
+    fly.llvm.x86.vzeroall()
+}
+
+public inline void _mm256_zeroupper() {
+    fly.llvm.x86.needs("avx")
+    fly.llvm.x86.vzeroupper()
+}
+
 public inline __m256bh _mm256_zextbf16128_pbh256(const __m128bh a0) {
     fly.llvm.x86.needs("avx10.2")
     return fly.llvm.vec.shuffle_v8bf16_v16bf16(a0, _mm_setzero_pbh(), {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13,
@@ -12147,6 +12797,13 @@ public inline __m512i _mm512_castbf16_si512(const __m512bh a0) {
     return fly.llvm.vec.as_m512i(a0)
 }
 
+public inline __m512d _mm512_castpd128_pd512(const __m128d a0) {
+    fly.llvm.x86.needs("avx512f")
+    return fly.llvm.vec.shuffle_v4f64_v8f64(fly.llvm.vec.shuffle_v2f64_v4f64(a0, fly.llvm.vec.undefined_m128d(), {0,
+            1, 2, 3}),
+            fly.llvm.vec.undefined_m256d(), {0, 1, 2, 3, 4, 5, 6, 7})
+}
+
 public inline __m512d _mm512_castpd256_pd512(const __m256d a0) {
     fly.llvm.x86.needs("avx512f")
     return fly.llvm.vec.shuffle_v4f64_v8f64(a0, fly.llvm.vec.undefined_m256d(), {0, 1, 2, 3, 4, 5, 6, 7})
@@ -12182,6 +12839,14 @@ public inline __m512i _mm512_castpd_si512(const __m512d a0) {
     return fly.llvm.vec.as_m512i(a0)
 }
 
+public inline __m512h _mm512_castph128_ph512(const __m128h a0) {
+    fly.llvm.x86.needs("avx512fp16")
+    return fly.llvm.vec.shuffle_v16f16_v32f16(fly.llvm.vec.shuffle_v8f16_v16f16(a0, fly.llvm.vec.undefined_m128h(),
+            {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}),
+            fly.llvm.vec.undefined_m256h(), {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
+            21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31})
+}
+
 public inline __m512h _mm512_castph256_ph512(const __m256h a0) {
     fly.llvm.x86.needs("avx512fp16")
     return fly.llvm.vec.shuffle_v16f16_v32f16(a0, fly.llvm.vec.undefined_m256h(), {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10,
@@ -12211,6 +12876,13 @@ public inline __m512 _mm512_castph_ps(const __m512h a0) {
 public inline __m512i _mm512_castph_si512(const __m512h a0) {
     fly.llvm.x86.needs("avx512fp16")
     return fly.llvm.vec.as_m512i(a0)
+}
+
+public inline __m512 _mm512_castps128_ps512(const __m128 a0) {
+    fly.llvm.x86.needs("avx512f")
+    return fly.llvm.vec.shuffle_v8f32_v16f32(fly.llvm.vec.shuffle_v4f32_v8f32(a0, fly.llvm.vec.undefined_m128(), {0,
+            1, 2, 3, 4, 5, 6, 7}),
+            fly.llvm.vec.undefined_m256(), {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15})
 }
 
 public inline __m512 _mm512_castps256_ps512(const __m256 a0) {
@@ -12247,6 +12919,13 @@ public inline __m512h _mm512_castps_ph(const __m512 a0) {
 public inline __m512i _mm512_castps_si512(const __m512 a0) {
     fly.llvm.x86.needs("avx512f")
     return fly.llvm.vec.as_m512i(a0)
+}
+
+public inline __m512i _mm512_castsi128_si512(const __m128i a0) {
+    fly.llvm.x86.needs("avx512f")
+    return fly.llvm.vec.shuffle_v4i64_v8i64(fly.llvm.vec.shuffle_v2i64_v4i64(a0, fly.llvm.vec.undefined_m128i(), {0,
+            1, 2, 3}),
+            fly.llvm.vec.undefined_m256i(), {0, 1, 2, 3, 4, 5, 6, 7})
 }
 
 public inline __m512i _mm512_castsi256_si512(const __m256i a0) {
@@ -13382,6 +14061,13 @@ public inline __m256i _mm512_cvtsepi64_epi32(const __m512i a0) {
 public inline __m128i _mm512_cvtsepi64_epi8(const __m512i a0) {
     fly.llvm.x86.needs("avx512f")
     return fly.llvm.x86.pmovsqb512_mask(a0, _mm_undefined_si128(), fly.llvm.vec.convert_i32_u8(-1))
+}
+
+public inline _Float16 _mm512_cvtsh_h(const __m512h a0) {
+    fly.llvm.x86.needs("avx512fp16")
+    _Float16 r
+    r.bits = fly.llvm.vec.get_v32f16(a0, 0)
+    return r
 }
 
 public inline int _mm512_cvtsi512_si32(const __m512i a0) {
@@ -23713,6 +24399,13 @@ public inline double _mm512_reduce_add_pd(const __m512d a0) {
     return fly.llvm.x86.reduce_fadd_pd512(-0.0, a0)
 }
 
+public inline _Float16 _mm512_reduce_add_ph(const __m512h a0) {
+    fly.llvm.x86.needs("avx512fp16,avx512vl")
+    _Float16 r
+    r.bits = fly.llvm.x86.reduce_fadd_ph512((short)-32768, a0)
+    return r
+}
+
 public inline float _mm512_reduce_add_ps(const __m512 a0) {
     fly.llvm.x86.needs("avx512f")
     return fly.llvm.x86.reduce_fadd_ps512((float)-0.0, a0)
@@ -23753,6 +24446,13 @@ public inline double _mm512_reduce_max_pd(const __m512d a0) {
     return fly.llvm.x86.reduce_fmax_pd512(a0)
 }
 
+public inline _Float16 _mm512_reduce_max_ph(const __m512h a0) {
+    fly.llvm.x86.needs("avx512fp16,avx512vl")
+    _Float16 r
+    r.bits = fly.llvm.x86.reduce_fmax_ph512(a0)
+    return r
+}
+
 public inline float _mm512_reduce_max_ps(const __m512 a0) {
     fly.llvm.x86.needs("avx512f")
     return fly.llvm.x86.reduce_fmax_ps512(a0)
@@ -23783,6 +24483,13 @@ public inline double _mm512_reduce_min_pd(const __m512d a0) {
     return fly.llvm.x86.reduce_fmin_pd512(a0)
 }
 
+public inline _Float16 _mm512_reduce_min_ph(const __m512h a0) {
+    fly.llvm.x86.needs("avx512fp16,avx512vl")
+    _Float16 r
+    r.bits = fly.llvm.x86.reduce_fmin_ph512(a0)
+    return r
+}
+
 public inline float _mm512_reduce_min_ps(const __m512 a0) {
     fly.llvm.x86.needs("avx512f")
     return fly.llvm.x86.reduce_fmin_ps512(a0)
@@ -23801,6 +24508,13 @@ public inline long _mm512_reduce_mul_epi64(const __m512i a0) {
 public inline double _mm512_reduce_mul_pd(const __m512d a0) {
     fly.llvm.x86.needs("avx512f")
     return fly.llvm.x86.reduce_fmul_pd512(1.0, a0)
+}
+
+public inline _Float16 _mm512_reduce_mul_ph(const __m512h a0) {
+    fly.llvm.x86.needs("avx512fp16,avx512vl")
+    _Float16 r
+    r.bits = fly.llvm.x86.reduce_fmul_ph512((short)15360, a0)
+    return r
 }
 
 public inline float _mm512_reduce_mul_ps(const __m512 a0) {
@@ -24055,9 +24769,19 @@ public inline __m512i _mm512_set1_epi8(const byte a0) {
             a0, a0, a0, a0, a0, a0, a0, a0, a0, a0, a0, a0, a0, a0, a0, a0)
 }
 
+public inline __m512bh _mm512_set1_pbh(const __bf16 a0) {
+    fly.llvm.x86.needs("avx10.2")
+    return fly.llvm.vec.every_v32bf16(a0.bits)
+}
+
 public inline __m512d _mm512_set1_pd(const double a0) {
     fly.llvm.x86.needs("avx512f")
     return fly.llvm.vec.set_v8f64(a0, a0, a0, a0, a0, a0, a0, a0)
+}
+
+public inline __m512h _mm512_set1_ph(const _Float16 a0) {
+    fly.llvm.x86.needs("avx512fp16")
+    return fly.llvm.vec.every_v32f16(a0.bits)
 }
 
 public inline __m512 _mm512_set1_ps(const float a0) {
@@ -24126,10 +24850,38 @@ public inline __m512i _mm512_set_epi8(const byte a0, const byte a1, const byte a
             a2, a1, a0)
 }
 
+public inline __m512bh _mm512_set_pbh(const __bf16 a0, const __bf16 a1, const __bf16 a2, const __bf16 a3,
+            const __bf16 a4, const __bf16 a5, const __bf16 a6, const __bf16 a7, const __bf16 a8, const __bf16 a9,
+            const __bf16 a10, const __bf16 a11, const __bf16 a12, const __bf16 a13, const __bf16 a14,
+            const __bf16 a15, const __bf16 a16, const __bf16 a17, const __bf16 a18, const __bf16 a19,
+            const __bf16 a20, const __bf16 a21, const __bf16 a22, const __bf16 a23, const __bf16 a24,
+            const __bf16 a25, const __bf16 a26, const __bf16 a27, const __bf16 a28, const __bf16 a29,
+            const __bf16 a30, const __bf16 a31) {
+    fly.llvm.x86.needs("avx10.2")
+    return fly.llvm.vec.set_v32bf16(a31.bits, a30.bits, a29.bits, a28.bits, a27.bits, a26.bits, a25.bits, a24.bits,
+            a23.bits, a22.bits, a21.bits, a20.bits, a19.bits, a18.bits, a17.bits, a16.bits, a15.bits, a14.bits,
+            a13.bits, a12.bits, a11.bits, a10.bits, a9.bits, a8.bits, a7.bits, a6.bits, a5.bits, a4.bits, a3.bits,
+            a2.bits, a1.bits, a0.bits)
+}
+
 public inline __m512d _mm512_set_pd(const double a0, const double a1, const double a2, const double a3,
         const double a4, const double a5, const double a6, const double a7) {
     fly.llvm.x86.needs("avx512f")
     return fly.llvm.vec.set_v8f64(a7, a6, a5, a4, a3, a2, a1, a0)
+}
+
+public inline __m512h _mm512_set_ph(const _Float16 a0, const _Float16 a1, const _Float16 a2, const _Float16 a3,
+            const _Float16 a4, const _Float16 a5, const _Float16 a6, const _Float16 a7, const _Float16 a8,
+            const _Float16 a9, const _Float16 a10, const _Float16 a11, const _Float16 a12, const _Float16 a13,
+            const _Float16 a14, const _Float16 a15, const _Float16 a16, const _Float16 a17, const _Float16 a18,
+            const _Float16 a19, const _Float16 a20, const _Float16 a21, const _Float16 a22, const _Float16 a23,
+            const _Float16 a24, const _Float16 a25, const _Float16 a26, const _Float16 a27, const _Float16 a28,
+            const _Float16 a29, const _Float16 a30, const _Float16 a31) {
+    fly.llvm.x86.needs("avx512fp16")
+    return fly.llvm.vec.set_v32f16(a31.bits, a30.bits, a29.bits, a28.bits, a27.bits, a26.bits, a25.bits, a24.bits,
+            a23.bits, a22.bits, a21.bits, a20.bits, a19.bits, a18.bits, a17.bits, a16.bits, a15.bits, a14.bits,
+            a13.bits, a12.bits, a11.bits, a10.bits, a9.bits, a8.bits, a7.bits, a6.bits, a5.bits, a4.bits, a3.bits,
+            a2.bits, a1.bits, a0.bits)
 }
 
 public inline __m512 _mm512_set_ps(const float a0, const float a1, const float a2, const float a3, const float a4,
@@ -24172,10 +24924,38 @@ public inline __m512i _mm512_setr_epi64(const long a0, const long a1, const long
     return _mm512_set_epi64(a7, a6, a5, a4, a3, a2, a1, a0)
 }
 
+public inline __m512bh _mm512_setr_pbh(const __bf16 a0, const __bf16 a1, const __bf16 a2, const __bf16 a3,
+            const __bf16 a4, const __bf16 a5, const __bf16 a6, const __bf16 a7, const __bf16 a8, const __bf16 a9,
+            const __bf16 a10, const __bf16 a11, const __bf16 a12, const __bf16 a13, const __bf16 a14,
+            const __bf16 a15, const __bf16 a16, const __bf16 a17, const __bf16 a18, const __bf16 a19,
+            const __bf16 a20, const __bf16 a21, const __bf16 a22, const __bf16 a23, const __bf16 a24,
+            const __bf16 a25, const __bf16 a26, const __bf16 a27, const __bf16 a28, const __bf16 a29,
+            const __bf16 a30, const __bf16 a31) {
+    fly.llvm.x86.needs("avx10.2")
+    return fly.llvm.vec.set_v32bf16(a0.bits, a1.bits, a2.bits, a3.bits, a4.bits, a5.bits, a6.bits, a7.bits, a8.bits,
+            a9.bits, a10.bits, a11.bits, a12.bits, a13.bits, a14.bits, a15.bits, a16.bits, a17.bits, a18.bits,
+            a19.bits, a20.bits, a21.bits, a22.bits, a23.bits, a24.bits, a25.bits, a26.bits, a27.bits, a28.bits,
+            a29.bits, a30.bits, a31.bits)
+}
+
 public inline __m512d _mm512_setr_pd(const double a0, const double a1, const double a2, const double a3,
         const double a4, const double a5, const double a6, const double a7) {
     fly.llvm.x86.needs("avx512f")
     return _mm512_set_pd(a7, a6, a5, a4, a3, a2, a1, a0)
+}
+
+public inline __m512h _mm512_setr_ph(const _Float16 a0, const _Float16 a1, const _Float16 a2, const _Float16 a3,
+            const _Float16 a4, const _Float16 a5, const _Float16 a6, const _Float16 a7, const _Float16 a8,
+            const _Float16 a9, const _Float16 a10, const _Float16 a11, const _Float16 a12, const _Float16 a13,
+            const _Float16 a14, const _Float16 a15, const _Float16 a16, const _Float16 a17, const _Float16 a18,
+            const _Float16 a19, const _Float16 a20, const _Float16 a21, const _Float16 a22, const _Float16 a23,
+            const _Float16 a24, const _Float16 a25, const _Float16 a26, const _Float16 a27, const _Float16 a28,
+            const _Float16 a29, const _Float16 a30, const _Float16 a31) {
+    fly.llvm.x86.needs("avx512fp16")
+    return fly.llvm.vec.set_v32f16(a0.bits, a1.bits, a2.bits, a3.bits, a4.bits, a5.bits, a6.bits, a7.bits, a8.bits,
+            a9.bits, a10.bits, a11.bits, a12.bits, a13.bits, a14.bits, a15.bits, a16.bits, a17.bits, a18.bits,
+            a19.bits, a20.bits, a21.bits, a22.bits, a23.bits, a24.bits, a25.bits, a26.bits, a27.bits, a28.bits,
+            a29.bits, a30.bits, a31.bits)
 }
 
 public inline __m512 _mm512_setr_ps(const float a0, const float a1, const float a2, const float a3, const float a4,
@@ -25311,6 +26091,16 @@ public inline __m64 _mm_avg_pu16(const __m64 a0, const __m64 a1) {
 public inline __m64 _mm_avg_pu8(const __m64 a0, const __m64 a1) {
     fly.llvm.x86.needs("sse2")
     return __trunc64(fly.llvm.x86.pavgb128(__zext128(a0), __zext128(a1)))
+}
+
+public inline __m128 _mm_bcstnebf16_ps(const pointer a0) {
+    fly.llvm.x86.needs("avxneconvert")
+    return fly.llvm.x86.vbcstnebf162ps128(a0)
+}
+
+public inline __m128 _mm_bcstnesh_ps(const pointer a0) {
+    fly.llvm.x86.needs("avxneconvert")
+    return fly.llvm.x86.vbcstnesh2ps128(a0)
 }
 
 public inline ushort _mm_bitshuffle_epi64_mask(const __m128i a0, const __m128i a1) {
@@ -27427,6 +28217,15 @@ public inline __m128bh _mm_cvtneps_pbh(const __m128 a0) {
     return fly.llvm.x86.vcvtneps2bf16128(a0)
 }
 
+public inline __bf16 _mm_cvtness_sbh(const float a0) {
+    fly.llvm.x86.needs("avx512bf16,avx512vl")
+    __bf16 r
+    r.bits = fly.llvm.vec.get_v8bf16(fly.llvm.x86.cvtneps2bf16_128_mask(fly.llvm.vec.set_v4f32(a0, (float)0.0,
+            (float)0.0, (float)0.0), fly.llvm.vec.undefined_m128bh(),
+            fly.llvm.vec.convert_i32_u8(-1)), 0)
+    return r
+}
+
 public inline __m128 _mm_cvtpbh_ps(const __m128bh a0) {
     fly.llvm.x86.needs("avx512vl,avx512bf16")
     return _mm256_castps256_ps128(fly.llvm.vec.convert_v8bf16_v8f32(a0))
@@ -27510,6 +28309,11 @@ public inline __m128i _mm_cvtph_hf8(const __m128h a0) {
 public inline __m128d _mm_cvtph_pd(const __m128h a0) {
     fly.llvm.x86.needs("avx512fp16,avx512vl")
     return fly.llvm.x86.vcvtph2pd128_mask(a0, _mm_undefined_pd(), fly.llvm.vec.convert_i32_u8(-1))
+}
+
+public inline __m128 _mm_cvtph_ps(const __m128i a0) {
+    fly.llvm.x86.needs("f16c")
+    return fly.llvm.vec.convert_v4f16_v4f32(fly.llvm.vec.shuffle_v8i16_v4i16(a0, a0, {0, 1, 2, 3}))
 }
 
 public inline __m128 _mm_cvtpi16_ps(const __m64 a0) {
@@ -27625,6 +28429,18 @@ public inline __m128i _mm_cvts_ph_hf8(const __m128h a0) {
     return fly.llvm.x86.vcvtph2hf8s_128_mask(a0, _mm_undefined_si128(), fly.llvm.vec.convert_i32_u8(-1))
 }
 
+public inline __bf16 _mm_cvtsbh_bf16(const __m128bh a0) {
+    fly.llvm.x86.needs("avx10.2")
+    __bf16 r
+    r.bits = fly.llvm.vec.get_v8bf16(a0, 0)
+    return r
+}
+
+public inline float _mm_cvtsbh_ss(const __bf16 a0) {
+    fly.llvm.x86.needs("avx512bf16")
+    return fly.llvm.vec.convert_bf16_f32(a0.bits)
+}
+
 public inline double _mm_cvtsd_f64(const __m128d a0) {
     fly.llvm.x86.needs("sse2")
     return fly.llvm.vec.get_v2f64(a0, 0)
@@ -27698,6 +28514,13 @@ public inline __m128i _mm_cvtsepi64_epi32(const __m128i a0) {
 public inline __m128i _mm_cvtsepi64_epi8(const __m128i a0) {
     fly.llvm.x86.needs("avx512vl")
     return fly.llvm.x86.pmovsqb128_mask(a0, _mm_undefined_si128(), fly.llvm.vec.convert_i32_u8(-1))
+}
+
+public inline _Float16 _mm_cvtsh_h(const __m128h a0) {
+    fly.llvm.x86.needs("avx512fp16,avx512vl")
+    _Float16 r
+    r.bits = fly.llvm.vec.get_v8f16(a0, 0)
+    return r
 }
 
 public inline int _mm_cvtsh_i32(const __m128h a0) {
@@ -28473,6 +29296,11 @@ public inline __m128i _mm_dpwuud_epi32(const __m128i a0, const __m128i a1, const
 public inline __m128i _mm_dpwuuds_epi32(const __m128i a0, const __m128i a1, const __m128i a2) {
     fly.llvm.x86.needs("avxvnniint16")
     return fly.llvm.x86.vpdpwuuds128(a0, a1, a2)
+}
+
+public inline void _mm_empty() {
+    fly.llvm.x86.needs("mmx")
+    fly.llvm.x86.emms()
 }
 
 public inline uint _mm_encodekey128_u32(const uint a0, const __m128i a1, const pointer a2) {
@@ -29575,6 +30403,11 @@ public inline __m128bh _mm_load_sbh(const pointer a0) {
 public inline __m128d _mm_load_sd(const pointer a0) {
     fly.llvm.x86.needs("sse2")
     return fly.llvm.vec.set_v2f64(fly.llvm.vec.load_double(a0), (double)0)
+}
+
+public inline __m128h _mm_load_sh(const pointer a0) {
+    fly.llvm.x86.needs("avx512fp16")
+    return fly.llvm.vec.put_v8f16(fly.llvm.vec.zero_m128h(), 0, fly.llvm.vec.load_float16(a0))
 }
 
 public inline __m128i _mm_load_si128(const pointer a0) {
@@ -32977,6 +33810,11 @@ public inline __m128 _mm_mask_mov_ps(const __m128 a0, const byte a1, const __m12
     return fly.llvm.x86.selectps_128(a1, a2, a0)
 }
 
+public inline __m128bh _mm_mask_move_sbh(const __m128bh a0, const byte a1, const __m128bh a2, const __m128bh a3) {
+    fly.llvm.x86.needs("avx10.2")
+    return fly.llvm.x86.selectsbf_128(a1, _mm_move_sbh(a2, a3), a0)
+}
+
 public inline __m128d _mm_mask_move_sd(const __m128d a0, const byte a1, const __m128d a2, const __m128d a3) {
     fly.llvm.x86.needs("avx512f")
     return fly.llvm.x86.selectsd_128(a1, _mm_move_sd(a2, a3), a0)
@@ -34326,6 +35164,20 @@ public inline __m128d _mm_maskload_pd(const pointer a0, const __m128i a1) {
 public inline __m128 _mm_maskload_ps(const pointer a0, const __m128i a1) {
     fly.llvm.x86.needs("avx")
     return fly.llvm.x86.maskloadps(a0, a1)
+}
+
+public inline void _mm_maskmove_si64(const __m64 a0, const __m64 a1, const pointer a2) {
+    fly.llvm.x86.needs("sse2")
+    __m128i d = fly.llvm.vec.shuffle_v2i32_v4i32(a0, _mm_setzero_si64(), {0, 1, -1, -1})
+    __m128i n = fly.llvm.vec.shuffle_v2i32_v4i32(a1, _mm_setzero_si64(), {0, 1, 2, 3})
+    pointer p = a2
+    ulong at = (ulong)a2 & 4095
+    if at >= 4081 && at <= 4088 {
+        p = a2 - 8
+        d = fly.llvm.x86.pslldqi128_byteshift(d, 8)
+        n = fly.llvm.x86.pslldqi128_byteshift(n, 8)
+    }
+    fly.llvm.x86.maskmovdqu(d, n, p)
 }
 
 public inline void _mm_maskmoveu_si128(const __m128i a0, const __m128i a1, const pointer a2) {
@@ -36427,6 +37279,11 @@ public inline __m128 _mm_maskz_mov_ps(const byte a0, const __m128 a1) {
     return fly.llvm.x86.selectps_128(a0, a1, _mm_setzero_ps())
 }
 
+public inline __m128bh _mm_maskz_move_sbh(const byte a0, const __m128bh a1, const __m128bh a2) {
+    fly.llvm.x86.needs("avx10.2")
+    return fly.llvm.x86.selectsbf_128(a0, _mm_move_sbh(a1, a2), fly.llvm.vec.zero_m128bh())
+}
+
 public inline __m128d _mm_maskz_move_sd(const byte a0, const __m128d a1, const __m128d a2) {
     fly.llvm.x86.needs("avx512f")
     return fly.llvm.x86.selectsd_128(a0, _mm_move_sd(a1, a2), _mm_setzero_pd())
@@ -37900,6 +38757,11 @@ public inline __m128i _mm_move_epi64(const __m128i a0) {
     return fly.llvm.vec.shuffle_v2i64_v2i64(a0, _mm_setzero_si128(), {0, 2})
 }
 
+public inline __m128bh _mm_move_sbh(const __m128bh a0, const __m128bh a1) {
+    fly.llvm.x86.needs("avx10.2")
+    return fly.llvm.vec.put_v8bf16(a0, 0, fly.llvm.vec.get_v8bf16(a1, 0))
+}
+
 public inline __m128d _mm_move_sd(const __m128d a0, const __m128d a1) {
     fly.llvm.x86.needs("sse2")
     return fly.llvm.vec.put_v2f64(a0, 0, fly.llvm.vec.get_v2f64(a1, 0))
@@ -38543,6 +39405,13 @@ public inline byte _mm_reduce_add_epi8(const __m128i a0) {
     return fly.llvm.vec.addAll_v16i8(a0)
 }
 
+public inline _Float16 _mm_reduce_add_ph(const __m128h a0) {
+    fly.llvm.x86.needs("avx512fp16,avx512vl")
+    _Float16 r
+    r.bits = fly.llvm.x86.reduce_fadd_ph128((short)-32768, a0)
+    return r
+}
+
 public inline short _mm_reduce_and_epi16(const __m128i a0) {
     fly.llvm.x86.needs("avx512vl,avx512bw")
     return fly.llvm.vec.andAll_v8i16(a0)
@@ -38573,6 +39442,13 @@ public inline byte _mm_reduce_max_epu8(const __m128i a0) {
     return fly.llvm.vec.maxAll_v16u8(a0)
 }
 
+public inline _Float16 _mm_reduce_max_ph(const __m128h a0) {
+    fly.llvm.x86.needs("avx512fp16,avx512vl")
+    _Float16 r
+    r.bits = fly.llvm.x86.reduce_fmax_ph128(a0)
+    return r
+}
+
 public inline short _mm_reduce_min_epi16(const __m128i a0) {
     fly.llvm.x86.needs("avx512vl,avx512bw")
     return fly.llvm.vec.minAll_v8i16(a0)
@@ -38593,6 +39469,13 @@ public inline byte _mm_reduce_min_epu8(const __m128i a0) {
     return fly.llvm.vec.minAll_v16u8(a0)
 }
 
+public inline _Float16 _mm_reduce_min_ph(const __m128h a0) {
+    fly.llvm.x86.needs("avx512fp16,avx512vl")
+    _Float16 r
+    r.bits = fly.llvm.x86.reduce_fmin_ph128(a0)
+    return r
+}
+
 public inline short _mm_reduce_mul_epi16(const __m128i a0) {
     fly.llvm.x86.needs("avx512vl,avx512bw")
     return fly.llvm.vec.mulAll_v8i16(a0)
@@ -38601,6 +39484,13 @@ public inline short _mm_reduce_mul_epi16(const __m128i a0) {
 public inline byte _mm_reduce_mul_epi8(const __m128i a0) {
     fly.llvm.x86.needs("avx512vl,avx512bw")
     return fly.llvm.vec.mulAll_v16i8(a0)
+}
+
+public inline _Float16 _mm_reduce_mul_ph(const __m128h a0) {
+    fly.llvm.x86.needs("avx512fp16,avx512vl")
+    _Float16 r
+    r.bits = fly.llvm.x86.reduce_fmul_ph128((short)15360, a0)
+    return r
 }
 
 public inline short _mm_reduce_or_epi16(const __m128i a0) {
@@ -38984,9 +39874,19 @@ public inline __m128i _mm_set1_epi8(const byte a0) {
     return _mm_set_epi8(a0, a0, a0, a0, a0, a0, a0, a0, a0, a0, a0, a0, a0, a0, a0, a0)
 }
 
+public inline __m128bh _mm_set1_pbh(const __bf16 a0) {
+    fly.llvm.x86.needs("avx10.2")
+    return fly.llvm.vec.every_v8bf16(a0.bits)
+}
+
 public inline __m128d _mm_set1_pd(const double a0) {
     fly.llvm.x86.needs("sse2")
     return fly.llvm.vec.set_v2f64(a0, a0)
+}
+
+public inline __m128h _mm_set1_ph(const _Float16 a0) {
+    fly.llvm.x86.needs("avx512fp16,avx512vl")
+    return fly.llvm.vec.every_v8f16(a0.bits)
 }
 
 public inline __m64 _mm_set1_pi16(const short a0) {
@@ -39037,6 +39937,12 @@ public inline __m128i _mm_set_epi8(const byte a0, const byte a1, const byte a2, 
     return fly.llvm.vec.set_v16i8(a15, a14, a13, a12, a11, a10, a9, a8, a7, a6, a5, a4, a3, a2, a1, a0)
 }
 
+public inline __m128bh _mm_set_pbh(const __bf16 a0, const __bf16 a1, const __bf16 a2, const __bf16 a3,
+            const __bf16 a4, const __bf16 a5, const __bf16 a6, const __bf16 a7) {
+    fly.llvm.x86.needs("avx10.2")
+    return fly.llvm.vec.set_v8bf16(a0.bits, a1.bits, a2.bits, a3.bits, a4.bits, a5.bits, a6.bits, a7.bits)
+}
+
 public inline __m128d _mm_set_pd(const double a0, const double a1) {
     fly.llvm.x86.needs("sse2")
     return fly.llvm.vec.set_v2f64(a1, a0)
@@ -39045,6 +39951,12 @@ public inline __m128d _mm_set_pd(const double a0, const double a1) {
 public inline __m128d _mm_set_pd1(const double a0) {
     fly.llvm.x86.needs("sse2")
     return _mm_set1_pd(a0)
+}
+
+public inline __m128h _mm_set_ph(const _Float16 a0, const _Float16 a1, const _Float16 a2, const _Float16 a3,
+            const _Float16 a4, const _Float16 a5, const _Float16 a6, const _Float16 a7) {
+    fly.llvm.x86.needs("avx512fp16,avx512vl")
+    return fly.llvm.vec.set_v8f16(a7.bits, a6.bits, a5.bits, a4.bits, a3.bits, a2.bits, a1.bits, a0.bits)
 }
 
 public inline __m64 _mm_set_pi16(const short a0, const short a1, const short a2, const short a3) {
@@ -39073,9 +39985,19 @@ public inline __m128 _mm_set_ps1(const float a0) {
     return _mm_set1_ps(a0)
 }
 
+public inline __m128bh _mm_set_sbh(const __bf16 a0) {
+    fly.llvm.x86.needs("avx10.2")
+    return fly.llvm.vec.put_v8bf16(fly.llvm.vec.zero_m128bh(), 0, a0.bits)
+}
+
 public inline __m128d _mm_set_sd(const double a0) {
     fly.llvm.x86.needs("sse2")
     return fly.llvm.vec.set_v2f64(a0, 0.0)
+}
+
+public inline __m128h _mm_set_sh(const _Float16 a0) {
+    fly.llvm.x86.needs("avx512fp16")
+    return fly.llvm.vec.put_v8f16(fly.llvm.vec.zero_m128h(), 0, a0.bits)
 }
 
 public inline __m128 _mm_set_ss(const float a0) {
@@ -39111,9 +40033,21 @@ public inline __m128i _mm_setr_epi8(const byte a0, const byte a1, const byte a2,
     return _mm_set_epi8(a15, a14, a13, a12, a11, a10, a9, a8, a7, a6, a5, a4, a3, a2, a1, a0)
 }
 
+public inline __m128bh _mm_setr_pbh(const __bf16 a0, const __bf16 a1, const __bf16 a2, const __bf16 a3,
+            const __bf16 a4, const __bf16 a5, const __bf16 a6, const __bf16 a7) {
+    fly.llvm.x86.needs("avx10.2")
+    return fly.llvm.vec.set_v8bf16(a7.bits, a6.bits, a5.bits, a4.bits, a3.bits, a2.bits, a1.bits, a0.bits)
+}
+
 public inline __m128d _mm_setr_pd(const double a0, const double a1) {
     fly.llvm.x86.needs("sse2")
     return fly.llvm.vec.set_v2f64(a0, a1)
+}
+
+public inline __m128h _mm_setr_ph(const _Float16 a0, const _Float16 a1, const _Float16 a2, const _Float16 a3,
+            const _Float16 a4, const _Float16 a5, const _Float16 a6, const _Float16 a7) {
+    fly.llvm.x86.needs("avx512fp16,avx512vl")
+    return fly.llvm.vec.set_v8f16(a0.bits, a1.bits, a2.bits, a3.bits, a4.bits, a5.bits, a6.bits, a7.bits)
 }
 
 public inline __m64 _mm_setr_pi16(const short a0, const short a1, const short a2, const short a3) {
@@ -39747,9 +40681,19 @@ public inline void _mm_store_ps1(const pointer a0, const __m128 a1) {
     _mm_store1_ps(a0, a1)
 }
 
+public inline void _mm_store_sbh(const pointer a0, const __m128bh a1) {
+    fly.llvm.x86.needs("avx10.2")
+    fly.llvm.vec.store_bfloat16(a0, fly.llvm.vec.get_v8bf16(a1, 0))
+}
+
 public inline void _mm_store_sd(const pointer a0, const __m128d a1) {
     fly.llvm.x86.needs("sse2")
     fly.llvm.vec.store_double(a0, fly.llvm.vec.get_v2f64(a1, 0))
+}
+
+public inline void _mm_store_sh(const pointer a0, const __m128h a1) {
+    fly.llvm.x86.needs("avx512fp16")
+    fly.llvm.vec.store_float16(a0, fly.llvm.vec.get_v8f16(a1, 0))
 }
 
 public inline void _mm_store_si128(const pointer a0, const __m128i a1) {
@@ -40382,6 +41326,11 @@ public inline __m64 _mm_xor_si64(const __m64 a0, const __m64 a1) {
     return fly.llvm.vec.xor_v1u64(a0, a1)
 }
 
+public inline void _movdir64b(const pointer a0, const pointer a1) {
+    fly.llvm.x86.needs("movdir64b")
+    fly.llvm.x86.movdir64b(a0, a1)
+}
+
 public inline short _movrs_i16(const pointer a0) {
     fly.llvm.x86.needs("movrs")
     return fly.llvm.x86.movrshi(a0)
@@ -40407,6 +41356,12 @@ public inline uint _mulx_u32(const uint a0, const uint a1, const pointer a2) {
     fly.llvm.vec.store_uint(a2, fly.llvm.vec.convert_u64_u32(fly.llvm.vec.shr_u64(fly.llvm.vec.mul_u64((ulong)a0,
             (ulong)((ulong)a1)), (ulong)32)))
     return fly.llvm.vec.convert_u64_u32(fly.llvm.vec.mul_u64((ulong)a0, (ulong)((ulong)a1)))
+}
+
+public inline ulong _mulx_u64(const ulong a0, const ulong a1, const pointer a2) {
+    fly.llvm.x86.needs("bmi2")
+    fly.llvm.vec.store_ulong(a2, fly.llvm.vec.mulhi_u64(a0, a1))
+    return fly.llvm.vec.mul_u64(a0, a1)
 }
 
 public inline uint _pdep_u32(const uint a0, const uint a1) {
@@ -40451,6 +41406,11 @@ public inline void _ptwrite64(const ulong a0) {
     fly.llvm.x86.ptwrite64(fly.llvm.vec.convert_u64_i64(a0))
 }
 
+public inline uint _rdpid_u32() {
+    fly.llvm.x86.needs("rdpid")
+    return fly.llvm.vec.convert_i32_u32(fly.llvm.x86.rdpid())
+}
+
 public inline uint _rdpkru_u32() {
     fly.llvm.x86.needs("pku")
     return fly.llvm.vec.convert_i32_u32(fly.llvm.x86.rdpkru())
@@ -40458,6 +41418,21 @@ public inline uint _rdpkru_u32() {
 
 public inline ulong _rdpmc(const int a0) {
     return __rdpmc(a0)
+}
+
+public inline int _rdrand16_step(const pointer a0) {
+    fly.llvm.x86.needs("rdrnd")
+    return fly.llvm.x86.rdrand16_step(a0)
+}
+
+public inline int _rdrand32_step(const pointer a0) {
+    fly.llvm.x86.needs("rdrnd")
+    return fly.llvm.x86.rdrand32_step(a0)
+}
+
+public inline int _rdrand64_step(const pointer a0) {
+    fly.llvm.x86.needs("rdrnd")
+    return fly.llvm.x86.rdrand64_step(a0)
 }
 
 public inline int _rdseed16_step(const pointer a0) {
@@ -40480,13 +41455,43 @@ public inline uint _rdsspd(const uint a0) {
     return fly.llvm.vec.convert_i32_u32(fly.llvm.x86.rdsspd(fly.llvm.vec.convert_u32_i32(a0)))
 }
 
+public inline uint _rdsspd_i32() {
+    fly.llvm.x86.needs("shstk")
+    return fly.llvm.vec.convert_i32_u32(fly.llvm.x86.rdsspd(0))
+}
+
 public inline ulong _rdsspq(const ulong a0) {
     fly.llvm.x86.needs("shstk")
     return fly.llvm.vec.convert_i64_u64(fly.llvm.x86.rdsspq(fly.llvm.vec.convert_u64_i64(a0)))
 }
 
+public inline ulong _rdsspq_i64() {
+    fly.llvm.x86.needs("shstk")
+    return fly.llvm.vec.convert_i64_u64(fly.llvm.x86.rdsspq(0))
+}
+
 public inline ulong _rdtsc() {
     return __rdtsc()
+}
+
+public inline uint _readfsbase_u32() {
+    fly.llvm.x86.needs("fsgsbase")
+    return fly.llvm.vec.convert_i32_u32(fly.llvm.x86.rdfsbase32())
+}
+
+public inline ulong _readfsbase_u64() {
+    fly.llvm.x86.needs("fsgsbase")
+    return fly.llvm.vec.convert_i64_u64(fly.llvm.x86.rdfsbase64())
+}
+
+public inline uint _readgsbase_u32() {
+    fly.llvm.x86.needs("fsgsbase")
+    return fly.llvm.vec.convert_i32_u32(fly.llvm.x86.rdgsbase32())
+}
+
+public inline ulong _readgsbase_u64() {
+    fly.llvm.x86.needs("fsgsbase")
+    return fly.llvm.vec.convert_i64_u64(fly.llvm.x86.rdgsbase64())
 }
 
 public inline uint _rotl(const uint a0, const int a1) {
@@ -40520,6 +41525,11 @@ public inline void _senduipi(const ulong a0) {
     fly.llvm.x86.senduipi(fly.llvm.vec.convert_u64_i64(a0))
 }
 
+public inline void _serialize() {
+    fly.llvm.x86.needs("serialize")
+    fly.llvm.x86.serialize()
+}
+
 public inline void _setssbsy() {
     fly.llvm.x86.needs("shstk")
     fly.llvm.x86.setssbsy()
@@ -40545,9 +41555,32 @@ public inline void _store_mask8(const pointer a0, const byte a1) {
     fly.llvm.vec.store_byte(a0, fly.llvm.x86.kmovb(a1))
 }
 
+public inline void _storebe_i16(const pointer a0, const short a1) {
+    fly.llvm.x86.needs("movbe")
+    fly.llvm.vec.store_ushort(a0, fly.llvm.vec.bswap_u16(fly.llvm.vec.convert_i16_u16(a1)))
+}
+
+public inline void _storebe_i32(const pointer a0, const int a1) {
+    fly.llvm.x86.needs("movbe")
+    fly.llvm.vec.store_uint(a0, fly.llvm.vec.bswap_u32(fly.llvm.vec.convert_i32_u32(a1)))
+}
+
+public inline void _storebe_i64(const pointer a0, const long a1) {
+    fly.llvm.x86.needs("movbe")
+    fly.llvm.vec.store_ulong(a0, fly.llvm.vec.bswap_u64(fly.llvm.vec.convert_i64_u64(a1)))
+}
+
 public inline void _stui() {
     fly.llvm.x86.needs("uintr")
     fly.llvm.x86.stui()
+}
+
+public inline byte _subborrow_u32(const byte a0, const uint a1, const uint a2, const pointer a3) {
+    return fly.llvm.x86.subborrow_u32(a0, fly.llvm.vec.convert_u32_i32(a1), fly.llvm.vec.convert_u32_i32(a2), a3)
+}
+
+public inline byte _subborrow_u64(const byte a0, const ulong a1, const ulong a2, const pointer a3) {
+    return fly.llvm.x86.subborrow_u64(a0, fly.llvm.vec.convert_u64_i64(a1), fly.llvm.vec.convert_u64_i64(a2), a3)
 }
 
 public inline byte _testui() {
@@ -40795,6 +41828,18 @@ public inline byte _tpause(const uint a0, const ulong a1) {
             fly.llvm.vec.convert_u32_i32(fly.llvm.vec.convert_u64_u32(a1)))
 }
 
+public inline ushort _tzcnt_u16(const ushort a0) {
+    return fly.llvm.vec.convert_i16_u16(fly.llvm.x86.tzcnt_u16(fly.llvm.vec.convert_u16_i16(a0)))
+}
+
+public inline uint _tzcnt_u32(const uint a0) {
+    return fly.llvm.vec.convert_i32_u32(fly.llvm.x86.tzcnt_u32(fly.llvm.vec.convert_u32_i32(a0)))
+}
+
+public inline ulong _tzcnt_u64(const ulong a0) {
+    return fly.llvm.vec.convert_i64_u64(fly.llvm.x86.tzcnt_u64(fly.llvm.vec.convert_u64_i64(a0)))
+}
+
 public inline void _umonitor(const pointer a0) {
     fly.llvm.x86.needs("waitpkg")
     fly.llvm.x86.umonitor(a0)
@@ -40809,6 +41854,31 @@ public inline byte _umwait(const uint a0, const ulong a1) {
 
 public inline void _wbinvd() {
     fly.llvm.x86.wbinvd()
+}
+
+public inline void _wbnoinvd() {
+    fly.llvm.x86.needs("wbnoinvd")
+    fly.llvm.x86.wbnoinvd()
+}
+
+public inline void _writefsbase_u32(const uint a0) {
+    fly.llvm.x86.needs("fsgsbase")
+    fly.llvm.x86.wrfsbase32(fly.llvm.vec.convert_u32_i32(a0))
+}
+
+public inline void _writefsbase_u64(const ulong a0) {
+    fly.llvm.x86.needs("fsgsbase")
+    fly.llvm.x86.wrfsbase64(fly.llvm.vec.convert_u64_i64(a0))
+}
+
+public inline void _writegsbase_u32(const uint a0) {
+    fly.llvm.x86.needs("fsgsbase")
+    fly.llvm.x86.wrgsbase32(fly.llvm.vec.convert_u32_i32(a0))
+}
+
+public inline void _writegsbase_u64(const ulong a0) {
+    fly.llvm.x86.needs("fsgsbase")
+    fly.llvm.x86.wrgsbase64(fly.llvm.vec.convert_u64_i64(a0))
 }
 
 public inline void _wrpkru(const uint a0) {

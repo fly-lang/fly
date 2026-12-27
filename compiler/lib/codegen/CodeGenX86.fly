@@ -285,11 +285,18 @@ public class CodeGenX86 {
         if str.startsWith(n, "lzcnt") {
             return vb.call2("ctlz", vb.type(r), a.get(0), vb.number("i1", 0))
         }
-        if str.startsWith(n, "rdseed") {
+        if str.startsWith(n, "rdseed") || str.startsWith(n, "rdrand") {
             string bits = str.substring(n, 6, 8)
-            pointer both = vb.call0("x86.rdseed.{bits}")
+            pointer both = vb.call0("x86.{str.substring(n, 0, 6)}.{bits}")
             vb.store(vb.field(both, 0), a.get(0))
             return vb.field(both, 1)
+        }
+        if str.startsWith(n, "addcarryx_u") || str.startsWith(n, "subborrow_u") {
+            // the carry out; the sum goes where the last argument says
+            string op = str.startsWith(n, "add") ? "addcarry" : "subborrow"
+            pointer both = vb.call3("x86.{op}.{str.substring(n, 11, 13)}", 0, a.get(0), a.get(1), a.get(2))
+            vb.store(vb.field(both, 1), a.get(3))
+            return vb.field(both, 0)
         }
         if str.equals(n, "rdtscp") {
             pointer both = vb.call0("x86.rdtscp")

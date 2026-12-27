@@ -4,6 +4,7 @@ namespace fly.llvm.wasm
 import fly.arch.wasm
 
 public void needs(const string a) nofail keeps
+public float extract_lane_f16x8(const wasm.v128_t a, const int b) nofail keeps
 public int alltrue_v16i8(const wasm.v128_t a) nofail keeps
 public int alltrue_v2i64(const wasm.v128_t a) nofail keeps
 public int alltrue_v4i32(const wasm.v128_t a) nofail keeps
@@ -81,6 +82,7 @@ public wasm.v128_t relaxed_trunc_signed(const wasm.v128_t a) nofail keeps
 public wasm.v128_t relaxed_trunc_signed_zero(const wasm.v128_t a) nofail keeps
 public wasm.v128_t relaxed_trunc_unsigned(const wasm.v128_t a) nofail keeps
 public wasm.v128_t relaxed_trunc_unsigned_zero(const wasm.v128_t a) nofail keeps
+public wasm.v128_t replace_lane_f16x8(const wasm.v128_t a, const int b, const float c) nofail keeps
 public wasm.v128_t sadd_sat_v16i8(const wasm.v128_t a, const wasm.v128_t b) nofail keeps
 public wasm.v128_t sadd_sat_v8i16(const wasm.v128_t a, const wasm.v128_t b) nofail keeps
 public wasm.v128_t smax_v16i8(const wasm.v128_t a, const wasm.v128_t b) nofail keeps

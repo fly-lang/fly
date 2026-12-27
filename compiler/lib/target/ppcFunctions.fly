@@ -9,9 +9,10 @@ namespace fly.compiler.target
 // a row is in ProcessorFunction.fly.
 // ─────────────────────────────────────────────────────────────────────────────
 
-// The 389 functions, one a row: the name is that of LLVM with `_` for each `.`.
+// The 392 functions, one a row: the name is that of LLVM with `_` for each `.`.
 public string ppcFunctions() {
     return "
+altivec_dss|ppc.altivec.dss|void(i32)|
 altivec_dssall|ppc.altivec.dssall|void()|
 altivec_dst|ppc.altivec.dst|void(ptr,i32,i32!)|
 altivec_dstst|ppc.altivec.dstst|void(ptr,i32,i32!)|
@@ -389,10 +390,12 @@ vsx_xxblendvd|ppc.vsx.xxblendvd|v2i64(v2i64,v2i64,v2i64)|isa-v31-instructions,mm
 vsx_xxblendvh|ppc.vsx.xxblendvh|v8i16(v8i16,v8i16,v8i16)|isa-v31-instructions,mma,paired-vector-memops,power10-vector,prefix-instrs
 vsx_xxblendvw|ppc.vsx.xxblendvw|v4i32(v4i32,v4i32,v4i32)|isa-v31-instructions,mma,paired-vector-memops,power10-vector,prefix-instrs
 vsx_xxeval|ppc.vsx.xxeval|v2i64(v2i64,v2i64,v2i64,i32!)|isa-v31-instructions,mma,paired-vector-memops,power10-vector,prefix-instrs
+vsx_xxextractuw|ppc.vsx.xxextractuw|v2i64(v2i64,i32)|isa-v30-instructions,power9-altivec,power9-vector
 vsx_xxgenpcvbm|ppc.vsx.xxgenpcvbm|v16i8(v16i8,i32!)|isa-v31-instructions,mma,paired-vector-memops,power10-vector,prefix-instrs
 vsx_xxgenpcvdm|ppc.vsx.xxgenpcvdm|v2i64(v2i64,i32!)|isa-v31-instructions,mma,paired-vector-memops,power10-vector,prefix-instrs
 vsx_xxgenpcvhm|ppc.vsx.xxgenpcvhm|v8i16(v8i16,i32!)|isa-v31-instructions,mma,paired-vector-memops,power10-vector,prefix-instrs
 vsx_xxgenpcvwm|ppc.vsx.xxgenpcvwm|v4i32(v4i32,i32!)|isa-v31-instructions,mma,paired-vector-memops,power10-vector,prefix-instrs
+vsx_xxinsertw|ppc.vsx.xxinsertw|v4i32(v4i32,v2i64,i32)|isa-v30-instructions,power9-altivec,power9-vector
 vsx_xxleqv|ppc.vsx.xxleqv|v4i32(v4i32,v4i32)|
 vsx_xxpermx|ppc.vsx.xxpermx|v16i8(v16i8,v16i8,v16i8,i32!)|isa-v31-instructions,mma,paired-vector-memops,power10-vector,prefix-instrs
 xvcmpeqdp_p|ppc.vsx.xvcmpeqdp.p|i32(i32!,v2f64,v2f64)|

@@ -60,9 +60,11 @@ public powerpc.int128_t convert_u64_v1p128(const ulong a) nofail keeps
 public powerpc.int128_t convert_u8_v1p128(const byte a) nofail keeps
 public powerpc.vector_bool_char as_v16m8(const powerpc.vector_signed_char a) nofail keeps
 public powerpc.vector_bool_char as_v16m8(const powerpc.vector_signed_int a) nofail keeps
+public powerpc.vector_bool_char as_v16m8(const powerpc.vector_signed_long_long a) nofail keeps
 public powerpc.vector_bool_char put_v16m8(const powerpc.vector_bool_char a, const int b, const byte c) nofail keeps
 public powerpc.vector_bool_char shuffle_v16m8_v16m8(const powerpc.vector_bool_char a, const powerpc.vector_bool_char b, const int[] c) nofail keeps
 public powerpc.vector_bool_int as_v4m32(const powerpc.vector_signed_int a) nofail keeps
+public powerpc.vector_bool_int as_v4m32(const powerpc.vector_signed_long_long a) nofail keeps
 public powerpc.vector_bool_int put_v4m32(const powerpc.vector_bool_int a, const int b, const uint c) nofail keeps
 public powerpc.vector_bool_int shuffle_v4m32_v4m32(const powerpc.vector_bool_int a, const powerpc.vector_bool_int b, const int[] c) nofail keeps
 public powerpc.vector_bool_int128 as_v1m128(const powerpc.vector_signed_int128 a) nofail keeps
@@ -71,6 +73,7 @@ public powerpc.vector_bool_long_long as_v2m64(const powerpc.vector_signed_long_l
 public powerpc.vector_bool_long_long put_v2m64(const powerpc.vector_bool_long_long a, const int b, const ulong c) nofail keeps
 public powerpc.vector_bool_long_long shuffle_v2m64_v2m64(const powerpc.vector_bool_long_long a, const powerpc.vector_bool_long_long b, const int[] c) nofail keeps
 public powerpc.vector_bool_short as_v8m16(const powerpc.vector_signed_int a) nofail keeps
+public powerpc.vector_bool_short as_v8m16(const powerpc.vector_signed_long_long a) nofail keeps
 public powerpc.vector_bool_short as_v8m16(const powerpc.vector_signed_short a) nofail keeps
 public powerpc.vector_bool_short put_v8m16(const powerpc.vector_bool_short a, const int b, const ushort c) nofail keeps
 public powerpc.vector_bool_short shuffle_v8m16_v8m16(const powerpc.vector_bool_short a, const powerpc.vector_bool_short b, const int[] c) nofail keeps
@@ -99,6 +102,7 @@ public powerpc.vector_double undefined_v2f64() nofail keeps
 public powerpc.vector_float add_v4f32(const powerpc.vector_float a, const powerpc.vector_float b) nofail keeps
 public powerpc.vector_float as_v4f32(const powerpc.vector_signed_char a) nofail keeps
 public powerpc.vector_float as_v4f32(const powerpc.vector_signed_int a) nofail keeps
+public powerpc.vector_float as_v4f32(const powerpc.vector_signed_long_long a) nofail keeps
 public powerpc.vector_float convert_v4i32_v4f32(const powerpc.vector_signed_int a) nofail keeps
 public powerpc.vector_float convert_v4u32_v4f32(const powerpc.vector_unsigned_int a) nofail keeps
 public powerpc.vector_float div_v4f32(const powerpc.vector_float a, const powerpc.vector_float b) nofail keeps
@@ -114,6 +118,7 @@ public powerpc.vector_float shuffle_v4f32_v4f32(const powerpc.vector_float a, co
 public powerpc.vector_float sub_v4f32(const powerpc.vector_float a, const powerpc.vector_float b) nofail keeps
 public powerpc.vector_float undefined_v4f32() nofail keeps
 public powerpc.vector_pixel as_v8p16(const powerpc.vector_signed_int a) nofail keeps
+public powerpc.vector_pixel as_v8p16(const powerpc.vector_signed_long_long a) nofail keeps
 public powerpc.vector_pixel as_v8p16(const powerpc.vector_signed_short a) nofail keeps
 public powerpc.vector_signed_char add_v16i8(const powerpc.vector_signed_char a, const powerpc.vector_signed_char b) nofail keeps
 public powerpc.vector_signed_char and_v16i8(const powerpc.vector_signed_char a, const powerpc.vector_signed_char b) nofail keeps
@@ -199,8 +204,13 @@ public powerpc.vector_signed_int128 shr_v1i128(const powerpc.vector_signed_int12
 public powerpc.vector_signed_int128 sub_v1i128(const powerpc.vector_signed_int128 a, const powerpc.vector_signed_int128 b) nofail keeps
 public powerpc.vector_signed_long_long add_v2i64(const powerpc.vector_signed_long_long a, const powerpc.vector_signed_long_long b) nofail keeps
 public powerpc.vector_signed_long_long and_v2i64(const powerpc.vector_signed_long_long a, const powerpc.vector_signed_long_long b) nofail keeps
+public powerpc.vector_signed_long_long as_v2i64(const powerpc.vector_bool_char a) nofail keeps
+public powerpc.vector_signed_long_long as_v2i64(const powerpc.vector_bool_int a) nofail keeps
 public powerpc.vector_signed_long_long as_v2i64(const powerpc.vector_bool_long_long a) nofail keeps
+public powerpc.vector_signed_long_long as_v2i64(const powerpc.vector_bool_short a) nofail keeps
 public powerpc.vector_signed_long_long as_v2i64(const powerpc.vector_double a) nofail keeps
+public powerpc.vector_signed_long_long as_v2i64(const powerpc.vector_float a) nofail keeps
+public powerpc.vector_signed_long_long as_v2i64(const powerpc.vector_pixel a) nofail keeps
 public powerpc.vector_signed_long_long as_v2i64(const powerpc.vector_signed_char a) nofail keeps
 public powerpc.vector_signed_long_long as_v2i64(const powerpc.vector_signed_int a) nofail keeps
 public powerpc.vector_signed_long_long as_v2i64(const powerpc.vector_signed_int128 a) nofail keeps
@@ -236,6 +246,7 @@ public powerpc.vector_signed_short as_v8i16(const powerpc.vector_double a) nofai
 public powerpc.vector_signed_short as_v8i16(const powerpc.vector_signed_char a) nofail keeps
 public powerpc.vector_signed_short as_v8i16(const powerpc.vector_signed_int a) nofail keeps
 public powerpc.vector_signed_short as_v8i16(const powerpc.vector_signed_int128 a) nofail keeps
+public powerpc.vector_signed_short as_v8i16(const powerpc.vector_signed_long_long a) nofail keeps
 public powerpc.vector_signed_short as_v8i16(const powerpc.vector_unsigned_int128 a) nofail keeps
 public powerpc.vector_signed_short as_v8i16(const powerpc.vector_unsigned_short a) nofail keeps
 public powerpc.vector_signed_short div_v8i16(const powerpc.vector_signed_short a, const powerpc.vector_signed_short b) nofail keeps

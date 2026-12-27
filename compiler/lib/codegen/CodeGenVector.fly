@@ -559,15 +559,21 @@ public class CodeGenVector {
     // operation — an ordinary operation, `name` its name and its values: `mul_v4f64`. False when
     // there is none of that name.
     static bool operation(const CodeGenExpr cge, const SemaCall node, const VectorBuilder vb, const string name) {
-        if str.equals(name, "prefetch") {
-            // where, to write there or not, how near the processor keeps it; of data
+        if str.startsWith(name, "room_") {
+            // `room_int()`: room on the stack for one number, for an instruction that gives its result through memory
+            string of = CodeGenVector.numberType(str.substring(name, 5, str.len(name)))
+            CodeGenVector.resultOf(cge, node, vb, vb.room(of), "ptr")
+            return true
+        }
+        if str.equals(name, "prefetch") || str.equals(name, "prefetch_code") {
+            // where, to write there or not, how near the processor keeps it; of data, or of code to run
             List<pointer> types = new List<pointer>()
             types.add(cge.ptrType())
             List<pointer> args = new List<pointer>()
             args.add(CodeGenVector.argument(cge, node, vb, 0, "ptr"))
             args.add(CodeGenVector.argument(cge, node, vb, 1, "i32"))
             args.add(CodeGenVector.argument(cge, node, vb, 2, "i32"))
-            args.add(vb.number("i32", 1))
+            args.add(vb.number("i32", str.equals(name, "prefetch") ? 1 : 0))
             vb.call("prefetch", types, args)
             delete types
             delete args
@@ -728,7 +734,8 @@ public class CodeGenVector {
             return false
         }
         string from = str.substring(names, 0, at)
-        pointer v = CodeGenVector.argument(cge, node, vb, 0, from)
+        // a number of 16 bits with a point may come as its bits, in a `short`
+        pointer v = vb.fit(CodeGenVector.argument(cge, node, vb, 0, from), vb.type(from))
         string to = str.substring(names, at + 1, str.len(names))
         CodeGenVector.resultOf(cge, node, vb, vb.convert(v, from, to), to)
         return true
@@ -761,7 +768,8 @@ public class CodeGenVector {
 
     // onNumbers — the operations there are for one number too, `add_u32`.
     static string onNumbers() {
-        return ";add;sub;mul;div;shl;shr;neg;sqrt;popcount;bswap;clz;ctz;fshl;fshr;and;or;xor;not;eq;ne;gt;ge;lt;le;"
+        string compare = "eq;ne;gt;ge;lt;le;"
+        return ";add;sub;mul;mulhi;div;shl;shr;neg;sqrt;popcount;bswap;clz;ctz;fshl;fshr;and;or;xor;not;{compare}"
     }
 
     // shift — `shl_n_<type>(v, n)` and `shr_n_<type>(v, n)`, `op` without the `_n`: each value moved by `n` bits, a
@@ -873,6 +881,19 @@ public class CodeGenVector {
                 v = vb.spread(vb.compare(op, t, l, r), t)
             } elsif str.equals(op, "min") || str.equals(op, "max") {
                 v = vb.call2("{sign}{op}", ty, l, r)
+            } elsif str.equals(op, "mulhi") {
+                // the high half of the product of two unsigned numbers, made in twice the bits
+                int bits = VectorBuilder.bitsOf(t)
+                pointer wide = vb.type("i{2 * bits}")
+                pointer x = 0
+                pointer y = 0
+                pointer whole = 0
+                pointer high = 0
+                llvm.buildZExt(b, l, wide, "", x)
+                llvm.buildZExt(b, r, wide, "", y)
+                llvm.buildMul(b, x, y, "", whole)
+                llvm.buildLShr(b, whole, vb.number("i{2 * bits}", bits), "", high)
+                llvm.buildTrunc(b, high, ty, "", v)
             } elsif str.equals(op, "add_sat") {
                 v = vb.call2("{sign}add.sat", ty, l, r)
             } elsif str.equals(op, "sub_sat") {

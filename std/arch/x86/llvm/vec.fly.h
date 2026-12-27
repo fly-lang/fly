@@ -154,10 +154,13 @@ public x86.__m512i as_m512i(const x86.__m512d a) nofail keeps
 public x86.__m512i as_m512i(const x86.__m512h a) nofail keeps
 public x86.__m512i as_m512i(const x86.__m512bh a) nofail keeps
 public int bits_f32_i32(const float a) nofail keeps
+public uint bits_f32_u32(const float a) nofail keeps
+public ulong bits_f64_u64(const double a) nofail keeps
 public float bits_i32_f32(const int a) nofail keeps
 public double bits_i64_f64(const long a) nofail keeps
 public float bits_u32_f32(const uint a) nofail keeps
 public double bits_u64_f64(const ulong a) nofail keeps
+public ushort bswap_u16(const ushort a) nofail keeps
 public uint bswap_u32(const uint a) nofail keeps
 public ulong bswap_u64(const ulong a) nofail keeps
 public uint clz_u32(const uint a) nofail keeps
@@ -168,6 +171,8 @@ public x86.__m128i clzg_v4i32(const x86.__m128i a, const x86.__m128i b) nofail k
 public x86.__m256i clzg_v4i64(const x86.__m256i a, const x86.__m256i b) nofail keeps
 public x86.__m256i clzg_v8i32(const x86.__m256i a, const x86.__m256i b) nofail keeps
 public x86.__m512i clzg_v8i64(const x86.__m512i a, const x86.__m512i b) nofail keeps
+public float convert_bf16_f32(const short a) nofail keeps
+public float convert_f16_f32(const short a) nofail keeps
 public ushort convert_i16_u16(const short a) nofail keeps
 public short convert_i32_f16(const int a) nofail keeps
 public float convert_i32_f32(const int a) nofail keeps
@@ -226,6 +231,7 @@ public x86.__m128d convert_v2u64_v2f64(const x86.__m128i a) nofail keeps
 public x86.__m128i convert_v2u8_v2i64(const x86.__m64 a) nofail keeps
 public x86.__m512i convert_v32i8_v32i16(const x86.__m256i a) nofail keeps
 public x86.__m512i convert_v32u8_v32i16(const x86.__m256i a) nofail keeps
+public x86.__m128 convert_v4f16_v4f32(const x86.__m64 a) nofail keeps
 public x86.__m256d convert_v4f32_v4f64(const x86.__m128 a) nofail keeps
 public x86.__m128 convert_v4i16_v4f32(const x86.__m64 a) nofail keeps
 public x86.__m128i convert_v4i16_v4i32(const x86.__m64 a) nofail keeps
@@ -255,6 +261,7 @@ public x86.__m128 convert_v4u8_v4f32(const x86.__m64 a) nofail keeps
 public x86.__m128i convert_v4u8_v4i32(const x86.__m64 a) nofail keeps
 public x86.__m256i convert_v4u8_v4i64(const x86.__m64 a) nofail keeps
 public x86.__m256 convert_v8bf16_v8f32(const x86.__m128bh a) nofail keeps
+public x86.__m256 convert_v8f16_v8f32(const x86.__m128i a) nofail keeps
 public x86.__m512d convert_v8f32_v8f64(const x86.__m256 a) nofail keeps
 public x86.__m128h convert_v8i16_v8f16(const x86.__m128i a) nofail keeps
 public x86.__m256i convert_v8i16_v8i32(const x86.__m128i a) nofail keeps
@@ -307,6 +314,12 @@ public x86.__m256i eq_v4i64(const x86.__m256i a, const x86.__m256i b) nofail kee
 public x86.__m128i eq_v8i16(const x86.__m128i a, const x86.__m128i b) nofail keeps
 public x86.__m256i eq_v8i32(const x86.__m256i a, const x86.__m256i b) nofail keeps
 public x86.__m64 eq_v8i8(const x86.__m64 a, const x86.__m64 b) nofail keeps
+public x86.__m256bh every_v16bf16(const short a) nofail keeps
+public x86.__m256h every_v16f16(const short a) nofail keeps
+public x86.__m512bh every_v32bf16(const short a) nofail keeps
+public x86.__m512h every_v32f16(const short a) nofail keeps
+public x86.__m128bh every_v8bf16(const short a) nofail keeps
+public x86.__m128h every_v8f16(const short a) nofail keeps
 public double fma_double(const double a, const double b, const double c) nofail keeps
 public float fma_float(const float a, const float b, const float c) nofail keeps
 public x86.__m256bh fma_v16bf16(const x86.__m256bh a, const x86.__m256bh b, const x86.__m256bh c) nofail keeps
@@ -347,6 +360,8 @@ public x86.__m256i fshr_v4u64(const x86.__m256i a, const x86.__m256i b, const x8
 public x86.__m128i fshr_v8u16(const x86.__m128i a, const x86.__m128i b, const x86.__m128i c) nofail keeps
 public x86.__m256i fshr_v8u32(const x86.__m256i a, const x86.__m256i b, const x86.__m256i c) nofail keeps
 public x86.__m512i fshr_v8u64(const x86.__m512i a, const x86.__m512i b, const x86.__m512i c) nofail keeps
+public short get_v16bf16(const x86.__m256bh a, const int b) nofail keeps
+public short get_v16f16(const x86.__m256h a, const int b) nofail keeps
 public float get_v16f32(const x86.__m512 a, const int b) nofail keeps
 public int get_v16i32(const x86.__m512i a, const int b) nofail keeps
 public long get_v1i64(const x86.__m64 a, const int b) nofail keeps
@@ -354,9 +369,11 @@ public ulong get_v1u64(const x86.__m64 a, const int b) nofail keeps
 public double get_v2f64(const x86.__m128d a, const int b) nofail keeps
 public int get_v2i32(const x86.__m64 a, const int b) nofail keeps
 public long get_v2i64(const x86.__m128i a, const int b) nofail keeps
+public short get_v32f16(const x86.__m512h a, const int b) nofail keeps
 public float get_v4f32(const x86.__m128 a, const int b) nofail keeps
 public double get_v4f64(const x86.__m256d a, const int b) nofail keeps
 public int get_v4i32(const x86.__m128i a, const int b) nofail keeps
+public short get_v8bf16(const x86.__m128bh a, const int b) nofail keeps
 public short get_v8f16(const x86.__m128h a, const int b) nofail keeps
 public float get_v8f32(const x86.__m256 a, const int b) nofail keeps
 public double get_v8f64(const x86.__m512d a, const int b) nofail keeps
@@ -376,6 +393,7 @@ public x86.__m64 gt_v8i8(const x86.__m64 a, const x86.__m64 b) nofail keeps
 public byte load_byte(const pointer a) nofail keeps
 public double load_double(const pointer a) nofail keeps
 public float load_float(const pointer a) nofail keeps
+public short load_float16(const pointer a) nofail keeps
 public int load_int(const pointer a) nofail keeps
 public long load_long(const pointer a) nofail keeps
 public x86.__m128 load_m128(const pointer a) nofail keeps
@@ -504,6 +522,7 @@ public x86.__m512d mul_v8f64(const x86.__m512d a, const x86.__m512d b) nofail ke
 public x86.__m128i mul_v8u16(const x86.__m128i a, const x86.__m128i b) nofail keeps
 public x86.__m256i mul_v8u32(const x86.__m256i a, const x86.__m256i b) nofail keeps
 public x86.__m512i mul_v8u64(const x86.__m512i a, const x86.__m512i b) nofail keeps
+public ulong mulhi_u64(const ulong a, const ulong b) nofail keeps
 public uint neg_u32(const uint a) nofail keeps
 public ulong neg_u64(const ulong a) nofail keeps
 public x86.__m256bh neg_v16bf16(const x86.__m256bh a) nofail keeps
@@ -553,9 +572,13 @@ public x86.__m128i popcount_v8u16(const x86.__m128i a) nofail keeps
 public x86.__m256i popcount_v8u32(const x86.__m256i a) nofail keeps
 public x86.__m512i popcount_v8u64(const x86.__m512i a) nofail keeps
 public void prefetch(const pointer a, const int b, const int c) nofail keeps
+public void prefetch_code(const pointer a, const int b, const int c) nofail keeps
 public x86.__m128d put_v2f64(const x86.__m128d a, const int b, const double c) nofail keeps
 public x86.__m128 put_v4f32(const x86.__m128 a, const int b, const float c) nofail keeps
+public x86.__m128bh put_v8bf16(const x86.__m128bh a, const int b, const short c) nofail keeps
 public x86.__m128h put_v8f16(const x86.__m128h a, const int b, const short c) nofail keeps
+public x86.__m256bh set_v16bf16(const short a, const short b, const short c, const short d, const short e, const short f, const short g, const short h, const short i, const short j, const short k, const short l, const short m, const short n, const short o, const short p) nofail keeps
+public x86.__m256h set_v16f16(const short a, const short b, const short c, const short d, const short e, const short f, const short g, const short h, const short i, const short j, const short k, const short l, const short m, const short n, const short o, const short p) nofail keeps
 public x86.__m512 set_v16f32(const float a, const float b, const float c, const float d, const float e, const float f, const float g, const float h, const float i, const float j, const float k, const float l, const float m, const float n, const float o, const float p) nofail keeps
 public x86.__m256i set_v16i16(const short a, const short b, const short c, const short d, const short e, const short f, const short g, const short h, const short i, const short j, const short k, const short l, const short m, const short n, const short o, const short p) nofail keeps
 public x86.__m512i set_v16i32(const int a, const int b, const int c, const int d, const int e, const int f, const int g, const int h, const int i, const int j, const int k, const int l, const int m, const int n, const int o, const int p) nofail keeps
@@ -566,6 +589,8 @@ public x86.__m64 set_v2i16(const short a, const short b) nofail keeps
 public x86.__m64 set_v2i32(const int a, const int b) nofail keeps
 public x86.__m128i set_v2i64(const long a, const long b) nofail keeps
 public x86.__m64 set_v2i8(const byte a, const byte b) nofail keeps
+public x86.__m512bh set_v32bf16(const short a, const short b, const short c, const short d, const short e, const short f, const short g, const short h, const short i, const short j, const short k, const short l, const short m, const short n, const short o, const short p, const short q, const short r, const short s, const short t, const short u, const short v, const short w, const short x, const short y, const short z, const short aa, const short bb, const short cc, const short dd, const short ee, const short ff) nofail keeps
+public x86.__m512h set_v32f16(const short a, const short b, const short c, const short d, const short e, const short f, const short g, const short h, const short i, const short j, const short k, const short l, const short m, const short n, const short o, const short p, const short q, const short r, const short s, const short t, const short u, const short v, const short w, const short x, const short y, const short z, const short aa, const short bb, const short cc, const short dd, const short ee, const short ff) nofail keeps
 public x86.__m512i set_v32i16(const short a0, const short a1, const short a2, const short a3, const short a4, const short a5, const short a6, const short a7, const short a8, const short a9, const short a10, const short a11, const short a12, const short a13, const short a14, const short a15, const short a16, const short a17, const short a18, const short a19, const short a20, const short a21, const short a22, const short a23, const short a24, const short a25, const short a26, const short a27, const short a28, const short a29, const short a30, const short a31) nofail keeps
 public x86.__m256i set_v32i8(const byte a0, const byte a1, const byte a2, const byte a3, const byte a4, const byte a5, const byte a6, const byte a7, const byte a8, const byte a9, const byte a10, const byte a11, const byte a12, const byte a13, const byte a14, const byte a15, const byte a16, const byte a17, const byte a18, const byte a19, const byte a20, const byte a21, const byte a22, const byte a23, const byte a24, const byte a25, const byte a26, const byte a27, const byte a28, const byte a29, const byte a30, const byte a31) nofail keeps
 public x86.__m128 set_v4f32(const float a, const float b, const float c, const float d) nofail keeps
@@ -575,6 +600,8 @@ public x86.__m128i set_v4i32(const int a, const int b, const int c, const int d)
 public x86.__m256i set_v4i64(const long a, const long b, const long c, const long d) nofail keeps
 public x86.__m64 set_v4i8(const byte a, const byte b, const byte c, const byte d) nofail keeps
 public x86.__m512i set_v64i8(const byte a0, const byte a1, const byte a2, const byte a3, const byte a4, const byte a5, const byte a6, const byte a7, const byte a8, const byte a9, const byte a10, const byte a11, const byte a12, const byte a13, const byte a14, const byte a15, const byte a16, const byte a17, const byte a18, const byte a19, const byte a20, const byte a21, const byte a22, const byte a23, const byte a24, const byte a25, const byte a26, const byte a27, const byte a28, const byte a29, const byte a30, const byte a31, const byte a32, const byte a33, const byte a34, const byte a35, const byte a36, const byte a37, const byte a38, const byte a39, const byte a40, const byte a41, const byte a42, const byte a43, const byte a44, const byte a45, const byte a46, const byte a47, const byte a48, const byte a49, const byte a50, const byte a51, const byte a52, const byte a53, const byte a54, const byte a55, const byte a56, const byte a57, const byte a58, const byte a59, const byte a60, const byte a61, const byte a62, const byte a63) nofail keeps
+public x86.__m128bh set_v8bf16(const short a, const short b, const short c, const short d, const short e, const short f, const short g, const short h) nofail keeps
+public x86.__m128h set_v8f16(const short a, const short b, const short c, const short d, const short e, const short f, const short g, const short h) nofail keeps
 public x86.__m256 set_v8f32(const float a, const float b, const float c, const float d, const float e, const float f, const float g, const float h) nofail keeps
 public x86.__m512d set_v8f64(const double a, const double b, const double c, const double d, const double e, const double f, const double g, const double h) nofail keeps
 public x86.__m128i set_v8i16(const short a, const short b, const short c, const short d, const short e, const short f, const short g, const short h) nofail keeps
@@ -682,9 +709,11 @@ public x86.__m128bh sqrt_v8bf16(const x86.__m128bh a) nofail keeps
 public x86.__m128h sqrt_v8f16(const x86.__m128h a) nofail keeps
 public x86.__m256 sqrt_v8f32(const x86.__m256 a) nofail keeps
 public x86.__m512d sqrt_v8f64(const x86.__m512d a) nofail keeps
+public void store_bfloat16(const pointer a, const short b) nofail keeps
 public void store_byte(const pointer a, const byte b) nofail keeps
 public void store_double(const pointer a, const double b) nofail keeps
 public void store_float(const pointer a, const float b) nofail keeps
+public void store_float16(const pointer a, const short b) nofail keeps
 public void store_int(const pointer a, const int b) nofail keeps
 public void store_long(const pointer a, const long b) nofail keeps
 public void store_m128(const pointer a, const x86.__m128 b) nofail keeps
@@ -768,6 +797,7 @@ public x86.__m256i sub_v8u32(const x86.__m256i a, const x86.__m256i b) nofail ke
 public x86.__m512i sub_v8u64(const x86.__m512i a, const x86.__m512i b) nofail keeps
 public x86.__m64 sub_v8u8(const x86.__m64 a, const x86.__m64 b) nofail keeps
 public x86.__m128 undefined_m128() nofail keeps
+public x86.__m128bh undefined_m128bh() nofail keeps
 public x86.__m128d undefined_m128d() nofail keeps
 public x86.__m128h undefined_m128h() nofail keeps
 public x86.__m128i undefined_m128i() nofail keeps
@@ -783,6 +813,7 @@ public x86.__m256i xor_v4u64(const x86.__m256i a, const x86.__m256i b) nofail ke
 public x86.__m256i xor_v8u32(const x86.__m256i a, const x86.__m256i b) nofail keeps
 public x86.__m512i xor_v8u64(const x86.__m512i a, const x86.__m512i b) nofail keeps
 public x86.__m128 zero_m128() nofail keeps
+public x86.__m128bh zero_m128bh() nofail keeps
 public x86.__m128d zero_m128d() nofail keeps
 public x86.__m128h zero_m128h() nofail keeps
 public x86.__m256 zero_m256() nofail keeps

@@ -1850,6 +1850,16 @@ public inline HVX_VectorPred Q6_Q_vcmp_eq_VhVh(const HVX_Vector a0, const HVX_Ve
     return fly.llvm.hexagon.V6_veqh_128B(a0, a1)
 }
 
+public inline HVX_VectorPred Q6_Q_vcmp_eq_VhfVhf(const HVX_Vector a0, const HVX_Vector a1) {
+    fly.llvm.hexagon.needs("hvx-length128b,hvx-qfloat,hvxv81,v81")
+    return fly.llvm.hexagon.V6_veqhf_128B(a0, a1)
+}
+
+public inline HVX_VectorPred Q6_Q_vcmp_eq_VsfVsf(const HVX_Vector a0, const HVX_Vector a1) {
+    fly.llvm.hexagon.needs("hvx-length128b,hvx-qfloat,hvxv81,v81")
+    return fly.llvm.hexagon.V6_veqsf_128B(a0, a1)
+}
+
 public inline HVX_VectorPred Q6_Q_vcmp_eq_VwVw(const HVX_Vector a0, const HVX_Vector a1) {
     fly.llvm.hexagon.needs("hvx-length128b,hvxv60,v60")
     return fly.llvm.hexagon.V6_veqw_128B(a0, a1)
@@ -1863,6 +1873,18 @@ public inline HVX_VectorPred Q6_Q_vcmp_eqand_QVbVb(const HVX_VectorPred a0, cons
 public inline HVX_VectorPred Q6_Q_vcmp_eqand_QVhVh(const HVX_VectorPred a0, const HVX_Vector a1, const HVX_Vector a2) {
     fly.llvm.hexagon.needs("hvx-length128b,hvxv60,v60")
     return fly.llvm.hexagon.V6_veqh_and_128B(a0, a1, a2)
+}
+
+public inline HVX_VectorPred Q6_Q_vcmp_eqand_QVhfVhf(const HVX_VectorPred a0, const HVX_Vector a1,
+        const HVX_Vector a2) {
+    fly.llvm.hexagon.needs("hvx-length128b,hvx-qfloat,hvxv81,v81")
+    return fly.llvm.hexagon.V6_veqhf_and_128B(a0, a1, a2)
+}
+
+public inline HVX_VectorPred Q6_Q_vcmp_eqand_QVsfVsf(const HVX_VectorPred a0, const HVX_Vector a1,
+        const HVX_Vector a2) {
+    fly.llvm.hexagon.needs("hvx-length128b,hvx-qfloat,hvxv81,v81")
+    return fly.llvm.hexagon.V6_veqsf_and_128B(a0, a1, a2)
 }
 
 public inline HVX_VectorPred Q6_Q_vcmp_eqand_QVwVw(const HVX_VectorPred a0, const HVX_Vector a1, const HVX_Vector a2) {
@@ -1880,6 +1902,16 @@ public inline HVX_VectorPred Q6_Q_vcmp_eqor_QVhVh(const HVX_VectorPred a0, const
     return fly.llvm.hexagon.V6_veqh_or_128B(a0, a1, a2)
 }
 
+public inline HVX_VectorPred Q6_Q_vcmp_eqor_QVhfVhf(const HVX_VectorPred a0, const HVX_Vector a1, const HVX_Vector a2) {
+    fly.llvm.hexagon.needs("hvx-length128b,hvx-qfloat,hvxv81,v81")
+    return fly.llvm.hexagon.V6_veqhf_or_128B(a0, a1, a2)
+}
+
+public inline HVX_VectorPred Q6_Q_vcmp_eqor_QVsfVsf(const HVX_VectorPred a0, const HVX_Vector a1, const HVX_Vector a2) {
+    fly.llvm.hexagon.needs("hvx-length128b,hvx-qfloat,hvxv81,v81")
+    return fly.llvm.hexagon.V6_veqsf_or_128B(a0, a1, a2)
+}
+
 public inline HVX_VectorPred Q6_Q_vcmp_eqor_QVwVw(const HVX_VectorPred a0, const HVX_Vector a1, const HVX_Vector a2) {
     fly.llvm.hexagon.needs("hvx-length128b,hvxv60,v60")
     return fly.llvm.hexagon.V6_veqw_or_128B(a0, a1, a2)
@@ -1895,6 +1927,18 @@ public inline HVX_VectorPred Q6_Q_vcmp_eqxacc_QVhVh(const HVX_VectorPred a0, con
     return fly.llvm.hexagon.V6_veqh_xor_128B(a0, a1, a2)
 }
 
+public inline HVX_VectorPred Q6_Q_vcmp_eqxacc_QVhfVhf(const HVX_VectorPred a0, const HVX_Vector a1,
+        const HVX_Vector a2) {
+    fly.llvm.hexagon.needs("hvx-length128b,hvx-qfloat,hvxv81,v81")
+    return fly.llvm.hexagon.V6_veqhf_xor_128B(a0, a1, a2)
+}
+
+public inline HVX_VectorPred Q6_Q_vcmp_eqxacc_QVsfVsf(const HVX_VectorPred a0, const HVX_Vector a1,
+        const HVX_Vector a2) {
+    fly.llvm.hexagon.needs("hvx-length128b,hvx-qfloat,hvxv81,v81")
+    return fly.llvm.hexagon.V6_veqsf_xor_128B(a0, a1, a2)
+}
+
 public inline HVX_VectorPred Q6_Q_vcmp_eqxacc_QVwVw(const HVX_VectorPred a0, const HVX_Vector a1, const HVX_Vector a2) {
     fly.llvm.hexagon.needs("hvx-length128b,hvxv60,v60")
     return fly.llvm.hexagon.V6_veqw_xor_128B(a0, a1, a2)
@@ -1903,6 +1947,11 @@ public inline HVX_VectorPred Q6_Q_vcmp_eqxacc_QVwVw(const HVX_VectorPred a0, con
 public inline HVX_VectorPred Q6_Q_vcmp_gt_VbVb(const HVX_Vector a0, const HVX_Vector a1) {
     fly.llvm.hexagon.needs("hvx-length128b,hvxv60,v60")
     return fly.llvm.hexagon.V6_vgtb_128B(a0, a1)
+}
+
+public inline HVX_VectorPred Q6_Q_vcmp_gt_VbfVbf(const HVX_Vector a0, const HVX_Vector a1) {
+    fly.llvm.hexagon.needs("hvx-length128b,hvxv73,v73")
+    return fly.llvm.hexagon.V6_vgtbf_128B(a0, a1)
 }
 
 public inline HVX_VectorPred Q6_Q_vcmp_gt_VhVh(const HVX_Vector a0, const HVX_Vector a1) {
@@ -1943,6 +1992,12 @@ public inline HVX_VectorPred Q6_Q_vcmp_gt_VwVw(const HVX_Vector a0, const HVX_Ve
 public inline HVX_VectorPred Q6_Q_vcmp_gtand_QVbVb(const HVX_VectorPred a0, const HVX_Vector a1, const HVX_Vector a2) {
     fly.llvm.hexagon.needs("hvx-length128b,hvxv60,v60")
     return fly.llvm.hexagon.V6_vgtb_and_128B(a0, a1, a2)
+}
+
+public inline HVX_VectorPred Q6_Q_vcmp_gtand_QVbfVbf(const HVX_VectorPred a0, const HVX_Vector a1,
+        const HVX_Vector a2) {
+    fly.llvm.hexagon.needs("hvx-length128b,hvxv73,v73")
+    return fly.llvm.hexagon.V6_vgtbf_and_128B(a0, a1, a2)
 }
 
 public inline HVX_VectorPred Q6_Q_vcmp_gtand_QVhVh(const HVX_VectorPred a0, const HVX_Vector a1, const HVX_Vector a2) {
@@ -1990,6 +2045,11 @@ public inline HVX_VectorPred Q6_Q_vcmp_gtor_QVbVb(const HVX_VectorPred a0, const
     return fly.llvm.hexagon.V6_vgtb_or_128B(a0, a1, a2)
 }
 
+public inline HVX_VectorPred Q6_Q_vcmp_gtor_QVbfVbf(const HVX_VectorPred a0, const HVX_Vector a1, const HVX_Vector a2) {
+    fly.llvm.hexagon.needs("hvx-length128b,hvxv73,v73")
+    return fly.llvm.hexagon.V6_vgtbf_or_128B(a0, a1, a2)
+}
+
 public inline HVX_VectorPred Q6_Q_vcmp_gtor_QVhVh(const HVX_VectorPred a0, const HVX_Vector a1, const HVX_Vector a2) {
     fly.llvm.hexagon.needs("hvx-length128b,hvxv60,v60")
     return fly.llvm.hexagon.V6_vgth_or_128B(a0, a1, a2)
@@ -2028,6 +2088,12 @@ public inline HVX_VectorPred Q6_Q_vcmp_gtor_QVwVw(const HVX_VectorPred a0, const
 public inline HVX_VectorPred Q6_Q_vcmp_gtxacc_QVbVb(const HVX_VectorPred a0, const HVX_Vector a1, const HVX_Vector a2) {
     fly.llvm.hexagon.needs("hvx-length128b,hvxv60,v60")
     return fly.llvm.hexagon.V6_vgtb_xor_128B(a0, a1, a2)
+}
+
+public inline HVX_VectorPred Q6_Q_vcmp_gtxacc_QVbfVbf(const HVX_VectorPred a0, const HVX_Vector a1,
+        const HVX_Vector a2) {
+    fly.llvm.hexagon.needs("hvx-length128b,hvxv73,v73")
+    return fly.llvm.hexagon.V6_vgtbf_xor_128B(a0, a1, a2)
 }
 
 public inline HVX_VectorPred Q6_Q_vcmp_gtxacc_QVhVh(const HVX_VectorPred a0, const HVX_Vector a1, const HVX_Vector a2) {
@@ -3896,6 +3962,11 @@ public inline HVX_Vector Q6_V_vabs_V(const HVX_Vector a0) {
     return fly.llvm.hexagon.V6_vabs_f8_128B(a0)
 }
 
+public inline HVX_Vector Q6_V_valign4_VVR(const HVX_Vector a0, const HVX_Vector a1, const int a2) {
+    fly.llvm.hexagon.needs("hvx-length128b,hvxv81,v81")
+    return fly.llvm.hexagon.V6_valign4_128B(a0, a1, a2)
+}
+
 public inline HVX_Vector Q6_V_valign_VVI(const HVX_Vector a0, const HVX_Vector a1, const int a2) {
     fly.llvm.hexagon.needs("hvx-length128b,hvxv60,v60")
     fly.llvm.vec.fixed(a2, "0-7")
@@ -3942,6 +4013,11 @@ public inline HVX_Vector Q6_V_vandor_VQnR(const HVX_Vector a0, const HVX_VectorP
     return fly.llvm.hexagon.V6_vandnqrt_acc_128B(a0, a1, a2)
 }
 
+public inline HVX_Vector Q6_V_vcvt_VhfVhf(const HVX_Vector a0, const HVX_Vector a1) {
+    fly.llvm.hexagon.needs("hvx-ieee-fp,hvx-length128b,hvxv79,v79")
+    return fly.llvm.hexagon.V6_vcvt_f8_hf_128B(a0, a1)
+}
+
 public inline HVX_Vector Q6_V_vdelta_VV(const HVX_Vector a0, const HVX_Vector a1) {
     fly.llvm.hexagon.needs("hvx-length128b,hvxv60,v60")
     return fly.llvm.hexagon.V6_vdelta_128B(a0, a1)
@@ -3967,6 +4043,11 @@ public inline HVX_Vector Q6_V_vgetqfext_VR(const HVX_Vector a0, const int a1) {
     return fly.llvm.hexagon.V6_get_qfext_128B(a0, a1)
 }
 
+public inline HVX_Vector Q6_V_vgetqfextor_VVR(const HVX_Vector a0, const HVX_Vector a1, const int a2) {
+    fly.llvm.hexagon.needs("hvx-length128b,hvx-qfloat,hvxv79,v79")
+    return fly.llvm.hexagon.V6_get_qfext_oracc_128B(a0, a1, a2)
+}
+
 public inline HVX_Vector Q6_V_vlalign_VVI(const HVX_Vector a0, const HVX_Vector a1, const int a2) {
     fly.llvm.hexagon.needs("hvx-length128b,hvxv60,v60")
     fly.llvm.vec.fixed(a2, "0-7")
@@ -3976,6 +4057,11 @@ public inline HVX_Vector Q6_V_vlalign_VVI(const HVX_Vector a0, const HVX_Vector 
 public inline HVX_Vector Q6_V_vlalign_VVR(const HVX_Vector a0, const HVX_Vector a1, const int a2) {
     fly.llvm.hexagon.needs("hvx-length128b,hvxv60,v60")
     return fly.llvm.hexagon.V6_vlalignb_128B(a0, a1, a2)
+}
+
+public inline HVX_Vector Q6_V_vmerge_VVw(const HVX_Vector a0, const HVX_Vector a1) {
+    fly.llvm.hexagon.needs("hvx-length128b,hvxv79,v79")
+    return fly.llvm.hexagon.V6_vmerge_qf_128B(a0, a1)
 }
 
 public inline HVX_Vector Q6_V_vmux_QVV(const HVX_VectorPred a0, const HVX_Vector a1, const HVX_Vector a2) {
@@ -4086,6 +4172,11 @@ public inline HVX_Vector Q6_Vb_vavg_VbVb(const HVX_Vector a0, const HVX_Vector a
 public inline HVX_Vector Q6_Vb_vavg_VbVb_rnd(const HVX_Vector a0, const HVX_Vector a1) {
     fly.llvm.hexagon.needs("hvx-length128b,hvxv65,v65")
     return fly.llvm.hexagon.V6_vavgbrnd_128B(a0, a1)
+}
+
+public inline HVX_Vector Q6_Vb_vcvt2_VhfVhf(const HVX_Vector a0, const HVX_Vector a1) {
+    fly.llvm.hexagon.needs("hvx-ieee-fp,hvx-length128b,hvxv79,v79")
+    return fly.llvm.hexagon.V6_vcvt2_b_hf_128B(a0, a1)
 }
 
 public inline HVX_Vector Q6_Vb_vcvt_VhfVhf(const HVX_Vector a0, const HVX_Vector a1) {
@@ -4205,6 +4296,21 @@ public inline HVX_Vector Q6_Vb_vsub_VbVb_sat(const HVX_Vector a0, const HVX_Vect
 public inline HVX_Vector Q6_Vbf_equals_Wqf32(const HVX_VectorPair a0) {
     fly.llvm.hexagon.needs("hvx-length128b,hvx-qfloat,hvxv81,v81")
     return fly.llvm.hexagon.V6_vconv_bf_qf32_128B(a0)
+}
+
+public inline HVX_Vector Q6_Vbf_vcvt_VsfVsf(const HVX_Vector a0, const HVX_Vector a1) {
+    fly.llvm.hexagon.needs("hvx-ieee-fp,hvx-length128b,hvxv73,v73")
+    return fly.llvm.hexagon.V6_vcvt_bf_sf_128B(a0, a1)
+}
+
+public inline HVX_Vector Q6_Vbf_vmax_VbfVbf(const HVX_Vector a0, const HVX_Vector a1) {
+    fly.llvm.hexagon.needs("hvx-ieee-fp,hvx-length128b,hvxv73,v73")
+    return fly.llvm.hexagon.V6_vmax_bf_128B(a0, a1)
+}
+
+public inline HVX_Vector Q6_Vbf_vmin_VbfVbf(const HVX_Vector a0, const HVX_Vector a1) {
+    fly.llvm.hexagon.needs("hvx-ieee-fp,hvx-length128b,hvxv73,v73")
+    return fly.llvm.hexagon.V6_vmin_bf_128B(a0, a1)
 }
 
 public inline HVX_Vector Q6_Vh_condacc_QVhVh(const HVX_VectorPred a0, const HVX_Vector a1, const HVX_Vector a2) {
@@ -4597,9 +4703,19 @@ public inline HVX_Vector Q6_Vqf16_vadd_Vqf16Vqf16(const HVX_Vector a0, const HVX
     return fly.llvm.hexagon.V6_vadd_qf16_128B(a0, a1)
 }
 
+public inline HVX_Vector Q6_Vqf16_vmpy_VhfRhf(const HVX_Vector a0, const int a1) {
+    fly.llvm.hexagon.needs("hvx-length128b,hvx-qfloat,hvxv79,v79")
+    return fly.llvm.hexagon.V6_vmpy_rt_hf_128B(a0, a1)
+}
+
 public inline HVX_Vector Q6_Vqf16_vmpy_VhfVhf(const HVX_Vector a0, const HVX_Vector a1) {
     fly.llvm.hexagon.needs("hvx-length128b,hvx-qfloat,hvxv68,v68")
     return fly.llvm.hexagon.V6_vmpy_qf16_hf_128B(a0, a1)
+}
+
+public inline HVX_Vector Q6_Vqf16_vmpy_Vqf16Rhf(const HVX_Vector a0, const int a1) {
+    fly.llvm.hexagon.needs("hvx-length128b,hvx-qfloat,hvxv79,v79")
+    return fly.llvm.hexagon.V6_vmpy_rt_qf16_128B(a0, a1)
 }
 
 public inline HVX_Vector Q6_Vqf16_vmpy_Vqf16Vhf(const HVX_Vector a0, const HVX_Vector a1) {
@@ -4625,6 +4741,11 @@ public inline HVX_Vector Q6_Vqf16_vneg_Vqf16(const HVX_Vector a0) {
 public inline HVX_Vector Q6_Vqf16_vsub_VhfVhf(const HVX_Vector a0, const HVX_Vector a1) {
     fly.llvm.hexagon.needs("hvx-length128b,hvx-qfloat,hvxv68,v68")
     return fly.llvm.hexagon.V6_vsub_hf_128B(a0, a1)
+}
+
+public inline HVX_Vector Q6_Vqf16_vsub_VhfVqf16(const HVX_Vector a0, const HVX_Vector a1) {
+    fly.llvm.hexagon.needs("hvx-length128b,hvx-qfloat,hvxv81,v81")
+    return fly.llvm.hexagon.V6_vsub_hf_mix_128B(a0, a1)
 }
 
 public inline HVX_Vector Q6_Vqf16_vsub_Vqf16Vhf(const HVX_Vector a0, const HVX_Vector a1) {
@@ -4677,6 +4798,11 @@ public inline HVX_Vector Q6_Vqf32_vmpy_Vqf32Vqf32(const HVX_Vector a0, const HVX
     return fly.llvm.hexagon.V6_vmpy_qf32_128B(a0, a1)
 }
 
+public inline HVX_Vector Q6_Vqf32_vmpy_VsfRsf(const HVX_Vector a0, const int a1) {
+    fly.llvm.hexagon.needs("hvx-length128b,hvx-qfloat,hvxv79,v79")
+    return fly.llvm.hexagon.V6_vmpy_rt_sf_128B(a0, a1)
+}
+
 public inline HVX_Vector Q6_Vqf32_vmpy_VsfVsf(const HVX_Vector a0, const HVX_Vector a1) {
     fly.llvm.hexagon.needs("hvx-length128b,hvx-qfloat,hvxv68,v68")
     return fly.llvm.hexagon.V6_vmpy_qf32_sf_128B(a0, a1)
@@ -4700,6 +4826,11 @@ public inline HVX_Vector Q6_Vqf32_vsub_Vqf32Vqf32(const HVX_Vector a0, const HVX
 public inline HVX_Vector Q6_Vqf32_vsub_Vqf32Vsf(const HVX_Vector a0, const HVX_Vector a1) {
     fly.llvm.hexagon.needs("hvx-length128b,hvx-qfloat,hvxv68,v68")
     return fly.llvm.hexagon.V6_vsub_qf32_mix_128B(a0, a1)
+}
+
+public inline HVX_Vector Q6_Vqf32_vsub_VsfVqf32(const HVX_Vector a0, const HVX_Vector a1) {
+    fly.llvm.hexagon.needs("hvx-length128b,hvx-qfloat,hvxv81,v81")
+    return fly.llvm.hexagon.V6_vsub_sf_mix_128B(a0, a1)
 }
 
 public inline HVX_Vector Q6_Vqf32_vsub_VsfVsf(const HVX_Vector a0, const HVX_Vector a1) {
@@ -4825,6 +4956,11 @@ public inline HVX_Vector Q6_Vub_vavg_VubVub(const HVX_Vector a0, const HVX_Vecto
 public inline HVX_Vector Q6_Vub_vavg_VubVub_rnd(const HVX_Vector a0, const HVX_Vector a1) {
     fly.llvm.hexagon.needs("hvx-length128b,hvxv60,v60")
     return fly.llvm.hexagon.V6_vavgubrnd_128B(a0, a1)
+}
+
+public inline HVX_Vector Q6_Vub_vcvt2_VhfVhf(const HVX_Vector a0, const HVX_Vector a1) {
+    fly.llvm.hexagon.needs("hvx-ieee-fp,hvx-length128b,hvxv79,v79")
+    return fly.llvm.hexagon.V6_vcvt2_ub_hf_128B(a0, a1)
 }
 
 public inline HVX_Vector Q6_Vub_vcvt_VhfVhf(const HVX_Vector a0, const HVX_Vector a1) {
@@ -5660,6 +5796,11 @@ public inline HVX_VectorPair Q6_Wh_vunpackoor_WhVb(const HVX_VectorPair a0, cons
     return fly.llvm.hexagon.V6_vunpackob_128B(a0, a1)
 }
 
+public inline HVX_VectorPair Q6_Whf_vadd_VV(const HVX_Vector a0, const HVX_Vector a1) {
+    fly.llvm.hexagon.needs("hvx-ieee-fp,hvx-length128b,hvxv79,v79")
+    return fly.llvm.hexagon.V6_vadd_hf_f8_128B(a0, a1)
+}
+
 public inline HVX_VectorPair Q6_Whf_vcvt2_Vb(const HVX_Vector a0) {
     fly.llvm.hexagon.needs("hvx-ieee-fp,hvx-length128b,hvxv79,v79")
     return fly.llvm.hexagon.V6_vcvt2_hf_b_128B(a0)
@@ -5685,6 +5826,21 @@ public inline HVX_VectorPair Q6_Whf_vcvt_Vub(const HVX_Vector a0) {
     return fly.llvm.hexagon.V6_vcvt_hf_ub_128B(a0)
 }
 
+public inline HVX_VectorPair Q6_Whf_vmpy_VV(const HVX_Vector a0, const HVX_Vector a1) {
+    fly.llvm.hexagon.needs("hvx-ieee-fp,hvx-length128b,hvxv79,v79")
+    return fly.llvm.hexagon.V6_vmpy_hf_f8_128B(a0, a1)
+}
+
+public inline HVX_VectorPair Q6_Whf_vmpyacc_WhfVV(const HVX_VectorPair a0, const HVX_Vector a1, const HVX_Vector a2) {
+    fly.llvm.hexagon.needs("hvx-ieee-fp,hvx-length128b,hvxv79,v79")
+    return fly.llvm.hexagon.V6_vmpy_hf_f8_acc_128B(a0, a1, a2)
+}
+
+public inline HVX_VectorPair Q6_Whf_vsub_VV(const HVX_Vector a0, const HVX_Vector a1) {
+    fly.llvm.hexagon.needs("hvx-ieee-fp,hvx-length128b,hvxv79,v79")
+    return fly.llvm.hexagon.V6_vsub_hf_f8_128B(a0, a1)
+}
+
 public inline HVX_VectorPair Q6_Wqf16_equals_V(const HVX_Vector a0) {
     fly.llvm.hexagon.needs("hvx-length128b,hvx-qfloat,hvxv81,v81")
     return fly.llvm.hexagon.V6_vconv_qf16_f8_128B(a0)
@@ -5705,6 +5861,11 @@ public inline HVX_VectorPair Q6_Wqf32_vmpy_Vqf16Vqf16(const HVX_Vector a0, const
     return fly.llvm.hexagon.V6_vmpy_qf32_qf16_128B(a0, a1)
 }
 
+public inline HVX_VectorPair Q6_Wsf_vadd_VbfVbf(const HVX_Vector a0, const HVX_Vector a1) {
+    fly.llvm.hexagon.needs("hvx-ieee-fp,hvx-length128b,hvxv73,v73")
+    return fly.llvm.hexagon.V6_vadd_sf_bf_128B(a0, a1)
+}
+
 public inline HVX_VectorPair Q6_Wsf_vadd_VhfVhf(const HVX_Vector a0, const HVX_Vector a1) {
     fly.llvm.hexagon.needs("hvx-ieee-fp,hvx-length128b,hvxv68,v68")
     return fly.llvm.hexagon.V6_vadd_sf_hf_128B(a0, a1)
@@ -5715,15 +5876,31 @@ public inline HVX_VectorPair Q6_Wsf_vcvt_Vhf(const HVX_Vector a0) {
     return fly.llvm.hexagon.V6_vcvt_sf_hf_128B(a0)
 }
 
+public inline HVX_VectorPair Q6_Wsf_vmpy_VbfVbf(const HVX_Vector a0, const HVX_Vector a1) {
+    fly.llvm.hexagon.needs("hvx-ieee-fp,hvx-length128b,hvxv73,v73")
+    return fly.llvm.hexagon.V6_vmpy_sf_bf_128B(a0, a1)
+}
+
 public inline HVX_VectorPair Q6_Wsf_vmpy_VhfVhf(const HVX_Vector a0, const HVX_Vector a1) {
     fly.llvm.hexagon.needs("hvx-ieee-fp,hvx-length128b,hvxv68,v68")
     return fly.llvm.hexagon.V6_vmpy_sf_hf_128B(a0, a1)
+}
+
+public inline HVX_VectorPair Q6_Wsf_vmpyacc_WsfVbfVbf(const HVX_VectorPair a0, const HVX_Vector a1,
+        const HVX_Vector a2) {
+    fly.llvm.hexagon.needs("hvx-ieee-fp,hvx-length128b,hvxv73,v73")
+    return fly.llvm.hexagon.V6_vmpy_sf_bf_acc_128B(a0, a1, a2)
 }
 
 public inline HVX_VectorPair Q6_Wsf_vmpyacc_WsfVhfVhf(const HVX_VectorPair a0, const HVX_Vector a1,
         const HVX_Vector a2) {
     fly.llvm.hexagon.needs("hvx-ieee-fp,hvx-length128b,hvxv68,v68")
     return fly.llvm.hexagon.V6_vmpy_sf_hf_acc_128B(a0, a1, a2)
+}
+
+public inline HVX_VectorPair Q6_Wsf_vsub_VbfVbf(const HVX_Vector a0, const HVX_Vector a1) {
+    fly.llvm.hexagon.needs("hvx-ieee-fp,hvx-length128b,hvxv73,v73")
+    return fly.llvm.hexagon.V6_vsub_sf_bf_128B(a0, a1)
 }
 
 public inline HVX_VectorPair Q6_Wsf_vsub_VhfVhf(const HVX_Vector a0, const HVX_Vector a1) {
@@ -6041,6 +6218,160 @@ public inline HVX_VectorPair Q6_Ww_vunpack_Vh(const HVX_Vector a0) {
 public inline HVX_VectorPair Q6_Ww_vunpackoor_WwVh(const HVX_VectorPair a0, const HVX_Vector a1) {
     fly.llvm.hexagon.needs("hvx-length128b,hvxv60,v60")
     return fly.llvm.hexagon.V6_vunpackoh_128B(a0, a1)
+}
+
+public inline void Q6_bitrev_load_update_B(byte a0, pointer a1, const uint a2) {
+    int v = 0
+    v, a1 = fly.llvm.hexagon.L2_loadrb_pbr(a1, fly.llvm.vec.shl_i32(1, fly.llvm.vec.sub_i32(16,
+            fly.llvm.vec.convert_u32_i32(a2))))
+    a0 = fly.llvm.vec.convert_i32_i8(v)
+}
+
+public inline void Q6_bitrev_load_update_D(long a0, pointer a1, const uint a2) {
+    long v = 0
+    v, a1 = fly.llvm.hexagon.L2_loadrd_pbr(a1, fly.llvm.vec.shl_i32(1, fly.llvm.vec.sub_i32(13,
+            fly.llvm.vec.convert_u32_i32(a2))))
+    a0 = v
+}
+
+public inline void Q6_bitrev_load_update_H(short a0, pointer a1, const uint a2) {
+    int v = 0
+    v, a1 = fly.llvm.hexagon.L2_loadrh_pbr(a1, fly.llvm.vec.shl_i32(1, fly.llvm.vec.sub_i32(15,
+            fly.llvm.vec.convert_u32_i32(a2))))
+    a0 = fly.llvm.vec.convert_i32_i16(v)
+}
+
+public inline void Q6_bitrev_load_update_UB(byte a0, pointer a1, const uint a2) {
+    int v = 0
+    v, a1 = fly.llvm.hexagon.L2_loadrub_pbr(a1, fly.llvm.vec.shl_i32(1, fly.llvm.vec.sub_i32(16,
+            fly.llvm.vec.convert_u32_i32(a2))))
+    a0 = fly.llvm.vec.convert_i32_i8(v)
+}
+
+public inline void Q6_bitrev_load_update_UH(ushort a0, pointer a1, const uint a2) {
+    int v = 0
+    v, a1 = fly.llvm.hexagon.L2_loadruh_pbr(a1, fly.llvm.vec.shl_i32(1, fly.llvm.vec.sub_i32(15,
+            fly.llvm.vec.convert_u32_i32(a2))))
+    a0 = fly.llvm.vec.convert_i32_u16(v)
+}
+
+public inline void Q6_bitrev_load_update_W(int a0, pointer a1, const uint a2) {
+    int v = 0
+    v, a1 = fly.llvm.hexagon.L2_loadri_pbr(a1, fly.llvm.vec.shl_i32(1, fly.llvm.vec.sub_i32(14,
+            fly.llvm.vec.convert_u32_i32(a2))))
+    a0 = v
+}
+
+public inline void Q6_bitrev_store_update_B(const int a0, pointer a1, const uint a2) {
+    a1 = fly.llvm.hexagon.S2_storerb_pbr(a1, a0, fly.llvm.vec.shl_i32(1, fly.llvm.vec.sub_i32(16,
+            fly.llvm.vec.convert_u32_i32(a2))))
+}
+
+public inline void Q6_bitrev_store_update_D(const long a0, pointer a1, const uint a2) {
+    a1 = fly.llvm.hexagon.S2_storerd_pbr(a1, a0, fly.llvm.vec.shl_i32(1, fly.llvm.vec.sub_i32(13,
+            fly.llvm.vec.convert_u32_i32(a2))))
+}
+
+public inline void Q6_bitrev_store_update_HH(const int a0, pointer a1, const uint a2) {
+    a1 = fly.llvm.hexagon.S2_storerf_pbr(a1, a0, fly.llvm.vec.shl_i32(1, fly.llvm.vec.sub_i32(15,
+            fly.llvm.vec.convert_u32_i32(a2))))
+}
+
+public inline void Q6_bitrev_store_update_HL(const int a0, pointer a1, const uint a2) {
+    a1 = fly.llvm.hexagon.S2_storerh_pbr(a1, a0, fly.llvm.vec.shl_i32(1, fly.llvm.vec.sub_i32(15,
+            fly.llvm.vec.convert_u32_i32(a2))))
+}
+
+public inline void Q6_bitrev_store_update_W(const int a0, pointer a1, const uint a2) {
+    a1 = fly.llvm.hexagon.S2_storeri_pbr(a1, a0, fly.llvm.vec.shl_i32(1, fly.llvm.vec.sub_i32(14,
+            fly.llvm.vec.convert_u32_i32(a2))))
+}
+
+public inline void Q6_circ_load_update_B(byte a0, pointer a1, const int a2, const uint a3, const uint a4) {
+    fly.llvm.vec.fixed(a2, "-8-7")
+    pointer at = fly.llvm.vec.room_byte()
+    a1 = fly.llvm.hexagon.circ_ldb(a1, at,
+            fly.llvm.vec.or_i32(fly.llvm.vec.shl_i32(fly.llvm.vec.add_i32(fly.llvm.vec.convert_u32_i32(a4), -2), 24),
+            fly.llvm.vec.convert_u32_i32(a3)), a2)
+    a0 = fly.llvm.vec.load_byte(at)
+}
+
+public inline void Q6_circ_load_update_D(long a0, pointer a1, const int a2, const uint a3, const uint a4) {
+    fly.llvm.vec.fixed(a2, "-8-7")
+    pointer at = fly.llvm.vec.room_long()
+    a1 = fly.llvm.hexagon.circ_ldd(a1, at,
+            fly.llvm.vec.or_i32(fly.llvm.vec.shl_i32(fly.llvm.vec.add_i32(fly.llvm.vec.convert_u32_i32(a4), 1), 24),
+            fly.llvm.vec.shl_i32(fly.llvm.vec.convert_u32_i32(a3), 3)), a2 * 8)
+    a0 = fly.llvm.vec.load_long(at)
+}
+
+public inline void Q6_circ_load_update_H(short a0, pointer a1, const int a2, const uint a3, const uint a4) {
+    fly.llvm.vec.fixed(a2, "-8-7")
+    pointer at = fly.llvm.vec.room_short()
+    a1 = fly.llvm.hexagon.circ_ldh(a1, at,
+            fly.llvm.vec.or_i32(fly.llvm.vec.shl_i32(fly.llvm.vec.add_i32(fly.llvm.vec.convert_u32_i32(a4), -1), 24),
+            fly.llvm.vec.shl_i32(fly.llvm.vec.convert_u32_i32(a3), 1)), a2 * 2)
+    a0 = fly.llvm.vec.load_short(at)
+}
+
+public inline void Q6_circ_load_update_UB(byte a0, pointer a1, const int a2, const uint a3, const uint a4) {
+    fly.llvm.vec.fixed(a2, "-8-7")
+    pointer at = fly.llvm.vec.room_byte()
+    a1 = fly.llvm.hexagon.circ_ldub(a1, at,
+            fly.llvm.vec.or_i32(fly.llvm.vec.shl_i32(fly.llvm.vec.add_i32(fly.llvm.vec.convert_u32_i32(a4), -2), 24),
+            fly.llvm.vec.convert_u32_i32(a3)), a2)
+    a0 = fly.llvm.vec.load_byte(at)
+}
+
+public inline void Q6_circ_load_update_UH(ushort a0, pointer a1, const int a2, const uint a3, const uint a4) {
+    fly.llvm.vec.fixed(a2, "-8-7")
+    pointer at = fly.llvm.vec.room_short()
+    a1 = fly.llvm.hexagon.circ_lduh(a1, at,
+            fly.llvm.vec.or_i32(fly.llvm.vec.shl_i32(fly.llvm.vec.add_i32(fly.llvm.vec.convert_u32_i32(a4), -1), 24),
+            fly.llvm.vec.shl_i32(fly.llvm.vec.convert_u32_i32(a3), 1)), a2 * 2)
+    a0 = fly.llvm.vec.load_ushort(at)
+}
+
+public inline void Q6_circ_load_update_W(int a0, pointer a1, const int a2, const uint a3, const uint a4) {
+    fly.llvm.vec.fixed(a2, "-8-7")
+    pointer at = fly.llvm.vec.room_int()
+    a1 = fly.llvm.hexagon.circ_ldw(a1, at, fly.llvm.vec.or_i32(fly.llvm.vec.shl_i32(fly.llvm.vec.convert_u32_i32(a4),
+            24), fly.llvm.vec.shl_i32(fly.llvm.vec.convert_u32_i32(a3), 2)), a2 * 4)
+    a0 = fly.llvm.vec.load_int(at)
+}
+
+public inline void Q6_circ_store_update_B(const int a0, pointer a1, const int a2, const uint a3, const uint a4) {
+    fly.llvm.vec.fixed(a2, "-8-7")
+    a1 = fly.llvm.hexagon.circ_stb(a1, a0,
+            fly.llvm.vec.or_i32(fly.llvm.vec.shl_i32(fly.llvm.vec.add_i32(fly.llvm.vec.convert_u32_i32(a4), -2), 24),
+            fly.llvm.vec.convert_u32_i32(a3)), a2)
+}
+
+public inline void Q6_circ_store_update_D(const long a0, pointer a1, const int a2, const uint a3, const uint a4) {
+    fly.llvm.vec.fixed(a2, "-8-7")
+    a1 = fly.llvm.hexagon.circ_std(a1, a0,
+            fly.llvm.vec.or_i32(fly.llvm.vec.shl_i32(fly.llvm.vec.add_i32(fly.llvm.vec.convert_u32_i32(a4), 1), 24),
+            fly.llvm.vec.shl_i32(fly.llvm.vec.convert_u32_i32(a3), 3)), a2 * 8)
+}
+
+public inline void Q6_circ_store_update_HH(const int a0, pointer a1, const int a2, const uint a3, const uint a4) {
+    fly.llvm.vec.fixed(a2, "-8-7")
+    a1 = fly.llvm.hexagon.circ_sthhi(a1, a0,
+            fly.llvm.vec.or_i32(fly.llvm.vec.shl_i32(fly.llvm.vec.add_i32(fly.llvm.vec.convert_u32_i32(a4), -1), 24),
+            fly.llvm.vec.shl_i32(fly.llvm.vec.convert_u32_i32(a3), 1)), a2 * 2)
+}
+
+public inline void Q6_circ_store_update_HL(const int a0, pointer a1, const int a2, const uint a3, const uint a4) {
+    fly.llvm.vec.fixed(a2, "-8-7")
+    a1 = fly.llvm.hexagon.circ_sth(a1, a0,
+            fly.llvm.vec.or_i32(fly.llvm.vec.shl_i32(fly.llvm.vec.add_i32(fly.llvm.vec.convert_u32_i32(a4), -1), 24),
+            fly.llvm.vec.shl_i32(fly.llvm.vec.convert_u32_i32(a3), 1)), a2 * 2)
+}
+
+public inline void Q6_circ_store_update_W(const int a0, pointer a1, const int a2, const uint a3, const uint a4) {
+    fly.llvm.vec.fixed(a2, "-8-7")
+    a1 = fly.llvm.hexagon.circ_stw(a1, a0, fly.llvm.vec.or_i32(fly.llvm.vec.shl_i32(fly.llvm.vec.convert_u32_i32(a4),
+            24), fly.llvm.vec.shl_i32(fly.llvm.vec.convert_u32_i32(a3), 2)), a2 * 4)
 }
 
 public inline void Q6_dccleana_A(const pointer a0) {
@@ -6564,6 +6895,26 @@ public inline void Q6_vgather_ARMVw(const pointer a0, const int a1, const int a2
 public inline void Q6_vgather_ARMWw(const pointer a0, const int a1, const int a2, const HVX_VectorPair a3) {
     fly.llvm.hexagon.needs("hvx-length128b,hvxv65,v65")
     fly.llvm.hexagon.V6_vgathermhw_128B(a0, a1, a2, a3)
+}
+
+public inline void Q6_vmaskedstorenq_QAV(const HVX_VectorPred a0, const pointer a1, const HVX_Vector a2) {
+    fly.llvm.hexagon.needs("hvx-length128b,hvxv60,v60")
+    fly.llvm.hexagon.V6_vmaskedstorenq_128B(a0, a1, a2)
+}
+
+public inline void Q6_vmaskedstorentnq_QAV(const HVX_VectorPred a0, const pointer a1, const HVX_Vector a2) {
+    fly.llvm.hexagon.needs("hvx-length128b,hvxv60,v60")
+    fly.llvm.hexagon.V6_vmaskedstorentnq_128B(a0, a1, a2)
+}
+
+public inline void Q6_vmaskedstorentq_QAV(const HVX_VectorPred a0, const pointer a1, const HVX_Vector a2) {
+    fly.llvm.hexagon.needs("hvx-length128b,hvxv60,v60")
+    fly.llvm.hexagon.V6_vmaskedstorentq_128B(a0, a1, a2)
+}
+
+public inline void Q6_vmaskedstoreq_QAV(const HVX_VectorPred a0, const pointer a1, const HVX_Vector a2) {
+    fly.llvm.hexagon.needs("hvx-length128b,hvxv60,v60")
+    fly.llvm.hexagon.V6_vmaskedstoreq_128B(a0, a1, a2)
 }
 
 public inline void Q6_vmem_QRIV(const HVX_VectorPred a0, const pointer a1, const HVX_Vector a2) {

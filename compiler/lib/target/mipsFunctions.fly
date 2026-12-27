@@ -9,7 +9,7 @@ namespace fly.compiler.target
 // a row is in ProcessorFunction.fly.
 // ─────────────────────────────────────────────────────────────────────────────
 
-// The 666 functions, one a row: the name is that of LLVM with `_` for each `.`.
+// The 668 functions, one a row: the name is that of LLVM with `_` for each `.`.
 public string mipsFunctions() {
     return "
 absq_s_ph|mips.absq.s.ph|v2i16(v2i16)|dsp
@@ -402,6 +402,7 @@ ldi_d|mips.ldi.d|v2i64(i32!)|msa
 ldi_h|mips.ldi.h|v8i16(i32!)|msa
 ldi_w|mips.ldi.w|v4i32(i32!)|msa
 ldr_d|mips.ldr.d|v2i64(ptr,i32!)|msa
+ldr_w|mips.ldr.w|v4i32(ptr,i32!)|msa
 lhx|mips.lhx|i32(ptr,i32)|dsp
 lwx|mips.lwx|i32(ptr,i32)|dsp
 madd|mips.madd|i64(i64,i32,i32)|dsp
@@ -634,6 +635,7 @@ st_d|mips.st.d|void(v2i64,ptr,i32!)|msa
 st_h|mips.st.h|void(v8i16,ptr,i32!)|msa
 st_w|mips.st.w|void(v4i32,ptr,i32!)|msa
 str_d|mips.str.d|void(v2i64,ptr,i32!)|msa
+str_w|mips.str.w|void(v4i32,ptr,i32!)|msa
 subq_ph|mips.subq.ph|v2i16(v2i16,v2i16)|dsp
 subq_s_ph|mips.subq.s.ph|v2i16(v2i16,v2i16)|dsp
 subq_s_w|mips.subq.s.w|i32(i32,i32)|dsp

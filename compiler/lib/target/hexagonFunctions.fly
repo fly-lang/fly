@@ -9,7 +9,7 @@ namespace fly.compiler.target
 // a row is in ProcessorFunction.fly.
 // ─────────────────────────────────────────────────────────────────────────────
 
-// The 1425 functions, one a row: the name is that of LLVM with `_` for each `.`.
+// The 1485 functions, one a row: the name is that of LLVM with `_` for each `.`.
 public string hexagonFunctions() {
     return "
 A2_abs|hexagon.A2.abs|i32(i32)|
@@ -340,16 +340,22 @@ F2_sfmax|hexagon.F2.sfmax|f32(f32,f32)|
 F2_sfmin|hexagon.F2.sfmin|f32(f32,f32)|
 F2_sfmpy|hexagon.F2.sfmpy|f32(f32,f32)|
 F2_sfsub|hexagon.F2.sfsub|f32(f32,f32)|
+L2_loadrb_pbr|hexagon.L2.loadrb.pbr|i32+ptr(ptr,i32)|
 L2_loadrb_pci|hexagon.L2.loadrb.pci|i32+ptr(ptr,i32!,i32,ptr)|
 L2_loadrb_pcr|hexagon.L2.loadrb.pcr|i32+ptr(ptr,i32,ptr)|
+L2_loadrd_pbr|hexagon.L2.loadrd.pbr|i64+ptr(ptr,i32)|
 L2_loadrd_pci|hexagon.L2.loadrd.pci|i64+ptr(ptr,i32!,i32,ptr)|
 L2_loadrd_pcr|hexagon.L2.loadrd.pcr|i64+ptr(ptr,i32,ptr)|
+L2_loadrh_pbr|hexagon.L2.loadrh.pbr|i32+ptr(ptr,i32)|
 L2_loadrh_pci|hexagon.L2.loadrh.pci|i32+ptr(ptr,i32!,i32,ptr)|
 L2_loadrh_pcr|hexagon.L2.loadrh.pcr|i32+ptr(ptr,i32,ptr)|
+L2_loadri_pbr|hexagon.L2.loadri.pbr|i32+ptr(ptr,i32)|
 L2_loadri_pci|hexagon.L2.loadri.pci|i32+ptr(ptr,i32!,i32,ptr)|
 L2_loadri_pcr|hexagon.L2.loadri.pcr|i32+ptr(ptr,i32,ptr)|
+L2_loadrub_pbr|hexagon.L2.loadrub.pbr|i32+ptr(ptr,i32)|
 L2_loadrub_pci|hexagon.L2.loadrub.pci|i32+ptr(ptr,i32!,i32,ptr)|
 L2_loadrub_pcr|hexagon.L2.loadrub.pcr|i32+ptr(ptr,i32,ptr)|
+L2_loadruh_pbr|hexagon.L2.loadruh.pbr|i32+ptr(ptr,i32)|
 L2_loadruh_pci|hexagon.L2.loadruh.pci|i32+ptr(ptr,i32!,i32,ptr)|
 L2_loadruh_pcr|hexagon.L2.loadruh.pcr|i32+ptr(ptr,i32,ptr)|
 M2_acci|hexagon.M2.acci|i32(i32,i32,i32)|
@@ -824,14 +830,19 @@ S2_shuffeb|hexagon.S2.shuffeb|i64(i64,i64)|
 S2_shuffeh|hexagon.S2.shuffeh|i64(i64,i64)|
 S2_shuffob|hexagon.S2.shuffob|i64(i64,i64)|
 S2_shuffoh|hexagon.S2.shuffoh|i64(i64,i64)|
+S2_storerb_pbr|hexagon.S2.storerb.pbr|ptr(ptr,i32,i32)|
 S2_storerb_pci|hexagon.S2.storerb.pci|ptr(ptr,i32!,i32,i32,ptr)|
 S2_storerb_pcr|hexagon.S2.storerb.pcr|ptr(ptr,i32,i32,ptr)|
+S2_storerd_pbr|hexagon.S2.storerd.pbr|ptr(ptr,i64,i32)|
 S2_storerd_pci|hexagon.S2.storerd.pci|ptr(ptr,i32!,i32,i64,ptr)|
 S2_storerd_pcr|hexagon.S2.storerd.pcr|ptr(ptr,i32,i64,ptr)|
+S2_storerf_pbr|hexagon.S2.storerf.pbr|ptr(ptr,i32,i32)|
 S2_storerf_pci|hexagon.S2.storerf.pci|ptr(ptr,i32!,i32,i32,ptr)|
 S2_storerf_pcr|hexagon.S2.storerf.pcr|ptr(ptr,i32,i32,ptr)|
+S2_storerh_pbr|hexagon.S2.storerh.pbr|ptr(ptr,i32,i32)|
 S2_storerh_pci|hexagon.S2.storerh.pci|ptr(ptr,i32!,i32,i32,ptr)|
 S2_storerh_pcr|hexagon.S2.storerh.pcr|ptr(ptr,i32,i32,ptr)|
+S2_storeri_pbr|hexagon.S2.storeri.pbr|ptr(ptr,i32,i32)|
 S2_storeri_pci|hexagon.S2.storeri.pci|ptr(ptr,i32!,i32,i32,ptr)|
 S2_storeri_pcr|hexagon.S2.storeri.pcr|ptr(ptr,i32,i32,ptr)|
 S2_svsathb|hexagon.S2.svsathb|i32(i32)|
@@ -924,6 +935,7 @@ S6_vtrunehb_ppp|hexagon.S6.vtrunehb.ppp|i64(i64,i64)|v62
 S6_vtrunohb_ppp|hexagon.S6.vtrunohb.ppp|i64(i64,i64)|v62
 V6_extractw_128B|hexagon.V6.extractw.128B|i32(v32i32,i32)|hvx-length128b,hvxv60,v60
 V6_get_qfext_128B|hexagon.V6.get.qfext.128B|v32i32(v32i32,i32)|hvx-length128b,hvx-qfloat,hvxv79,v79
+V6_get_qfext_oracc_128B|hexagon.V6.get.qfext.oracc.128B|v32i32(v32i32,v32i32,i32)|hvx-length128b,hvx-qfloat,hvxv79,v79
 V6_hi_128B|hexagon.V6.hi.128B|v32i32(v64i32)|hvx-length128b,hvxv60,v60
 V6_lo_128B|hexagon.V6.lo.128B|v32i32(v64i32)|hvx-length128b,hvxv60,v60
 V6_lvsplatb_128B|hexagon.V6.lvsplatb.128B|v32i32(i32)|hvx-length128b,hvxv62,v62
@@ -966,12 +978,14 @@ V6_vabsh_sat_128B|hexagon.V6.vabsh.sat.128B|v32i32(v32i32)|hvx-length128b,hvxv60
 V6_vabsw_128B|hexagon.V6.vabsw.128B|v32i32(v32i32)|hvx-length128b,hvxv60,v60
 V6_vabsw_sat_128B|hexagon.V6.vabsw.sat.128B|v32i32(v32i32)|hvx-length128b,hvxv60,v60
 V6_vadd_hf_128B|hexagon.V6.vadd.hf.128B|v32i32(v32i32,v32i32)|hvx-length128b,hvx-qfloat,hvxv68,v68
+V6_vadd_hf_f8_128B|hexagon.V6.vadd.hf.f8.128B|v64i32(v32i32,v32i32)|hvx-ieee-fp,hvx-length128b,hvxv79,v79
 V6_vadd_hf_hf_128B|hexagon.V6.vadd.hf.hf.128B|v32i32(v32i32,v32i32)|hvx-ieee-fp,hvx-length128b,hvxv68,v68
 V6_vadd_qf16_128B|hexagon.V6.vadd.qf16.128B|v32i32(v32i32,v32i32)|hvx-length128b,hvx-qfloat,hvxv68,v68
 V6_vadd_qf16_mix_128B|hexagon.V6.vadd.qf16.mix.128B|v32i32(v32i32,v32i32)|hvx-length128b,hvx-qfloat,hvxv68,v68
 V6_vadd_qf32_128B|hexagon.V6.vadd.qf32.128B|v32i32(v32i32,v32i32)|hvx-length128b,hvx-qfloat,hvxv68,v68
 V6_vadd_qf32_mix_128B|hexagon.V6.vadd.qf32.mix.128B|v32i32(v32i32,v32i32)|hvx-length128b,hvx-qfloat,hvxv68,v68
 V6_vadd_sf_128B|hexagon.V6.vadd.sf.128B|v32i32(v32i32,v32i32)|hvx-length128b,hvx-qfloat,hvxv68,v68
+V6_vadd_sf_bf_128B|hexagon.V6.vadd.sf.bf.128B|v64i32(v32i32,v32i32)|hvx-ieee-fp,hvx-length128b,hvxv73,v73
 V6_vadd_sf_hf_128B|hexagon.V6.vadd.sf.hf.128B|v64i32(v32i32,v32i32)|hvx-ieee-fp,hvx-length128b,hvxv68,v68
 V6_vadd_sf_sf_128B|hexagon.V6.vadd.sf.sf.128B|v32i32(v32i32,v32i32)|hvx-ieee-fp,hvx-length128b,hvxv68,v68
 V6_vaddb_128B|hexagon.V6.vaddb.128B|v32i32(v32i32,v32i32)|hvx-length128b,hvxv60,v60
@@ -1009,6 +1023,7 @@ V6_vaddwnq_128B|hexagon.V6.vaddwnq.128B|v32i32(v128i1,v32i32,v32i32)|hvx-length1
 V6_vaddwq_128B|hexagon.V6.vaddwq.128B|v32i32(v128i1,v32i32,v32i32)|hvx-length128b,hvxv60,v60
 V6_vaddwsat_128B|hexagon.V6.vaddwsat.128B|v32i32(v32i32,v32i32)|hvx-length128b,hvxv60,v60
 V6_vaddwsat_dv_128B|hexagon.V6.vaddwsat.dv.128B|v64i32(v64i32,v64i32)|hvx-length128b,hvxv60,v60
+V6_valign4_128B|hexagon.V6.valign4.128B|v32i32(v32i32,v32i32,i32)|hvx-length128b,hvxv81,v81
 V6_valignb_128B|hexagon.V6.valignb.128B|v32i32(v32i32,v32i32,i32)|hvx-length128b,hvxv60,v60
 V6_valignbi_128B|hexagon.V6.valignbi.128B|v32i32(v32i32,v32i32,i32!)|hvx-length128b,hvxv60,v60
 V6_vand_128B|hexagon.V6.vand.128B|v32i32(v32i32,v32i32)|hvx-length128b,hvxv60,v60
@@ -1083,9 +1098,13 @@ V6_vconv_qf32_sf_128B|hexagon.V6.vconv.qf32.sf.128B|v32i32(v32i32)|hvx-length128
 V6_vconv_sf_qf32_128B|hexagon.V6.vconv.sf.qf32.128B|v32i32(v32i32)|hvx-length128b,hvx-qfloat,hvxv68,v68
 V6_vconv_sf_w_128B|hexagon.V6.vconv.sf.w.128B|v32i32(v32i32)|hvx-length128b,hvx-qfloat,hvxv73,v73
 V6_vconv_w_sf_128B|hexagon.V6.vconv.w.sf.128B|v32i32(v32i32)|hvx-length128b,hvx-qfloat,hvxv73,v73
+V6_vcvt2_b_hf_128B|hexagon.V6.vcvt2.b.hf.128B|v32i32(v32i32,v32i32)|hvx-ieee-fp,hvx-length128b,hvxv79,v79
 V6_vcvt2_hf_b_128B|hexagon.V6.vcvt2.hf.b.128B|v64i32(v32i32)|hvx-ieee-fp,hvx-length128b,hvxv79,v79
 V6_vcvt2_hf_ub_128B|hexagon.V6.vcvt2.hf.ub.128B|v64i32(v32i32)|hvx-ieee-fp,hvx-length128b,hvxv79,v79
+V6_vcvt2_ub_hf_128B|hexagon.V6.vcvt2.ub.hf.128B|v32i32(v32i32,v32i32)|hvx-ieee-fp,hvx-length128b,hvxv79,v79
 V6_vcvt_b_hf_128B|hexagon.V6.vcvt.b.hf.128B|v32i32(v32i32,v32i32)|hvx-ieee-fp,hvx-length128b,hvxv68,v68
+V6_vcvt_bf_sf_128B|hexagon.V6.vcvt.bf.sf.128B|v32i32(v32i32,v32i32)|hvx-ieee-fp,hvx-length128b,hvxv73,v73
+V6_vcvt_f8_hf_128B|hexagon.V6.vcvt.f8.hf.128B|v32i32(v32i32,v32i32)|hvx-ieee-fp,hvx-length128b,hvxv79,v79
 V6_vcvt_h_hf_128B|hexagon.V6.vcvt.h.hf.128B|v32i32(v32i32)|hvx-ieee-fp,hvx-length128b,hvxv68,v68
 V6_vcvt_hf_b_128B|hexagon.V6.vcvt.hf.b.128B|v64i32(v32i32)|hvx-ieee-fp,hvx-length128b,hvxv68,v68
 V6_vcvt_hf_f8_128B|hexagon.V6.vcvt.hf.f8.128B|v64i32(v32i32)|hvx-ieee-fp,hvx-length128b,hvxv79,v79
@@ -1133,6 +1152,14 @@ V6_veqh_128B|hexagon.V6.veqh.128B|v128i1(v32i32,v32i32)|hvx-length128b,hvxv60,v6
 V6_veqh_and_128B|hexagon.V6.veqh.and.128B|v128i1(v128i1,v32i32,v32i32)|hvx-length128b,hvxv60,v60
 V6_veqh_or_128B|hexagon.V6.veqh.or.128B|v128i1(v128i1,v32i32,v32i32)|hvx-length128b,hvxv60,v60
 V6_veqh_xor_128B|hexagon.V6.veqh.xor.128B|v128i1(v128i1,v32i32,v32i32)|hvx-length128b,hvxv60,v60
+V6_veqhf_128B|hexagon.V6.veqhf.128B|v128i1(v32i32,v32i32)|hvx-length128b,hvx-qfloat,hvxv81,v81
+V6_veqhf_and_128B|hexagon.V6.veqhf.and.128B|v128i1(v128i1,v32i32,v32i32)|hvx-length128b,hvx-qfloat,hvxv81,v81
+V6_veqhf_or_128B|hexagon.V6.veqhf.or.128B|v128i1(v128i1,v32i32,v32i32)|hvx-length128b,hvx-qfloat,hvxv81,v81
+V6_veqhf_xor_128B|hexagon.V6.veqhf.xor.128B|v128i1(v128i1,v32i32,v32i32)|hvx-length128b,hvx-qfloat,hvxv81,v81
+V6_veqsf_128B|hexagon.V6.veqsf.128B|v128i1(v32i32,v32i32)|hvx-length128b,hvx-qfloat,hvxv81,v81
+V6_veqsf_and_128B|hexagon.V6.veqsf.and.128B|v128i1(v128i1,v32i32,v32i32)|hvx-length128b,hvx-qfloat,hvxv81,v81
+V6_veqsf_or_128B|hexagon.V6.veqsf.or.128B|v128i1(v128i1,v32i32,v32i32)|hvx-length128b,hvx-qfloat,hvxv81,v81
+V6_veqsf_xor_128B|hexagon.V6.veqsf.xor.128B|v128i1(v128i1,v32i32,v32i32)|hvx-length128b,hvx-qfloat,hvxv81,v81
 V6_veqw_128B|hexagon.V6.veqw.128B|v128i1(v32i32,v32i32)|hvx-length128b,hvxv60,v60
 V6_veqw_and_128B|hexagon.V6.veqw.and.128B|v128i1(v128i1,v32i32,v32i32)|hvx-length128b,hvxv60,v60
 V6_veqw_or_128B|hexagon.V6.veqw.or.128B|v128i1(v128i1,v32i32,v32i32)|hvx-length128b,hvxv60,v60
@@ -1156,6 +1183,10 @@ V6_vgtb_128B|hexagon.V6.vgtb.128B|v128i1(v32i32,v32i32)|hvx-length128b,hvxv60,v6
 V6_vgtb_and_128B|hexagon.V6.vgtb.and.128B|v128i1(v128i1,v32i32,v32i32)|hvx-length128b,hvxv60,v60
 V6_vgtb_or_128B|hexagon.V6.vgtb.or.128B|v128i1(v128i1,v32i32,v32i32)|hvx-length128b,hvxv60,v60
 V6_vgtb_xor_128B|hexagon.V6.vgtb.xor.128B|v128i1(v128i1,v32i32,v32i32)|hvx-length128b,hvxv60,v60
+V6_vgtbf_128B|hexagon.V6.vgtbf.128B|v128i1(v32i32,v32i32)|hvx-length128b,hvxv73,v73
+V6_vgtbf_and_128B|hexagon.V6.vgtbf.and.128B|v128i1(v128i1,v32i32,v32i32)|hvx-length128b,hvxv73,v73
+V6_vgtbf_or_128B|hexagon.V6.vgtbf.or.128B|v128i1(v128i1,v32i32,v32i32)|hvx-length128b,hvxv73,v73
+V6_vgtbf_xor_128B|hexagon.V6.vgtbf.xor.128B|v128i1(v128i1,v32i32,v32i32)|hvx-length128b,hvxv73,v73
 V6_vgth_128B|hexagon.V6.vgth.128B|v128i1(v32i32,v32i32)|hvx-length128b,hvxv60,v60
 V6_vgth_and_128B|hexagon.V6.vgth.and.128B|v128i1(v128i1,v32i32,v32i32)|hvx-length128b,hvxv60,v60
 V6_vgth_or_128B|hexagon.V6.vgth.or.128B|v128i1(v128i1,v32i32,v32i32)|hvx-length128b,hvxv60,v60
@@ -1207,6 +1238,11 @@ V6_vlutvwh_nm_128B|hexagon.V6.vlutvwh.nm.128B|v64i32(v32i32,v32i32,i32)|hvx-leng
 V6_vlutvwh_oracc_128B|hexagon.V6.vlutvwh.oracc.128B|v64i32(v64i32,v32i32,v32i32,i32)|hvx-length128b,hvxv60,v60
 V6_vlutvwh_oracci_128B|hexagon.V6.vlutvwh.oracci.128B|v64i32(v64i32,v32i32,v32i32,i32!)|hvx-length128b,hvxv62,v62
 V6_vlutvwhi_128B|hexagon.V6.vlutvwhi.128B|v64i32(v32i32,v32i32,i32!)|hvx-length128b,hvxv62,v62
+V6_vmaskedstorenq_128B|hexagon.V6.vmaskedstorenq.128B|void(v128i1,ptr,v32i32)|hvx-length128b,hvxv60,v60
+V6_vmaskedstorentnq_128B|hexagon.V6.vmaskedstorentnq.128B|void(v128i1,ptr,v32i32)|hvx-length128b,hvxv60,v60
+V6_vmaskedstorentq_128B|hexagon.V6.vmaskedstorentq.128B|void(v128i1,ptr,v32i32)|hvx-length128b,hvxv60,v60
+V6_vmaskedstoreq_128B|hexagon.V6.vmaskedstoreq.128B|void(v128i1,ptr,v32i32)|hvx-length128b,hvxv60,v60
+V6_vmax_bf_128B|hexagon.V6.vmax.bf.128B|v32i32(v32i32,v32i32)|hvx-ieee-fp,hvx-length128b,hvxv73,v73
 V6_vmax_hf_128B|hexagon.V6.vmax.hf.128B|v32i32(v32i32,v32i32)|hvx-length128b,hvx-qfloat,hvxv68,v68
 V6_vmax_sf_128B|hexagon.V6.vmax.sf.128B|v32i32(v32i32,v32i32)|hvx-length128b,hvx-qfloat,hvxv68,v68
 V6_vmaxb_128B|hexagon.V6.vmaxb.128B|v32i32(v32i32,v32i32)|hvx-length128b,hvxv62,v62
@@ -1214,6 +1250,8 @@ V6_vmaxh_128B|hexagon.V6.vmaxh.128B|v32i32(v32i32,v32i32)|hvx-length128b,hvxv60,
 V6_vmaxub_128B|hexagon.V6.vmaxub.128B|v32i32(v32i32,v32i32)|hvx-length128b,hvxv60,v60
 V6_vmaxuh_128B|hexagon.V6.vmaxuh.128B|v32i32(v32i32,v32i32)|hvx-length128b,hvxv60,v60
 V6_vmaxw_128B|hexagon.V6.vmaxw.128B|v32i32(v32i32,v32i32)|hvx-length128b,hvxv60,v60
+V6_vmerge_qf_128B|hexagon.V6.vmerge.qf.128B|v32i32(v32i32,v32i32)|hvx-length128b,hvxv79,v79
+V6_vmin_bf_128B|hexagon.V6.vmin.bf.128B|v32i32(v32i32,v32i32)|hvx-ieee-fp,hvx-length128b,hvxv73,v73
 V6_vmin_hf_128B|hexagon.V6.vmin.hf.128B|v32i32(v32i32,v32i32)|hvx-length128b,hvx-qfloat,hvxv68,v68
 V6_vmin_sf_128B|hexagon.V6.vmin.sf.128B|v32i32(v32i32,v32i32)|hvx-length128b,hvx-qfloat,hvxv68,v68
 V6_vminb_128B|hexagon.V6.vminb.128B|v32i32(v32i32,v32i32)|hvx-length128b,hvxv62,v62
@@ -1234,6 +1272,8 @@ V6_vmpauhb_128B|hexagon.V6.vmpauhb.128B|v64i32(v64i32,i32)|hvx-length128b,hvxv62
 V6_vmpauhb_acc_128B|hexagon.V6.vmpauhb.acc.128B|v64i32(v64i32,v64i32,i32)|hvx-length128b,hvxv62,v62
 V6_vmpauhuhsat_128B|hexagon.V6.vmpauhuhsat.128B|v32i32(v32i32,v32i32,i64)|hvx-length128b,hvxv65,v65
 V6_vmpsuhuhsat_128B|hexagon.V6.vmpsuhuhsat.128B|v32i32(v32i32,v32i32,i64)|hvx-length128b,hvxv65,v65
+V6_vmpy_hf_f8_128B|hexagon.V6.vmpy.hf.f8.128B|v64i32(v32i32,v32i32)|hvx-ieee-fp,hvx-length128b,hvxv79,v79
+V6_vmpy_hf_f8_acc_128B|hexagon.V6.vmpy.hf.f8.acc.128B|v64i32(v64i32,v32i32,v32i32)|hvx-ieee-fp,hvx-length128b,hvxv79,v79
 V6_vmpy_hf_hf_128B|hexagon.V6.vmpy.hf.hf.128B|v32i32(v32i32,v32i32)|hvx-ieee-fp,hvx-length128b,hvxv68,v68
 V6_vmpy_hf_hf_acc_128B|hexagon.V6.vmpy.hf.hf.acc.128B|v32i32(v32i32,v32i32,v32i32)|hvx-ieee-fp,hvx-length128b,hvxv68,v68
 V6_vmpy_qf16_128B|hexagon.V6.vmpy.qf16.128B|v32i32(v32i32,v32i32)|hvx-length128b,hvx-qfloat,hvxv68,v68
@@ -1244,6 +1284,11 @@ V6_vmpy_qf32_hf_128B|hexagon.V6.vmpy.qf32.hf.128B|v64i32(v32i32,v32i32)|hvx-leng
 V6_vmpy_qf32_mix_hf_128B|hexagon.V6.vmpy.qf32.mix.hf.128B|v64i32(v32i32,v32i32)|hvx-length128b,hvx-qfloat,hvxv68,v68
 V6_vmpy_qf32_qf16_128B|hexagon.V6.vmpy.qf32.qf16.128B|v64i32(v32i32,v32i32)|hvx-length128b,hvx-qfloat,hvxv68,v68
 V6_vmpy_qf32_sf_128B|hexagon.V6.vmpy.qf32.sf.128B|v32i32(v32i32,v32i32)|hvx-length128b,hvx-qfloat,hvxv68,v68
+V6_vmpy_rt_hf_128B|hexagon.V6.vmpy.rt.hf.128B|v32i32(v32i32,i32)|hvx-length128b,hvx-qfloat,hvxv79,v79
+V6_vmpy_rt_qf16_128B|hexagon.V6.vmpy.rt.qf16.128B|v32i32(v32i32,i32)|hvx-length128b,hvx-qfloat,hvxv79,v79
+V6_vmpy_rt_sf_128B|hexagon.V6.vmpy.rt.sf.128B|v32i32(v32i32,i32)|hvx-length128b,hvx-qfloat,hvxv79,v79
+V6_vmpy_sf_bf_128B|hexagon.V6.vmpy.sf.bf.128B|v64i32(v32i32,v32i32)|hvx-ieee-fp,hvx-length128b,hvxv73,v73
+V6_vmpy_sf_bf_acc_128B|hexagon.V6.vmpy.sf.bf.acc.128B|v64i32(v64i32,v32i32,v32i32)|hvx-ieee-fp,hvx-length128b,hvxv73,v73
 V6_vmpy_sf_hf_128B|hexagon.V6.vmpy.sf.hf.128B|v64i32(v32i32,v32i32)|hvx-ieee-fp,hvx-length128b,hvxv68,v68
 V6_vmpy_sf_hf_acc_128B|hexagon.V6.vmpy.sf.hf.acc.128B|v64i32(v64i32,v32i32,v32i32)|hvx-ieee-fp,hvx-length128b,hvxv68,v68
 V6_vmpy_sf_sf_128B|hexagon.V6.vmpy.sf.sf.128B|v32i32(v32i32,v32i32)|hvx-ieee-fp,hvx-length128b,hvxv68,v68
@@ -1371,13 +1416,17 @@ V6_vshufoeb_128B|hexagon.V6.vshufoeb.128B|v64i32(v32i32,v32i32)|hvx-length128b,h
 V6_vshufoeh_128B|hexagon.V6.vshufoeh.128B|v64i32(v32i32,v32i32)|hvx-length128b,hvxv60,v60
 V6_vshufoh_128B|hexagon.V6.vshufoh.128B|v32i32(v32i32,v32i32)|hvx-length128b,hvxv60,v60
 V6_vsub_hf_128B|hexagon.V6.vsub.hf.128B|v32i32(v32i32,v32i32)|hvx-length128b,hvx-qfloat,hvxv68,v68
+V6_vsub_hf_f8_128B|hexagon.V6.vsub.hf.f8.128B|v64i32(v32i32,v32i32)|hvx-ieee-fp,hvx-length128b,hvxv79,v79
 V6_vsub_hf_hf_128B|hexagon.V6.vsub.hf.hf.128B|v32i32(v32i32,v32i32)|hvx-ieee-fp,hvx-length128b,hvxv68,v68
+V6_vsub_hf_mix_128B|hexagon.V6.vsub.hf.mix.128B|v32i32(v32i32,v32i32)|hvx-length128b,hvx-qfloat,hvxv81,v81
 V6_vsub_qf16_128B|hexagon.V6.vsub.qf16.128B|v32i32(v32i32,v32i32)|hvx-length128b,hvx-qfloat,hvxv68,v68
 V6_vsub_qf16_mix_128B|hexagon.V6.vsub.qf16.mix.128B|v32i32(v32i32,v32i32)|hvx-length128b,hvx-qfloat,hvxv68,v68
 V6_vsub_qf32_128B|hexagon.V6.vsub.qf32.128B|v32i32(v32i32,v32i32)|hvx-length128b,hvx-qfloat,hvxv68,v68
 V6_vsub_qf32_mix_128B|hexagon.V6.vsub.qf32.mix.128B|v32i32(v32i32,v32i32)|hvx-length128b,hvx-qfloat,hvxv68,v68
 V6_vsub_sf_128B|hexagon.V6.vsub.sf.128B|v32i32(v32i32,v32i32)|hvx-length128b,hvx-qfloat,hvxv68,v68
+V6_vsub_sf_bf_128B|hexagon.V6.vsub.sf.bf.128B|v64i32(v32i32,v32i32)|hvx-ieee-fp,hvx-length128b,hvxv73,v73
 V6_vsub_sf_hf_128B|hexagon.V6.vsub.sf.hf.128B|v64i32(v32i32,v32i32)|hvx-ieee-fp,hvx-length128b,hvxv68,v68
+V6_vsub_sf_mix_128B|hexagon.V6.vsub.sf.mix.128B|v32i32(v32i32,v32i32)|hvx-length128b,hvx-qfloat,hvxv81,v81
 V6_vsub_sf_sf_128B|hexagon.V6.vsub.sf.sf.128B|v32i32(v32i32,v32i32)|hvx-ieee-fp,hvx-length128b,hvxv68,v68
 V6_vsubb_128B|hexagon.V6.vsubb.128B|v32i32(v32i32,v32i32)|hvx-length128b,hvxv60,v60
 V6_vsubb_dv_128B|hexagon.V6.vsubb.dv.128B|v64i32(v64i32,v64i32)|hvx-length128b,hvxv60,v60
@@ -1437,5 +1486,16 @@ Y6_dmpoll|hexagon.Y6.dmpoll|i32()|v68
 Y6_dmresume|hexagon.Y6.dmresume|void(ptr)|v68
 Y6_dmstart|hexagon.Y6.dmstart|void(ptr)|v68
 Y6_dmwait|hexagon.Y6.dmwait|i32()|v68
+circ_ldb|hexagon.circ.ldb|ptr(ptr,ptr,i32,i32!)|
+circ_ldd|hexagon.circ.ldd|ptr(ptr,ptr,i32,i32!)|
+circ_ldh|hexagon.circ.ldh|ptr(ptr,ptr,i32,i32!)|
+circ_ldub|hexagon.circ.ldub|ptr(ptr,ptr,i32,i32!)|
+circ_lduh|hexagon.circ.lduh|ptr(ptr,ptr,i32,i32!)|
+circ_ldw|hexagon.circ.ldw|ptr(ptr,ptr,i32,i32!)|
+circ_stb|hexagon.circ.stb|ptr(ptr,i32,i32,i32!)|
+circ_std|hexagon.circ.std|ptr(ptr,i64,i32,i32!)|
+circ_sth|hexagon.circ.sth|ptr(ptr,i32,i32,i32!)|
+circ_sthhi|hexagon.circ.sthhi|ptr(ptr,i32,i32,i32!)|
+circ_stw|hexagon.circ.stw|ptr(ptr,i32,i32,i32!)|
 "
 }

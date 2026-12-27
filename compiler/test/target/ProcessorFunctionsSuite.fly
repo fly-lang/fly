@@ -52,7 +52,7 @@ suite ProcessorFunctionsSuite {
                 assert.assertTrue(rows > 0, 2)
                 total = total + rows
             }
-            assert.assertEqI(total, 15181, 3)
+            assert.assertEqI(total, 15248, 3)
         }
         case "an architecture with no functions has an empty table": {
             assert.assertStr(processorFunctions(Arch.SPARC), "", 4)

@@ -1936,4 +1936,48 @@ public void xsaves(const pointer a, const long b) nofail keeps
 public void xsaves64(const pointer a, const long b) nofail keeps
 public void xsetbv(const int a, const long b) nofail keeps
 public void xsusldtrk() nofail keeps
+public byte addcarryx_u32(const byte a, const int b, const int c, const pointer d) nofail keeps
+public byte addcarryx_u64(const byte a, const long b, const long c, const pointer d) nofail keeps
+public void directstore_u32(const pointer a, const int b) nofail keeps
+public void directstore_u64(const pointer a, const long b) nofail keeps
+public void emms() nofail keeps
 public bool has(const string a) nofail keeps
+public void invpcid(const int a, const pointer b) nofail keeps
+public void movdir64b(const pointer a, const pointer b) nofail keeps
+public void prefetchrs(const pointer a) nofail keeps
+public int rdfsbase32() nofail keeps
+public long rdfsbase64() nofail keeps
+public int rdgsbase32() nofail keeps
+public long rdgsbase64() nofail keeps
+public int rdpid() nofail keeps
+public int rdrand16_step(const pointer a) nofail keeps
+public int rdrand32_step(const pointer a) nofail keeps
+public int rdrand64_step(const pointer a) nofail keeps
+public long rdsspq(const long a) nofail keeps
+public short reduce_fadd_ph128(const short a, const x86.__m128h b) nofail keeps
+public short reduce_fadd_ph256(const short a, const x86.__m256h b) nofail keeps
+public short reduce_fadd_ph512(const short a, const x86.__m512h b) nofail keeps
+public short reduce_fmax_ph128(const x86.__m128h a) nofail keeps
+public short reduce_fmax_ph256(const x86.__m256h a) nofail keeps
+public short reduce_fmax_ph512(const x86.__m512h a) nofail keeps
+public short reduce_fmin_ph128(const x86.__m128h a) nofail keeps
+public short reduce_fmin_ph256(const x86.__m256h a) nofail keeps
+public short reduce_fmin_ph512(const x86.__m512h a) nofail keeps
+public short reduce_fmul_ph128(const short a, const x86.__m128h b) nofail keeps
+public short reduce_fmul_ph256(const short a, const x86.__m256h b) nofail keeps
+public short reduce_fmul_ph512(const short a, const x86.__m512h b) nofail keeps
+public x86.__m128bh selectsbf_128(const byte a, const x86.__m128bh b, const x86.__m128bh c) nofail keeps
+public void serialize() nofail keeps
+public byte subborrow_u32(const byte a, const int b, const int c, const pointer d) nofail keeps
+public byte subborrow_u64(const byte a, const long b, const long c, const pointer d) nofail keeps
+public x86.__m128 vbcstnebf162ps128(const pointer a) nofail keeps
+public x86.__m256 vbcstnebf162ps256(const pointer a) nofail keeps
+public x86.__m128 vbcstnesh2ps128(const pointer a) nofail keeps
+public x86.__m256 vbcstnesh2ps256(const pointer a) nofail keeps
+public void vzeroall() nofail keeps
+public void vzeroupper() nofail keeps
+public void wbnoinvd() nofail keeps
+public void wrfsbase32(const int a) nofail keeps
+public void wrfsbase64(const long a) nofail keeps
+public void wrgsbase32(const int a) nofail keeps
+public void wrgsbase64(const long a) nofail keeps

@@ -298,6 +298,26 @@ public inline T vec_xl<T>(const long a0, const pointer a1) {
     return v
 }
 
+// vec_xld2<T> — `vec_xld2<vector_double>`: the C of IBM chooses it by the type of a pointer or of a
+// number.
+// T is one of vector_double, vector_float, vector_signed_char, vector_signed_int,
+// vector_signed_int128, vector_signed_long_long, vector_signed_short, vector_unsigned_char,
+// vector_unsigned_int, vector_unsigned_int128, vector_unsigned_long_long, vector_unsigned_short.
+public inline T vec_xld2<T>(const long a0, const pointer a1) {
+    T v
+    return v
+}
+
+// vec_xlw4<T> — `vec_xlw4<vector_double>`: the C of IBM chooses it by the type of a pointer or of a
+// number.
+// T is one of vector_double, vector_float, vector_signed_char, vector_signed_int,
+// vector_signed_int128, vector_signed_long_long, vector_signed_short, vector_unsigned_char,
+// vector_unsigned_int, vector_unsigned_int128, vector_unsigned_long_long, vector_unsigned_short.
+public inline T vec_xlw4<T>(const long a0, const pointer a1) {
+    T v
+    return v
+}
+
 // vec_xl_zext<T> — `vec_xl_zext<byte>`: the C of IBM chooses it by the type of a pointer or of a
 // number.
 // T is one of byte, uint, ulong, ushort.
@@ -3143,6 +3163,17 @@ public inline vector_unsigned_long_long vec_cfuge(const vector_unsigned_long_lon
     return fly.llvm.vec.as_v2u64(fly.llvm.powerpc.altivec_vcfuged(a0, a1))
 }
 
+public inline vector_unsigned_char vec_cipher_be(const vector_unsigned_char a0,
+        const vector_unsigned_char a1) {
+    return fly.llvm.vec.as_v16u8(fly.llvm.powerpc.crypto_vcipher(fly.llvm.vec.as_v2i64(a0), fly.llvm.vec.as_v2i64(a1)))
+}
+
+public inline vector_unsigned_char vec_cipherlast_be(const vector_unsigned_char a0,
+        const vector_unsigned_char a1) {
+    return fly.llvm.vec.as_v16u8(fly.llvm.powerpc.crypto_vcipherlast(fly.llvm.vec.as_v2i64(a0),
+            fly.llvm.vec.as_v2i64(a1)))
+}
+
 public inline vector_signed_char vec_clr_first(const vector_signed_char a0, const uint a1) {
     fly.llvm.powerpc.needs("isa-v31-instructions,mma,paired-vector-memops,power10-vector,prefix-instrs")
     return fly.llvm.powerpc.altivec_vclrrb(a0, a1)
@@ -3940,6 +3971,11 @@ public inline vector_double vec_doubleo(const vector_unsigned_int a0) {
     return fly.llvm.powerpc.vsx_xvcvuxwdp(a0)
 }
 
+public inline void vec_dss(const int a0) {
+    fly.llvm.vec.fixed(a0, "0-3")
+    fly.llvm.powerpc.altivec_dss(a0)
+}
+
 public inline void vec_dssall() {
     fly.llvm.powerpc.altivec_dssall()
 }
@@ -4104,6 +4140,13 @@ public inline ulong vec_extract(const vector_unsigned_long_long a0, const int a1
 
 public inline ushort vec_extract(const vector_unsigned_short a0, const int a1) {
     return fly.llvm.vec.get_v8u16(a0, fly.llvm.vec.and_i32(a1, 7))
+}
+
+public inline vector_unsigned_long_long vec_extract4b(const vector_unsigned_char a0, const int a1) {
+    fly.llvm.vec.fixed(a1)
+    vector_signed_long_long v0 = fly.llvm.powerpc.vsx_xxextractuw(fly.llvm.vec.as_v2i64(a0),
+            12 - (a1 < 0 ? 0 : (a1 > 12 ? 12 : a1)))
+    return fly.llvm.vec.as_v2u64(fly.llvm.vec.shuffle_v2i64_v2i64(v0, v0, {1, 0}))
 }
 
 public inline vector_unsigned_long_long vec_extract_exp(const vector_double a0) {
@@ -4504,6 +4547,10 @@ public inline vector_float vec_floor(const vector_float a0) {
     return fly.llvm.powerpc.floor_v4f32(a0)
 }
 
+public inline vector_unsigned_char vec_gb(const vector_unsigned_char a0) {
+    return fly.llvm.vec.as_v16u8(fly.llvm.powerpc.altivec_vgbbd(a0))
+}
+
 public inline vector_signed_long_long vec_gbb(const vector_signed_long_long a0) {
     return fly.llvm.vec.as_v2i64(fly.llvm.powerpc.altivec_vgbbd(fly.llvm.vec.as_v16i8(a0)))
 }
@@ -4621,6 +4668,22 @@ public inline vector_bool_short vec_insert(const ushort a0, const vector_bool_sh
 
 public inline vector_unsigned_short vec_insert(const ushort a0, const vector_unsigned_short a1, const int a2) {
     return fly.llvm.vec.put_v8u16(a1, fly.llvm.vec.and_i32(a2, 7), a0)
+}
+
+public inline vector_unsigned_char vec_insert4b(const vector_signed_int a0, const vector_unsigned_char a1,
+        const int a2) {
+    fly.llvm.vec.fixed(a2)
+    return fly.llvm.vec.as_v16u8(fly.llvm.powerpc.vsx_xxinsertw(fly.llvm.vec.shuffle_v4i32_v4i32(fly.llvm.vec.as_v4i32(
+            a1), fly.llvm.vec.as_v4i32(a1), {2, 3, 0, 1}), fly.llvm.vec.as_v2i64(a0),
+            12 - (a2 < 0 ? 0 : (a2 > 12 ? 12 : a2))))
+}
+
+public inline vector_unsigned_char vec_insert4b(const vector_unsigned_int a0, const vector_unsigned_char a1,
+        const int a2) {
+    fly.llvm.vec.fixed(a2)
+    return fly.llvm.vec.as_v16u8(fly.llvm.powerpc.vsx_xxinsertw(fly.llvm.vec.shuffle_v4i32_v4i32(fly.llvm.vec.as_v4i32(
+            a1), fly.llvm.vec.as_v4i32(a1), {2, 3, 0, 1}), fly.llvm.vec.as_v2i64(a0),
+            12 - (a2 < 0 ? 0 : (a2 > 12 ? 12 : a2))))
 }
 
 public inline vector_double vec_insert_exp(const vector_double a0, const vector_unsigned_long_long a1) {
@@ -6404,6 +6467,17 @@ public inline vector_unsigned_short vec_nand(const vector_unsigned_short a0, con
     return fly.llvm.vec.not_v8u16(fly.llvm.vec.and_v8u16(a0, a1))
 }
 
+public inline vector_unsigned_char vec_ncipher_be(const vector_unsigned_char a0,
+        const vector_unsigned_char a1) {
+    return fly.llvm.vec.as_v16u8(fly.llvm.powerpc.crypto_vncipher(fly.llvm.vec.as_v2i64(a0), fly.llvm.vec.as_v2i64(a1)))
+}
+
+public inline vector_unsigned_char vec_ncipherlast_be(const vector_unsigned_char a0,
+        const vector_unsigned_char a1) {
+    return fly.llvm.vec.as_v16u8(fly.llvm.powerpc.crypto_vncipherlast(fly.llvm.vec.as_v2i64(a0),
+            fly.llvm.vec.as_v2i64(a1)))
+}
+
 public inline vector_double vec_nearbyint(const vector_double a0) {
     return fly.llvm.powerpc.round_v2f64(a0)
 }
@@ -7147,6 +7221,25 @@ public inline vector_unsigned_long_long vec_pext(const vector_unsigned_long_long
     return fly.llvm.vec.as_v2u64(fly.llvm.powerpc.altivec_vpextd(a0, a1))
 }
 
+public inline vector_unsigned_char vec_pmsum_be(const vector_unsigned_char a0,
+        const vector_unsigned_char a1) {
+    return fly.llvm.vec.as_v16u8(fly.llvm.powerpc.crypto_vpmsumb(a0, a1))
+}
+
+public inline vector_unsigned_int vec_pmsum_be(const vector_unsigned_int a0, const vector_unsigned_int a1) {
+    return fly.llvm.vec.as_v4u32(fly.llvm.powerpc.crypto_vpmsumw(a0, a1))
+}
+
+public inline vector_unsigned_long_long vec_pmsum_be(const vector_unsigned_long_long a0,
+        const vector_unsigned_long_long a1) {
+    return fly.llvm.vec.as_v2u64(fly.llvm.powerpc.crypto_vpmsumd(a0, a1))
+}
+
+public inline vector_unsigned_short vec_pmsum_be(const vector_unsigned_short a0,
+        const vector_unsigned_short a1) {
+    return fly.llvm.vec.as_v8u16(fly.llvm.powerpc.crypto_vpmsumh(a0, a1))
+}
+
 public inline vector_unsigned_char vec_popcnt(const vector_signed_char a0) {
     return fly.llvm.vec.as_v16u8(fly.llvm.powerpc.ctpop_v16i8(a0))
 }
@@ -7649,6 +7742,10 @@ public inline vector_double vec_rsqrte(const vector_double a0) {
 
 public inline vector_float vec_rsqrte(const vector_float a0) {
     return fly.llvm.powerpc.vsx_xvrsqrtesp(a0)
+}
+
+public inline vector_unsigned_char vec_sbox_be(const vector_unsigned_char a0) {
+    return fly.llvm.vec.as_v16u8(fly.llvm.powerpc.crypto_vsbox(fly.llvm.vec.as_v2i64(a0)))
 }
 
 public inline vector_bool_char vec_sel(const vector_bool_char a0, const vector_bool_char a1,
@@ -11291,6 +11388,43 @@ public inline vector_float vec_vcfsx(const vector_signed_int a0, const int a1) {
     return fly.llvm.powerpc.altivec_vcfsx(a0, a1)
 }
 
+public inline vector_float vec_vcfux(const vector_unsigned_int a0, const int a1) {
+    fly.llvm.vec.fixed(a1, "0-31")
+    return fly.llvm.powerpc.altivec_vcfux(a0, a1)
+}
+
+public inline vector_signed_char vec_vclz(const vector_signed_char a0) {
+    return fly.llvm.powerpc.ctlz_v16i8(a0, false)
+}
+
+public inline vector_signed_int vec_vclz(const vector_signed_int a0) {
+    return fly.llvm.powerpc.ctlz_v4i32(a0, false)
+}
+
+public inline vector_signed_long_long vec_vclz(const vector_signed_long_long a0) {
+    return fly.llvm.powerpc.ctlz_v2i64(a0, false)
+}
+
+public inline vector_signed_short vec_vclz(const vector_signed_short a0) {
+    return fly.llvm.powerpc.ctlz_v8i16(a0, false)
+}
+
+public inline vector_unsigned_char vec_vclz(const vector_unsigned_char a0) {
+    return fly.llvm.vec.as_v16u8(fly.llvm.powerpc.ctlz_v16i8(a0, false))
+}
+
+public inline vector_unsigned_int vec_vclz(const vector_unsigned_int a0) {
+    return fly.llvm.vec.as_v4u32(fly.llvm.powerpc.ctlz_v4i32(a0, false))
+}
+
+public inline vector_unsigned_long_long vec_vclz(const vector_unsigned_long_long a0) {
+    return fly.llvm.vec.as_v2u64(fly.llvm.powerpc.ctlz_v2i64(a0, false))
+}
+
+public inline vector_unsigned_short vec_vclz(const vector_unsigned_short a0) {
+    return fly.llvm.vec.as_v8u16(fly.llvm.powerpc.ctlz_v8i16(a0, false))
+}
+
 public inline vector_signed_int vec_vcmpbfp(const vector_float a0, const vector_float a1) {
     return fly.llvm.powerpc.altivec_vcmpbfp(a0, a1)
 }
@@ -11325,6 +11459,16 @@ public inline vector_bool_short vec_vcmpgtuh(const vector_unsigned_short a0, con
 
 public inline vector_bool_int vec_vcmpgtuw(const vector_unsigned_int a0, const vector_unsigned_int a1) {
     return fly.llvm.vec.as_v4m32(fly.llvm.powerpc.altivec_vcmpgtuw(a0, a1))
+}
+
+public inline vector_signed_int vec_vctsxs(const vector_float a0, const int a1) {
+    fly.llvm.vec.fixed(a1, "0-31")
+    return fly.llvm.powerpc.altivec_vctsxs(a0, a1)
+}
+
+public inline vector_unsigned_int vec_vctuxs(const vector_float a0, const int a1) {
+    fly.llvm.vec.fixed(a1, "0-31")
+    return fly.llvm.vec.as_v4u32(fly.llvm.powerpc.altivec_vctuxs(a0, a1))
 }
 
 public inline vector_float vec_vexptefp(const vector_float a0) {
@@ -13588,6 +13732,54 @@ public inline vector_unsigned_int128 vec_xl_zext_ushort(const long a0, const poi
             a0, 2))))
 }
 
+public inline vector_double vec_xld2_vector_double(const long a0, const pointer a1) {
+    return fly.llvm.vec.load_v2f64(a1 + a0)
+}
+
+public inline vector_float vec_xld2_vector_float(const long a0, const pointer a1) {
+    return fly.llvm.vec.load_v4f32(a1 + a0)
+}
+
+public inline vector_signed_char vec_xld2_vector_signed_char(const long a0, const pointer a1) {
+    return fly.llvm.vec.load_v16i8(a1 + a0)
+}
+
+public inline vector_signed_int vec_xld2_vector_signed_int(const long a0, const pointer a1) {
+    return fly.llvm.vec.load_v4i32(a1 + a0)
+}
+
+public inline vector_signed_int128 vec_xld2_vector_signed_int128(const long a0, const pointer a1) {
+    return fly.llvm.vec.load_v1i128(a1 + a0)
+}
+
+public inline vector_signed_long_long vec_xld2_vector_signed_long_long(const long a0, const pointer a1) {
+    return fly.llvm.vec.load_v2i64(a1 + a0)
+}
+
+public inline vector_signed_short vec_xld2_vector_signed_short(const long a0, const pointer a1) {
+    return fly.llvm.vec.load_v8i16(a1 + a0)
+}
+
+public inline vector_unsigned_char vec_xld2_vector_unsigned_char(const long a0, const pointer a1) {
+    return fly.llvm.vec.load_v16u8(a1 + a0)
+}
+
+public inline vector_unsigned_int vec_xld2_vector_unsigned_int(const long a0, const pointer a1) {
+    return fly.llvm.vec.load_v4u32(a1 + a0)
+}
+
+public inline vector_unsigned_int128 vec_xld2_vector_unsigned_int128(const long a0, const pointer a1) {
+    return fly.llvm.vec.load_v1u128(a1 + a0)
+}
+
+public inline vector_unsigned_long_long vec_xld2_vector_unsigned_long_long(const long a0, const pointer a1) {
+    return fly.llvm.vec.load_v2u64(a1 + a0)
+}
+
+public inline vector_unsigned_short vec_xld2_vector_unsigned_short(const long a0, const pointer a1) {
+    return fly.llvm.vec.load_v8u16(a1 + a0)
+}
+
 public inline vector_double vec_xlds_vector_double(const long a0, const pointer a1) {
     return fly.llvm.vec.shuffle_v2f64_v2f64(fly.llvm.vec.first_v2f64(fly.llvm.vec.load_double(a1 + a0)),
             fly.llvm.vec.first_v2f64(fly.llvm.vec.load_double(a1 + a0)), {0, 0})
@@ -13601,6 +13793,54 @@ public inline vector_signed_long_long vec_xlds_vector_signed_long_long(const lon
 public inline vector_unsigned_long_long vec_xlds_vector_unsigned_long_long(const long a0, const pointer a1) {
     return fly.llvm.vec.as_v2u64(fly.llvm.vec.shuffle_v2i64_v2i64(fly.llvm.vec.first_v2i64(fly.llvm.vec.load_long(
             a1 + a0)), fly.llvm.vec.first_v2i64(fly.llvm.vec.load_long(a1 + a0)), {0, 0}))
+}
+
+public inline vector_double vec_xlw4_vector_double(const long a0, const pointer a1) {
+    return fly.llvm.vec.load_v2f64(a1 + a0)
+}
+
+public inline vector_float vec_xlw4_vector_float(const long a0, const pointer a1) {
+    return fly.llvm.vec.load_v4f32(a1 + a0)
+}
+
+public inline vector_signed_char vec_xlw4_vector_signed_char(const long a0, const pointer a1) {
+    return fly.llvm.vec.load_v16i8(a1 + a0)
+}
+
+public inline vector_signed_int vec_xlw4_vector_signed_int(const long a0, const pointer a1) {
+    return fly.llvm.vec.load_v4i32(a1 + a0)
+}
+
+public inline vector_signed_int128 vec_xlw4_vector_signed_int128(const long a0, const pointer a1) {
+    return fly.llvm.vec.load_v1i128(a1 + a0)
+}
+
+public inline vector_signed_long_long vec_xlw4_vector_signed_long_long(const long a0, const pointer a1) {
+    return fly.llvm.vec.load_v2i64(a1 + a0)
+}
+
+public inline vector_signed_short vec_xlw4_vector_signed_short(const long a0, const pointer a1) {
+    return fly.llvm.vec.load_v8i16(a1 + a0)
+}
+
+public inline vector_unsigned_char vec_xlw4_vector_unsigned_char(const long a0, const pointer a1) {
+    return fly.llvm.vec.load_v16u8(a1 + a0)
+}
+
+public inline vector_unsigned_int vec_xlw4_vector_unsigned_int(const long a0, const pointer a1) {
+    return fly.llvm.vec.load_v4u32(a1 + a0)
+}
+
+public inline vector_unsigned_int128 vec_xlw4_vector_unsigned_int128(const long a0, const pointer a1) {
+    return fly.llvm.vec.load_v1u128(a1 + a0)
+}
+
+public inline vector_unsigned_long_long vec_xlw4_vector_unsigned_long_long(const long a0, const pointer a1) {
+    return fly.llvm.vec.load_v2u64(a1 + a0)
+}
+
+public inline vector_unsigned_short vec_xlw4_vector_unsigned_short(const long a0, const pointer a1) {
+    return fly.llvm.vec.load_v8u16(a1 + a0)
 }
 
 public inline vector_bool_char vec_xor(const vector_bool_char a0, const vector_bool_char a1) {
@@ -13956,4 +14196,307 @@ public inline void vec_xst_trunc_ulong(const vector_unsigned_int128 a0, const lo
 public inline void vec_xst_trunc_ushort(const vector_unsigned_int128 a0, const long a1, const pointer a2) {
     fly.llvm.powerpc.needs("isa-v31-instructions,mma,paired-vector-memops,power10-vector,prefix-instrs")
     fly.llvm.vec.store_short(a2 + fly.llvm.vec.mul_i64(a1, 2), fly.llvm.vec.get_v8i16(fly.llvm.vec.as_v8i16(a0), 0))
+}
+
+public inline void vec_xstd2(const vector_double a0, const long a1, const pointer a2) {
+    fly.llvm.vec.store_v2f64(a2 + a1, a0)
+}
+
+public inline void vec_xstd2(const vector_float a0, const long a1, const pointer a2) {
+    fly.llvm.vec.store_v4f32(a2 + a1, a0)
+}
+
+public inline void vec_xstd2(const vector_signed_char a0, const long a1, const pointer a2) {
+    fly.llvm.vec.store_v16i8(a2 + a1, a0)
+}
+
+public inline void vec_xstd2(const vector_signed_int a0, const long a1, const pointer a2) {
+    fly.llvm.vec.store_v4i32(a2 + a1, a0)
+}
+
+public inline void vec_xstd2(const vector_signed_int128 a0, const long a1, const pointer a2) {
+    fly.llvm.vec.store_v1i128(a2 + a1, a0)
+}
+
+public inline void vec_xstd2(const vector_signed_long_long a0, const long a1, const pointer a2) {
+    fly.llvm.vec.store_v2i64(a2 + a1, a0)
+}
+
+public inline void vec_xstd2(const vector_signed_short a0, const long a1, const pointer a2) {
+    fly.llvm.vec.store_v8i16(a2 + a1, a0)
+}
+
+public inline void vec_xstd2(const vector_unsigned_char a0, const long a1, const pointer a2) {
+    fly.llvm.vec.store_v16u8(a2 + a1, a0)
+}
+
+public inline void vec_xstd2(const vector_unsigned_int a0, const long a1, const pointer a2) {
+    fly.llvm.vec.store_v4u32(a2 + a1, a0)
+}
+
+public inline void vec_xstd2(const vector_unsigned_int128 a0, const long a1, const pointer a2) {
+    fly.llvm.vec.store_v1u128(a2 + a1, a0)
+}
+
+public inline void vec_xstd2(const vector_unsigned_long_long a0, const long a1, const pointer a2) {
+    fly.llvm.vec.store_v2u64(a2 + a1, a0)
+}
+
+public inline void vec_xstd2(const vector_unsigned_short a0, const long a1, const pointer a2) {
+    fly.llvm.vec.store_v8u16(a2 + a1, a0)
+}
+
+public inline void vec_xstw4(const vector_double a0, const long a1, const pointer a2) {
+    fly.llvm.vec.store_v2f64(a2 + a1, a0)
+}
+
+public inline void vec_xstw4(const vector_float a0, const long a1, const pointer a2) {
+    fly.llvm.vec.store_v4f32(a2 + a1, a0)
+}
+
+public inline void vec_xstw4(const vector_signed_char a0, const long a1, const pointer a2) {
+    fly.llvm.vec.store_v16i8(a2 + a1, a0)
+}
+
+public inline void vec_xstw4(const vector_signed_int a0, const long a1, const pointer a2) {
+    fly.llvm.vec.store_v4i32(a2 + a1, a0)
+}
+
+public inline void vec_xstw4(const vector_signed_int128 a0, const long a1, const pointer a2) {
+    fly.llvm.vec.store_v1i128(a2 + a1, a0)
+}
+
+public inline void vec_xstw4(const vector_signed_long_long a0, const long a1, const pointer a2) {
+    fly.llvm.vec.store_v2i64(a2 + a1, a0)
+}
+
+public inline void vec_xstw4(const vector_signed_short a0, const long a1, const pointer a2) {
+    fly.llvm.vec.store_v8i16(a2 + a1, a0)
+}
+
+public inline void vec_xstw4(const vector_unsigned_char a0, const long a1, const pointer a2) {
+    fly.llvm.vec.store_v16u8(a2 + a1, a0)
+}
+
+public inline void vec_xstw4(const vector_unsigned_int a0, const long a1, const pointer a2) {
+    fly.llvm.vec.store_v4u32(a2 + a1, a0)
+}
+
+public inline void vec_xstw4(const vector_unsigned_int128 a0, const long a1, const pointer a2) {
+    fly.llvm.vec.store_v1u128(a2 + a1, a0)
+}
+
+public inline void vec_xstw4(const vector_unsigned_long_long a0, const long a1, const pointer a2) {
+    fly.llvm.vec.store_v2u64(a2 + a1, a0)
+}
+
+public inline void vec_xstw4(const vector_unsigned_short a0, const long a1, const pointer a2) {
+    fly.llvm.vec.store_v8u16(a2 + a1, a0)
+}
+
+public inline vector_bool_char vec_xxpermdi(const vector_bool_char a0, const vector_bool_char a1, const int a2) {
+    fly.llvm.vec.fixed(a2)
+    return fly.llvm.vec.as_v16m8(fly.llvm.vec.shuffle_v2i64_v2i64(fly.llvm.vec.as_v2i64(a0),
+            fly.llvm.vec.as_v2i64(a1), {(a2 >> 1) & 1, (a2 & 1) + 2}))
+}
+
+public inline vector_bool_int vec_xxpermdi(const vector_bool_int a0, const vector_bool_int a1, const int a2) {
+    fly.llvm.vec.fixed(a2)
+    return fly.llvm.vec.as_v4m32(fly.llvm.vec.shuffle_v2i64_v2i64(fly.llvm.vec.as_v2i64(a0),
+            fly.llvm.vec.as_v2i64(a1), {(a2 >> 1) & 1, (a2 & 1) + 2}))
+}
+
+public inline vector_bool_long_long vec_xxpermdi(const vector_bool_long_long a0, const vector_bool_long_long a1,
+        const int a2) {
+    fly.llvm.vec.fixed(a2)
+    return fly.llvm.vec.as_v2m64(fly.llvm.vec.shuffle_v2i64_v2i64(fly.llvm.vec.as_v2i64(a0),
+            fly.llvm.vec.as_v2i64(a1), {(a2 >> 1) & 1, (a2 & 1) + 2}))
+}
+
+public inline vector_bool_short vec_xxpermdi(const vector_bool_short a0, const vector_bool_short a1, const int a2) {
+    fly.llvm.vec.fixed(a2)
+    return fly.llvm.vec.as_v8m16(fly.llvm.vec.shuffle_v2i64_v2i64(fly.llvm.vec.as_v2i64(a0),
+            fly.llvm.vec.as_v2i64(a1), {(a2 >> 1) & 1, (a2 & 1) + 2}))
+}
+
+public inline vector_double vec_xxpermdi(const vector_double a0, const vector_double a1, const int a2) {
+    fly.llvm.vec.fixed(a2)
+    return fly.llvm.vec.as_v2f64(fly.llvm.vec.shuffle_v2i64_v2i64(fly.llvm.vec.as_v2i64(a0),
+            fly.llvm.vec.as_v2i64(a1), {(a2 >> 1) & 1, (a2 & 1) + 2}))
+}
+
+public inline vector_float vec_xxpermdi(const vector_float a0, const vector_float a1, const int a2) {
+    fly.llvm.vec.fixed(a2)
+    return fly.llvm.vec.as_v4f32(fly.llvm.vec.shuffle_v2i64_v2i64(fly.llvm.vec.as_v2i64(a0),
+            fly.llvm.vec.as_v2i64(a1), {(a2 >> 1) & 1, (a2 & 1) + 2}))
+}
+
+public inline vector_pixel vec_xxpermdi(const vector_pixel a0, const vector_pixel a1, const int a2) {
+    fly.llvm.vec.fixed(a2)
+    return fly.llvm.vec.as_v8p16(fly.llvm.vec.shuffle_v2i64_v2i64(fly.llvm.vec.as_v2i64(a0),
+            fly.llvm.vec.as_v2i64(a1), {(a2 >> 1) & 1, (a2 & 1) + 2}))
+}
+
+public inline vector_signed_char vec_xxpermdi(const vector_signed_char a0, const vector_signed_char a1, const int a2) {
+    fly.llvm.vec.fixed(a2)
+    return fly.llvm.vec.as_v16i8(fly.llvm.vec.shuffle_v2i64_v2i64(fly.llvm.vec.as_v2i64(a0),
+            fly.llvm.vec.as_v2i64(a1), {(a2 >> 1) & 1, (a2 & 1) + 2}))
+}
+
+public inline vector_signed_int vec_xxpermdi(const vector_signed_int a0, const vector_signed_int a1, const int a2) {
+    fly.llvm.vec.fixed(a2)
+    return fly.llvm.vec.as_v4i32(fly.llvm.vec.shuffle_v2i64_v2i64(fly.llvm.vec.as_v2i64(a0),
+            fly.llvm.vec.as_v2i64(a1), {(a2 >> 1) & 1, (a2 & 1) + 2}))
+}
+
+public inline vector_signed_long_long vec_xxpermdi(const vector_signed_long_long a0, const vector_signed_long_long a1,
+        const int a2) {
+    fly.llvm.vec.fixed(a2)
+    return fly.llvm.vec.shuffle_v2i64_v2i64(a0, a1, {(a2 >> 1) & 1, (a2 & 1) + 2})
+}
+
+public inline vector_signed_short vec_xxpermdi(const vector_signed_short a0, const vector_signed_short a1,
+        const int a2) {
+    fly.llvm.vec.fixed(a2)
+    return fly.llvm.vec.as_v8i16(fly.llvm.vec.shuffle_v2i64_v2i64(fly.llvm.vec.as_v2i64(a0),
+            fly.llvm.vec.as_v2i64(a1), {(a2 >> 1) & 1, (a2 & 1) + 2}))
+}
+
+public inline vector_unsigned_char vec_xxpermdi(const vector_unsigned_char a0, const vector_unsigned_char a1,
+        const int a2) {
+    fly.llvm.vec.fixed(a2)
+    return fly.llvm.vec.as_v16u8(fly.llvm.vec.shuffle_v2i64_v2i64(fly.llvm.vec.as_v2i64(a0),
+            fly.llvm.vec.as_v2i64(a1), {(a2 >> 1) & 1, (a2 & 1) + 2}))
+}
+
+public inline vector_unsigned_int vec_xxpermdi(const vector_unsigned_int a0, const vector_unsigned_int a1,
+        const int a2) {
+    fly.llvm.vec.fixed(a2)
+    return fly.llvm.vec.as_v4u32(fly.llvm.vec.shuffle_v2i64_v2i64(fly.llvm.vec.as_v2i64(a0),
+            fly.llvm.vec.as_v2i64(a1), {(a2 >> 1) & 1, (a2 & 1) + 2}))
+}
+
+public inline vector_unsigned_long_long vec_xxpermdi(const vector_unsigned_long_long a0,
+        const vector_unsigned_long_long a1, const int a2) {
+    fly.llvm.vec.fixed(a2)
+    return fly.llvm.vec.as_v2u64(fly.llvm.vec.shuffle_v2i64_v2i64(fly.llvm.vec.as_v2i64(a0),
+            fly.llvm.vec.as_v2i64(a1), {(a2 >> 1) & 1, (a2 & 1) + 2}))
+}
+
+public inline vector_unsigned_short vec_xxpermdi(const vector_unsigned_short a0, const vector_unsigned_short a1,
+        const int a2) {
+    fly.llvm.vec.fixed(a2)
+    return fly.llvm.vec.as_v8u16(fly.llvm.vec.shuffle_v2i64_v2i64(fly.llvm.vec.as_v2i64(a0),
+            fly.llvm.vec.as_v2i64(a1), {(a2 >> 1) & 1, (a2 & 1) + 2}))
+}
+
+public inline vector_bool_char vec_xxsldwi(const vector_bool_char a0, const vector_bool_char a1, const int a2) {
+    fly.llvm.vec.fixed(a2)
+    return fly.llvm.vec.as_v16m8(fly.llvm.vec.shuffle_v4i32_v4i32(fly.llvm.vec.as_v4i32(a0),
+            fly.llvm.vec.as_v4i32(a1), {(8 - (a2 & 3)) & 7, (9 - (a2 & 3)) & 7, (10 - (a2 & 3)) & 7,
+            (11 - (a2 & 3)) & 7}))
+}
+
+public inline vector_bool_int vec_xxsldwi(const vector_bool_int a0, const vector_bool_int a1, const int a2) {
+    fly.llvm.vec.fixed(a2)
+    return fly.llvm.vec.as_v4m32(fly.llvm.vec.shuffle_v4i32_v4i32(fly.llvm.vec.as_v4i32(a0),
+            fly.llvm.vec.as_v4i32(a1), {(8 - (a2 & 3)) & 7, (9 - (a2 & 3)) & 7, (10 - (a2 & 3)) & 7,
+            (11 - (a2 & 3)) & 7}))
+}
+
+public inline vector_bool_long_long vec_xxsldwi(const vector_bool_long_long a0, const vector_bool_long_long a1,
+        const int a2) {
+    fly.llvm.vec.fixed(a2)
+    return fly.llvm.vec.as_v2m64(fly.llvm.vec.shuffle_v4i32_v4i32(fly.llvm.vec.as_v4i32(a0),
+            fly.llvm.vec.as_v4i32(a1), {(8 - (a2 & 3)) & 7, (9 - (a2 & 3)) & 7, (10 - (a2 & 3)) & 7,
+            (11 - (a2 & 3)) & 7}))
+}
+
+public inline vector_bool_short vec_xxsldwi(const vector_bool_short a0, const vector_bool_short a1, const int a2) {
+    fly.llvm.vec.fixed(a2)
+    return fly.llvm.vec.as_v8m16(fly.llvm.vec.shuffle_v4i32_v4i32(fly.llvm.vec.as_v4i32(a0),
+            fly.llvm.vec.as_v4i32(a1), {(8 - (a2 & 3)) & 7, (9 - (a2 & 3)) & 7, (10 - (a2 & 3)) & 7,
+            (11 - (a2 & 3)) & 7}))
+}
+
+public inline vector_double vec_xxsldwi(const vector_double a0, const vector_double a1, const int a2) {
+    fly.llvm.vec.fixed(a2)
+    return fly.llvm.vec.as_v2f64(fly.llvm.vec.shuffle_v4i32_v4i32(fly.llvm.vec.as_v4i32(a0),
+            fly.llvm.vec.as_v4i32(a1), {(8 - (a2 & 3)) & 7, (9 - (a2 & 3)) & 7, (10 - (a2 & 3)) & 7,
+            (11 - (a2 & 3)) & 7}))
+}
+
+public inline vector_float vec_xxsldwi(const vector_float a0, const vector_float a1, const int a2) {
+    fly.llvm.vec.fixed(a2)
+    return fly.llvm.vec.as_v4f32(fly.llvm.vec.shuffle_v4i32_v4i32(fly.llvm.vec.as_v4i32(a0),
+            fly.llvm.vec.as_v4i32(a1), {(8 - (a2 & 3)) & 7, (9 - (a2 & 3)) & 7, (10 - (a2 & 3)) & 7,
+            (11 - (a2 & 3)) & 7}))
+}
+
+public inline vector_pixel vec_xxsldwi(const vector_pixel a0, const vector_pixel a1, const int a2) {
+    fly.llvm.vec.fixed(a2)
+    return fly.llvm.vec.as_v8p16(fly.llvm.vec.shuffle_v4i32_v4i32(fly.llvm.vec.as_v4i32(a0),
+            fly.llvm.vec.as_v4i32(a1), {(8 - (a2 & 3)) & 7, (9 - (a2 & 3)) & 7, (10 - (a2 & 3)) & 7,
+            (11 - (a2 & 3)) & 7}))
+}
+
+public inline vector_signed_char vec_xxsldwi(const vector_signed_char a0, const vector_signed_char a1, const int a2) {
+    fly.llvm.vec.fixed(a2)
+    return fly.llvm.vec.as_v16i8(fly.llvm.vec.shuffle_v4i32_v4i32(fly.llvm.vec.as_v4i32(a0),
+            fly.llvm.vec.as_v4i32(a1), {(8 - (a2 & 3)) & 7, (9 - (a2 & 3)) & 7, (10 - (a2 & 3)) & 7,
+            (11 - (a2 & 3)) & 7}))
+}
+
+public inline vector_signed_int vec_xxsldwi(const vector_signed_int a0, const vector_signed_int a1, const int a2) {
+    fly.llvm.vec.fixed(a2)
+    return fly.llvm.vec.shuffle_v4i32_v4i32(a0, a1, {(8 - (a2 & 3)) & 7, (9 - (a2 & 3)) & 7, (10 - (a2 & 3)) & 7,
+            (11 - (a2 & 3)) & 7})
+}
+
+public inline vector_signed_long_long vec_xxsldwi(const vector_signed_long_long a0, const vector_signed_long_long a1,
+        const int a2) {
+    fly.llvm.vec.fixed(a2)
+    return fly.llvm.vec.as_v2i64(fly.llvm.vec.shuffle_v4i32_v4i32(fly.llvm.vec.as_v4i32(a0),
+            fly.llvm.vec.as_v4i32(a1), {(8 - (a2 & 3)) & 7, (9 - (a2 & 3)) & 7, (10 - (a2 & 3)) & 7,
+            (11 - (a2 & 3)) & 7}))
+}
+
+public inline vector_signed_short vec_xxsldwi(const vector_signed_short a0, const vector_signed_short a1,
+        const int a2) {
+    fly.llvm.vec.fixed(a2)
+    return fly.llvm.vec.as_v8i16(fly.llvm.vec.shuffle_v4i32_v4i32(fly.llvm.vec.as_v4i32(a0),
+            fly.llvm.vec.as_v4i32(a1), {(8 - (a2 & 3)) & 7, (9 - (a2 & 3)) & 7, (10 - (a2 & 3)) & 7,
+            (11 - (a2 & 3)) & 7}))
+}
+
+public inline vector_unsigned_char vec_xxsldwi(const vector_unsigned_char a0, const vector_unsigned_char a1,
+        const int a2) {
+    fly.llvm.vec.fixed(a2)
+    return fly.llvm.vec.as_v16u8(fly.llvm.vec.shuffle_v4i32_v4i32(fly.llvm.vec.as_v4i32(a0),
+            fly.llvm.vec.as_v4i32(a1), {(8 - (a2 & 3)) & 7, (9 - (a2 & 3)) & 7, (10 - (a2 & 3)) & 7,
+            (11 - (a2 & 3)) & 7}))
+}
+
+public inline vector_unsigned_int vec_xxsldwi(const vector_unsigned_int a0, const vector_unsigned_int a1,
+        const int a2) {
+    fly.llvm.vec.fixed(a2)
+    return fly.llvm.vec.as_v4u32(fly.llvm.vec.shuffle_v4i32_v4i32(fly.llvm.vec.as_v4i32(a0),
+            fly.llvm.vec.as_v4i32(a1), {(8 - (a2 & 3)) & 7, (9 - (a2 & 3)) & 7, (10 - (a2 & 3)) & 7,
+            (11 - (a2 & 3)) & 7}))
+}
+
+public inline vector_unsigned_long_long vec_xxsldwi(const vector_unsigned_long_long a0,
+        const vector_unsigned_long_long a1, const int a2) {
+    fly.llvm.vec.fixed(a2)
+    return fly.llvm.vec.as_v2u64(fly.llvm.vec.shuffle_v4i32_v4i32(fly.llvm.vec.as_v4i32(a0),
+            fly.llvm.vec.as_v4i32(a1), {(8 - (a2 & 3)) & 7, (9 - (a2 & 3)) & 7, (10 - (a2 & 3)) & 7,
+            (11 - (a2 & 3)) & 7}))
+}
+
+public inline vector_unsigned_short vec_xxsldwi(const vector_unsigned_short a0, const vector_unsigned_short a1,
+        const int a2) {
+    fly.llvm.vec.fixed(a2)
+    return fly.llvm.vec.as_v8u16(fly.llvm.vec.shuffle_v4i32_v4i32(fly.llvm.vec.as_v4i32(a0),
+            fly.llvm.vec.as_v4i32(a1), {(8 - (a2 & 3)) & 7, (9 - (a2 & 3)) & 7, (10 - (a2 & 3)) & 7,
+            (11 - (a2 & 3)) & 7}))
 }

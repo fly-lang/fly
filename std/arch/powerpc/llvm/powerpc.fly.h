@@ -393,6 +393,7 @@ public powerpc.vector_signed_int vsx_xvxsigsp(const powerpc.vector_float a) nofa
 public powerpc.vector_signed_int vsx_xxblendvw(const powerpc.vector_signed_int a, const powerpc.vector_signed_int b, const powerpc.vector_unsigned_int c) nofail keeps
 public powerpc.vector_signed_int vsx_xxblendvw(const powerpc.vector_unsigned_int a, const powerpc.vector_unsigned_int b, const powerpc.vector_unsigned_int c) nofail keeps
 public powerpc.vector_signed_int vsx_xxgenpcvwm(const powerpc.vector_unsigned_int a, const int b) nofail keeps
+public powerpc.vector_signed_int vsx_xxinsertw(const powerpc.vector_signed_int a, const powerpc.vector_signed_long_long b, const int c) nofail keeps
 public powerpc.vector_signed_int vsx_xxleqv(const powerpc.vector_bool_int a, const powerpc.vector_bool_int b) nofail keeps
 public powerpc.vector_signed_int vsx_xxleqv(const powerpc.vector_signed_int a, const powerpc.vector_signed_int b) nofail keeps
 public powerpc.vector_signed_int vsx_xxleqv(const powerpc.vector_unsigned_int a, const powerpc.vector_unsigned_int b) nofail keeps
@@ -516,6 +517,7 @@ public powerpc.vector_signed_long_long vsx_xxblendvd(const powerpc.vector_signed
 public powerpc.vector_signed_long_long vsx_xxblendvd(const powerpc.vector_unsigned_long_long a, const powerpc.vector_unsigned_long_long b, const powerpc.vector_unsigned_long_long c) nofail keeps
 public powerpc.vector_signed_long_long vsx_xxeval(const powerpc.vector_signed_long_long a, const powerpc.vector_signed_long_long b, const powerpc.vector_signed_long_long c, const int d) nofail keeps
 public powerpc.vector_signed_long_long vsx_xxeval(const powerpc.vector_unsigned_long_long a, const powerpc.vector_unsigned_long_long b, const powerpc.vector_unsigned_long_long c, const int d) nofail keeps
+public powerpc.vector_signed_long_long vsx_xxextractuw(const powerpc.vector_signed_long_long a, const int b) nofail keeps
 public powerpc.vector_signed_long_long vsx_xxgenpcvdm(const powerpc.vector_unsigned_long_long a, const int b) nofail keeps
 public powerpc.vector_signed_short altivec_lvehx(const pointer a) nofail keeps
 public powerpc.vector_signed_short altivec_mfvscr() nofail keeps
@@ -595,6 +597,7 @@ public powerpc.vector_signed_short cttz_v8i16(const powerpc.vector_unsigned_shor
 public powerpc.vector_signed_short vsx_xxblendvh(const powerpc.vector_signed_short a, const powerpc.vector_signed_short b, const powerpc.vector_unsigned_short c) nofail keeps
 public powerpc.vector_signed_short vsx_xxblendvh(const powerpc.vector_unsigned_short a, const powerpc.vector_unsigned_short b, const powerpc.vector_unsigned_short c) nofail keeps
 public powerpc.vector_signed_short vsx_xxgenpcvhm(const powerpc.vector_unsigned_short a, const int b) nofail keeps
+public void altivec_dss(const int a) nofail keeps
 public void altivec_dssall() nofail keeps
 public void altivec_dst(const pointer a, const int b, const int c) nofail keeps
 public void altivec_dstst(const pointer a, const int b, const int c) nofail keeps

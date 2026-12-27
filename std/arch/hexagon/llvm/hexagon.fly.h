@@ -40,6 +40,7 @@ public float F2_sfmin(const float a, const float b) nofail keeps
 public float F2_sfmpy(const float a, const float b) nofail keeps
 public float F2_sfsub(const float a, const float b) nofail keeps
 public hexagon.HVX_Vector V6_get_qfext_128B(const hexagon.HVX_Vector a, const int b) nofail keeps
+public hexagon.HVX_Vector V6_get_qfext_oracc_128B(const hexagon.HVX_Vector a, const hexagon.HVX_Vector b, const int c) nofail keeps
 public hexagon.HVX_Vector V6_hi_128B(const hexagon.HVX_VectorPair a) nofail keeps
 public hexagon.HVX_Vector V6_lo_128B(const hexagon.HVX_VectorPair a) nofail keeps
 public hexagon.HVX_Vector V6_lvsplatb_128B(const int a) nofail keeps
@@ -90,6 +91,7 @@ public hexagon.HVX_Vector V6_vaddw_128B(const hexagon.HVX_Vector a, const hexago
 public hexagon.HVX_Vector V6_vaddwnq_128B(const hexagon.HVX_VectorPred a, const hexagon.HVX_Vector b, const hexagon.HVX_Vector c) nofail keeps
 public hexagon.HVX_Vector V6_vaddwq_128B(const hexagon.HVX_VectorPred a, const hexagon.HVX_Vector b, const hexagon.HVX_Vector c) nofail keeps
 public hexagon.HVX_Vector V6_vaddwsat_128B(const hexagon.HVX_Vector a, const hexagon.HVX_Vector b) nofail keeps
+public hexagon.HVX_Vector V6_valign4_128B(const hexagon.HVX_Vector a, const hexagon.HVX_Vector b, const int c) nofail keeps
 public hexagon.HVX_Vector V6_valignb_128B(const hexagon.HVX_Vector a, const hexagon.HVX_Vector b, const int c) nofail keeps
 public hexagon.HVX_Vector V6_valignbi_128B(const hexagon.HVX_Vector a, const hexagon.HVX_Vector b, const int c) nofail keeps
 public hexagon.HVX_Vector V6_vand_128B(const hexagon.HVX_Vector a, const hexagon.HVX_Vector b) nofail keeps
@@ -158,7 +160,11 @@ public hexagon.HVX_Vector V6_vconv_qf32_sf_128B(const hexagon.HVX_Vector a) nofa
 public hexagon.HVX_Vector V6_vconv_sf_qf32_128B(const hexagon.HVX_Vector a) nofail keeps
 public hexagon.HVX_Vector V6_vconv_sf_w_128B(const hexagon.HVX_Vector a) nofail keeps
 public hexagon.HVX_Vector V6_vconv_w_sf_128B(const hexagon.HVX_Vector a) nofail keeps
+public hexagon.HVX_Vector V6_vcvt2_b_hf_128B(const hexagon.HVX_Vector a, const hexagon.HVX_Vector b) nofail keeps
+public hexagon.HVX_Vector V6_vcvt2_ub_hf_128B(const hexagon.HVX_Vector a, const hexagon.HVX_Vector b) nofail keeps
 public hexagon.HVX_Vector V6_vcvt_b_hf_128B(const hexagon.HVX_Vector a, const hexagon.HVX_Vector b) nofail keeps
+public hexagon.HVX_Vector V6_vcvt_bf_sf_128B(const hexagon.HVX_Vector a, const hexagon.HVX_Vector b) nofail keeps
+public hexagon.HVX_Vector V6_vcvt_f8_hf_128B(const hexagon.HVX_Vector a, const hexagon.HVX_Vector b) nofail keeps
 public hexagon.HVX_Vector V6_vcvt_h_hf_128B(const hexagon.HVX_Vector a) nofail keeps
 public hexagon.HVX_Vector V6_vcvt_hf_h_128B(const hexagon.HVX_Vector a) nofail keeps
 public hexagon.HVX_Vector V6_vcvt_hf_sf_128B(const hexagon.HVX_Vector a, const hexagon.HVX_Vector b) nofail keeps
@@ -213,6 +219,7 @@ public hexagon.HVX_Vector V6_vlutvvb_nm_128B(const hexagon.HVX_Vector a, const h
 public hexagon.HVX_Vector V6_vlutvvb_oracc_128B(const hexagon.HVX_Vector a, const hexagon.HVX_Vector b, const hexagon.HVX_Vector c, const int d) nofail keeps
 public hexagon.HVX_Vector V6_vlutvvb_oracci_128B(const hexagon.HVX_Vector a, const hexagon.HVX_Vector b, const hexagon.HVX_Vector c, const int d) nofail keeps
 public hexagon.HVX_Vector V6_vlutvvbi_128B(const hexagon.HVX_Vector a, const hexagon.HVX_Vector b, const int c) nofail keeps
+public hexagon.HVX_Vector V6_vmax_bf_128B(const hexagon.HVX_Vector a, const hexagon.HVX_Vector b) nofail keeps
 public hexagon.HVX_Vector V6_vmax_hf_128B(const hexagon.HVX_Vector a, const hexagon.HVX_Vector b) nofail keeps
 public hexagon.HVX_Vector V6_vmax_sf_128B(const hexagon.HVX_Vector a, const hexagon.HVX_Vector b) nofail keeps
 public hexagon.HVX_Vector V6_vmaxb_128B(const hexagon.HVX_Vector a, const hexagon.HVX_Vector b) nofail keeps
@@ -220,6 +227,8 @@ public hexagon.HVX_Vector V6_vmaxh_128B(const hexagon.HVX_Vector a, const hexago
 public hexagon.HVX_Vector V6_vmaxub_128B(const hexagon.HVX_Vector a, const hexagon.HVX_Vector b) nofail keeps
 public hexagon.HVX_Vector V6_vmaxuh_128B(const hexagon.HVX_Vector a, const hexagon.HVX_Vector b) nofail keeps
 public hexagon.HVX_Vector V6_vmaxw_128B(const hexagon.HVX_Vector a, const hexagon.HVX_Vector b) nofail keeps
+public hexagon.HVX_Vector V6_vmerge_qf_128B(const hexagon.HVX_Vector a, const hexagon.HVX_Vector b) nofail keeps
+public hexagon.HVX_Vector V6_vmin_bf_128B(const hexagon.HVX_Vector a, const hexagon.HVX_Vector b) nofail keeps
 public hexagon.HVX_Vector V6_vmin_hf_128B(const hexagon.HVX_Vector a, const hexagon.HVX_Vector b) nofail keeps
 public hexagon.HVX_Vector V6_vmin_sf_128B(const hexagon.HVX_Vector a, const hexagon.HVX_Vector b) nofail keeps
 public hexagon.HVX_Vector V6_vminb_128B(const hexagon.HVX_Vector a, const hexagon.HVX_Vector b) nofail keeps
@@ -237,6 +246,9 @@ public hexagon.HVX_Vector V6_vmpy_qf16_hf_128B(const hexagon.HVX_Vector a, const
 public hexagon.HVX_Vector V6_vmpy_qf16_mix_hf_128B(const hexagon.HVX_Vector a, const hexagon.HVX_Vector b) nofail keeps
 public hexagon.HVX_Vector V6_vmpy_qf32_128B(const hexagon.HVX_Vector a, const hexagon.HVX_Vector b) nofail keeps
 public hexagon.HVX_Vector V6_vmpy_qf32_sf_128B(const hexagon.HVX_Vector a, const hexagon.HVX_Vector b) nofail keeps
+public hexagon.HVX_Vector V6_vmpy_rt_hf_128B(const hexagon.HVX_Vector a, const int b) nofail keeps
+public hexagon.HVX_Vector V6_vmpy_rt_qf16_128B(const hexagon.HVX_Vector a, const int b) nofail keeps
+public hexagon.HVX_Vector V6_vmpy_rt_sf_128B(const hexagon.HVX_Vector a, const int b) nofail keeps
 public hexagon.HVX_Vector V6_vmpy_sf_sf_128B(const hexagon.HVX_Vector a, const hexagon.HVX_Vector b) nofail keeps
 public hexagon.HVX_Vector V6_vmpyewuh_128B(const hexagon.HVX_Vector a, const hexagon.HVX_Vector b) nofail keeps
 public hexagon.HVX_Vector V6_vmpyhsrs_128B(const hexagon.HVX_Vector a, const int b) nofail keeps
@@ -320,11 +332,13 @@ public hexagon.HVX_Vector V6_vshuffob_128B(const hexagon.HVX_Vector a, const hex
 public hexagon.HVX_Vector V6_vshufoh_128B(const hexagon.HVX_Vector a, const hexagon.HVX_Vector b) nofail keeps
 public hexagon.HVX_Vector V6_vsub_hf_128B(const hexagon.HVX_Vector a, const hexagon.HVX_Vector b) nofail keeps
 public hexagon.HVX_Vector V6_vsub_hf_hf_128B(const hexagon.HVX_Vector a, const hexagon.HVX_Vector b) nofail keeps
+public hexagon.HVX_Vector V6_vsub_hf_mix_128B(const hexagon.HVX_Vector a, const hexagon.HVX_Vector b) nofail keeps
 public hexagon.HVX_Vector V6_vsub_qf16_128B(const hexagon.HVX_Vector a, const hexagon.HVX_Vector b) nofail keeps
 public hexagon.HVX_Vector V6_vsub_qf16_mix_128B(const hexagon.HVX_Vector a, const hexagon.HVX_Vector b) nofail keeps
 public hexagon.HVX_Vector V6_vsub_qf32_128B(const hexagon.HVX_Vector a, const hexagon.HVX_Vector b) nofail keeps
 public hexagon.HVX_Vector V6_vsub_qf32_mix_128B(const hexagon.HVX_Vector a, const hexagon.HVX_Vector b) nofail keeps
 public hexagon.HVX_Vector V6_vsub_sf_128B(const hexagon.HVX_Vector a, const hexagon.HVX_Vector b) nofail keeps
+public hexagon.HVX_Vector V6_vsub_sf_mix_128B(const hexagon.HVX_Vector a, const hexagon.HVX_Vector b) nofail keeps
 public hexagon.HVX_Vector V6_vsub_sf_sf_128B(const hexagon.HVX_Vector a, const hexagon.HVX_Vector b) nofail keeps
 public hexagon.HVX_Vector V6_vsubb_128B(const hexagon.HVX_Vector a, const hexagon.HVX_Vector b) nofail keeps
 public hexagon.HVX_Vector V6_vsubbnq_128B(const hexagon.HVX_VectorPred a, const hexagon.HVX_Vector b, const hexagon.HVX_Vector c) nofail keeps
@@ -349,6 +363,8 @@ public hexagon.HVX_VectorPair V6_v6mpyhubs10_128B(const hexagon.HVX_VectorPair a
 public hexagon.HVX_VectorPair V6_v6mpyhubs10_vxx_128B(const hexagon.HVX_VectorPair a, const hexagon.HVX_VectorPair b, const hexagon.HVX_VectorPair c, const int d) nofail keeps
 public hexagon.HVX_VectorPair V6_v6mpyvubs10_128B(const hexagon.HVX_VectorPair a, const hexagon.HVX_VectorPair b, const int c) nofail keeps
 public hexagon.HVX_VectorPair V6_v6mpyvubs10_vxx_128B(const hexagon.HVX_VectorPair a, const hexagon.HVX_VectorPair b, const hexagon.HVX_VectorPair c, const int d) nofail keeps
+public hexagon.HVX_VectorPair V6_vadd_hf_f8_128B(const hexagon.HVX_Vector a, const hexagon.HVX_Vector b) nofail keeps
+public hexagon.HVX_VectorPair V6_vadd_sf_bf_128B(const hexagon.HVX_Vector a, const hexagon.HVX_Vector b) nofail keeps
 public hexagon.HVX_VectorPair V6_vadd_sf_hf_128B(const hexagon.HVX_Vector a, const hexagon.HVX_Vector b) nofail keeps
 public hexagon.HVX_VectorPair V6_vaddb_dv_128B(const hexagon.HVX_VectorPair a, const hexagon.HVX_VectorPair b) nofail keeps
 public hexagon.HVX_VectorPair V6_vaddbsat_dv_128B(const hexagon.HVX_VectorPair a, const hexagon.HVX_VectorPair b) nofail keeps
@@ -398,9 +414,13 @@ public hexagon.HVX_VectorPair V6_vmpahb_128B(const hexagon.HVX_VectorPair a, con
 public hexagon.HVX_VectorPair V6_vmpahb_acc_128B(const hexagon.HVX_VectorPair a, const hexagon.HVX_VectorPair b, const int c) nofail keeps
 public hexagon.HVX_VectorPair V6_vmpauhb_128B(const hexagon.HVX_VectorPair a, const int b) nofail keeps
 public hexagon.HVX_VectorPair V6_vmpauhb_acc_128B(const hexagon.HVX_VectorPair a, const hexagon.HVX_VectorPair b, const int c) nofail keeps
+public hexagon.HVX_VectorPair V6_vmpy_hf_f8_128B(const hexagon.HVX_Vector a, const hexagon.HVX_Vector b) nofail keeps
+public hexagon.HVX_VectorPair V6_vmpy_hf_f8_acc_128B(const hexagon.HVX_VectorPair a, const hexagon.HVX_Vector b, const hexagon.HVX_Vector c) nofail keeps
 public hexagon.HVX_VectorPair V6_vmpy_qf32_hf_128B(const hexagon.HVX_Vector a, const hexagon.HVX_Vector b) nofail keeps
 public hexagon.HVX_VectorPair V6_vmpy_qf32_mix_hf_128B(const hexagon.HVX_Vector a, const hexagon.HVX_Vector b) nofail keeps
 public hexagon.HVX_VectorPair V6_vmpy_qf32_qf16_128B(const hexagon.HVX_Vector a, const hexagon.HVX_Vector b) nofail keeps
+public hexagon.HVX_VectorPair V6_vmpy_sf_bf_128B(const hexagon.HVX_Vector a, const hexagon.HVX_Vector b) nofail keeps
+public hexagon.HVX_VectorPair V6_vmpy_sf_bf_acc_128B(const hexagon.HVX_VectorPair a, const hexagon.HVX_Vector b, const hexagon.HVX_Vector c) nofail keeps
 public hexagon.HVX_VectorPair V6_vmpy_sf_hf_128B(const hexagon.HVX_Vector a, const hexagon.HVX_Vector b) nofail keeps
 public hexagon.HVX_VectorPair V6_vmpy_sf_hf_acc_128B(const hexagon.HVX_VectorPair a, const hexagon.HVX_Vector b, const hexagon.HVX_Vector c) nofail keeps
 public hexagon.HVX_VectorPair V6_vmpybus_128B(const hexagon.HVX_Vector a, const int b) nofail keeps
@@ -437,6 +457,8 @@ public hexagon.HVX_VectorPair V6_vsh_128B(const hexagon.HVX_Vector a) nofail kee
 public hexagon.HVX_VectorPair V6_vshuffvdd_128B(const hexagon.HVX_Vector a, const hexagon.HVX_Vector b, const int c) nofail keeps
 public hexagon.HVX_VectorPair V6_vshufoeb_128B(const hexagon.HVX_Vector a, const hexagon.HVX_Vector b) nofail keeps
 public hexagon.HVX_VectorPair V6_vshufoeh_128B(const hexagon.HVX_Vector a, const hexagon.HVX_Vector b) nofail keeps
+public hexagon.HVX_VectorPair V6_vsub_hf_f8_128B(const hexagon.HVX_Vector a, const hexagon.HVX_Vector b) nofail keeps
+public hexagon.HVX_VectorPair V6_vsub_sf_bf_128B(const hexagon.HVX_Vector a, const hexagon.HVX_Vector b) nofail keeps
 public hexagon.HVX_VectorPair V6_vsub_sf_hf_128B(const hexagon.HVX_Vector a, const hexagon.HVX_Vector b) nofail keeps
 public hexagon.HVX_VectorPair V6_vsubb_dv_128B(const hexagon.HVX_VectorPair a, const hexagon.HVX_VectorPair b) nofail keeps
 public hexagon.HVX_VectorPair V6_vsubbsat_dv_128B(const hexagon.HVX_VectorPair a, const hexagon.HVX_VectorPair b) nofail keeps
@@ -485,6 +507,14 @@ public hexagon.HVX_VectorPred V6_veqh_128B(const hexagon.HVX_Vector a, const hex
 public hexagon.HVX_VectorPred V6_veqh_and_128B(const hexagon.HVX_VectorPred a, const hexagon.HVX_Vector b, const hexagon.HVX_Vector c) nofail keeps
 public hexagon.HVX_VectorPred V6_veqh_or_128B(const hexagon.HVX_VectorPred a, const hexagon.HVX_Vector b, const hexagon.HVX_Vector c) nofail keeps
 public hexagon.HVX_VectorPred V6_veqh_xor_128B(const hexagon.HVX_VectorPred a, const hexagon.HVX_Vector b, const hexagon.HVX_Vector c) nofail keeps
+public hexagon.HVX_VectorPred V6_veqhf_128B(const hexagon.HVX_Vector a, const hexagon.HVX_Vector b) nofail keeps
+public hexagon.HVX_VectorPred V6_veqhf_and_128B(const hexagon.HVX_VectorPred a, const hexagon.HVX_Vector b, const hexagon.HVX_Vector c) nofail keeps
+public hexagon.HVX_VectorPred V6_veqhf_or_128B(const hexagon.HVX_VectorPred a, const hexagon.HVX_Vector b, const hexagon.HVX_Vector c) nofail keeps
+public hexagon.HVX_VectorPred V6_veqhf_xor_128B(const hexagon.HVX_VectorPred a, const hexagon.HVX_Vector b, const hexagon.HVX_Vector c) nofail keeps
+public hexagon.HVX_VectorPred V6_veqsf_128B(const hexagon.HVX_Vector a, const hexagon.HVX_Vector b) nofail keeps
+public hexagon.HVX_VectorPred V6_veqsf_and_128B(const hexagon.HVX_VectorPred a, const hexagon.HVX_Vector b, const hexagon.HVX_Vector c) nofail keeps
+public hexagon.HVX_VectorPred V6_veqsf_or_128B(const hexagon.HVX_VectorPred a, const hexagon.HVX_Vector b, const hexagon.HVX_Vector c) nofail keeps
+public hexagon.HVX_VectorPred V6_veqsf_xor_128B(const hexagon.HVX_VectorPred a, const hexagon.HVX_Vector b, const hexagon.HVX_Vector c) nofail keeps
 public hexagon.HVX_VectorPred V6_veqw_128B(const hexagon.HVX_Vector a, const hexagon.HVX_Vector b) nofail keeps
 public hexagon.HVX_VectorPred V6_veqw_and_128B(const hexagon.HVX_VectorPred a, const hexagon.HVX_Vector b, const hexagon.HVX_Vector c) nofail keeps
 public hexagon.HVX_VectorPred V6_veqw_or_128B(const hexagon.HVX_VectorPred a, const hexagon.HVX_Vector b, const hexagon.HVX_Vector c) nofail keeps
@@ -493,6 +523,10 @@ public hexagon.HVX_VectorPred V6_vgtb_128B(const hexagon.HVX_Vector a, const hex
 public hexagon.HVX_VectorPred V6_vgtb_and_128B(const hexagon.HVX_VectorPred a, const hexagon.HVX_Vector b, const hexagon.HVX_Vector c) nofail keeps
 public hexagon.HVX_VectorPred V6_vgtb_or_128B(const hexagon.HVX_VectorPred a, const hexagon.HVX_Vector b, const hexagon.HVX_Vector c) nofail keeps
 public hexagon.HVX_VectorPred V6_vgtb_xor_128B(const hexagon.HVX_VectorPred a, const hexagon.HVX_Vector b, const hexagon.HVX_Vector c) nofail keeps
+public hexagon.HVX_VectorPred V6_vgtbf_128B(const hexagon.HVX_Vector a, const hexagon.HVX_Vector b) nofail keeps
+public hexagon.HVX_VectorPred V6_vgtbf_and_128B(const hexagon.HVX_VectorPred a, const hexagon.HVX_Vector b, const hexagon.HVX_Vector c) nofail keeps
+public hexagon.HVX_VectorPred V6_vgtbf_or_128B(const hexagon.HVX_VectorPred a, const hexagon.HVX_Vector b, const hexagon.HVX_Vector c) nofail keeps
+public hexagon.HVX_VectorPred V6_vgtbf_xor_128B(const hexagon.HVX_VectorPred a, const hexagon.HVX_Vector b, const hexagon.HVX_Vector c) nofail keeps
 public hexagon.HVX_VectorPred V6_vgth_128B(const hexagon.HVX_Vector a, const hexagon.HVX_Vector b) nofail keeps
 public hexagon.HVX_VectorPred V6_vgth_and_128B(const hexagon.HVX_VectorPred a, const hexagon.HVX_Vector b, const hexagon.HVX_Vector c) nofail keeps
 public hexagon.HVX_VectorPred V6_vgth_or_128B(const hexagon.HVX_VectorPred a, const hexagon.HVX_Vector b, const hexagon.HVX_Vector c) nofail keeps
@@ -986,14 +1020,19 @@ public int V6_extractw_128B(const hexagon.HVX_Vector a, const int b) nofail keep
 public int Y6_dmpause() nofail keeps
 public int Y6_dmpoll() nofail keeps
 public int Y6_dmwait() nofail keeps
+public int, pointer L2_loadrb_pbr(const pointer a, const int b) nofail keeps
 public int, pointer L2_loadrb_pci(const pointer a, const int b, const int c, const pointer d) nofail keeps
 public int, pointer L2_loadrb_pcr(const pointer a, const int b, const pointer c) nofail keeps
+public int, pointer L2_loadrh_pbr(const pointer a, const int b) nofail keeps
 public int, pointer L2_loadrh_pci(const pointer a, const int b, const int c, const pointer d) nofail keeps
 public int, pointer L2_loadrh_pcr(const pointer a, const int b, const pointer c) nofail keeps
+public int, pointer L2_loadri_pbr(const pointer a, const int b) nofail keeps
 public int, pointer L2_loadri_pci(const pointer a, const int b, const int c, const pointer d) nofail keeps
 public int, pointer L2_loadri_pcr(const pointer a, const int b, const pointer c) nofail keeps
+public int, pointer L2_loadrub_pbr(const pointer a, const int b) nofail keeps
 public int, pointer L2_loadrub_pci(const pointer a, const int b, const int c, const pointer d) nofail keeps
 public int, pointer L2_loadrub_pcr(const pointer a, const int b, const pointer c) nofail keeps
+public int, pointer L2_loadruh_pbr(const pointer a, const int b) nofail keeps
 public int, pointer L2_loadruh_pci(const pointer a, const int b, const int c, const pointer d) nofail keeps
 public int, pointer L2_loadruh_pcr(const pointer a, const int b, const pointer c) nofail keeps
 public long A2_absp(const long a) nofail keeps
@@ -1388,18 +1427,35 @@ public long S6_rol_i_p_xacc(const long a, const long b, const int c) nofail keep
 public long S6_vsplatrbp(const int a) nofail keeps
 public long S6_vtrunehb_ppp(const long a, const long b) nofail keeps
 public long S6_vtrunohb_ppp(const long a, const long b) nofail keeps
+public long, pointer L2_loadrd_pbr(const pointer a, const int b) nofail keeps
 public long, pointer L2_loadrd_pci(const pointer a, const int b, const int c, const pointer d) nofail keeps
 public long, pointer L2_loadrd_pcr(const pointer a, const int b, const pointer c) nofail keeps
+public pointer S2_storerb_pbr(const pointer a, const int b, const int c) nofail keeps
 public pointer S2_storerb_pci(const pointer a, const int b, const int c, const int d, const pointer e) nofail keeps
 public pointer S2_storerb_pcr(const pointer a, const int b, const int c, const pointer d) nofail keeps
+public pointer S2_storerd_pbr(const pointer a, const long b, const int c) nofail keeps
 public pointer S2_storerd_pci(const pointer a, const int b, const int c, const long d, const pointer e) nofail keeps
 public pointer S2_storerd_pcr(const pointer a, const int b, const long c, const pointer d) nofail keeps
+public pointer S2_storerf_pbr(const pointer a, const int b, const int c) nofail keeps
 public pointer S2_storerf_pci(const pointer a, const int b, const int c, const int d, const pointer e) nofail keeps
 public pointer S2_storerf_pcr(const pointer a, const int b, const int c, const pointer d) nofail keeps
+public pointer S2_storerh_pbr(const pointer a, const int b, const int c) nofail keeps
 public pointer S2_storerh_pci(const pointer a, const int b, const int c, const int d, const pointer e) nofail keeps
 public pointer S2_storerh_pcr(const pointer a, const int b, const int c, const pointer d) nofail keeps
+public pointer S2_storeri_pbr(const pointer a, const int b, const int c) nofail keeps
 public pointer S2_storeri_pci(const pointer a, const int b, const int c, const int d, const pointer e) nofail keeps
 public pointer S2_storeri_pcr(const pointer a, const int b, const int c, const pointer d) nofail keeps
+public pointer circ_ldb(const pointer a, const pointer b, const int c, const int d) nofail keeps
+public pointer circ_ldd(const pointer a, const pointer b, const int c, const int d) nofail keeps
+public pointer circ_ldh(const pointer a, const pointer b, const int c, const int d) nofail keeps
+public pointer circ_ldub(const pointer a, const pointer b, const int c, const int d) nofail keeps
+public pointer circ_lduh(const pointer a, const pointer b, const int c, const int d) nofail keeps
+public pointer circ_ldw(const pointer a, const pointer b, const int c, const int d) nofail keeps
+public pointer circ_stb(const pointer a, const int b, const int c, const int d) nofail keeps
+public pointer circ_std(const pointer a, const long b, const int c, const int d) nofail keeps
+public pointer circ_sth(const pointer a, const int b, const int c, const int d) nofail keeps
+public pointer circ_sthhi(const pointer a, const int b, const int c, const int d) nofail keeps
+public pointer circ_stw(const pointer a, const int b, const int c, const int d) nofail keeps
 public void V6_vS32b_nqpred_ai_128B(const hexagon.HVX_VectorPred a, const pointer b, const hexagon.HVX_Vector c) nofail keeps
 public void V6_vS32b_nt_nqpred_ai_128B(const hexagon.HVX_VectorPred a, const pointer b, const hexagon.HVX_Vector c) nofail keeps
 public void V6_vS32b_nt_qpred_ai_128B(const hexagon.HVX_VectorPred a, const pointer b, const hexagon.HVX_Vector c) nofail keeps
@@ -1410,6 +1466,10 @@ public void V6_vgathermhw_128B(const pointer a, const int b, const int c, const 
 public void V6_vgathermhwq_128B(const pointer a, const hexagon.HVX_VectorPred b, const int c, const int d, const hexagon.HVX_VectorPair e) nofail keeps
 public void V6_vgathermw_128B(const pointer a, const int b, const int c, const hexagon.HVX_Vector d) nofail keeps
 public void V6_vgathermwq_128B(const pointer a, const hexagon.HVX_VectorPred b, const int c, const int d, const hexagon.HVX_Vector e) nofail keeps
+public void V6_vmaskedstorenq_128B(const hexagon.HVX_VectorPred a, const pointer b, const hexagon.HVX_Vector c) nofail keeps
+public void V6_vmaskedstorentnq_128B(const hexagon.HVX_VectorPred a, const pointer b, const hexagon.HVX_Vector c) nofail keeps
+public void V6_vmaskedstorentq_128B(const hexagon.HVX_VectorPred a, const pointer b, const hexagon.HVX_Vector c) nofail keeps
+public void V6_vmaskedstoreq_128B(const hexagon.HVX_VectorPred a, const pointer b, const hexagon.HVX_Vector c) nofail keeps
 public void V6_vscattermh_128B(const int a, const int b, const hexagon.HVX_Vector c, const hexagon.HVX_Vector d) nofail keeps
 public void V6_vscattermh_add_128B(const int a, const int b, const hexagon.HVX_Vector c, const hexagon.HVX_Vector d) nofail keeps
 public void V6_vscattermhq_128B(const hexagon.HVX_VectorPred a, const int b, const int c, const hexagon.HVX_Vector d, const hexagon.HVX_Vector e) nofail keeps
