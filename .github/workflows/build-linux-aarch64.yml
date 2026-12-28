@@ -126,25 +126,30 @@ jobs:
 
       - name: Debug - the probes that fail, with their output (temporary branch, not for a release)
         run: |
+          set +e
           FLY=$PWD/.fly/bootstrap/stage1/bin/fly
           L=$PWD/.fly/bootstrap/stage1/lib
           export LIBRARY_PATH="$PWD/.fly/bootstrap/llvm/lib:${LIBRARY_PATH:-}"
-          export LD_LIBRARY_PATH="$PWD/.fly/bootstrap/llvm/lib:$L:${LD_LIBRARY_PATH:-}"
           P=$PWD/conformance/probes
-          ls -la $L | head -40
-          echo "== dyn_lib: --lib-dyn"
-          mkdir -p /tmp/d1 && (cd /tmp/d1 && $FLY --lib-dyn -o dyn --out-dir /tmp/d1 --src-dir $P/lib/dyn_lib/dyn -L $L; echo "exit $?"; ls -la /tmp/d1)
-          echo "== dyn_lib: --lib-dyn -O2"
-          mkdir -p /tmp/d1b && (cd /tmp/d1b && $FLY --lib-dyn -O2 -o dyn --out-dir /tmp/d1b --src-dir $P/lib/dyn_lib/dyn -L $L; echo "exit $?")
-          echo "== accept/arch_aarch64_sme"
-          mkdir -p /tmp/d2 && (cd /tmp/d2 && $FLY -o p --out-dir /tmp/d2 --src-dir $P/sema/accept/arch_aarch64_sme; echo "exit $?"; [ -x /tmp/d2/p ] && { /tmp/d2/p; echo "run exit $?"; })
-          echo "== accept/arch_aarch64_sme -O2"
-          mkdir -p /tmp/d2b && (cd /tmp/d2b && $FLY -O2 -o p --out-dir /tmp/d2b --src-dir $P/sema/accept/arch_aarch64_sme; echo "exit $?"; [ -x /tmp/d2b/p ] && { /tmp/d2b/p; echo "run exit $?"; })
+          echo "== the support library and its SME routines"
+          find $L/clang .fly/bootstrap/llvm/lib/clang -name "libclang_rt*" 2>/dev/null
+          for f in $(find $L/clang -name "libclang_rt.builtins*.a"); do .fly/bootstrap/llvm/bin/llvm-nm $f 2>/dev/null | grep -i "__arm_\|sme" | head -20; echo "symbols in all: $(.fly/bootstrap/llvm/bin/llvm-nm $f 2>/dev/null | grep -c ' T ')"; done
+          ls .fly/bootstrap/llvm/bin | head -30
+          for n in dyn_lib static_init error_enums; do
+            echo "== lib/$n"; D=/tmp/l_$n; rm -rf $D; mkdir -p $D; cd $D
+            LA=""
+            for sub in $(ls $P/lib/$n | grep "^lib"); do mkdir -p $D/$sub; $FLY --lib -o abi_$n --out-dir $D/$sub --src-dir $P/lib/$n/$sub -L $L; echo "--lib $sub exit $?"; LA="$LA -L $D/$sub"; done
+            for sub in $(ls $P/lib/$n | grep "^dyn"); do $FLY --lib-dyn -o abi_$n --out-dir $D --src-dir $P/lib/$n/$sub $LA -L $L; echo "--lib-dyn $sub exit $?"; LA="$LA -L $D"; done
+            $FLY --src-dir $P/lib/$n/prog -o abi_$n --out-dir $D $LA -L $L; echo "program exit $?"
+            ls -la $D | head -12
+            ./abi_$n; echo "run exit $?"
+            cd - > /dev/null
+          done
           echo "== reject/arch_streaming_mix_aarch64"
-          mkdir -p /tmp/d3 && (cd /tmp/d3 && $FLY -o p --out-dir /tmp/d3 --src-dir $P/sema/reject/arch_streaming_mix_aarch64; echo "exit $?")
-          echo "== accept/arch_aarch64 (passes in the suite)"
-          mkdir -p /tmp/d4 && (cd /tmp/d4 && $FLY -o p --out-dir /tmp/d4 --src-dir $P/sema/accept/arch_aarch64; echo "exit $?"; [ -x /tmp/d4/p ] && { /tmp/d4/p; echo "run exit $?"; })
-          grep -m3 -i "sme\|sve" /proc/cpuinfo | cut -c1-400 || true
+          mkdir -p /tmp/d3; cd /tmp/d3; $FLY -o p --out-dir /tmp/d3 --src-dir $P/sema/reject/arch_streaming_mix_aarch64; echo "exit $?"; cd - > /dev/null
+          echo "== accept/arch_aarch64_sme -O2"
+          mkdir -p /tmp/d2; cd /tmp/d2; $FLY -O2 -o p --out-dir /tmp/d2 --src-dir $P/sema/accept/arch_aarch64_sme; echo "exit $?"; cd - > /dev/null
+          grep -m1 -i "features" /proc/cpuinfo | cut -c1-600
           exit 1
 
       - name: Test stage 1 (the bridge)
