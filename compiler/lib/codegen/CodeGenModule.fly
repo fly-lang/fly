@@ -7093,14 +7093,29 @@ public class CodeGenModule {
         LLVM llvm = this.cg.getLLVM()
         if streaming && never && shared == false && this.modesStamped == false {
             string name = ""
+            // the place of the function in its source: an error names where it is
+            string file = ""
+            int line = 0
+            int col = 0
             int k = 0
             while k < this.bodies.size() {
                 if this.bodies.get(k) == fn {
-                    name = this.bodyOf.get(k).getName()
+                    SemaFunctionBase of = this.bodyOf.get(k)
+                    name = of.getName()
+                    ASTFunction ast = of.getAST()
+                    if ast != null {
+                        SourceLocation loc = ast.getNameLoc()
+                        SourceManager sm = loc.getSourceManager()
+                        if sm != null {
+                            file = sm.getFilename()
+                            line = sm.getLineNumber(loc)
+                            col = sm.getColumnNumber(loc)
+                        }
+                    }
                 }
                 k++
             }
-            diagReport(DiagID.streaming_mode_mix, name)
+            diagReportAt(file, line, col, DiagID.streaming_mode_mix, name)
         }
         if streaming {
             llvm.addFunctionStringAttr(fn, shared ? "aarch64_pstate_sm_enabled" : "aarch64_pstate_sm_body", "")
