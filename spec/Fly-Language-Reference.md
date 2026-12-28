@@ -5514,10 +5514,9 @@ void main() {
   in the streaming mode: a function that uses both is an error (`streaming-mode-mix`).
 - On x86 one number of 16 bits with a point is a struct, `_Float16` or `__bf16`, as `float16_t` is
   on ARM.
-- A macro of Qualcomm that writes two variables of the caller, `Q6_circ_load_update_W(v, p, ...)`,
-  is a function that writes two parameters.
-  So is a function of Intel that writes a struct through a pointer, or the registers of the
-  processor into variables: `x86.__tile_loadd(t, base, stride)`, `x86.__cpuid(1, a, b, c, d)`.
+- A function of Intel that writes a struct through a pointer, or the registers of the processor
+  into variables, is a function that writes its parameters: `x86.__tile_loadd(t, base, stride)`,
+  `x86.__cpuid(1, a, b, c, d)`.
 
 ---
 
