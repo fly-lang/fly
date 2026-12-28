@@ -632,7 +632,11 @@ public class ToolChain {
     }
 
     // addArchLib — the archive of `fly.arch` (fly-lang/fly#608), when the toolchain has one: the
-    // linker takes nothing from it unless the program calls its functions.
+    // linker takes nothing from it unless the program calls its functions. The file is one object,
+    // which a linker takes whole wherever it is named: on Linux and macOS it is named between
+    // `--start-lib` and `--end-lib`, which make it wait for a call as a member of an archive does.
+    // Without them a dynamic library held and exported every function of the module. The linker
+    // of Windows has no such pair in this form.
     void addArchLib(const List<string> h) {
         string base = this.codeGenOpts.getRuntimeLibDir()
         string a = path.join(base, "fly_std_lib.arch.a")
@@ -640,7 +644,14 @@ public class ToolChain {
             a = path.join(base, "fly_std_lib.arch.lib")
         }
         if fs.exists(a) {
+            const bool waits = this.t.isOSWindows() == false
+            if waits {
+                h.add("--start-lib")
+            }
             h.add(a)
+            if waits {
+                h.add("--end-lib")
+            }
         }
     }
 

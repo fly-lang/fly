@@ -557,6 +557,22 @@ public class Frontend {
             }
         }
 
+        // the instructions each function may use, before anything is written
+        int stamped = DiagReport.errorCount()
+        cgm.stampFeatures(ti)
+        // a function that mixes two modes of the processor (streaming-mode-mix) is an error
+        // like any other, with --no-output too: nothing is written and nothing is linked
+        if DiagReport.errorCount() > stamped {
+            delete cgm
+            delete ctx
+            delete mods
+            delete entryNs
+            delete diags
+            delete opts
+            delete entryMods
+            return 1
+        }
+
         // 4) emit — for link mode (action 3) write an object to objPath and record it
         // as the output artifact; otherwise emit directly to FrontendOptions.output.
         if noOutput {
@@ -588,7 +604,6 @@ public class Frontend {
             }
         }
         // optimize (-O1..-O3) once, before the module is written in any form
-        cgm.stampFeatures(ti)
         string optErr = cgm.optimize(ti)
         if str.isEmpty(optErr) == false {
             diagReport(DiagID.optimization_failed, optErr)
