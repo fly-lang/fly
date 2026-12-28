@@ -37,32 +37,6 @@ public string processorFunctions(const Arch a) {
         return x86Functions()
     } elsif a == Arch.AARCH64 || a == Arch.AARCH64_BE {
         return aarch64Functions()
-    } elsif a == Arch.ARM || a == Arch.ARMEB {
-        return armFunctions()
-    } elsif a == Arch.MIPS || a == Arch.MIPSEL || a == Arch.MIPS64 || a == Arch.MIPS64EL {
-        return mipsFunctions()
-    } elsif a == Arch.PPC || a == Arch.PPC64 || a == Arch.PPC64LE {
-        return ppcFunctions()
-    } elsif a == Arch.RISCV32 || a == Arch.RISCV64 {
-        return riscvFunctions()
-    } elsif a == Arch.SYSTEMZ {
-        return systemzFunctions()
-    } elsif a == Arch.WASM32 || a == Arch.WASM64 {
-        return wasmFunctions()
-    } elsif a == Arch.BPFEL || a == Arch.BPFEB {
-        return bpfFunctions()
-    } elsif a == Arch.NVPTX || a == Arch.NVPTX64 {
-        return nvptxFunctions()
-    } elsif a == Arch.AMDGCN || a == Arch.R600 {
-        return amdgpuFunctions()
-    } elsif a == Arch.HEXAGON {
-        return hexagonFunctions()
-    } elsif a == Arch.VE {
-        return veFunctions()
-    } elsif a == Arch.LOONGARCH64 {
-        return loongarchFunctions()
-    } elsif a == Arch.XCORE {
-        return xcoreFunctions()
     }
     return ""
 }
@@ -121,16 +95,51 @@ public string processorKinds(const Arch a) {
     return ""
 }
 
-// processorKnows — can a program ask a processor of the family of `ns`, a namespace of `fly.arch`,
-// whether it has the feature `name` (`avx2`)?
-public bool processorKnows(const string ns, const string name) {
-    if str.isEmpty(name) || str.contains(name, "|") {
-        return false
+// processorMakerNames — the features the maker of the processors `a` calls by another name than
+// LLVM does, `,<the maker's>=<LLVM's>,`: a program writes the maker's (fly-lang/fly#608), which
+// are the names `__builtin_cpu_supports` of Clang takes. For x86 they are those of LLVM.
+string processorMakerNames(const Arch a) {
+    if a == Arch.AARCH64 {
+        return ",fcma=complxnum,fp=fp-armv8,fp16=fullfp16,jscvt=jsconv,memtag=mte,simd=neon,rng=rand," +
+            "dpb=ccpp,dpb2=ccdp,flagm2=altnzcv,frintts=fptoint,rcpc2=rcpc-immo,"
     }
+    return ","
+}
+
+// processorKind — the row of the table of `a` for the feature a program calls `name`, the name its
+// maker gives it; "" when it is not such a name.
+public string processorKind(const Arch a, const string name) {
+    if str.isEmpty(name) || str.contains(name, "|") || str.contains(name, "=") || str.contains(name, ",") {
+        return ""
+    }
+    string names = processorMakerNames(a)
+    if str.contains(names, "={name},") {
+        // the name of LLVM, where the maker has its own
+        return ""
+    }
+    bool found = false
+    int at = 0
+    found, at = str.find(names, ",{name}=")
+    if found {
+        const int from = at + str.len(name) + 2
+        int end = 0
+        _, end = str.findFrom(names, ",", from)
+        return str.substring(names, from, end)
+    }
+    return name
+}
+
+// processorKnows — can a program ask a processor of the family of `ns`, a namespace of `fly.arch`,
+// whether it has the feature `name` (`avx2`, `fp16`)?
+public bool processorKnows(const string ns, const string name) {
     Arch a = Arch.X86_64
     if str.endsWith(ns, ".aarch64") {
         a = Arch.AARCH64
     }
+    string kind = processorKind(a, name)
+    if str.isEmpty(kind) {
+        return false
+    }
     string rows = "\n{processorKinds(a)}"
-    return str.contains(rows, "\n{name}|") && str.contains(rows, "\n{name}|-2|") == false
+    return str.contains(rows, "\n{kind}|") && str.contains(rows, "\n{kind}|-2|") == false
 }

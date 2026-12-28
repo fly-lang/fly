@@ -42,9 +42,7 @@ suite ProcessorFunctionsSuite {
 
     void tablesTest() {
         case "every function a table names is one LLVM has": {
-            Arch[] all = {Arch.X86_64, Arch.AARCH64, Arch.ARM, Arch.PPC64LE, Arch.MIPS64, Arch.SYSTEMZ,
-                    Arch.WASM32, Arch.LOONGARCH64, Arch.RISCV64, Arch.HEXAGON, Arch.NVPTX64, Arch.AMDGCN, Arch.VE,
-                    Arch.XCORE, Arch.BPFEL}
+            Arch[] all = {Arch.X86_64, Arch.AARCH64}
             int total = 0
             for a in all {
                 int rows = 0
@@ -52,7 +50,7 @@ suite ProcessorFunctionsSuite {
                 assert.assertTrue(rows > 0, 2)
                 total = total + rows
             }
-            assert.assertEqI(total, 16496, 3)
+            assert.assertEqI(total, 7791, 3)
         }
         case "an architecture with no functions has an empty table": {
             assert.assertStr(processorFunctions(Arch.SPARC), "", 4)
@@ -97,10 +95,26 @@ suite ProcessorFunctionsSuite {
             assert.assertTrue(processorKnows("fly.arch.aarch64", "dotprod"), 22)
             assert.assertFalse(processorKnows("fly.arch.aarch64", "lut"), 23)
         }
+        case "a feature is asked for by the name its maker gives it, not by that of LLVM": {
+            assert.assertTrue(processorKnows("fly.arch.aarch64", "fp16"), 30)
+            assert.assertFalse(processorKnows("fly.arch.aarch64", "fullfp16"), 31)
+            assert.assertTrue(processorKnows("fly.arch.aarch64", "rng"), 32)
+            assert.assertFalse(processorKnows("fly.arch.aarch64", "rand"), 33)
+            assert.assertStr(processorKind(Arch.AARCH64, "simd"), "neon", 34)
+            assert.assertStr(processorKind(Arch.AARCH64, "crc"), "crc", 35)
+            assert.assertStr(processorKind(Arch.AARCH64, "neon"), "", 36)
+            assert.assertStr(processorKind(Arch.AARCH64, "fp16=fullfp16"), "", 37)
+            assert.assertStr(processorKind(Arch.X86_64, "avx2"), "avx2", 38)
+            assert.assertTrue(processorKnows("fly.arch.aarch64", "dpb2"), 39)
+            assert.assertFalse(processorKnows("fly.arch.aarch64", "ccdp"), 40)
+            assert.assertStr(processorKind(Arch.AARCH64, "rcpc2"), "rcpc-immo", 41)
+        }
         case "the first and the last row of a table are found, a part of a name is not": {
             bool found = false
-            found, _ = processorFunctionFind(Arch.BPFEL, "__builtin_btf_type_id")
+            found, _ = processorFunctionFind(Arch.X86_64, "_AddressOfReturnAddress")
             assert.assertTrue(found, 10)
+            found, _ = processorFunctionFind(Arch.AARCH64, "vscale_i64")
+            assert.assertTrue(found, 15)
             found, _ = processorFunctionFind(Arch.X86_64, "__builtin_ia32_pshufb")
             assert.assertFalse(found, 11)
             found, _ = processorFunctionFind(Arch.X86_64, "")

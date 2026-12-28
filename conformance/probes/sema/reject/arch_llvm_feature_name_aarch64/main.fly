@@ -1,0 +1,6 @@
+import fly.arch.aarch64
+
+// the name of LLVM for what ARM calls `fp16`
+void main() {
+    bool b = aarch64.has("fullfp16")
+}

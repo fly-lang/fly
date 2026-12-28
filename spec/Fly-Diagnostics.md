@@ -116,7 +116,7 @@ Every diagnostic `fly`, `fly-lsp` and `fly-registry` report, with its name, its 
 | `argument-not-constant` | error | `the argument '%0' of '%1' is a part of the instruction: write a constant` | `conformance/probes/sema/reject/arch_not_constant` |
 | `argument-out-of-set` | error | `the argument %0, and the instruction takes only %1` | `conformance/probes/sema/reject/arch_out_of_set` |
 | `fixed-function-value` | error | `'%0' takes a constant that is a part of the instruction, so it is not a value: call it` | `conformance/probes/sema/reject/arch_as_value` |
-| `unknown-processor-feature` | error | `'%0' is not something a program can ask the processor for: write one of its features, for example 'avx2'` | `conformance/probes/sema/reject/arch_unknown_feature` |
+| `unknown-processor-feature` | error | `'%0' is not something a program can ask the processor for: write one of its features, for example 'avx2'` | `conformance/probes/sema/reject/arch_llvm_feature_name_aarch64` |
 | `no-form-for-type` | error | `'%0' has no form for '%1': the processor has no such instruction` | `conformance/probes/sema/reject/arch_no_form` |
 | `streaming-mode-mix` | error | `'%0' uses instructions of the streaming mode of the processor and instructions that do not work in it: put the ones or the others in a function of their own` | `conformance/probes/sema/reject/arch_streaming_mix_aarch64` |
 | `type-arguments-not-inferred` | error | `cannot infer the type arguments of '%0' from the arguments of the call: write them, for example '%0<int>(...)'` | `conformance/probes/sema/reject/generic_method_lambda_return` |

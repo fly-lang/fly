@@ -587,6 +587,11 @@ public class HeaderGen {
                             shortBody = HeaderGen.bodyText(f, shortSrc)
                         } else {
                             shortBody = HeaderGen.shortBody(m, f, shortSrc)
+                            if str.isEmpty(shortBody) == false &&
+                                    HeaderGen.hasModifier(f.getModifiers(), ASTModifierKind.MOD_INLINE) {
+                                // its body goes into every function that calls it, of a program too
+                                sig = str.replace(sig, "public ", "public inline ")
+                            }
                         }
                         h = str.concat(h, sig)
                         if str.isEmpty(shortBody) == false {
@@ -1155,9 +1160,11 @@ public class HeaderGen {
                 }
             }
         }
-        // `llvm` and `runtime` in the body are the two imports, or the body stays
+        // `llvm` and `runtime` in the body are the two imports, or the body stays. A name written in
+        // full, `fly.llvm.x86.pshufb128`, needs neither: the functions of a processor are written so
+        // (fly-lang/fly#608), and without their bodies a program would call each one
         for prefix in {"llvm", "runtime"} {
-            if HeaderGen.containsWord(text, prefix) {
+            if HeaderGen.containsWord(str.replace(text, "fly.{prefix}.", ""), prefix) {
                 if HeaderGen.importsPlain(m, "fly", prefix) == false {
                     return ""
                 }

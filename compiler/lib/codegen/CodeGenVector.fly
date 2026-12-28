@@ -15,7 +15,7 @@ import fly.str
 //   fly.llvm.x86.<name>    the function `__builtin_ia32_<name>` of the table of x86
 //                          (compiler/lib/target/x86Functions.fly): a call of the function of
 //                          LLVM its row names, or the operations CodeGenX86 puts for it
-//   fly.llvm.<family>.<name>   for the other families, `aarch64`, `wasm`: the function of LLVM whose
+//   fly.llvm.<family>.<name>   for the other families, `aarch64`: the function of LLVM whose
 //                          name it is, with `_` for each `.` and without "llvm.<family>.", as
 //                          its table (aarch64Functions.fly) tells
 //   fly.llvm.x86.needs     no code: the function it is called in uses the instructions of the
@@ -196,7 +196,7 @@ public class CodeGenVector {
             return false
         }
         CodeGenProcessor p = new CodeGenProcessor(cge.getCgm())
-        pointer v = p.has(name)
+        pointer v = p.has(processorKind(cge.getCgm().getArch(), name))
         delete p
         if v == 0 {
             return false

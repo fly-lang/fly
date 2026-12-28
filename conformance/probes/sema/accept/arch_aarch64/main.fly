@@ -27,6 +27,11 @@ void main() {
         }
         assert.assertTrue((c ^ 4294967295) == 3421780262, 6)
     }
+    // the names ARM gives its extensions
+    assert.assertTrue(aarch64.has("simd") && aarch64.has("fp"), 8)
+    if aarch64.has("fp16") || aarch64.has("fcma") || aarch64.has("rng") {
+        assert.assertTrue(aarch64.has("simd"), 9)
+    }
     if aarch64.has("dotprod") {
         aarch64.int8x16_t b = aarch64.vdupq_n_s8((byte)3)
         assert.assertTrue(sum(aarch64.vdotq_s32(aarch64.vdupq_n_s32(1), b, b)) == 148, 7)

@@ -1216,7 +1216,7 @@ public class ResolverCall {
         return result
     }
 
-    // formFor — `vec_xl<vector_float>` of `fly.arch.s390x` (fly-lang/fly#608): the function
+    // formFor — `first<int>` of a module of `fly.arch` (fly-lang/fly#608): the function
     // `vec_xl_vector_float` beside the generic `tpl`, whose own body is never used. The C of the
     // maker chooses it by the type of a pointer, which a `pointer` of Fly does not have. A type
     // that has none is an error; arguments that fit none are the caller's to report.
