@@ -124,15 +124,6 @@ jobs:
           FLY_STAGE1_TESTS: "0"
         run: ./ci/linux/stage1_bridge.sh bridge-linux-aarch64.tar.gz
 
-      - name: Debug - the support library of LLVM and the SME routines (temporary branch, not for a release)
-        run: |
-          set +e
-          L=$PWD/.fly/bootstrap/stage1/lib
-          for f in $(find $L/clang .fly/bootstrap/llvm/lib/clang -name "libclang_rt.builtins*.a"); do echo "== $f $(stat -c %s $f)"; nm $f 2>/dev/null | grep -i "__arm_\|sme" | head -20; echo "defined: $(nm --defined-only $f 2>/dev/null | grep -c ' T ')"; ar t $f | grep -i "sme\|aarch64\|cpu_model\|lse" | head -20; done
-          for f in /usr/lib/gcc/aarch64-linux-gnu/*/libgcc.a $(clang --print-libgcc-file-name 2>/dev/null); do echo "== $f"; nm $f 2>/dev/null | grep -i "__arm_" | head; done
-          clang --version | head -1
-          exit 1
-
       - name: Test stage 1 (the bridge)
         env:
           STAGE: "1"
