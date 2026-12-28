@@ -124,6 +124,29 @@ jobs:
           FLY_STAGE1_TESTS: "0"
         run: ./ci/linux/stage1_bridge.sh bridge-linux-aarch64.tar.gz
 
+      - name: Debug - the probes that fail, with their output (temporary branch, not for a release)
+        run: |
+          FLY=$PWD/.fly/bootstrap/stage1/bin/fly
+          L=$PWD/.fly/bootstrap/stage1/lib
+          export LIBRARY_PATH="$PWD/.fly/bootstrap/llvm/lib:${LIBRARY_PATH:-}"
+          export LD_LIBRARY_PATH="$PWD/.fly/bootstrap/llvm/lib:$L:${LD_LIBRARY_PATH:-}"
+          P=$PWD/conformance/probes
+          ls -la $L | head -40
+          echo "== dyn_lib: --lib-dyn"
+          mkdir -p /tmp/d1 && (cd /tmp/d1 && $FLY --lib-dyn -o dyn --out-dir /tmp/d1 --src-dir $P/lib/dyn_lib/dyn -L $L; echo "exit $?"; ls -la /tmp/d1)
+          echo "== dyn_lib: --lib-dyn -O2"
+          mkdir -p /tmp/d1b && (cd /tmp/d1b && $FLY --lib-dyn -O2 -o dyn --out-dir /tmp/d1b --src-dir $P/lib/dyn_lib/dyn -L $L; echo "exit $?")
+          echo "== accept/arch_aarch64_sme"
+          mkdir -p /tmp/d2 && (cd /tmp/d2 && $FLY -o p --out-dir /tmp/d2 --src-dir $P/sema/accept/arch_aarch64_sme; echo "exit $?"; [ -x /tmp/d2/p ] && { /tmp/d2/p; echo "run exit $?"; })
+          echo "== accept/arch_aarch64_sme -O2"
+          mkdir -p /tmp/d2b && (cd /tmp/d2b && $FLY -O2 -o p --out-dir /tmp/d2b --src-dir $P/sema/accept/arch_aarch64_sme; echo "exit $?"; [ -x /tmp/d2b/p ] && { /tmp/d2b/p; echo "run exit $?"; })
+          echo "== reject/arch_streaming_mix_aarch64"
+          mkdir -p /tmp/d3 && (cd /tmp/d3 && $FLY -o p --out-dir /tmp/d3 --src-dir $P/sema/reject/arch_streaming_mix_aarch64; echo "exit $?")
+          echo "== accept/arch_aarch64 (passes in the suite)"
+          mkdir -p /tmp/d4 && (cd /tmp/d4 && $FLY -o p --out-dir /tmp/d4 --src-dir $P/sema/accept/arch_aarch64; echo "exit $?"; [ -x /tmp/d4/p ] && { /tmp/d4/p; echo "run exit $?"; })
+          grep -m3 -i "sme\|sve" /proc/cpuinfo | cut -c1-400 || true
+          exit 1
+
       - name: Test stage 1 (the bridge)
         env:
           STAGE: "1"
