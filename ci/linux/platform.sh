@@ -29,7 +29,7 @@ case "$(uname -s)" in
 esac
 
 # ARCH_FAMILY — the family of this machine's processor, as the module of its instructions
-# is called: std/arch/<family>, fly.arch.<family> (fly-lang/fly#608).
+# is called: arch/<family>, fly.arch.<family> (fly-lang/fly#608).
 case "$HOST_PLATFORM" in
     linux-x86_64) ARCH_FAMILY="x86" ;;
     *) ARCH_FAMILY="aarch64" ;;
@@ -41,8 +41,8 @@ build_arch() {
     local fly out
     fly="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
     out="$(cd "$3" && pwd)"
-    (cd "std/arch/$ARCH_FAMILY" && "$fly" build --profile "$2" --out-dir "$out") \
-        || { echo "error: fly build of std/arch/$ARCH_FAMILY failed" >&2; return 1; }
+    (cd "arch/$ARCH_FAMILY" && "$fly" build --profile "$2" --out-dir "$out") \
+        || { echo "error: fly build of arch/$ARCH_FAMILY failed" >&2; return 1; }
     [ -f "$out/lib/fly_std_lib.arch.a" ] || { echo "error: $out/lib/fly_std_lib.arch.a is missing." >&2; return 1; }
 }
 

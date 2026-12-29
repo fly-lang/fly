@@ -38,13 +38,13 @@ Write-Host "stage2: fly build --profile $FLY_PROFILE --out-dir .fly\bootstrap\st
 $sw = [Diagnostics.Stopwatch]::StartNew()
 & $FLY1 build --profile $FLY_PROFILE --out-dir .fly/bootstrap/stage2 --keep-objects
 if ($LASTEXITCODE -ne 0) { Write-Host "error: stage2 fly build failed (exit $LASTEXITCODE)"; exit 1 }
-# fly.arch.x86, the instructions of an x86 processor (std/arch/x86/Manifest.fly): built by
+# fly.arch.x86, the instructions of an x86 processor (arch/x86/Manifest.fly): built by
 # the same fly, since the seed does not know its building blocks (fly-lang/fly#608).
 $archFly = (Resolve-Path $FLY1).Path
 $archOut = (Resolve-Path '.fly/bootstrap/stage2').Path
-Push-Location std/arch/x86
+Push-Location arch/x86
 try { & $archFly build --profile $FLY_PROFILE --out-dir $archOut } finally { Pop-Location }
-if ($LASTEXITCODE -ne 0) { Write-Host "error: stage2 fly build of std/arch/x86 failed (exit $LASTEXITCODE)"; exit 1 }
+if ($LASTEXITCODE -ne 0) { Write-Host "error: stage2 fly build of arch/x86 failed (exit $LASTEXITCODE)"; exit 1 }
 Write-Host ("stage2: built in {0:n0}s" -f $sw.Elapsed.TotalSeconds)
 
 # The stage is only meaningful if it produced ITS OWN compiler.

@@ -35,7 +35,7 @@ if ($LASTEXITCODE -ne 0) {
     Write-Host 'error: fly build --coverage failed'; Get-Content "$OUT/build.log" -Tail 20; exit 1
 }
 # fly.arch.x86, which the probes import; the plain compiler builds it, and marks nothing
-Push-Location std/arch/x86
+Push-Location arch/x86
 & "$PLAIN/fly.exe" build --profile dist --out-dir $MARKED *>> "$OUT/build.log"
 $archExit = $LASTEXITCODE
 Pop-Location
