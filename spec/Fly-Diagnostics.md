@@ -437,6 +437,7 @@ Every diagnostic `fly`, `fly-lsp` and `fly-registry` report, with its name, its 
 | `target-without-name` | error | `a target needs a name` | - |
 | `target-twice` | error | `target '%0' is declared twice` | - |
 | `bad-os` | error | `'%0' is not an operating system: 'linux', 'windows' or 'macos'` | - |
+| `bad-arch` | error | `'%0' is not a processor: 'x86_64' or 'aarch64'` | - |
 | `bad-opt-level` | error | `field 'optLevel' of a profile takes 0, 1, 2 or 3` | - |
 | `profiles-not-list` | error | `'profiles' is a list: '{ { name = ..., ... }, ... }'` | - |
 | `profile-shape` | error | `a profile is written '{ name = ..., ... }'` | - |

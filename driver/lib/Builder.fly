@@ -886,12 +886,24 @@ public class Builder {
         return platform.targetOs()
     }
 
-    // skipsHost — a target restricted to another OS is not built here.
+    // skipsHost — a target restricted to another OS or to another processor is not
+    // built here.
     public bool skipsHost(const Target t) {
-        if str.isEmpty(t.getOs()) {
+        if str.isEmpty(t.getOs()) == false && str.equals(t.getOs(), this.hostOs()) == false {
+            return true
+        }
+        if str.isEmpty(t.getArch()) {
             return false
         }
-        return str.equals(t.getOs(), this.hostOs()) == false
+        return str.equals(t.getArch(), platform.targetArch()) == false
+    }
+
+    // skipReason — why skipsHost leaves `t` out: its system, or its processor.
+    public string skipReason(const Target t) {
+        if str.isEmpty(t.getOs()) == false && str.equals(t.getOs(), this.hostOs()) == false {
+            return "os {t.getOs()}"
+        }
+        return "arch {t.getArch()}"
     }
 
     // prefixMapPairs — a profile's debugPrefixMap as --debug-prefix-map values:
@@ -1308,6 +1320,9 @@ public class Builder {
     // fingerprint (a changed flag, entry or -L dir rebuilds it).
     public string targetLine(const Target t) {
         string l = str.concat("os=", t.getOs())
+        if str.isEmpty(t.getArch()) == false {
+            l += " arch={t.getArch()}"
+        }
         l += " artifact={t.getArtifact()}"
         l += " entry={t.getEntry()}"
         l = str.concat(l, this.listLine(" srcDirs=", t.getSrcDirs()))
@@ -1676,7 +1691,7 @@ public class Builder {
     public int beginTarget(const Target t) {
         string key = t.getKey()
         if this.skipsHost(t) {
-            this.say("  skipped {key} (os {t.getOs()})")
+            this.say("  skipped {key} ({this.skipReason(t)})")
             return 0
         }
         // a target of copies alone compiles nothing; copyOne keeps it incremental

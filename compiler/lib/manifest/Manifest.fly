@@ -189,6 +189,7 @@ public class Target {
     List<string> files      // compile exactly these files (staged into a dir of their own)
     string entry            // the file declaring main(), instead of discovering it
     string os               // "linux" | "windows" | "macos": build only on that host ("" = all)
+    string arch             // "x86_64" | "aarch64": build only for that processor ("" = all)
     string artifact         // exact output name (no lib prefix; extension added per platform)
     List<string> libDirs    // -L package dirs (headers + archives)
     List<string> linkLibs   // native libraries for this target (--link-lib)
@@ -207,6 +208,7 @@ public class Target {
         this.files = new List<string>()
         this.entry = ""
         this.os = ""
+        this.arch = ""
         this.artifact = ""
         this.libDirs = new List<string>()
         this.linkLibs = new List<string>()
@@ -233,6 +235,12 @@ public class Target {
     }
     public void setOs(const string v) {
         this.os = v
+    }
+    public string getArch() {
+        return this.arch
+    }
+    public void setArch(const string v) {
+        this.arch = v
     }
     public string getArtifact() {
         return this.artifact

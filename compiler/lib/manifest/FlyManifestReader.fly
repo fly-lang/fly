@@ -923,7 +923,7 @@ public class FlyManifestReader {
         if str.equals(name, "entry") || str.equals(name, "os") || str.equals(name, "artifact") {
             return 1
         }
-        if str.equals(name, "dir") {
+        if str.equals(name, "dir") || str.equals(name, "arch") {
             return 1
         }
         if str.equals(name, "srcDirs") || str.equals(name, "files") || str.equals(name, "libDirs") {
@@ -954,8 +954,13 @@ public class FlyManifestReader {
         return str.equals(v, "windows") || str.equals(v, "macos")
     }
 
+    // The processors a target may name; "" is for all of them.
+    bool archOk(const string v) {
+        return str.isEmpty(v) || str.equals(v, "x86_64") || str.equals(v, "aarch64")
+    }
+
     // targetFieldsOk — every field of a named-form target is one of fly.meta.Target,
-    // written once, with a value of its shape; `lib` and `os` hold one of their values.
+    // written once, with a value of its shape; `lib`, `os` and `arch` hold one of their values.
     bool targetFieldsOk(const ASTStructValue sv) {
         bool ok = true
         List<string> names = sv.getNames()
@@ -986,6 +991,11 @@ public class FlyManifestReader {
                         this.issue(fe.getLoc(), DiagID.bad_os, this.strOf(fe))
                         ok = false
                     }
+                } elsif str.equals(fn, "arch") {
+                    if this.archOk(this.strOf(fe)) == false {
+                        this.issue(fe.getLoc(), DiagID.bad_arch, this.strOf(fe))
+                        ok = false
+                    }
                 }
             } elsif this.wantStrs(fe, fn, "a target") == false {
                 ok = false
@@ -1003,6 +1013,7 @@ public class FlyManifestReader {
         Target t = new Target(tn, tn, this.fieldStr(sv, "path"), this.fieldStr(sv, "lib"))
         t.setEntry(this.fieldStr(sv, "entry"))
         t.setOs(this.fieldStr(sv, "os"))
+        t.setArch(this.fieldStr(sv, "arch"))
         t.setArtifact(this.fieldStr(sv, "artifact"))
         this.fieldStrs(sv, "srcDirs", t.getSrcDirs())
         this.fieldStrs(sv, "files", t.getFiles())

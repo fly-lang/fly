@@ -590,6 +590,10 @@ suite ManifestSuite {
                     "212 1 4:45 error[bad-os]: 'window' is not an operating system: 'linux', 'windows' or 'macos'", 1123)
             assert.assertStr(firstIssue("    Target[] targets = \{ \{ name = \"a\", os = \"macos\", lib = \"both\" \} \}"),
                     "0 0", 1124)
+            assert.assertStr(firstIssue("    Target[] targets = \{ \{ name = \"a\", arch = \"x64\" \} \}"),
+                    "212 1 4:47 error[bad-arch]: 'x64' is not a processor: 'x86_64' or 'aarch64'", 1201)
+            assert.assertStr(firstIssue("    Target[] targets = \{ \{ name = \"a\", os = \"linux\", arch = \"aarch64\" \} \}"),
+                    "0 0", 1202)
         }
         case "a name is written once": {
             assert.assertStr(firstIssue("    string name = \"a\"\n    string name = \"b\""),
