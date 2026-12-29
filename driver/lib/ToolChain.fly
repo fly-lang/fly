@@ -1022,7 +1022,7 @@ public class ToolChain {
     // ld64.lld needs what Apple's `ld` gets from clang: the architecture, the
     // platform with its minimum and SDK versions, and the SDK root where
     // libSystem's .tbd stubs live. libSystem is the C library, libm, pthreads AND
-    // the compiler-rt builtins on macOS, so no libclang_rt is linked. On arm64
+    // most of the compiler-rt builtins on macOS; libclang_rt.osx.a gives the rest. On arm64
     // every binary must carry a signature: ld64.lld adds an ad-hoc one itself.
     public bool LinkDarwin(const string inFilesSemi, const string outFile) {
         List<string> h = new List<string>()
@@ -1100,6 +1100,14 @@ public class ToolChain {
             li = li + 1
         }
         h.add("-lSystem")
+        // What libSystem does not have of compiler-rt: the table of the processor's features
+        // that `aarch64.has` reads, and the routines of the SME ABI on a macOS older than the
+        // one that brought them. The archive comes after libSystem, so the linker takes from it
+        // only what is still missing (fly-lang/fly#608).
+        string osx = this.darwinBuiltinsPath()
+        if str.isEmpty(osx) == false {
+            h.add(osx)
+        }
 
         bool ok = this.runLinker("ld64.lld", "ld", h)
         // Mach-O keeps no DWARF in the executable: it points at the objects,
@@ -2113,6 +2121,35 @@ public class ToolChain {
                 h.add(stub)
             }
         }
+    }
+
+    // darwinBuiltinsPath — libclang_rt.osx.a of the toolchain, or "" when it has none: in the
+    // lib/ the Fly archives come from, then next to fly (a release, a stage), then in the LLVM of
+    // a development build.
+    public string darwinBuiltinsPath() {
+        string major = llvmMajor()
+        string rel = path.join("clang/{major}/lib/darwin", "libclang_rt.osx.a")
+        string rtDir = this.codeGenOpts.getRuntimeLibDir()
+        if str.isEmpty(rtDir) == false {
+            string inRt = path.join(rtDir, rel)
+            if fs.exists(inRt) {
+                return inRt
+            }
+        }
+        string exe = env.exePath()
+        if str.isEmpty(exe) {
+            return ""
+        }
+        string parent = path.dirname(path.dirname(exe))
+        string c1 = path.join(path.join(parent, "lib"), rel)
+        if fs.exists(c1) {
+            return c1
+        }
+        string c2 = path.join(path.join(path.join(path.dirname(parent), "llvm"), "lib"), rel)
+        if fs.exists(c2) {
+            return c2
+        }
+        return ""
     }
 
     // GetCompilerRTBuiltinsPath — libclang_rt.builtins for the target.
