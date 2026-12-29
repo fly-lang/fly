@@ -59,7 +59,7 @@ WANT="bin/fly bin/fly-lsp bin/fly-registry bin/lldb bin/lldb-dap lib/fly_std_lib
 WANT="$WANT lib/fly_tls_stub.a lib/fly_tls_lib.a lib/llvm.fly.h lib/fly/str.fly.h"
 WANT="$WANT lib/fly/unicode.fly.h lib/fly/regex.fly.h"
 if is_macos; then
-    WANT="$WANT bin/ld64.lld lib/libLLVM.dylib lib/fly_compiler.dylib lib/libfly_runtime.dylib"
+    WANT="$WANT bin/ld64.lld lib/libLLVM.dylib lib/fly_compiler.dylib lib/libfly_runtime.dylib lib/clang/22/lib/darwin/libclang_rt.osx.a"
     WANT="$WANT lib/fly_tls_lib.sign.a lib/fly_tls_lib.keys.a lib/fly_tls_lib.cryptokit.a"
 else
     WANT="$WANT bin/ld.lld lib/libLLVM.so.22.1 lib/clang/22/lib/$(llvm_triple "$HOST_PLATFORM")/libclang_rt.builtins.a"
