@@ -132,7 +132,8 @@ public class Target {
 // - `string debugPrefixMap`: `OLD=NEW` for the paths in the debug information, several separated by
 //   `;`
 // - `bool lto`: each program is optimized together with the runtime, the standard library and the
-//   dependencies of the project, which takes a longer build; `optLevel` must be 1 or higher
+//   dependencies of the project, which takes a longer build; `optLevel` must be 1 or higher. Left
+//   out, it is on from `optLevel` 2; `false` turns it off
 // - `bool assertions`, `bool strip`: read, but with no effect yet
 public class Profile {
     string name         // profile name (was the [profiles] table key)

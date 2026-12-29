@@ -1,21 +1,24 @@
 # -----------------------------------------------------------------------------
 # test_lto.ps1 - a program optimized together with its libraries
-# (fly-lang/fly#547). Mirror of ci/linux/test_lto.sh.
+# (fly-lang/fly#547), by itself from -O2 (fly-lang/fly#588). Mirror of
+# ci/linux/test_lto.sh.
 #
 #   1. the runtime and the standard library of the toolchain hold both forms: the
 #      machine code, and the form the optimizer of a link reads;
-#   2. --lib --lto writes a library as one file with both forms, --lib alone with
-#      the first only;
-#   3. a program built with --lto prints what it prints without, with no warning,
-#      and a short function of a library built with --lto is fused into it; a
-#      library without that form is linked as it is; no program holds the second
+#   2. --lib at -O2, or at -O1 with --lto, writes a library as one file with both
+#      forms; with --no-lto, or at -O1, with the first only;
+#   3. a program built at -O2 prints what it prints with --no-lto, with no warning,
+#      and a short function of a library that has the second form is fused into
+#      it, and not at -O1, where --lto links at that level; a library without that form
+#      is linked as it is; no program holds the second
 #      form, nor does the shared runtime, and the link leaves no file behind;
 #      a library whose bitcode a later LLVM wrote is linked as machine code, with a
 #      warning (fly-lang/fly#565);
 #   4. --lto without optimization, or with nothing to link, is an error;
-#   5. `fly build` with `lto = true` in the profile builds the dependencies of the
-#      project that way too; a profile with lto and optLevel 0 is an error, and so
-#      is --lto on one;
+#   5. `fly build` with a profile at optLevel 2 or above, or with `lto = true`,
+#      builds the dependencies of the project that way too; --no-lto and
+#      `lto = false` turn it off; a profile with lto and optLevel 0 is an error,
+#      and so is --lto on one;
 #   6. a dependency is built with the profile of the project, whatever its own
 #      manifest declares, and a warning in it stays a warning (fly-lang/fly#566).
 #
@@ -97,27 +100,38 @@ try {
         ((Test-Open "$LIB\fly_std_lib.lib") -and (Test-Open "$LIB\fly_runtime_lib.lib") -and -not (Test-Path "$LIB\lto"))
 
     # 2. a library in both forms
-    $r = Fly @('--lib', '-O2', '--src-dir', "$SRC\sum", '-o', 'ltosum', '--out-dir', "$OUT\plain")
-    Check '--lib without --lto writes the machine code alone' `
+    $r = Fly @('--lib', '-O2', '--no-lto', '--src-dir', "$SRC\sum", '-o', 'ltosum', '--out-dir', "$OUT\plain")
+    Check '--lib -O2 --no-lto writes the machine code alone' `
         ($r.Code -eq 0 -and (Test-Path "$OUT\plain\ltosum.lib") -and -not (Test-Open "$OUT\plain\ltosum.lib"))
-    $r = Fly @('--lib', '-O2', '--lto', '--src-dir', "$SRC\sum", '-o', 'ltosum', '--out-dir', "$OUT\open")
+    $r = Fly @('--lib', '-O1', '--src-dir', "$SRC\sum", '-o', 'ltosum', '--out-dir', "$OUT\one")
+    Check '--lib -O1 writes the machine code alone' `
+        ($r.Code -eq 0 -and (Test-Path "$OUT\one\ltosum.lib") -and -not (Test-Open "$OUT\one\ltosum.lib"))
+    $r = Fly @('--lib', '-O2', '--src-dir', "$SRC\sum", '-o', 'ltosum', '--out-dir', "$OUT\open")
     $files = @(Get-ChildItem "$OUT\open" -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -notlike '*.fly.h' })
-    Check '--lib --lto writes the library as one file with both forms' `
+    Check '--lib -O2 writes the library as one file with both forms' `
         ($r.Code -eq 0 -and (Test-Open "$OUT\open\ltosum.lib") -and $files.Count -eq 1)
+    $r = Fly @('--lib', '-O1', '--lto', '--src-dir', "$SRC\sum", '-o', 'ltosum', '--out-dir', "$OUT\asked")
+    Check '--lib -O1 --lto does too' ($r.Code -eq 0 -and (Test-Open "$OUT\asked\ltosum.lib"))
 
     # 3. programs
-    $r = Fly @('-O2', '--src-dir', "$SRC\app", '-L', "$OUT\open", '-o', 'plain', '--out-dir', "$OUT\p")
-    Check "the program without --lto prints '$WANT'" ($r.Code -eq 0 -and (Run "$OUT\p\plain.exe") -eq $WANT)
-    $r = Fly @('-O2', '--lto', '--src-dir', "$SRC\app", '-L', "$OUT\open", '-o', 'fused', '--out-dir', "$OUT\p")
-    Check 'the program with --lto prints the same' ($r.Code -eq 0 -and (Run "$OUT\p\fused.exe") -eq $WANT)
-    Check 'the build with --lto says nothing' ($r.Said -eq '')
-    Check "with --lto the library's function is fused into the program" `
+    $r = Fly @('-O2', '--no-lto', '--src-dir', "$SRC\app", '-L', "$OUT\open", '-o', 'plain', '--out-dir', "$OUT\p")
+    Check "the program with --no-lto prints '$WANT'" ($r.Code -eq 0 -and (Run "$OUT\p\plain.exe") -eq $WANT)
+    $r = Fly @('-O2', '--src-dir', "$SRC\app", '-L', "$OUT\open", '-o', 'fused', '--out-dir', "$OUT\p")
+    Check 'the program at -O2 prints the same' ($r.Code -eq 0 -and (Run "$OUT\p\fused.exe") -eq $WANT)
+    Check 'the build at -O2 says nothing' ($r.Said -eq '')
+    Check "at -O2 the library's function is fused into the program, with --no-lto it is called" `
         ((Test-Names "$OUT\p\plain.exe") -and (Test-Path "$OUT\p\fused.exe") -and -not (Test-Names "$OUT\p\fused.exe"))
-    $r = Fly @('-O2', '--lto', '--src-dir', "$SRC\app", '-L', "$OUT\plain", '-o', 'closed', '--out-dir', "$OUT\p")
-    Check 'a library without the second form is linked as it is' `
-        ($r.Code -eq 0 -and (Run "$OUT\p\closed.exe") -eq $WANT -and (Test-Names "$OUT\p\closed.exe"))
+    $r = Fly @('-O1', '--lto', '--src-dir', "$SRC\app", '-L', "$OUT\open", '-o', 'asked', '--out-dir', "$OUT\p")
+    Check 'at -O1 with --lto the program prints the same, and nothing is said' `
+        ($r.Code -eq 0 -and (Run "$OUT\p\asked.exe") -eq $WANT -and $r.Said -eq '')
+    $r = Fly @('-O1', '--src-dir', "$SRC\app", '-L', "$OUT\open", '-o', 'called', '--out-dir', "$OUT\p")
+    Check 'at -O1 alone it is called' `
+        ($r.Code -eq 0 -and (Run "$OUT\p\called.exe") -eq $WANT -and (Test-Names "$OUT\p\called.exe"))
+    $r = Fly @('-O2', '--src-dir', "$SRC\app", '-L', "$OUT\plain", '-o', 'closed', '--out-dir', "$OUT\p")
+    Check 'a library without the second form is linked as it is, and nothing is said' `
+        ($r.Code -eq 0 -and (Run "$OUT\p\closed.exe") -eq $WANT -and (Test-Names "$OUT\p\closed.exe") -and $r.Said -eq '')
     $r = Fly @('-O2', '--no-gc-sections', '--src-dir', "$SRC\app", '-L', "$OUT\open", '-o', 'kept', '--out-dir', "$OUT\p")
-    $held = @('plain', 'fused', 'closed', 'kept' | Where-Object { Test-Open "$OUT\p\$_.exe" })
+    $held = @('plain', 'fused', 'closed', 'kept', 'asked', 'called' | Where-Object { Test-Open "$OUT\p\$_.exe" })
     Check 'no program holds the second form, --no-gc-sections or not' ($r.Code -eq 0 -and $held.Count -eq 0)
     $left = @(Get-ChildItem "$OUT\p" -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -ne '.exe' })
     Check 'the link leaves no file behind' ($left.Count -eq 0)
@@ -132,9 +146,9 @@ try {
     Copy-Item "$OUT\open\*" "$OUT\newer\" -Recurse
     $bytes = $latin1.GetString([IO.File]::ReadAllBytes("$OUT\open\ltosum.lib"))
     $says = [regex]::Match($bytes, 'fly-lto-llvm=(\d\d)')
-    $inProgram = @('plain', 'fused', 'closed', 'kept' | Where-Object {
+    $inProgram = @('plain', 'fused', 'closed', 'kept', 'asked', 'called' | Where-Object {
         $latin1.GetString([IO.File]::ReadAllBytes("$OUT\p\$_.exe")).Contains('fly-lto-llvm=') })
-    Check 'a library built with --lto says which LLVM wrote its bitcode, a program does not' ($says.Success -and $inProgram.Count -eq 0)
+    Check 'a library with both forms says which LLVM wrote its bitcode, a program does not' ($says.Success -and $inProgram.Count -eq 0)
     [IO.File]::WriteAllBytes("$OUT\newer\ltosum.lib", $latin1.GetBytes(($bytes -replace 'fly-lto-llvm=\d\d', 'fly-lto-llvm=99')))
     $r = Fly @('-O2', '--lto', '--src-dir', "$SRC\app", '-L', "$OUT\newer", '-o', 'newer', '--out-dir', "$OUT\p")
     Check 'a library from a later LLVM is linked as machine code, and a warning names it' `
@@ -165,7 +179,8 @@ class Manifest : fly.meta.Manifest {
     $profiles = @'
     Profile[] profiles = {
         { name = "release", optLevel = 2, debugInfo = false, lto = true },
-        { name = "slow", optLevel = 0, lto = true }
+        { name = "slow", optLevel = 0, lto = true },
+        { name = "closed", optLevel = 2, debugInfo = false, lto = false }
     }
 
 '@
@@ -185,11 +200,15 @@ $own    Target[] targets = { { name = "$name", srcDirs = { "src" } } }
     Check 'fly build with lto in the profile: the dependency is fused into the program' `
         ($r.Code -eq 0 -and (Run "$P\app\.fly\release\app.exe") -eq $WANT -and -not (Test-Names "$P\app\.fly\release\app.exe"))
     Check 'the dependency is built in both forms' ((Get-Open "$P\app\.fly\release").Count -gt 0)
-    $r = Build "$P\app2" @('--release')
-    Check 'without lto the dependency is machine code alone, and the program calls it' `
+    $r = Build "$P\app" @('--profile', 'closed')
+    Check "with 'lto = false' the dependency is machine code alone, and the program calls it" `
+        ($r.Code -eq 0 -and (Run "$P\app\.fly\closed\app.exe") -eq $WANT -and (Test-Names "$P\app\.fly\closed\app.exe") `
+            -and (Get-Open "$P\app\.fly\closed").Count -eq 0)
+    $r = Build "$P\app2" @('--release', '--no-lto')
+    Check 'fly build --no-lto does the same from the command line' `
         ($r.Code -eq 0 -and (Test-Names "$P\app2\.fly\release\app2.exe") -and (Get-Open "$P\app2\.fly\release").Count -eq 0)
-    $r = Build "$P\app2" @('--release', '--lto')
-    Check 'fly build --lto does the same from the command line' `
+    $r = Build "$P\app2" @('--release', '--force')
+    Check 'fly build with a profile at optLevel 3 and no lto entry fuses the dependency too' `
         ($r.Code -eq 0 -and (Run "$P\app2\.fly\release\app2.exe") -eq $WANT `
             -and -not (Test-Names "$P\app2\.fly\release\app2.exe") -and (Get-Open "$P\app2\.fly\release").Count -gt 0)
     $r = Build "$P\app" @('--profile', 'slow')

@@ -406,7 +406,9 @@ public class ResolverDecl {
             if m != null {
                 isCtor = m.isConstructor()
             }
-            r.setThisWatch(isCtor)
+            // in any other method it is noted, for a loop that keeps its iterator in
+            // its own frame (fly-lang/fly#597)
+            r.setThisWatch(m != null)
             // a method that restricts its class's T: in its body T satisfies the
             // constraint it adds too (fly-lang/fly#386)
             ResolverDecl.restrict(m, true)
@@ -421,6 +423,10 @@ public class ResolverDecl {
             ResolverDecl.restrict(m, false)
             if isCtor {
                 r.reportThisValues()
+            } elsif m != null {
+                if r.takeThisValues() {
+                    m.setThisValue(true)
+                }
             }
             r.setThisWatch(savedWatch)
             r.setNrvoName("")

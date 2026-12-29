@@ -49,6 +49,8 @@ public void initTargetForArch(const LLVM llvm, const Arch a) {
         llvm.initXCore()
     } elsif a == Arch.VE {
         llvm.initVE()
+    } elsif a == Arch.LOONGARCH64 {
+        llvm.initLoongArch()
     }
     // ARC, LE64, SPIR, SPIR64, TCE, TCELE: no backend in libLLVM-22 → no-op.
 }

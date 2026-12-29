@@ -252,6 +252,24 @@ suite DriverCliSuite {
             assert.assertTrue(str.startsWith(d.axisErrorText(7), "error[suite-not-run]: cannot use '--suite' with"), 194)
             delete d
         }
+        case "lto is on by itself from -O2 for what is linked or made a library (fly-lang/fly#588)": {
+            // ltoOn(mode, optLevel, linkStep, createLibrary, asIs): mode 1 --lto, 2 --no-lto;
+            // asIs: a suite, or --no-gc-sections
+            Driver d = new Driver()
+            assert.assertTrue(d.ltoOn(0, 2, true, false, false), 1970)
+            assert.assertTrue(d.ltoOn(0, 3, false, true, false), 1971)
+            assert.assertFalse(d.ltoOn(0, 1, true, false, false), 1972)
+            assert.assertFalse(d.ltoOn(0, 0, true, false, false), 1973)
+            // an object, an assembly file: nothing to optimize together
+            assert.assertFalse(d.ltoOn(0, 2, false, false, false), 1974)
+            // a suite, and a link that keeps what nothing reaches, take it only when asked
+            assert.assertFalse(d.ltoOn(0, 2, true, false, true), 1975)
+            assert.assertTrue(d.ltoOn(1, 2, true, false, true), 1976)
+            assert.assertTrue(d.ltoOn(1, 1, true, false, false), 1977)
+            assert.assertFalse(d.ltoOn(2, 2, true, false, false), 1978)
+            assert.assertFalse(d.ltoOn(2, 3, false, true, false), 1979)
+            delete d
+        }
         case "--lto without optimization or with nothing to link is an error (fly-lang/fly#547)": {
             // ltoError(lto, optLevel, linkStep, createLibrary)
             Driver d = new Driver()

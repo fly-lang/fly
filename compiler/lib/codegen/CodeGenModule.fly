@@ -4,7 +4,7 @@ import fly.compiler.sema.*
 import fly.compiler.ast.ASTFunction
 import fly.compiler.ast.ASTModule
 import fly.compiler.target.*
-import fly.compiler.basic.CodeGenOptions
+import fly.compiler.basic.*
 import fly.compiler.codegen.CodeGenOwn
 import fly.compiler.codegen.CodeGenLLVM
 import fly.compiler.codegen.CodeGenDebug
@@ -56,6 +56,17 @@ public class CodeGenModule {
     pointer nullTrapFn     // `@__fly_null_trap`, the null-reference trap; null until first use
     pointer nullTrapFnTy   // its function type
     pointer inlineAttr     // `alwaysinline`, of the call a runtime entry makes of its body
+    Arch arch                   // the processor the module is for (configureTarget)
+    List<pointer> featureFns    // the functions that use instructions not every processor has (needFeatures)
+    List<string> featureSets    // ... and what each needs, `,+avx,+ssse3`
+    List<pointer> inlineFns     // the `inline` functions with a body here (markInline)
+    List<SemaFunctionBase> inlineOf
+    bool featuresSpread         // spreadFeatures has run
+    bool modesStamped           // stampModes has said what it had to say
+    bool doorsMade              // checkProcessor has run
+    List<pointer> bodies        // the functions with a body here and, at the same place,
+    List<SemaFunctionBase> bodyOf   // those of the source they are of (noteBody)
+    static bool jumpsKept = false   // LLVM was told to keep the jumps off the boundaries (fly-lang/fly#607)
     pointer keptAttr       // `captures(none)`: the function keeps no copy of the address (ownSlots)
     pointer noaliasAttr    // of the slots a caller makes for one call (ownSlots); null until first use
     pointer coldAttr       // the two attributes of a call made only when something failed
@@ -95,6 +106,16 @@ public class CodeGenModule {
     List<int> grpLen
     List<int> grpNofail       // 1: every function of the group is `nofail`
     List<SemaFunctionBase> grpFns
+    // the frame twins of the methods a for-in calls for an iterator it keeps in its own
+    // frame (frameTwin, fly-lang/fly#597): by name, and the ones whose body is still to
+    // be generated
+    Map<string, pointer> twinFns
+    List<SemaClassType> twinCls
+    List<SemaClassMethod> twinOf
+    List<SemaCall> twinNew
+    List<pointer> twinInto
+    Map<string, pointer> layBase   // the layout of a class's base class, by the address of its own
+    Map<string, int> laySlots      // how many of its first fields are the base's
     Map<string, int> grpMemo  // the group of a class's slot or destructors, -1 = open
     // fly-lang/fly#389: the shapes of the function values of a program (a
     // function type, `nofail` aside), whether one can hold a function from
@@ -160,6 +181,13 @@ public class CodeGenModule {
         this.grpFns = new List<SemaFunctionBase>()
         this.grpNofail = new List<int>()
         this.grpMemo = new Map<string, int>()
+        this.twinFns = new Map<string, pointer>()
+        this.twinCls = new List<SemaClassType>()
+        this.twinOf = new List<SemaClassMethod>()
+        this.twinNew = new List<SemaCall>()
+        this.twinInto = new List<pointer>()
+        this.layBase = new Map<string, pointer>()
+        this.laySlots = new Map<string, int>()
         this.shpTypes = new List<SemaFunctionType>()
         this.shpOpen = new List<int>()
         this.valShape = new List<int>()
@@ -203,6 +231,14 @@ public class CodeGenModule {
         this.codeGenOpts = null
         this.wipeChecks = false
         this.cg = new CodeGenLLVM()
+        this.featureFns = new List<pointer>()
+        this.featureSets = new List<string>()
+        this.inlineFns = new List<pointer>()
+        this.bodies = new List<pointer>()
+        this.bodyOf = new List<SemaFunctionBase>()
+        this.inlineOf = new List<SemaFunctionBase>()
+        this.featuresSpread = false
+        this.modesStamped = false
         LLVM llvm = this.cg.getLLVM()
         pointer c
         llvm.contextCreate(c)
@@ -901,6 +937,13 @@ public class CodeGenModule {
         if f != 0 {
             return f
         }
+        // the helper the release calls is built first, not in the middle of this one
+        if this.wipeChecks {
+            pointer first = this.wipeArrFn()
+            if first == 0 {
+                return 0
+            }
+        }
         pointer fty = this.envDropTy()
         llvm.addFunction(this.module, "fly.env.release", fty, f)
         llvm.setLinkage(f, 8)                       // internal
@@ -960,6 +1003,8 @@ public class CodeGenModule {
         pointer brs2
         llvm.buildBr(nb, doneBB, brs2)
         llvm.positionBuilderAtEnd(nb, freeBB)
+        // the record of the wipe call it was of, if any, goes with it (fly-lang/fly#598)
+        this.emitWipeArray(env, false)
         pointer dropAddr
         llvm.buildStructGEP2(nb, this.envHeaderTy(), env, 1, "erel.dropa", dropAddr)
         pointer drop
@@ -1319,6 +1364,9 @@ public class CodeGenModule {
                 sj = sj + 1
             }
         }
+
+        // 2e) the frame twins the bodies asked for (fly-lang/fly#597)
+        this.emitFrameTwins()
 
         // what the static fields need before `main`: every body is there, so the
         // libraries they use and the order of their files are known
@@ -1745,6 +1793,95 @@ public class CodeGenModule {
         a.setInferredKeeps(keeps)
     }
 
+    // frameTwinType — the type of the frame twin of `m`: the method's own, and the
+    // address of the storage last.
+    public pointer frameTwinType(const SemaClassMethod m) {
+        LLVM llvm = this.cg.getLLVM()
+        pointer voidTy
+        llvm.voidTypeInContext(this.ctx, voidTy)
+        List<pointer> ps = new List<pointer>()
+        pointer n = m.getParams().size() + 3        // failure slot, this, the storage
+        pointer i = 0
+        while i < n {
+            ps.add(this.types.ptrType())
+            i = i + 1
+        }
+        pointer ty
+        this.cg.functionTypeN(voidTy, ps, false, ty)
+        delete ps
+        return ty
+    }
+
+    // frameTwin — the frame twin of the method `m` of `cls`, whose whole body is
+    // `return made`, a `new X(…)`: the same body in a function of this object alone
+    // that builds the X in the storage its last parameter gives, and returns that
+    // address. A for-in whose iterator nothing else can reach calls it in place of `m`
+    // (CodeGenClass.frameIterator). Declared at the first call, its body generated
+    // after the others (emitFrameTwins).
+    public pointer frameTwin(const SemaClassType cls, const SemaClassMethod m, const SemaCall made,
+            const pointer ty) {
+        string name = str.concat(CodeGenClass.methodMangle(this, cls, m), ".frame")
+        if this.twinFns.has(name) {
+            return this.twinFns.get(name)
+        }
+        pointer f
+        this.cg.getLLVM().addFunction(this.module, name, ty, f)
+        this.cg.getLLVM().setLinkage(f, 8)
+        this.ownSlots(f, m.getParams(), 2)
+        this.twinFns.put(name, f)
+        this.twinCls.add(cls)
+        this.twinOf.add(m)
+        this.twinNew.add(made)
+        this.twinInto.add(f)
+        return f
+    }
+
+    // emitFrameTwins — the bodies of the twins asked for so far.
+    void emitFrameTwins() {
+        pointer i = 0
+        while i < this.twinInto.size() {
+            CodeGenClass.genMethodBodyIn(this, this.twinCls.get(i), this.twinOf.get(i), this.twinInto.get(i),
+                    this.twinNew.get(i))
+            i = i + 1
+        }
+        this.twinCls.clear()
+        this.twinOf.clear()
+        this.twinNew.clear()
+        this.twinInto.clear()
+    }
+
+    // noteLayout — the layout `ty` of a class starts with the `slots` fields of `base`,
+    // the layout of its base class (CodeGenClass.declareStruct).
+    public void noteLayout(const pointer ty, const pointer base, const int slots) {
+        string key = "{(long)ty}"
+        this.layBase.put(key, base)
+        this.laySlots.put(key, slots)
+    }
+
+    // fieldOwner — the layout of the class that declares field number `field` of the
+    // layout `ty`: `ty` itself, or the base class the field is inherited from. One
+    // answer for a field, through whichever class of its line it is reached.
+    public pointer fieldOwner(const pointer ty, const int field) {
+        pointer t = ty
+        bool more = true
+        while more {
+            string key = "{(long)t}"
+            pointer base = 0
+            bool has = false
+            has, base = this.layBase.find(key)
+            more = false
+            if has && base != 0 {
+                int slots = 0
+                _, slots = this.laySlots.find(key)
+                if field < slots {
+                    t = base
+                    more = true
+                }
+            }
+        }
+        return t
+    }
+
     // overridable — can a call to `m` reach another method, an override in a
     // subclass (here or in another compilation)? Not for a constructor, a static,
     // private or final method, nor a method of a final class or of a struct.
@@ -1809,18 +1946,41 @@ public class CodeGenModule {
     // sealedHere — are all the classes below `cls` in this compilation? It is
     // defined here, and no other compilation can name it: a program's class, a
     // library's class no header declares. A specialization of a generic counts
-    // only in a program whose generic is its own: a header ships a template whole.
+    // only in a program: of its own generic, or of a library's generic over a class
+    // sealed here (overSealed). A library's header ships a template whole.
     public bool sealedHere(const SemaClassType cls) {
         if cls.isFromHeader() {
             return false
         }
         SemaClassType tpl = cls.getGenericTemplate()
         if tpl != null {
-            if tpl.isFromHeader() || this.openWorld {
+            if this.openWorld {
                 return false
+            }
+            if tpl.isFromHeader() {
+                return this.overSealed(cls)
             }
         }
         return this.exported(cls) == false
+    }
+
+    // overSealed — is one of the type arguments of the specialization `cls` a class
+    // sealed here? Then no other compilation can name `cls`, a library's generic or
+    // not: to write `List<Ball>` it would have to name `Ball` (fly-lang/fly#595).
+    public bool overSealed(const SemaClassType cls) {
+        List<SemaType> targs = cls.getTypeArgs()
+        if targs == null {
+            return false
+        }
+        for t in targs {
+            SemaClassType tc = t.asClass()
+            if tc != null {
+                if this.sealedHere(tc) {
+                    return true
+                }
+            }
+        }
+        return false
     }
 
     // buildDynClasses — the classes defined or used here that an object can have
@@ -1959,6 +2119,24 @@ public class CodeGenModule {
         }
         this.grpMemo.put(key, g)
         return g
+    }
+
+    // markInline — the function `fn` of an `inline` method: the optimizer puts its body in
+    // every call that names it, whatever its size. Without optimization it stays a call
+    // (fly-lang/fly#605).
+    public void markInline(const pointer fn, const SemaFunctionBase of) {
+        this.inlineFns.add(fn)
+        this.inlineOf.add(of)
+        if this.optimized() == false {
+            return
+        }
+        LLVM llvm = this.cg.getLLVM()
+        if this.inlineAttr == 0 {
+            pointer made
+            llvm.createEnumAttr(this.ctx, "alwaysinline", made)
+            this.inlineAttr = made
+        }
+        llvm.addFnAttr(fn, this.inlineAttr)
     }
 
     // optimized — does LLVM's optimizer run over the module.
@@ -2560,6 +2738,7 @@ public class CodeGenModule {
         this.emitCrashInit(errSlot)
         this.emitStopInit()
         this.emitTeardownAtExit()
+        this.emitWipeBlocks()
         pointer zero
         llvm.constInt(i32, 0, true, zero)
         pointer nullP
@@ -2952,7 +3131,7 @@ public class CodeGenModule {
     public bool hasTypeParamSignature(const SemaFunctionBase fn) {
         SemaFunction lf = fn.asFunction()
         if lf != null {
-            if lf.isLambdaInTemplate() || lf.isGeneric() || lf.hasAbstractArgs() {
+            if lf.isLambdaInTemplate() || lf.isGeneric() || lf.isFixed() || lf.hasAbstractArgs() {
                 return true
             }
         }
@@ -3066,6 +3245,7 @@ public class CodeGenModule {
         this.emitCrashInit(errSlot)
         this.emitStopInit()
         this.emitTeardownAtExit()
+        this.emitWipeBlocks()
         pointer zero
         llvm.constInt(i32, 0, true, zero)
         pointer nullP
@@ -3357,6 +3537,10 @@ public class CodeGenModule {
     public void genBody(const SemaFunctionBase fn) {
         LLVM llvm = this.cg.getLLVM()
         pointer f = fn.getLlvmFn()
+        // an `inline` function: its body goes in every call that names it
+        if fn.isInline() {
+            this.markInline(f, fn)
+        }
         // a `wipe` function (fly-lang/fly#430): the body goes into an internal
         // function of the same type, and the function itself becomes the
         // wrapper that frees what a call to the body created (emitWipeWrapper)
@@ -3387,6 +3571,7 @@ public class CodeGenModule {
             }
         }
 
+        this.noteBody(f, fn)
         pointer entry
         llvm.appendBasicBlockInContext(this.ctx, f, "entry", entry)
         llvm.positionBuilderAtEnd(this.builder, entry)
@@ -3619,10 +3804,21 @@ public class CodeGenModule {
                     string rwhere = "returned by '{fname}', which frees it"
                     if wsc != null {
                         this.emitWipeReturnedStruct(rcg, frame, held, wsc, rwhere)
-                    } elsif wt != null && wt.isArray() && CodeGenModule.holdsObjects(wt) {
+                    } elsif wt != null && wt.isArray() && CodeGenModule.wipeOwned(wt) {
                         // the slot holds { data, len }: `held` is its data
-                        string awhere = "returned by '{fname}', which frees the objects it holds"
+                        string awhere = "returned by '{fname}', which frees it"
+                        if CodeGenModule.holdsObjects(wt) {
+                            awhere = "returned by '{fname}', which frees the objects it holds"
+                        }
                         this.emitWipeReturned(rcg, frame, held, 1, CodeGenModule.wipeWhatReturned(wt, awhere))
+                    } elsif wt != null && wt.isFunction() {
+                        // the slot holds { code, environment }
+                        pointer fnv
+                        llvm.buildLoad2(b, this.fnValTy, outArg, "wipe.retfn", fnv)
+                        pointer fenv
+                        llvm.buildExtractValue(b, fnv, 1, "wipe.retenv", fenv)
+                        string fwhere = "returned by '{fname}', which frees what it holds"
+                        this.emitWipeReturned(rcg, frame, fenv, 1, CodeGenModule.wipeWhatReturned(wt, fwhere))
                     } elsif CodeGenModule.isObjectRef(wt) {
                         this.emitWipeReturned(rcg, frame, held, 0, CodeGenModule.wipeWhatReturned(wt, rwhere))
                     }
@@ -3642,6 +3838,30 @@ public class CodeGenModule {
             pointer rv0
             this.cg.buildCallN(b, this.wipeRunFnTy(), this.wipeRunFn(), rArgs, "", rv0)
             this.errMerge(errParam, wipeErr, 0)
+            // a function that holds something the call created and is still kept by
+            // what the call did not free: a slot of a container that outlives the call,
+            // a thread still running (fly-lang/fly#598)
+            if this.wipeChecks {
+                pointer i32l
+                llvm.int32TypeInContext(this.ctx, i32l)
+                List<pointer> lTys2 = new List<pointer>()
+                lTys2.add(ptrTy)
+                List<pointer> lArgs2 = new List<pointer>()
+                lArgs2.add(frame)
+                pointer left = this.callRt("obj_wipe_left", i32l, lTys2, lArgs2)
+                pointer lzero
+                llvm.constInt(i32l, 0, true, lzero)
+                pointer outlives
+                llvm.buildICmp(b, 33, left, lzero, "wipe.fnleft", outlives)
+                CodeGenExpr lcg = new CodeGenExpr(this)
+                lcg.setFunction(fn)
+                lcg.setErrPtr(errParam)
+                lcg.trapIf(outlives, "a function that holds what '{fn.getName()}' created outlives the call, which frees it",
+                    "wipefn")
+                delete lcg
+                delete lArgs2
+                delete lTys2
+            }
         }
         if fn.isNofail() {
             pointer i32
@@ -3678,8 +3898,110 @@ public class CodeGenModule {
         delete fTys
     }
 
+    // emitWipeBlocks — where `main` starts: a program that checks what its wipe calls
+    // store lets them keep blocks (runtime obj_wipe_blocks, fly-lang/fly#596). Built
+    // with --no-wipe-check, or with no wipe call of its own, it says nothing, and a
+    // wipe call keeps its objects in the spans of their classes.
+    public void emitWipeBlocks() {
+        if this.wipeChecks == false {
+            return
+        }
+        List<pointer> noTys = new List<pointer>()
+        List<pointer> noArgs = new List<pointer>()
+        this.callVoidRt("obj_wipe_blocks", noTys, noArgs)
+        delete noArgs
+        delete noTys
+    }
+
     public bool wipeChecksOn() {
         return this.wipeChecks
+    }
+
+    // wipeOwned — does an array of type `t` belong to the wipe call that creates it
+    // (fly-lang/fly#437, fly-lang/fly#596): every array but one of strings or of
+    // functions, values that leave a call as they please, and an array of such
+    // arrays. It is recorded or kept in the call's block, and checked where it is
+    // stored and returned.
+    public static bool wipeOwned(const SemaType t) {
+        if t == null {
+            return false
+        }
+        if t.isArray() == false {
+            return false
+        }
+        SemaType e = t.asArray().getElementType()
+        int depth = 0
+        while e != null && e.isArray() && depth < 8 {
+            e = e.asArray().getElementType()
+            depth = depth + 1
+        }
+        if e == null {
+            return false
+        }
+        return e.isString() == false && e.isFunction() == false
+    }
+
+    // wipeBlock — is an array of type `t` kept in the block of the wipe call that
+    // creates it (fly-lang/fly#596): one the call owns whose elements need no release,
+    // so nothing has to visit it when the block goes back.
+    public static bool wipeBlock(const SemaType t) {
+        if CodeGenModule.wipeOwned(t) == false {
+            return false
+        }
+        return CodeGenOwn.owns(t.asArray().getElementType()) == false
+    }
+
+    // wipeKeeps — does a slot of type `t` own a value that is never in a block: a
+    // string, a function, an array kept outside the blocks, a struct with such a
+    // member.
+    public static bool wipeKeeps(const SemaType t) {
+        if t == null {
+            return false
+        }
+        if t.isString() || t.isFunction() {
+            return true
+        }
+        if t.isArray() {
+            return CodeGenModule.wipeBlock(t) == false
+        }
+        SemaClassType sc = CodeGenOwn.structOf(t)
+        if sc == null {
+            return false
+        }
+        List<SemaClassAttribute> attrs = CodeGenClass.allAttributes(sc)
+        bool r = false
+        int i = 0
+        while i < attrs.size() && r == false {
+            SemaClassAttribute a = attrs.get(i)
+            if a.isStatic() == false {
+                r = CodeGenModule.wipeKeeps(a.getType())
+            }
+            i = i + 1
+        }
+        delete attrs
+        return r
+    }
+
+    // wipeListed — must an object of `cls` created in a block be released when its
+    // wipe call ends: it has a destructor, or a field that owns a value outside the
+    // blocks. Any other is given back with its block, never visited; one that is
+    // given an array from outside the blocks joins the list then (obj_wipe_held).
+    public static bool wipeListed(const SemaClassType cls) {
+        if CodeGenStmt.hasDestructor(cls) {
+            return true
+        }
+        List<SemaClassAttribute> attrs = CodeGenClass.allAttributes(cls)
+        bool r = false
+        int i = 0
+        while i < attrs.size() && r == false {
+            SemaClassAttribute a = attrs.get(i)
+            if a.isStatic() == false {
+                r = CodeGenModule.wipeKeeps(a.getType())
+            }
+            i = i + 1
+        }
+        delete attrs
+        return r
     }
 
     // holdsObjects — can a value of type `t` lead to an object: an object
@@ -3738,6 +4060,9 @@ public class CodeGenModule {
         if t != null {
             if t.isArray() {
                 return str.concat("an array created by a wipe call is stored ", where)
+            }
+            if t.isFunction() {
+                return str.concat("a function that holds what a wipe call created is stored ", where)
             }
         }
         string name = "object"
@@ -3824,6 +4149,120 @@ public class CodeGenModule {
         pointer r0
         llvm.buildRet(b, zero, r0)
         llvm.positionBuilderAtEnd(b, askBB)
+        // the usual store of a wipe call that keeps blocks (fly-lang/fly#596): the
+        // holder and the value are both in blocks (a span of kind 6) of the same call
+        // (120 of the span). Read here, with no call; the runtime for every other
+        // store. The gate's 8 is the control block of the heap, whose 8 is the end of
+        // the spans in use.
+        pointer i64Ty
+        llvm.int64TypeInContext(this.ctx, i64Ty)
+        pointer heapBB
+        llvm.appendBasicBlockInContext(this.ctx, fn, "heap", heapBB)
+        pointer spansBB
+        llvm.appendBasicBlockInContext(this.ctx, fn, "spans", spansBB)
+        pointer sameBB
+        llvm.appendBasicBlockInContext(this.ctx, fn, "same", sameBB)
+        pointer callBB
+        llvm.appendBasicBlockInContext(this.ctx, fn, "call", callBB)
+        pointer eight
+        llvm.constInt(i64Ty, 8, false, eight)
+        pointer g2At
+        llvm.buildPtrToInt(b, g2, i64Ty, "", g2At)
+        pointer cbSlotAt
+        llvm.buildAdd(b, g2At, eight, "", cbSlotAt)
+        pointer cbSlot
+        llvm.buildIntToPtr(b, cbSlotAt, ptrTy, "", cbSlot)
+        pointer cbAt
+        llvm.buildLoad2(b, i64Ty, cbSlot, "heap", cbAt)
+        pointer zero64
+        llvm.constInt(i64Ty, 0, false, zero64)
+        pointer noHeap
+        llvm.buildICmp(b, 32, cbAt, zero64, "noheap", noHeap)
+        pointer brh
+        llvm.buildCondBr(b, noHeap, callBB, heapBB, brh)
+        llvm.positionBuilderAtEnd(b, heapBB)
+        pointer endSlotAt
+        llvm.buildAdd(b, cbAt, eight, "", endSlotAt)
+        pointer endSlot
+        llvm.buildIntToPtr(b, endSlotAt, ptrTy, "", endSlot)
+        pointer endAt
+        llvm.buildLoad2(b, i64Ty, endSlot, "end", endAt)
+        pointer span64
+        llvm.constInt(i64Ty, 65536, false, span64)
+        pointer firstAt
+        llvm.buildAdd(b, cbAt, span64, "", firstAt)
+        pointer holderP
+        llvm.getParam(fn, 0, holderP)
+        pointer valueP
+        llvm.getParam(fn, 2, valueP)
+        pointer holderAt
+        llvm.buildPtrToInt(b, holderP, i64Ty, "", holderAt)
+        pointer valueAt
+        llvm.buildPtrToInt(b, valueP, i64Ty, "", valueAt)
+        // unsigned: at or after the first span, before the end of those in use
+        pointer h1
+        llvm.buildICmp(b, 35, holderAt, firstAt, "", h1)
+        pointer h2
+        llvm.buildICmp(b, 36, holderAt, endAt, "", h2)
+        pointer v1
+        llvm.buildICmp(b, 35, valueAt, firstAt, "", v1)
+        pointer v2
+        llvm.buildICmp(b, 36, valueAt, endAt, "", v2)
+        pointer hIn
+        llvm.buildAnd(b, h1, h2, "", hIn)
+        pointer vIn
+        llvm.buildAnd(b, v1, v2, "", vIn)
+        pointer bothIn
+        llvm.buildAnd(b, hIn, vIn, "", bothIn)
+        pointer brs
+        llvm.buildCondBr(b, bothIn, spansBB, callBB, brs)
+        llvm.positionBuilderAtEnd(b, spansBB)
+        pointer mask
+        llvm.constInt(i64Ty, 0 - 65536, true, mask)
+        pointer hSpanAt
+        llvm.buildAnd(b, holderAt, mask, "", hSpanAt)
+        pointer vSpanAt
+        llvm.buildAnd(b, valueAt, mask, "", vSpanAt)
+        pointer hSpan
+        llvm.buildIntToPtr(b, hSpanAt, ptrTy, "", hSpan)
+        pointer vSpan
+        llvm.buildIntToPtr(b, vSpanAt, ptrTy, "", vSpan)
+        pointer hKind
+        llvm.buildLoad2(b, i32Ty, hSpan, "", hKind)
+        pointer vKind
+        llvm.buildLoad2(b, i32Ty, vSpan, "", vKind)
+        pointer six
+        llvm.constInt(i32Ty, 6, false, six)
+        pointer hBlock
+        llvm.buildICmp(b, 32, hKind, six, "", hBlock)
+        pointer vBlock
+        llvm.buildICmp(b, 32, vKind, six, "", vBlock)
+        pointer frameOff
+        llvm.constInt(i64Ty, 120, false, frameOff)
+        pointer hFrameAt
+        llvm.buildAdd(b, hSpanAt, frameOff, "", hFrameAt)
+        pointer vFrameAt
+        llvm.buildAdd(b, vSpanAt, frameOff, "", vFrameAt)
+        pointer hFrameP
+        llvm.buildIntToPtr(b, hFrameAt, ptrTy, "", hFrameP)
+        pointer vFrameP
+        llvm.buildIntToPtr(b, vFrameAt, ptrTy, "", vFrameP)
+        pointer hFrame
+        llvm.buildLoad2(b, i64Ty, hFrameP, "", hFrame)
+        pointer vFrame
+        llvm.buildLoad2(b, i64Ty, vFrameP, "", vFrame)
+        pointer sameCall
+        llvm.buildICmp(b, 32, hFrame, vFrame, "", sameCall)
+        pointer blocks
+        llvm.buildAnd(b, hBlock, vBlock, "", blocks)
+        pointer fine
+        llvm.buildAnd(b, blocks, sameCall, "", fine)
+        pointer brf
+        llvm.buildCondBr(b, fine, sameBB, callBB, brf)
+        llvm.positionBuilderAtEnd(b, sameBB)
+        pointer rs
+        llvm.buildRet(b, zero, rs)
+        llvm.positionBuilderAtEnd(b, callBB)
         List<pointer> hTys = new List<pointer>()
         hTys.add(ptrTy)
         hTys.add(i32Ty)
@@ -3902,12 +4341,20 @@ public class CodeGenModule {
             return
         }
         if t.isArray() {
-            if CodeGenModule.holdsObjects(t) == false {
+            if CodeGenModule.wipeOwned(t) == false {
                 return
             }
             pointer data
             this.cg.getLLVM().buildExtractValue(this.builder, value, 0, "wipe.adata", data)
             this.emitWipeCheck(cge, holder, hkind, data, 1, CodeGenModule.wipeWhat(t, where))
+            return
+        }
+        if t.isFunction() {
+            // a function value: the environment of a lambda that captured something
+            // of a wipe call is the call's, recorded as an array (fly-lang/fly#598)
+            pointer env
+            this.cg.getLLVM().buildExtractValue(this.builder, value, 1, "wipe.fenv", env)
+            this.emitWipeCheck(cge, holder, hkind, env, 1, CodeGenModule.wipeWhat(t, where))
             return
         }
         SemaClassType sc = CodeGenOwn.structOf(t)
@@ -4008,6 +4455,22 @@ public class CodeGenModule {
         List<pointer> aArgs = new List<pointer>()
         aArgs.add(data)
         llvm.positionBuilderAtEnd(b, newBB)
+        // 2: an object the end of its wipe call must release (fly-lang/fly#596)
+        pointer listBB
+        llvm.appendBasicBlockInContext(this.ctx, fn, "list", listBB)
+        pointer arrBB
+        llvm.appendBasicBlockInContext(this.ctx, fn, "array", arrBB)
+        pointer two
+        llvm.constInt(i32Ty, 2, false, two)
+        pointer isList
+        llvm.buildICmp(b, 32, made, two, "listed", isList)
+        pointer brl
+        llvm.buildCondBr(b, isList, listBB, arrBB, brl)
+        llvm.positionBuilderAtEnd(b, listBB)
+        this.callVoidRt("obj_wipe_list", aTys, aArgs)
+        pointer brl2
+        llvm.buildBr(b, doneBB, brl2)
+        llvm.positionBuilderAtEnd(b, arrBB)
         this.callVoidRt("obj_wipe_array_new", aTys, aArgs)
         pointer br4
         llvm.buildBr(b, doneBB, br4)
@@ -4034,16 +4497,33 @@ public class CodeGenModule {
         if this.wipeChecks == false {
             return
         }
+        int what = 0
+        if made {
+            what = 1
+        }
+        this.emitWipeNote(data, what)
+    }
+
+    // emitWipeList — the object `obj`, just created, must be released when the wipe
+    // call that creates it ends (fly-lang/fly#596): its class has a destructor or a
+    // field that owns a value (CodeGenModule.wipeListed). Nothing with no wipe call
+    // running.
+    public void emitWipeList(const pointer obj) {
+        if this.wipeChecks == false {
+            return
+        }
+        this.emitWipeNote(obj, 2)
+    }
+
+    // emitWipeNote — `call @__fly_wipe_arr(p, what)`: 1 an array made, 0 an array
+    // about to be freed, 2 an object to list.
+    void emitWipeNote(const pointer data, const int op) {
         LLVM llvm = this.cg.getLLVM()
         pointer ptrTy = this.types.ptrType()
         pointer i32Ty
         llvm.int32TypeInContext(this.ctx, i32Ty)
         pointer voidTy
         llvm.voidTypeInContext(this.ctx, voidTy)
-        int op = 0
-        if made {
-            op = 1
-        }
         pointer opV
         llvm.constInt(i32Ty, op, false, opV)
         List<pointer> ps = new List<pointer>()
@@ -4066,6 +4546,9 @@ public class CodeGenModule {
         if t != null {
             if t.isArray() {
                 return str.concat("an array created by a wipe call is ", where)
+            }
+            if t.isFunction() {
+                return str.concat("a function that holds what a wipe call created is ", where)
             }
         }
         string name = "object"
@@ -4127,7 +4610,7 @@ public class CodeGenModule {
             SemaType ft = a.getType()
             if a.isStatic() == false && ft != null {
                 SemaClassType fc = ft.asClass()
-                bool isArr = ft.isArray() && CodeGenModule.holdsObjects(ft)
+                bool isArr = ft.isArray() && CodeGenModule.wipeOwned(ft)
                 if fc != null || isArr {
                     int idx = CodeGenClass.fieldIndex(sc, a.getName())
                     pointer fp
@@ -4143,6 +4626,16 @@ public class CodeGenModule {
                         llvm.buildLoad2(this.builder, this.types.ptrType(), fp, "wipe.rv", v)
                         this.emitWipeReturned(cge, frame, v, 0, CodeGenModule.wipeWhatReturned(ft, where))
                     }
+                } elsif ft.isFunction() {
+                    // a member that is a function value: its environment (fly-lang/fly#598)
+                    int fidx = CodeGenClass.fieldIndex(sc, a.getName())
+                    pointer ffp
+                    llvm.buildStructGEP2(this.builder, sty, addr, fidx, "wipe.rff", ffp)
+                    pointer fnv
+                    llvm.buildLoad2(this.builder, this.fnValTy, ffp, "wipe.rfn", fnv)
+                    pointer fenv
+                    llvm.buildExtractValue(this.builder, fnv, 1, "wipe.rfe", fenv)
+                    this.emitWipeReturned(cge, frame, fenv, 1, CodeGenModule.wipeWhatReturned(ft, where))
                 }
             }
             i = i + 1
@@ -4173,7 +4666,7 @@ public class CodeGenModule {
             SemaType ft = a.getType()
             if a.isStatic() == false && ft != null {
                 SemaClassType fc = ft.asClass()
-                bool isArr = ft.isArray() && CodeGenModule.holdsObjects(ft)
+                bool isArr = ft.isArray() && CodeGenModule.wipeOwned(ft)
                 if fc != null || isArr {
                     int idx = CodeGenClass.fieldIndex(sc, a.getName())
                     pointer fp
@@ -4189,6 +4682,14 @@ public class CodeGenModule {
                         llvm.buildLoad2(this.builder, this.types.ptrType(), fp, "wipe.v", v)
                         this.emitWipeCheck(cge, holder, hkind, v, 0, CodeGenModule.wipeWhat(ft, where))
                     }
+                } elsif ft.isFunction() {
+                    // a member that is a function value: its environment (fly-lang/fly#598)
+                    int fidx = CodeGenClass.fieldIndex(sc, a.getName())
+                    pointer ffp
+                    llvm.buildStructGEP2(this.builder, sty, addr, fidx, "wipe.ff", ffp)
+                    pointer fnv
+                    llvm.buildLoad2(this.builder, this.fnValTy, ffp, "wipe.fn", fnv)
+                    this.emitWipeCheckValue(cge, holder, hkind, fnv, ft, where)
                 }
             }
             i = i + 1
@@ -6033,7 +6534,7 @@ public class CodeGenModule {
     //
     // A block the system cannot give stops the program as out of memory
     // (fly-lang/fly#359).
-    public pointer emitRCBufferAlloc(const pointer sizeV) {
+    public pointer emitRCBufferAlloc(const pointer sizeV, const bool block) {
         LLVM llvm = this.cg.getLLVM()
         pointer i64t
         llvm.int64TypeInContext(this.ctx, i64t)
@@ -6048,8 +6549,16 @@ public class CodeGenModule {
         tys.add(i64t)
         List<pointer> args = new List<pointer>()
         args.add(total)
+        // `block`: one whose elements need no release, from the block of the wipe
+        // call that runs, when one does (fly-lang/fly#596)
         pointer raw = 0
-        if this.optimized() {
+        if block {
+            if this.optimized() {
+                raw = CodeGenHeap.call(this, CodeGenHeap.WIPE_ARRAY, args)
+            } else {
+                raw = this.callRt("arr_alloc_wipe", this.types.ptrType(), tys, args)
+            }
+        } elsif this.optimized() {
             raw = CodeGenHeap.call(this, CodeGenHeap.ARRAY, args)
         } else {
             raw = this.callRt("arr_alloc", this.types.ptrType(), tys, args)
@@ -6279,7 +6788,6 @@ public class CodeGenModule {
     // (--lto, fly-lang/fly#547): LLVM bitcode. false when the file could not be
     // written.
     public bool emitLtoChecked(const TargetInfo ti, const string filename) {
-        this.stampTargetCpu(ti)
         return this.emitBitcodeChecked(filename)
     }
 
@@ -6299,7 +6807,6 @@ public class CodeGenModule {
     // machine code of the library instead (fly-lang/fly#565).
     public bool embedOpenForm(const TargetInfo ti) {
         LLVM llvm = this.cg.getLLVM()
-        this.stampTargetCpu(ti)
         pointer buf = llvm.bitcodeBuffer(this.module)
         if buf == 0 {
             return false
@@ -6345,6 +6852,281 @@ public class CodeGenModule {
         this.openMark = mark
         llvm.globalSetMetadata(mark, llvm.mdKind(this.ctx, "exclude"), llvm.mdNode(this.ctx, 0, 0))
         return true
+    }
+
+    public Arch getArch() {
+        return this.arch
+    }
+
+    public bool isMachO() {
+        return this.machO
+    }
+
+    // needFeatures — the function `b` is writing uses an instruction only the processors with
+    // `features` have, as a row of ProcessorFunction names them (fly-lang/fly#608): it is
+    // allowed them, and no other function of the module is.
+    public void needFeatures(const pointer b, const string features) {
+        if str.isEmpty(features) {
+            return
+        }
+        LLVM llvm = this.cg.getLLVM()
+        pointer bb = 0
+        llvm.getInsertBlock(b, bb)
+        if bb == 0 {
+            // the constant value of a static
+            return
+        }
+        pointer fn = 0
+        llvm.getBasicBlockParent(bb, fn)
+        this.addFeatures(fn, CodeGenModule.featureList(features))
+    }
+
+    // featureList — `,+avx,+fma` of the features of a row, or of a header's `needs`.
+    static string featureList(const string features) {
+        string need = ""
+        for f in str.pieces(str.replace(str.replace(features, "(", ""), ")", ""), ",") {
+            // of `a|b` the first is enough
+            string one = f
+            bool several = false
+            int bar = 0
+            several, bar = str.find(f, "|")
+            if several {
+                one = str.substring(f, 0, bar)
+            }
+            if str.startsWith(one, "no-") == false {
+                need += ",+{one}"
+            }
+        }
+        return need
+    }
+
+    // addFeatures — the function `fn` may use the features `need` too: `,+avx`. False when it
+    // had them all.
+    bool addFeatures(const pointer fn, const string need) {
+        int i = 0
+        while i < this.featureFns.size() {
+            if this.featureFns.get(i) == fn {
+                bool more = false
+                string had = this.featureSets.get(i)
+                for f in str.pieces(need, ",") {
+                    if str.isEmpty(f) == false && str.contains("{had},", ",{f},") == false {
+                        had += ",{f}"
+                        more = true
+                    }
+                }
+                this.featureSets.set(i, had)
+                return more
+            }
+            i++
+        }
+        this.featureFns.add(fn)
+        this.featureSets.add(need)
+        return true
+    }
+
+    // spreadFeatures — the body of an `inline` function goes into every function that calls it,
+    // so each of these uses its instructions too, and is allowed them; and so on, for a caller
+    // that is `inline` itself. The function that is not keeps them to itself: LLVM never puts
+    // its body in one that has less. The header of an `inline` function says what it needs.
+    public void spreadFeatures() {
+        if this.featuresSpread {
+            return
+        }
+        this.featuresSpread = true
+        LLVM llvm = this.cg.getLLVM()
+        bool more = true
+        while more {
+            more = false
+            int i = 0
+            while i < this.inlineFns.size() {
+                pointer fn = this.inlineFns.get(i)
+                string need = this.featuresOf(fn)
+                if str.isEmpty(need) == false {
+                    pointer use = 0
+                    llvm.getFirstUse(fn, use)
+                    while use != 0 {
+                        pointer user = 0
+                        llvm.getUser(use, user)
+                        pointer call = 0
+                        llvm.isACallInst(user, call)
+                        if call != 0 {
+                            pointer bb = 0
+                            llvm.getInstructionParent(call, bb)
+                            pointer caller = 0
+                            llvm.getBasicBlockParent(bb, caller)
+                            if this.addFeatures(caller, need) {
+                                more = true
+                            }
+                        }
+                        pointer next = 0
+                        llvm.getNextUse(use, next)
+                        use = next
+                    }
+                }
+                i++
+            }
+        }
+        int k = 0
+        while k < this.inlineFns.size() {
+            string need = this.featuresOf(this.inlineFns.get(k))
+            if str.isEmpty(need) == false {
+                string names = str.replace(need, "+", "")
+                this.inlineOf.get(k).setNeeds(str.substring(names, 1, str.len(names)))
+            }
+            k++
+        }
+    }
+
+    // noteBody — the body of `of` is about to be written in `fn`.
+    public void noteBody(const pointer fn, const SemaFunctionBase of) {
+        this.bodies.add(fn)
+        this.bodyOf.add(of)
+    }
+
+    // checkProcessor — each function that uses instructions not every processor has asks for
+    // them when it is entered (CodeGenProcessor). The body of an `inline` function is in the
+    // functions that call it, and these ask.
+    void checkProcessor(const TargetInfo ti) {
+        if this.doorsMade {
+            return
+        }
+        this.doorsMade = true
+        if this.featureFns.size() == 0 || str.isEmpty(processorKinds(ti.getTriple().getArch())) {
+            return
+        }
+        CodeGenProcessor p = new CodeGenProcessor(this)
+        int i = 0
+        while i < this.featureFns.size() {
+            pointer fn = this.featureFns.get(i)
+            SemaFunctionBase of = null
+            int k = 0
+            while k < this.bodies.size() {
+                if this.bodies.get(k) == fn {
+                    of = this.bodyOf.get(k)
+                }
+                k++
+            }
+            bool inlined = false
+            for f in this.inlineFns {
+                if f == fn {
+                    inlined = true
+                }
+            }
+            p.door(fn, this.featureSets.get(i), of, inlined)
+            i++
+        }
+        delete p
+    }
+
+    // featuresOf — what the function `fn` needs, "" when nothing.
+    public string featuresOf(const pointer fn) {
+        int i = 0
+        while i < this.featureFns.size() {
+            if this.featureFns.get(i) == fn {
+                return this.featureSets.get(i)
+            }
+            i++
+        }
+        return ""
+    }
+
+    // stampFeatures — the features of needFeatures, after those --target-cpu gives every function.
+    // Before the optimizer, which may take away the functions noted here.
+    public void stampFeatures(const TargetInfo ti) {
+        if this.codeGenOpts != null && this.codeGenOpts.getLto() {
+            this.stampTargetCpu(ti)
+        }
+        this.spreadFeatures()
+        this.checkProcessor(ti)
+        LLVM llvm = this.cg.getLLVM()
+        int i = 0
+        while i < this.featureFns.size() {
+            string all = "{ti.getFeatures()}{this.stampModes(this.featureFns.get(i), this.featureSets.get(i))}"
+            if str.startsWith(all, ",") {
+                all = str.substring(all, 1, str.len(all))
+            }
+            llvm.addFunctionStringAttr(this.featureFns.get(i), "target-features", all)
+            if str.contains(all, "+sve") {
+                // a register is 1 to 16 times 128 bits: what LLVM needs to tell a value from the
+                // next one in memory (CodeGenScalable)
+                pointer range = 0
+                llvm.createNumberAttr(this.ctx, "vscale_range", 4294967312, range)
+                llvm.addFnAttr(this.featureFns.get(i), range)
+            }
+            i++
+        }
+        this.modesStamped = true
+    }
+
+    // stampModes — the matrix extension of ARM, SME (fly-lang/fly#608): its instructions work in a
+    // mode of the processor, the streaming one, and on registers that are on only when asked, ZA
+    // and ZT0. The functions of the library say so beside their features: `streaming`, `za`, `zt0`,
+    // and `not-streaming` for an instruction that does not work in that mode. A function of the
+    // program that uses them enters the mode and gets the registers new, zeroed, and leaves both
+    // as it found them; an `inline` one works in the mode and on the registers of its caller.
+    // Gives the features of `set` without these names.
+    string stampModes(const pointer fn, const string set) {
+        string plain = ""
+        bool streaming = false
+        bool never = false
+        bool za = false
+        bool zt0 = false
+        for f in str.pieces(set, ",") {
+            if str.equals(f, "+streaming") {
+                streaming = true
+            } elsif str.equals(f, "+not-streaming") {
+                never = true
+            } elsif str.equals(f, "+za") {
+                za = true
+            } elsif str.equals(f, "+zt0") {
+                zt0 = true
+            } elsif str.isEmpty(f) == false {
+                plain += ",{f}"
+            }
+        }
+        bool shared = false
+        for f in this.inlineFns {
+            if f == fn {
+                shared = true
+            }
+        }
+        LLVM llvm = this.cg.getLLVM()
+        if streaming && never && shared == false && this.modesStamped == false {
+            string name = ""
+            // the place of the function in its source: an error names where it is
+            string file = ""
+            int line = 0
+            int col = 0
+            int k = 0
+            while k < this.bodies.size() {
+                if this.bodies.get(k) == fn {
+                    SemaFunctionBase of = this.bodyOf.get(k)
+                    name = of.getName()
+                    ASTFunction ast = of.getAST()
+                    if ast != null {
+                        SourceLocation loc = ast.getNameLoc()
+                        SourceManager sm = loc.getSourceManager()
+                        if sm != null {
+                            file = sm.getFilename()
+                            line = sm.getLineNumber(loc)
+                            col = sm.getColumnNumber(loc)
+                        }
+                    }
+                }
+                k++
+            }
+            diagReportAt(file, line, col, DiagID.streaming_mode_mix, name)
+        }
+        if streaming {
+            llvm.addFunctionStringAttr(fn, shared ? "aarch64_pstate_sm_enabled" : "aarch64_pstate_sm_body", "")
+        }
+        if za {
+            llvm.addFunctionStringAttr(fn, shared ? "aarch64_inout_za" : "aarch64_new_za", "")
+        }
+        if zt0 {
+            llvm.addFunctionStringAttr(fn, shared ? "aarch64_inout_zt0" : "aarch64_new_zt0", "")
+        }
+        return plain
     }
 
     // stampTargetCpu — each function with a body names the processor --target-cpu
@@ -6457,6 +7239,7 @@ public class CodeGenModule {
         LLVM llvm = this.cg.getLLVM()
         llvm.setTarget(this.module, ti.getTripleStr())
         Triple tt = tripleParse(ti.getTripleStr())
+        this.arch = tt.getArch()
         this.machO = tt.isOSBinFormatMachO()
         this.windowsTarget = tt.isOSWindows()
         this.gsWords = tt.isOSWindows() && str.equals(tt.getArchName(), "x86_64")
@@ -6464,6 +7247,11 @@ public class CodeGenModule {
         llvm.setDataLayout(this.module, ti.getDataLayout())
         // Make pointer lowering follow this target's pointer width.
         this.types.setTargetInfo(ti)
+        pointer far = 0
+        if this.arch == Arch.AMDGCN || this.arch == Arch.R600 {
+            far = this.types.ptrType()
+        }
+        llvm.setFarSlots(far)
     }
 
     // targetMachine — an LLVM TargetMachine for `ti`: register the backend for the
@@ -6475,6 +7263,13 @@ public class CodeGenModule {
         // Register the backend for the requested arch (dispatch on the triple).
         Triple tr = ti.getTriple()
         initTargetForArch(llvm, tr.getArch())
+        // x86-64: no jump crosses or ends at a boundary of 32 bytes, where the processors of
+        // the Skylake family run it slowly; the code of Fly has a jump for each check, so it
+        // meets those boundaries often (fly-lang/fly#607). Once: the option is of the process.
+        if tr.getArch() == Arch.X86_64 && CodeGenModule.jumpsKept == false {
+            llvm.setOption("-x86-branches-within-32B-boundaries")
+            CodeGenModule.jumpsKept = true
+        }
 
         string triple = ti.getTripleStr()
 
@@ -6686,9 +7481,11 @@ public class CodeGenModule {
     // to its own section, on COFF and on ELF. The group is of the kind that is never
     // merged: two definitions of one name in two objects are still an error. The
     // last step before the object is written, after the optimizer. Mach-O needs
-    // nothing: LLVM lets the linker split an object at every symbol.
+    // nothing: LLVM lets the linker split an object at every symbol. WebAssembly has no
+    // such group, and its linker leaves out by symbol too.
     public void sectionPerDefinition() {
-        if this.machO {
+        Arch a = this.getArch()
+        if this.machO || a == Arch.WASM32 || a == Arch.WASM64 {
             return
         }
         LLVM llvm = this.cg.getLLVM()
@@ -6771,6 +7568,12 @@ public class CodeGenModule {
 
     // delete() — the objects this one owns go with it.
     delete() {
+        delete this.featureFns
+        delete this.featureSets
+        delete this.inlineFns
+        delete this.bodies
+        delete this.bodyOf
+        delete this.inlineOf
         delete this.trapStrs
         delete this.failFiles
         delete this.cg
@@ -6791,6 +7594,13 @@ public class CodeGenModule {
         delete this.grpFns
         delete this.grpNofail
         delete this.grpMemo
+        delete this.twinFns
+        delete this.twinCls
+        delete this.twinOf
+        delete this.twinNew
+        delete this.twinInto
+        delete this.layBase
+        delete this.laySlots
         delete this.shpTypes
         delete this.shpOpen
         delete this.valShape

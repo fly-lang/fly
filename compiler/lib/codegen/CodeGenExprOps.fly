@@ -163,6 +163,14 @@ public class CodeGenExprOps {
                     cge.getCgm().emitStrRelease(oldp)
                 }
             } elsif lt.isFunction() {
+                // a function that holds what a wipe call created may not outlive the
+                // call (fly-lang/fly#598)
+                SemaKind fk = left.getKind()
+                if left.isStaticStorage() {
+                    cge.getCgm().emitWipeCheckValue(cge, 0, 0, rhs, lt, "in a static field")
+                } elsif fk == SemaKind.MEMBER || fk == SemaKind.ATTRIBUTE {
+                    cge.getCgm().emitWipeCheckValue(cge, addr, 0, rhs, lt, "in an object that outlives the call")
+                }
                 // the environment of the value it held (fly-lang/fly#378)
                 if CodeGenOwn.ownedSlot(left) {
                     CodeGenOwn.releaseAt(cge, addr, lt)
@@ -459,10 +467,10 @@ public class CodeGenExprOps {
         // The slot holds the caller's storage address; load it, then copy into it.
         pointer dest
         llvm.buildLoad2(b, cge.ptrType(), slot, "outdst", dest)
-        pointer szV
-        llvm.sizeOf(sty, szV)
-        pointer mcv
-        llvm.buildMemCpy(b, dest, rhs, szV, mcv)
+        if CodeGenScalable.move(cge, lc, dest, rhs) {
+            return true
+        }
+        llvm.copyStruct(cge.getCgm().getModule(), b, dest, rhs, sty, false)
         return true
     }
 
@@ -496,10 +504,10 @@ public class CodeGenExprOps {
         pointer b = cge.getBuilder()
         pointer dest
         llvm.buildLoad2(b, cge.ptrType(), slot, "nrvodst", dest)
-        pointer szV
-        llvm.sizeOf(sty, szV)
-        pointer mcv
-        llvm.buildMemCpy(b, dest, rhs, szV, mcv)
+        if CodeGenScalable.move(cge, ct, dest, rhs) {
+            return
+        }
+        llvm.copyStruct(cge.getCgm().getModule(), b, dest, rhs, sty, false)
     }
 
     // assignStructField — assigning a STRUCT to a class/struct FIELD (obj.f = v or
@@ -545,10 +553,10 @@ public class CodeGenExprOps {
         CodeGenExprOps.wipeCheckStructAt(cge, left, slot, rhs, lc)
         LLVM llvm = cge.getLLVM()
         pointer b = cge.getBuilder()
-        pointer szV
-        llvm.sizeOf(sty, szV)
-        pointer mcv
-        llvm.buildMemCpy(b, slot, rhs, szV, mcv)
+        if CodeGenScalable.move(cge, lc, slot, rhs) {
+            return true
+        }
+        llvm.copyStruct(cge.getCgm().getModule(), b, slot, rhs, sty, false)
         return true
     }
 

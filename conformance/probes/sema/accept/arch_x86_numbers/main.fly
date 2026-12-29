@@ -1,0 +1,36 @@
+import fly.arch.x86
+import fly.assert
+import fly.mem
+
+// The functions of an x86 processor on whole numbers (fly-lang/fly#608): a carry, the high half of
+// a product, bytes in the other order, a random number, one number of 16 bits with a point.
+void main() {
+    pointer p = mem.alloc(16)
+    assert.assertTrue(x86._addcarry_u32(0, (uint)4294967295, 1, p) == 1 && mem.readInt(p, 0) == 0, 1)
+    assert.assertTrue(x86._subborrow_u64(0, 0, 1, p) == 1 && mem.readLong(p, 0) == -1, 2)
+    assert.assertTrue(x86._castf32_u32(1.0) == 1065353216, 3)
+    if x86.has("bmi2") {
+        // 2^40 * 2^40 is 2^80: nothing in the low 64 bits, 2^16 above them
+        assert.assertTrue(x86._mulx_u64(1099511627776, 1099511627776, p) == 0 && mem.readLong(p, 0) == 65536, 4)
+    }
+    if x86.has("movbe") {
+        mem.writeInt(p, 0, 16909060)
+        assert.assertTrue(x86._loadbe_i32(p) == 67305985, 5)
+        x86._storebe_i16(p, 258)
+        assert.assertTrue(mem.readShort(p, 0) == 513, 6)
+    }
+    if x86.has("rdrnd") {
+        int got = x86._rdrand32_step(p)
+        assert.assertTrue(got == 0 || got == 1, 7)
+    }
+    if x86.has("f16c") {
+        // 15360 is 1.0 in 16 bits
+        assert.assertTrue(x86._cvtsh_ss(15360) == 1.0, 8)
+        assert.assertTrue(x86._mm_cvtss_f32(x86._mm_cvtph_ps(x86._mm_set1_epi16(15360))) == 1.0, 9)
+        assert.assertTrue(x86._cvtss_sh(1.0, 0) == 15360, 10)
+    }
+    if x86.has("avx") {
+        x86._mm256_zeroupper()
+    }
+    mem.free(p, 16)
+}

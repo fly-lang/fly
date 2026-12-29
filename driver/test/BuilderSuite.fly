@@ -227,12 +227,58 @@ suite BuilderSuite {
             assert.assertStr(b.profileFlags(), "-O2 --lto", 1314)
             assert.assertStr(b.ltoError(), "", 1315)
             delete b
-            // the built-in release profile has none: the command line asks for it
+            // the built-in release profile has no entry: its optLevel turns it on, and the
+            // compile is told nothing (fly-lang/fly#588)
             Builder br = new Builder(m, "release", false)
-            assert.assertFalse(br.lto(), 1316)
+            assert.assertTrue(br.lto(), 1316)
+            assert.assertStr(br.profileFlags(), "-O3", 1330)
             br.setLtoAsked(true)
             assert.assertStr(br.profileFlags(), "-O3 --lto", 1317)
+            // --no-lto over the rest
+            br.setLtoRefused(true)
+            assert.assertFalse(br.lto(), 1331)
+            assert.assertStr(br.profileFlags(), "-O3 --no-lto", 1332)
             delete br
+            delete m
+        }
+        case "without an lto entry the optLevel decides: on from 2 (fly-lang/fly#588)": {
+            Manifest m = new Manifest()
+            BuildProfile one = new BuildProfile()
+            one.setOptLevel(1)
+            one.setDebugInfo(false)
+            m.addProfile("one", one)
+            Builder b1 = new Builder(m, "one", false)
+            assert.assertFalse(b1.lto(), 1333)
+            assert.assertStr(b1.profileFlags(), "-O1", 1334)
+            b1.setLtoAsked(true)
+            assert.assertStr(b1.profileFlags(), "-O1 --lto", 1335)
+            delete b1
+            BuildProfile two = new BuildProfile()
+            two.setOptLevel(2)
+            two.setDebugInfo(false)
+            m.addProfile("two", two)
+            Builder b2 = new Builder(m, "two", false)
+            assert.assertTrue(b2.lto(), 1336)
+            assert.assertStr(b2.profileFlags(), "-O2", 1337)
+            delete b2
+            // `lto = false` turns it off at any optLevel
+            BuildProfile off = new BuildProfile()
+            off.setOptLevel(2)
+            off.setDebugInfo(false)
+            off.setLto(false)
+            m.addProfile("off", off)
+            Builder b3 = new Builder(m, "off", false)
+            assert.assertFalse(b3.lto(), 1338)
+            assert.assertStr(b3.profileFlags(), "-O2 --no-lto", 1339)
+            b3.setLtoAsked(true)
+            assert.assertStr(b3.profileFlags(), "-O2 --lto", 1340)
+            delete b3
+            // --no-lto on a profile without optimization is no error
+            Builder b0 = new Builder(m, "debug", false)
+            b0.setLtoRefused(true)
+            assert.assertStr(b0.ltoError(), "", 1341)
+            assert.assertStr(b0.profileFlags(), "-O0 --debug-symbols", 1342)
+            delete b0
             delete m
         }
         case "a dependency is built with the profile of the project (fly-lang/fly#566)": {

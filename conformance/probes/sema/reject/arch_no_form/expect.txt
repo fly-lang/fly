@@ -1,0 +1,2 @@
+main.fly:15:14: error[no-form-for-type]
+'first' has no form for 'long': the processor has no such instruction

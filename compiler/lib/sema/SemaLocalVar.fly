@@ -21,6 +21,8 @@ public class SemaLocalVar : SemaVar {
     pointer nextFn
     pointer iterator            // the LLVM value of the iterator itself
     SemaClassType likely        // the class the iterator has as far as its maker's body says
+    bool exact                  // the iterator is of that class for sure (fly-lang/fly#595)
+    bool inFrame                // the iterator is in the frame of the loop's function (fly-lang/fly#597)
 
     public SemaLocalVar(const ASTVar varAst, const SemaType type) {
         super(varAst, SemaKind.LOCAL_VAR, type)
@@ -30,6 +32,8 @@ public class SemaLocalVar : SemaVar {
         this.nextFn = 0
         this.iterator = 0
         this.likely = null
+        this.exact = false
+        this.inFrame = false
     }
 
     public pointer getIterator() {
@@ -46,6 +50,24 @@ public class SemaLocalVar : SemaVar {
 
     public void setLikely(const SemaClassType cls) {
         this.likely = cls
+    }
+
+    // Is the iterator of the class `getLikely` gives, whatever the object it comes from?
+    public bool isExact() {
+        return this.exact
+    }
+
+    public void setExact(const bool exact) {
+        this.exact = exact
+    }
+
+    // Is the iterator in the frame of the function that loops? Then nothing deletes it.
+    public bool isInFrame() {
+        return this.inFrame
+    }
+
+    public void setInFrame(const bool inFrame) {
+        this.inFrame = inFrame
     }
 
     // The LLVM values of the iterator's two methods; 0 for any other local.

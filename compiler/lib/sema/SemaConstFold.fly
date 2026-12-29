@@ -466,10 +466,15 @@ public class SemaConstFold : SemaVisitor {
         }
     }
 
-    // ── never constant ────────────────────────────────────────────────────────
+    // The instance of a function of `fly.arch` that gives a constant (fly-lang/fly#608).
     public void visit(const SemaCall node) {
         this.result = null
+        if node.getFunction() != null && node.getFunction().asFunction() != null {
+            this.result = node.getFunction().asFunction().getConstResult()
+        }
     }
+
+    // ── never constant ────────────────────────────────────────────────────────
     public void visit(const SemaEnumAccessor node) {
         this.result = null
     }
@@ -482,8 +487,9 @@ public class SemaConstFold : SemaVisitor {
     public void visit(const SemaStructValue node) {
         this.result = null
     }
+    // The parameter that a function of `fly.arch` takes constant (fly-lang/fly#608).
     public void visit(const SemaParam node) {
-        this.result = null
+        this.result = node.getConstInit()
     }
     public void visit(const SemaClassInstance node) {
         this.result = null

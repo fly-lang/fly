@@ -1,0 +1,5 @@
+import fly.arch.x86
+
+void main() {
+    (x86.__m128i)(x86.__m128i, int) f = x86._mm_shuffle_epi32
+}

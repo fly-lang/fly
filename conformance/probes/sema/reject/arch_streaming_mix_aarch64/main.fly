@@ -1,0 +1,14 @@
+import fly.arch.aarch64
+
+// The matrix instructions of ARM work in a mode of the processor in which some others do not
+// (fly-lang/fly#608): a function cannot use both, `svld1_gather_u32index_u32` is one of the others.
+void mixed(const aarch64.svbool_t p, const aarch64.svuint32_t v, const pointer from) {
+    aarch64.svzero_za()
+    aarch64.svaddha_za32_u32_m(0, p, p, aarch64.svld1_gather_u32index_u32(p, from, v))
+}
+
+void main() {
+    if aarch64.has("sme") {
+        mixed(aarch64.svptrue_b32(), aarch64.svdup_n_u32(0), 0)
+    }
+}

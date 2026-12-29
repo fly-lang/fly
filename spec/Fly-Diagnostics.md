@@ -77,6 +77,7 @@ Every diagnostic `fly`, `fly-lsp` and `fly-registry` report, with its name, its 
 | `range-outside-for` | error | `a range 'a..b' is written only after 'for x in': it is not a value` | `conformance/probes/sema/reject/number_dots` |
 | `lambda-parameter-type` | error | `the lambda parameter '%0' has no type: write it as the parameter of a function, '(const int %0) {'` | `conformance/probes/sema/reject/lambda_untyped_param_field` |
 | `modifier-twice` | error | `modifier '%0' is written twice` | `conformance/probes/sema/reject/modifier_twice` |
+| `inline-not-function` | error | `'inline' is for a function or a method, not for %0` | `conformance/probes/sema/reject/inline_field` |
 | `visibility-twice` | error | `modifier '%0': a declaration has one of 'public', 'private' and 'protected' at most` | `conformance/probes/sema/reject/modifier_two_visibilities` |
 | `duplicate-enum-constant` | error | `constant '%0' is already declared in enum '%1'` | `conformance/probes/sema/reject/dup_enum_const` |
 | `constraint-twice` | error | `a type parameter has one constraint at most: write 'T : A', not 'T : A & B'` | `conformance/probes/sema/reject/bound_two` |
@@ -112,6 +113,12 @@ Every diagnostic `fly`, `fly-lsp` and `fly-registry` report, with its name, its 
 | `subscript-not-integer` | error | `the index of an array is an integer, not '%0'` | `conformance/probes/sema/reject/subscript_not_integer` |
 | `array-element-no-constructor` | error | `cannot create a sized array of '%0': every element would be built with '%0()', and '%0' has no constructor taking no arguments; write an array literal with the elements instead` | `conformance/probes/lib/default_values/reject_array` |
 | `generic-without-body` | error | `generic '%0' is declared without a body: its template must be shipped as source to be specialized` | - |
+| `argument-not-constant` | error | `the argument '%0' of '%1' is a part of the instruction: write a constant` | `conformance/probes/sema/reject/arch_not_constant` |
+| `argument-out-of-set` | error | `the argument %0, and the instruction takes only %1` | `conformance/probes/sema/reject/arch_out_of_set` |
+| `fixed-function-value` | error | `'%0' takes a constant that is a part of the instruction, so it is not a value: call it` | `conformance/probes/sema/reject/arch_as_value` |
+| `unknown-processor-feature` | error | `'%0' is not something a program can ask the processor for: write one of its features, for example 'avx2'` | `conformance/probes/sema/reject/arch_llvm_feature_name_aarch64` |
+| `no-form-for-type` | error | `'%0' has no form for '%1': the processor has no such instruction` | `conformance/probes/sema/reject/arch_no_form` |
+| `streaming-mode-mix` | error | `'%0' uses instructions of the streaming mode of the processor and instructions that do not work in it: put the ones or the others in a function of their own` | `conformance/probes/sema/reject/arch_streaming_mix_aarch64` |
 | `type-arguments-not-inferred` | error | `cannot infer the type arguments of '%0' from the arguments of the call: write them, for example '%0<int>(...)'` | `conformance/probes/sema/reject/generic_method_lambda_return` |
 | `narrowing` | error | `cannot assign a value of type '%0' to a variable of type '%1' without a cast: the value may not fit, write '(%1)expr' to narrow it` | `conformance/probes/sema/reject/arg_narrowing` |
 | `private-access` | error | `'%0' is private to '%1': it cannot be used from here` | `conformance/probes/lib/member_modifiers/reject_private_field` |
@@ -238,6 +245,8 @@ Every diagnostic `fly`, `fly-lsp` and `fly-registry` report, with its name, its 
 | `interface-method-body` | error | `method '%0' has a body: a method of an interface declares only its signature` | `conformance/probes/sema/reject/iface_body` |
 | `abstract-method-body` | error | `abstract method '%0' has a body: an abstract method has none` | `conformance/probes/sema/reject/abstract_body` |
 | `missing-method-body` | error | `method '%0' has no body: only an abstract class declares a method without one, so declare '%1' 'abstract' or give the method a body` | `conformance/probes/sema/reject/abstract_in_concrete` |
+| `inline-no-body` | error | `method '%0' is 'inline' and has no body: 'inline' puts the body of a method in its calls` | `conformance/probes/sema/reject/inline_abstract` |
+| `inline-calls-itself` | error | `'%0' is 'inline' and calls itself: a body cannot be put inside itself` | `conformance/probes/sema/reject/inline_calls_itself` |
 | `struct-method` | error | `'%0' is a method: a struct declares only fields` | `conformance/probes/sema/reject/struct_method` |
 | `struct-constructor` | error | `'%0' is a constructor: a struct declares only fields` | `conformance/probes/sema/reject/struct_constructor` |
 | `suite-constructor` | error | `'%0' is a constructor: a suite has none, its fields start at their initializers` | `conformance/probes/sema/reject/suite_constructor` |

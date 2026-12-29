@@ -1,4 +1,4 @@
-// fly-abi 5
+// fly-abi 6
 // fly-lib gen
 namespace gen
 

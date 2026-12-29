@@ -26,6 +26,7 @@ public class SemaBuilder {
         SemaFunction function = new SemaFunction(ast, symbols)
         SemaBuilderModifiers mods = SemaBuilderModifiers.Build(ast.getModifiers())
         function.setVisibility(mods.getVisibility())
+        function.setInline(mods.isInline())
         function.setModule(module)
         module.addNode(function)
         return function
@@ -133,6 +134,26 @@ public class SemaBuilder {
         spec.setNamespaceName(template.getNamespaceName())
         spec.setModule(template.getModule())
         spec.setVisibility(template.getVisibility())
+        spec.setInline(template.isInline())
+        specs.put(key, spec)
+        return spec
+    }
+
+    // CreateFixedInstance — get-or-create the instance of `template` (SemaFunction.isFixed) for
+    // the constants that `key` spells. Its signature is still empty when it is new.
+    public static SemaFunction CreateFixedInstance(const SemaFunction template, const string key) {
+        Map<string, SemaFunction> specs = template.getSpecializations()
+        if specs.has(key) {
+            return specs.get(key)
+        }
+        SymbolTable specScope = new SymbolTable(template.getSymbols().getParent())
+        SemaFunction spec = new SemaFunction(template.getAST(), specScope)
+        spec.setGenericTemplate(template)
+        spec.setNamespaceName(template.getNamespaceName())
+        spec.setModule(template.getModule())
+        spec.setVisibility(template.getVisibility())
+        spec.setInline(template.isInline())
+        spec.setLinkName("{template.getName()}{key}")
         specs.put(key, spec)
         return spec
     }
@@ -433,6 +454,7 @@ public class SemaBuilder {
         meth.setVisibility(mods.getVisibility())
         meth.setStatic(mods.isStatic())
         meth.setFinal(mods.isFinal())
+        meth.setInline(mods.isInline())
         return meth
     }
 

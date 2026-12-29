@@ -3,6 +3,7 @@ namespace fly.compiler.codegen
 import fly.compiler.codegen.CodeGenModule
 import llvm.api.*
 import fly.data.List
+import fly.data.Map
 
 // ─────────────────────────────────────────────────────────────────────────────
 // CodeGenAlias — what Fly's types say about which reads and writes cannot touch
@@ -14,8 +15,10 @@ import fly.data.List
 // It runs over a finished module, before the optimizer, and gives a `!tbaa` tag
 // to the loads and stores of a number or an address that it can place:
 //
-//   field N        through `getelementptr %Class, p, 0, N`: field N of an object
-//                  or of a struct, of any class
+//   field N of C   through `getelementptr %Class, p, 0, N`: field N of an object
+//                  or of a struct, of the class C that declares it: the same through
+//                  C and through the classes that inherit the field (fly-lang/fly#599)
+//   failure N      through `getelementptr %error, p, 0, N`: a field of a failure slot
 //   array data     through `getelementptr %array, p, 0, 0`
 //   array length   through `getelementptr %array, p, 0, 1`
 //   element <T>    through `getelementptr T, data, i`, T a bool, a number of 16
@@ -24,14 +27,17 @@ import fly.data.List
 // Two accesses with different tags never overlap:
 //   - an object is { table, fields… }, the fields of its base classes first: a
 //     field keeps its number in every class that inherits it, so two different
-//     numbers are two different places of an object, and two objects share none;
+//     numbers are two different places of an object, and two objects share none.
+//     Two classes share memory only when one inherits from the other, and then
+//     only the fields of the base, which have one tag through both;
+//   - a failure slot is memory of its own, never part of an object or of an array;
 //   - an array's address and length are never a field read as a number, and an
 //     array's elements live in a buffer of their own, never in an object;
 //   - the buffer of an `int[]` is never the buffer of a `long[]`.
 // Everything else has no tag, and LLVM goes on assuming it may touch anything:
 // what the std and the runtime read through a `pointer` (bytes at an offset), the
-// elements of a `byte[]` or a `bool[]`, a string, the failure slot, a whole
-// struct copied at once.
+// elements of a `byte[]`, a string, a whole struct copied at once. The runtime
+// reads and writes a failure slot through a `pointer`: no tag there either.
 // ─────────────────────────────────────────────────────────────────────────────
 public class CodeGenAlias {
 
@@ -46,8 +52,7 @@ public class CodeGenAlias {
     static const int STRUCT = 10
     static const int POINTER = 12
 
-    // the tags after the ones of the fields
-    static const int FIELDS = 64
+    // the tags of what is not a field
     static const int DATA = 64
     static const int LENGTH = 65
     static const int ELEMENTS = 66
@@ -59,6 +64,10 @@ public class CodeGenAlias {
     pointer zero
     int kind
     List<pointer> tags
+    Map<string, pointer> fieldTags  // the tag of a field, by its class's layout and its number
+    pointer lastTy                  // the last field asked for, and its tag
+    int lastField
+    pointer lastTag
 
     public CodeGenAlias(const CodeGenModule cgm) {
         this.cgm = cgm
@@ -77,6 +86,10 @@ public class CodeGenAlias {
         this.llvm.valueAsMetadata(z, zm)
         this.zero = zm
         this.tags = new List<pointer>()
+        this.fieldTags = new Map<string, pointer>()
+        this.lastTy = 0
+        this.lastField = 0
+        this.lastTag = 0
         for i in 0..79 {
             this.tags.add(0)
         }
@@ -84,6 +97,7 @@ public class CodeGenAlias {
 
     delete() {
         delete this.tags
+        delete this.fieldTags
     }
 
     // The metadata node of `parts`.
@@ -100,6 +114,13 @@ public class CodeGenAlias {
         if known != 0 {
             return known
         }
+        pointer made = this.makeTag(name)
+        this.tags.set(n, made)
+        return made
+    }
+
+    // makeTag — a new tag named `name`; two tags must not share a name.
+    pointer makeTag(const string name) {
         // the type: { name, the root, 0 }; the tag: { the type, the type, 0 }
         List<pointer> parts = new List<pointer>()
         parts.add(this.llvm.mdString(this.ctx, name))
@@ -112,7 +133,32 @@ public class CodeGenAlias {
         parts.add(this.zero)
         pointer made = this.llvm.mdValue(this.ctx, this.node(parts))
         delete parts
-        this.tags.set(n, made)
+        return made
+    }
+
+    // fieldTag — the tag of field number `field` reached through the layout `through`:
+    // one for each field of each class, the same through the class that declares it
+    // and through the ones that inherit it.
+    pointer fieldTag(const pointer through, const int field) {
+        if through == this.lastTy && field == this.lastField {
+            return this.lastTag
+        }
+        pointer owner = this.cgm.fieldOwner(through, field)
+        string key = "{(long)owner}:{field}"
+        pointer made = 0
+        bool known = false
+        known, made = this.fieldTags.find(key)
+        if known == false {
+            if owner == this.cgm.getErrorTy() {
+                made = this.makeTag("failure {field}")
+            } else {
+                made = this.makeTag("field {field} of class {this.fieldTags.size()}")
+            }
+            this.fieldTags.put(key, made)
+        }
+        this.lastTy = through
+        this.lastField = field
+        this.lastTag = made
         return made
     }
 
@@ -174,8 +220,7 @@ public class CodeGenAlias {
         if n != 3 || this.llvm.typeKindOf(through) != CodeGenAlias.STRUCT {
             return 0
         }
-        if this.llvm.literalStruct(through) || through == this.cgm.getErrorTy() ||
-                through == this.cgm.getStringTy() || through == this.cgm.getFnValTy() {
+        if this.llvm.literalStruct(through) || through == this.cgm.getStringTy() || through == this.cgm.getFnValTy() {
             return 0
         }
         pointer first
@@ -194,10 +239,10 @@ public class CodeGenAlias {
             }
             return this.tag(CodeGenAlias.LENGTH, "array length")
         }
-        if field < 0 || field >= CodeGenAlias.FIELDS {
+        if field < 0 {
             return 0
         }
-        return this.tag(field, "field {field}")
+        return this.fieldTag(through, field)
     }
 
     // run — every load and store of the module that can be placed gets its tag.

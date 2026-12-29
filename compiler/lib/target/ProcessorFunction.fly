@@ -1,0 +1,145 @@
+namespace fly.compiler.target
+
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ProcessorFunction — the functions that are one instruction, or a few, of a processor
+// (fly-lang/fly#608): a table for each family, in <family>Functions.fly. A row is
+//
+//   name|llvm|types|features
+//
+//   name      as Clang calls it, `__builtin_ia32_pshufb128`; empty for a function of LLVM
+//             that Clang reaches only from code of its own;
+//   llvm      the function of LLVM, without `llvm.`: `x86.ssse3.pshuf.b.128`; empty when
+//             Clang makes the function out of ordinary operations;
+//   types     `v16i8(v16i8,v16i8)`: the result, then the arguments. `v16i8` is sixteen
+//             values of 8 bits, `nxv` one whose length only the processor knows; `!` after
+//             an argument says that it is a constant; two results are joined by `+`. A
+//             function with several versions has `same`, `anyvec`, `anyint`, `anyfloat`;
+//   features  what the processor must have, as LLVM writes it: `ssse3`; `,` is "and", `|`
+//             is "or". Empty when every processor of the family has it, or when only LLVM
+//             knows: a row with no name.
+//
+// A table is one text: nothing of it is built until a program asks for a function.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// One row of a table.
+public struct ProcessorFunction {
+    string name
+    string llvm
+    string types
+    string features
+}
+
+// The table of the family of `a`; empty for an architecture that has none.
+public string processorFunctions(const Arch a) {
+    if a == Arch.X86 || a == Arch.X86_64 {
+        return x86Functions()
+    } elsif a == Arch.AARCH64 || a == Arch.AARCH64_BE {
+        return aarch64Functions()
+    }
+    return ""
+}
+
+// The row `line` of a table. The features are the rest of the line: they may hold a `|`.
+public ProcessorFunction processorFunctionRow(const string line) {
+    ProcessorFunction f
+    bool found = false
+    int first = 0
+    int second = 0
+    int third = 0
+    found, first = str.find(line, "|")
+    if found {
+        found, second = str.findFrom(line, "|", first + 1)
+    }
+    if found {
+        found, third = str.findFrom(line, "|", second + 1)
+    }
+    if found == false {
+        return f
+    }
+    f.name = str.substring(line, 0, first)
+    f.llvm = str.substring(line, first + 1, second)
+    f.types = str.substring(line, second + 1, third)
+    f.features = str.substring(line, third + 1, str.len(line))
+    return f
+}
+
+// The function Clang calls `name` on `a`: false when the family has none of that name.
+public bool, ProcessorFunction processorFunctionFind(const Arch a, const string name) {
+    ProcessorFunction f
+    if str.isEmpty(name) {
+        return false, f
+    }
+    string table = processorFunctions(a)
+    bool found = false
+    int at = 0
+    found, at = str.find(table, "\n{name}|")
+    if found == false {
+        return false, f
+    }
+    int end = 0
+    _, end = str.findFrom(table, "\n", at + 1)
+    f = processorFunctionRow(str.substring(table, at + 1, end))
+    return true, f
+}
+
+// processorKinds — the kinds of instructions a processor of the architecture `a` may have or not,
+// one a row (x86Processor); empty for one that has no functions in `fly.arch`.
+public string processorKinds(const Arch a) {
+    if a == Arch.X86_64 {
+        return x86Processor()
+    } elsif a == Arch.AARCH64 {
+        return aarch64Processor()
+    }
+    return ""
+}
+
+// processorMakerNames — the features the maker of the processors `a` calls by another name than
+// LLVM does, `,<the maker's>=<LLVM's>,`: a program writes the maker's (fly-lang/fly#608), which
+// are the names `__builtin_cpu_supports` of Clang takes. For x86 they are those of LLVM.
+string processorMakerNames(const Arch a) {
+    if a == Arch.AARCH64 {
+        return ",fcma=complxnum,fp=fp-armv8,fp16=fullfp16,jscvt=jsconv,memtag=mte,simd=neon,rng=rand," +
+            "dpb=ccpp,dpb2=ccdp,flagm2=altnzcv,frintts=fptoint,rcpc2=rcpc-immo,"
+    }
+    return ","
+}
+
+// processorKind — the row of the table of `a` for the feature a program calls `name`, the name its
+// maker gives it; "" when it is not such a name.
+public string processorKind(const Arch a, const string name) {
+    if str.isEmpty(name) || str.contains(name, "|") || str.contains(name, "=") || str.contains(name, ",") {
+        return ""
+    }
+    string names = processorMakerNames(a)
+    if str.contains(names, "={name},") {
+        // the name of LLVM, where the maker has its own
+        return ""
+    }
+    bool found = false
+    int at = 0
+    found, at = str.find(names, ",{name}=")
+    if found {
+        const int from = at + str.len(name) + 2
+        int end = 0
+        _, end = str.findFrom(names, ",", from)
+        return str.substring(names, from, end)
+    }
+    return name
+}
+
+// processorKnows — can a program ask a processor of the family of `ns`, a namespace of `fly.arch`,
+// whether it has the feature `name` (`avx2`, `fp16`)?
+public bool processorKnows(const string ns, const string name) {
+    Arch a = Arch.X86_64
+    if str.endsWith(ns, ".aarch64") {
+        a = Arch.AARCH64
+    }
+    string kind = processorKind(a, name)
+    if str.isEmpty(kind) {
+        return false
+    }
+    string rows = "\n{processorKinds(a)}"
+    return str.contains(rows, "\n{kind}|") && str.contains(rows, "\n{kind}|-2|") == false
+}

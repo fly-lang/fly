@@ -684,7 +684,7 @@ suite ListSuite {
                 List<int> l = this.shaped(1000, shape)
                 long sum = this.sumOf(l)
                 long sq = this.squaresOf(l)
-                l.slots.sortWithin(0)
+                l.sortWithin(0)
                 this.checkSorted(l, 1000, 1007)
                 assert.assertEqL(this.sumOf(l), sum, 1008)
                 assert.assertEqL(this.squaresOf(l), sq, 1009)
@@ -695,7 +695,7 @@ suite ListSuite {
         case "a few quicksort levels, then heapsort": {
             List<int> l = this.shaped(5000, 4)
             long sum = this.sumOf(l)
-            l.slots.sortWithin(2)
+            l.sortWithin(2)
             this.checkSorted(l, 5000, 1010)
             assert.assertEqL(this.sumOf(l), sum, 1011)
             delete l
@@ -931,7 +931,7 @@ suite ListSuite {
         case "heapsort alone by a comparator": {
             List<int> l = this.shaped(1000, 4)
             long sum = this.sumOf(l)
-            l.slots.sortBy(0, (const int a, const int b) {
+            l.sortBy(0, (const int a, const int b) {
                 return b - a
             })
             pointer i = 1

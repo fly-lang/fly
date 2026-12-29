@@ -19,6 +19,7 @@ import fly.compiler.target.spir
 import fly.compiler.target.systemz
 import fly.compiler.target.tce
 import fly.compiler.target.ve
+import fly.compiler.target.loongarch
 import fly.compiler.target.wasm
 import fly.compiler.target.x86
 import fly.compiler.target.xcore
@@ -273,6 +274,8 @@ public TargetInfo targetInfoCreate(const TargetOptions opts) {
         tce.populateLe(ti)
     } elsif a == Arch.VE {
         ve.populate(ti)
+    } elsif a == Arch.LOONGARCH64 {
+        loongarch.populate64(ti)
     }
 
     return ti

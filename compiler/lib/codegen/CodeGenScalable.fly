@@ -1,0 +1,205 @@
+namespace fly.compiler.codegen
+
+import fly.compiler.sema.*
+import fly.data.List
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// CodeGenScalable — the values of the ARM processor whose length only the processor knows
+// (fly-lang/fly#608): `svint32_t`, `svbool_t`, `svcount_t` of `fly.arch.aarch64`.
+//
+// Each is an ordinary struct with room for the longest there can be: 2048 bits, 256 bytes, or a
+// bit for each of those bytes for `svbool_t` and `svcount_t`. The value is at its start, as long
+// as the processor has it. It is read, written and copied as such a value, never as the whole
+// struct, so in optimized code it stays in a register. `svint32x2_t` has two, one after the
+// other: `val0`, `val1`.
+//
+// A type is named as LLVM writes it, `nxv4i32`; `svcount` has no other name.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// It has no state.
+public class CodeGenScalable {
+
+    public CodeGenScalable() { }
+
+    // The address of a struct of such a value is a multiple of 8, that of its fields.
+    static int ALIGN() {
+        return 8
+    }
+
+    // named — is `t` the name of a type whose length only the processor knows?
+    public static bool named(const string t) {
+        return str.startsWith(t, "nxv") || str.equals(t, "svcount")
+    }
+
+    // heldBy — what the struct of the type `t` holds: how many values, and the name of their
+    // type; 0 for every other type.
+    public static int, string heldBy(const SemaType t) {
+        SemaClassType sc = CodeGenOwn.structOf(t)
+        if sc == null || str.equals(sc.namespaceName(), "fly.arch.aarch64") == false {
+            return 0, ""
+        }
+        int n = 0
+        string has = ""
+        n, has = CodeGenScalable.held(str.replace(sc.getName(), "_t", ""))
+        return n, has
+    }
+
+    // held — the same by the name of the struct, without its `_t`: `svint32x2` holds 2 `nxv4i32`.
+    public static int, string held(const string name) {
+        if str.startsWith(name, "sv") == false {
+            return 0, ""
+        }
+        string one = name
+        int n = 1
+        bool several = false
+        int at = 0
+        several, at = str.find(name, "x")
+        if several {
+            one = str.substring(name, 0, at)
+            n = str.toInt(str.substring(name, at + 1, str.len(name)))
+        }
+        if str.equals(one, "svbool") {
+            return n, "nxv16i1"
+        }
+        if str.equals(one, "svcount") {
+            return n, "svcount"
+        }
+        string e = CodeGenVector.armWhole(str.substring(one, 2, str.len(one)))
+        return n, "nxv{128 / VectorBuilder.bitsOf(e)}{e}"
+    }
+
+    // isBits — is `t` the name of a type that has a bit for each byte of a register, or for each
+    // value there?
+    static bool isBits(const string t) {
+        return str.equals(t, "svcount") || str.equals(VectorBuilder.element(t), "i1")
+    }
+
+    // room — the bytes a value of the type named `t` has in its struct.
+    static int room(const string t) {
+        if CodeGenScalable.isBits(t) {
+            return 32
+        }
+        return 256
+    }
+
+    // full — does a value of the type named `t` fill a register?
+    static bool full(const string t) {
+        return VectorBuilder.count(t) * VectorBuilder.bitsOf(t) == 128
+    }
+
+    // load — the value at `at`, held as one of the type named `has`, as one of the type `t`.
+    public static pointer load(const VectorBuilder vb, const string has, const string t, const pointer at) {
+        if CodeGenScalable.isBits(has) == false && CodeGenScalable.full(t) == false {
+            // the values lie apart in the register, and in memory one after the other
+            return vb.loadAt(t, at, CodeGenScalable.ALIGN())
+        }
+        return CodeGenScalable.turn(vb, vb.loadAt(has, at, CodeGenScalable.ALIGN()), has, t)
+    }
+
+    // store — `v`, of the type named `t`, at `at`, where one of the type named `has` is held.
+    static void store(const VectorBuilder vb, const pointer v, const string has, const string t, const pointer at) {
+        if CodeGenScalable.isBits(has) == false && CodeGenScalable.full(t) == false {
+            vb.storeAt(v, at, CodeGenScalable.ALIGN())
+            return
+        }
+        vb.storeAt(CodeGenScalable.turn(vb, v, t, has), at, CodeGenScalable.ALIGN())
+    }
+
+    // turn — `v`, of the type named `from`, as the type named `to`: the same bits. Which bytes of
+    // a register take part is one bit for each, whatever the values are.
+    static pointer turn(const VectorBuilder vb, const pointer v, const string from, const string to) {
+        if str.equals(from, to) {
+            return v
+        }
+        if CodeGenScalable.isBits(from) == false || CodeGenScalable.isBits(to) == false {
+            return vb.cast(v, to)
+        }
+        pointer all = v
+        List<string> types = new List<string>()
+        List<pointer> args = new List<pointer>()
+        if str.equals(from, "nxv16i1") == false {
+            types.add("nxv16i1")
+            types.add(from)
+            args.add(all)
+            all = vb.named("aarch64.sve.convert.to.svbool.{CodeGenScalable.suffix(from)}", types, args)
+            types.clear()
+            args.clear()
+        }
+        if str.equals(to, "nxv16i1") == false {
+            types.add(to)
+            types.add("nxv16i1")
+            args.add(all)
+            all = vb.named("aarch64.sve.convert.from.svbool.{CodeGenScalable.suffix(to)}", types, args)
+        }
+        delete types
+        delete args
+        return all
+    }
+
+    // suffix — the type named `t` in the name of a function of LLVM.
+    static string suffix(const string t) {
+        if str.equals(t, "svcount") {
+            return "taarch64.svcountt"
+        }
+        return t
+    }
+
+    // put — `v`, of the type named `t`, into the struct at `to`, which holds `n` values of the type
+    // named `has`; the values of a group are the fields of `v`.
+    public static void put(const VectorBuilder vb, const pointer v, const string t, const int n, const string has,
+            const pointer to) {
+        if n == 1 {
+            CodeGenScalable.store(vb, v, has, t, to)
+            return
+        }
+        int i = 0
+        while i < n {
+            CodeGenScalable.store(vb, vb.field(v, i), has, t, vb.inside(to, i * CodeGenScalable.room(has)))
+            i++
+        }
+    }
+
+    // zero — the struct at `to` with every bit unset.
+    public static void zero(const VectorBuilder vb, const int n, const string has, const pointer to) {
+        int i = 0
+        while i < n {
+            vb.storeAt(vb.zero(has), vb.inside(to, i * CodeGenScalable.room(has)), CodeGenScalable.ALIGN())
+            i++
+        }
+    }
+
+    // move — copy the struct of class `sc` at `src` into `dst`, only what the processor has of it.
+    // False, and nothing is done, for a struct that holds no such value.
+    public static bool move(const CodeGenExpr cge, const SemaClassType sc, const pointer dst, const pointer src) {
+        int n = 0
+        string has = ""
+        n, has = CodeGenScalable.heldBy(sc)
+        if n == 0 {
+            return false
+        }
+        cge.getCgm().needFeatures(cge.getBuilder(), "sve")
+        VectorBuilder vb = new VectorBuilder(cge)
+        CodeGenScalable.between(vb, n, has, has, dst, src)
+        delete vb
+        return true
+    }
+
+    // between — the `n` values at `src`, held as the type named `from`, into the struct at `dst`,
+    // which holds as many of the type named `to`. All are read before one is written.
+    public static void between(const VectorBuilder vb, const int n, const string from, const string to,
+            const pointer dst, const pointer src) {
+        List<pointer> vals = new List<pointer>()
+        int i = 0
+        while i < n {
+            vals.add(CodeGenScalable.load(vb, from, to, vb.inside(src, i * CodeGenScalable.room(from))))
+            i++
+        }
+        i = 0
+        while i < n {
+            CodeGenScalable.store(vb, vals.get(i), to, to, vb.inside(dst, i * CodeGenScalable.room(to)))
+            i++
+        }
+        delete vals
+    }
+}

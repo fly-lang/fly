@@ -1,0 +1,7 @@
+main.fly:12:12: error[const-assign]
+'k'
+main.fly:6:15: note[parameter-not-const]
+'x'
+'bump'
+main.fly:13:17: error[const-assign]
+'MOST'

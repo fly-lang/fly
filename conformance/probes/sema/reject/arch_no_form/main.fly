@@ -1,0 +1,19 @@
+// Beside the generic there is a function for each type the processor has an instruction for:
+// `first_int`. There is none for `long` (fly-lang/fly#608).
+namespace fly.arch.forms
+
+inline T first<T>(const pointer at) {
+    fail 1, "never the one called"
+}
+
+inline int first_int(const pointer at) {
+    return 1
+}
+
+void main() {
+    int a = first<int>(0)
+    long b = first<long>(0)
+    if a != 1 || b != 1 {
+        fail 2, "never reached"
+    }
+}

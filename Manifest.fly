@@ -16,10 +16,10 @@ import fly.meta.*
 
 class Manifest : fly.meta.Manifest {
     string name = "fly"
-    string version = "0.24.0"
+    string version = "0.25.0"
     string description = "The Fly programming language: compiler, runtime, standard library and tools"
     string license = "Apache-2.0"
-    string flyVersion = "0.23.0"
+    string flyVersion = "0.24.0"
     string homepage = "https://flylang.org"
     string repository = "https://github.com/fly-lang/fly"
 
@@ -163,6 +163,9 @@ class Manifest : fly.meta.Manifest {
           copy = { ".fly/bootstrap/llvm/bin/ld64.lld", ".fly/bootstrap/llvm/bin/lldb", ".fly/bootstrap/llvm/bin/lldb-dap",
                    ".fly/bootstrap/llvm/bin/lldb-argdumper", ".fly/bootstrap/llvm/bin/debugserver*", ".fly/bootstrap/llvm/bin/dsymutil*" } },
         { name = "llvm-macos-lib", os = "macos", dir = "lib",
-          copy = { ".fly/bootstrap/llvm/lib/libLLVM.dylib", ".fly/bootstrap/llvm/lib/liblldb*.dylib" } }
+          copy = { ".fly/bootstrap/llvm/lib/libLLVM.dylib", ".fly/bootstrap/llvm/lib/liblldb*.dylib" } },
+        // compiler-rt for what libSystem does not have (fly-lang/fly#608)
+        { name = "llvm-macos-builtins", os = "macos", dir = "lib/clang/22/lib/darwin",
+          copy = { ".fly/bootstrap/llvm/lib/clang/22/lib/darwin/libclang_rt.osx.a" } }
     }
 }

@@ -393,6 +393,14 @@ public class Registry {
         if fullCount == 1 {
             return full
         }
+        if fullCount > 1 {
+            // an `int` fits an `uint` parameter too: the one whose types are those of the call
+            for s in syms {
+                if s.getKind() == SymbolKind.FUNCTION && outArgsSupplied(s, types) && outArgsSame(s, types) {
+                    return s
+                }
+            }
+        }
 
         // Pass 1: exact (inheritance-tolerant)
         Symbol exact = null
@@ -562,6 +570,21 @@ public bool outArgsSupplied(const Symbol s, const List<SemaType> types) {
             return false
         }
         i = i + 1
+    }
+    return true
+}
+
+// outArgsSame — whether each type of such a call is that of its parameter, without a conversion.
+// A value that is discarded, `_`, and one with no type of its own fit any.
+bool outArgsSame(const Symbol s, const List<SemaType> types) {
+    List<SemaParam> ps = s.getRef().asFunctionBase().getParams()
+    int i = 0
+    for p in ps {
+        SemaType at = types.get(i)
+        if at != null && at.getKind() != SemaKind.DISCARD && p.getType().isEquals(at) == false {
+            return false
+        }
+        i++
     }
     return true
 }

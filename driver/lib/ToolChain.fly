@@ -594,10 +594,14 @@ public class ToolChain {
             const string tls1, const string tls2) {
         if str.isEmpty(this.sharedRt) == false && this.linkingRt == false {
             h.add(this.sharedRt)
+            this.addArchLib(h)
             return true
         }
         if this.requireFlyArchives() == false {
             return false
+        }
+        if this.linkingRt == false {
+            this.addArchLib(h)
         }
         if this.linkingRt && str.isEmpty(wholeOn) == false {
             h.add(wholeOn)
@@ -625,6 +629,30 @@ public class ToolChain {
         }
         this.addTlsArchives(h, tls1, tls2)
         return true
+    }
+
+    // addArchLib — the archive of `fly.arch` (fly-lang/fly#608), when the toolchain has one: the
+    // linker takes nothing from it unless the program calls its functions. The file is one object,
+    // which a linker takes whole wherever it is named: on Linux and macOS it is named between
+    // `--start-lib` and `--end-lib`, which make it wait for a call as a member of an archive does.
+    // Without them a dynamic library held and exported every function of the module. The linker
+    // of Windows has no such pair in this form.
+    void addArchLib(const List<string> h) {
+        string base = this.codeGenOpts.getRuntimeLibDir()
+        string a = path.join(base, "fly_std_lib.arch.a")
+        if fs.exists(a) == false {
+            a = path.join(base, "fly_std_lib.arch.lib")
+        }
+        if fs.exists(a) {
+            const bool waits = this.t.isOSWindows() == false
+            if waits {
+                h.add("--start-lib")
+            }
+            h.add(a)
+            if waits {
+                h.add("--end-lib")
+            }
+        }
     }
 
     // ── --lto (fly-lang/fly#547) ─────────────────────────────────────────────
@@ -699,16 +727,23 @@ public class ToolChain {
     public string ltoFlyLib(const string lib, const string what) {
         this.ltoSaid = false
         string pick = this.ltoPick(lib)
-        if this.codeGenOpts.getLto() && str.equals(pick, lib) && this.ltoSaid == false {
+        bool asked = this.codeGenOpts.getLto() && this.codeGenOpts.getLtoAsked()
+        if asked && str.equals(pick, lib) && this.ltoSaid == false {
             diagReport(DiagID.lto_library_closed, lib, what)
         }
         return pick
     }
 
-    // addLtoFlags — the level the link optimizes at under --lto: the one of -O.
+    // addLtoFlags — the level the link optimizes at under --lto: the one of -O. On x86-64 the
+    // code it generates keeps its jumps off the boundaries of 32 bytes, as the code of the
+    // compiler does (CodeGenModule, fly-lang/fly#607).
     public void addLtoFlags(const List<string> h) {
         if this.codeGenOpts.getLto() {
             h.add("--lto-O{this.codeGenOpts.getOptLevel()}")
+            if this.t.getArch() == Arch.X86_64 {
+                h.add("-mllvm")
+                h.add("-x86-branches-within-32B-boundaries")
+            }
         }
     }
 
@@ -987,7 +1022,7 @@ public class ToolChain {
     // ld64.lld needs what Apple's `ld` gets from clang: the architecture, the
     // platform with its minimum and SDK versions, and the SDK root where
     // libSystem's .tbd stubs live. libSystem is the C library, libm, pthreads AND
-    // the compiler-rt builtins on macOS, so no libclang_rt is linked. On arm64
+    // most of the compiler-rt builtins on macOS; libclang_rt.osx.a gives the rest. On arm64
     // every binary must carry a signature: ld64.lld adds an ad-hoc one itself.
     public bool LinkDarwin(const string inFilesSemi, const string outFile) {
         List<string> h = new List<string>()
@@ -1065,6 +1100,14 @@ public class ToolChain {
             li = li + 1
         }
         h.add("-lSystem")
+        // What libSystem does not have of compiler-rt: the table of the processor's features
+        // that `aarch64.has` reads, and the routines of the SME ABI on a macOS older than the
+        // one that brought them. The archive comes after libSystem, so the linker takes from it
+        // only what is still missing (fly-lang/fly#608).
+        string osx = this.darwinBuiltinsPath()
+        if str.isEmpty(osx) == false {
+            h.add(osx)
+        }
 
         bool ok = this.runLinker("ld64.lld", "ld", h)
         // Mach-O keeps no DWARF in the executable: it points at the objects,
@@ -1145,6 +1188,7 @@ public class ToolChain {
             delete h
             return false
         }
+        this.addArchLib(h)
         h.add(this.GetStdLibPath())
         h.add(this.GetRuntimeLibPath())
         this.addTlsArchives(h, "secur32.lib", "crypt32.lib")
@@ -1523,6 +1567,9 @@ public class ToolChain {
         }
         if a == Arch.VE {
             return "elf64ve"
+        }
+        if a == Arch.LOONGARCH64 {
+            return "elf64loongarch"
         }
         return ""
     }
@@ -2074,6 +2121,35 @@ public class ToolChain {
                 h.add(stub)
             }
         }
+    }
+
+    // darwinBuiltinsPath — libclang_rt.osx.a of the toolchain, or "" when it has none: in the
+    // lib/ the Fly archives come from, then next to fly (a release, a stage), then in the LLVM of
+    // a development build.
+    public string darwinBuiltinsPath() {
+        string major = llvmMajor()
+        string rel = path.join("clang/{major}/lib/darwin", "libclang_rt.osx.a")
+        string rtDir = this.codeGenOpts.getRuntimeLibDir()
+        if str.isEmpty(rtDir) == false {
+            string inRt = path.join(rtDir, rel)
+            if fs.exists(inRt) {
+                return inRt
+            }
+        }
+        string exe = env.exePath()
+        if str.isEmpty(exe) {
+            return ""
+        }
+        string parent = path.dirname(path.dirname(exe))
+        string c1 = path.join(path.join(parent, "lib"), rel)
+        if fs.exists(c1) {
+            return c1
+        }
+        string c2 = path.join(path.join(path.join(path.dirname(parent), "llvm"), "lib"), rel)
+        if fs.exists(c2) {
+            return c2
+        }
+        return ""
     }
 
     // GetCompilerRTBuiltinsPath — libclang_rt.builtins for the target.

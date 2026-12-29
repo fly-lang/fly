@@ -1,0 +1,7 @@
+// fly-lang/fly#605: a method of an interface has no body, so it is not `inline`.
+interface Named {
+    inline string name()
+}
+
+void main() {
+}

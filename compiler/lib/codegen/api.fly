@@ -87,9 +87,31 @@ struct PtrStrIntStrIntArgs : Args {
     int m
 }
 
+// LLVMGetInlineAsm(Ty, AsmString, AsmStringSize, Constraints, ConstraintsSize, HasSideEffects,
+// IsAlignStack, Dialect, CanThrow).
+struct InlineAsmArgs : Args {
+    pointer ty
+    string text
+    long textLen
+    string constraints
+    long constraintsLen
+    int sideEffects
+    int alignStack
+    int dialect
+    int canThrow
+}
+
 // LLVMGetEnumAttributeKindForName(Name, NameLen).
 struct StrLongArgs : Args {
     string s
+    long n
+}
+
+// LLVMGetIntrinsicDeclaration(Mod, ID, ParamTypes, ParamCount).
+struct IntrinsicArgs : Args {
+    pointer a
+    int id
+    pointer b
     long n
 }
 
@@ -138,6 +160,13 @@ struct PtrIntPtr2StrArgs : Args {
     string s
 }
 
+// LLVMParseCommandLineOptions(argc, argv, Overview).
+struct IntPtr2Args : Args {
+    int n
+    pointer a
+    pointer b
+}
+
 // LLVMVerifyModule(M, Action, OutMessage).
 struct PtrIntPtrArgs : Args {
     pointer a
@@ -157,6 +186,14 @@ struct Ptr2StrArgs : Args {
     pointer a
     pointer b
     string s
+}
+
+// LLVMAddGlobalInAddressSpace(M, Ty, Name, AddressSpace)
+struct GlobalInArgs : Args {
+    pointer mod
+    pointer ty
+    string name
+    int space
 }
 
 // Ptr3StrArgs: three ptr fields then a string — gives C args [a, b, c, s] = (ptr, ptr, ptr, string)
@@ -244,7 +281,7 @@ struct Ptr4Int3Args : Args {
     int k
 }
 
-// LLVMBuildAtomicRMW(B, Op, Ptr, Val, Ordering, SingleThread)
+// LLVMBuildAtomicRMW(B, Op, Ptr, Val, Ordering, SingleThread), or its SyncScope
 struct PtrIntPtr2Int2Args : Args {
     pointer a
     int op
@@ -511,8 +548,15 @@ struct ModuleFlagArgs : Args {
 // that is not `const`. Nothing is checked or kept here: a wrong handle crashes inside LLVM, and
 // who creates an object disposes it.
 public class LLVM {
+    // The type of an address of any memory, on a processor whose stack is a memory of its own (the
+    // cards of AMD): the address of a slot is turned into it. 0 elsewhere.
+    pointer farSlots = 0
 
     public LLVM() {
+    }
+
+    public void setFarSlots(const pointer ty) {
+        this.farSlots = ty
     }
 
     // WHY every wrapper in this class re-creates `new CLang(...)` and passes the
@@ -532,6 +576,164 @@ public class LLVM {
     // symbol would break linking. `initTargetForArch` (target/initTargetForArch.fly)
     // dispatches the right one per arch.
 
+    // setOption — one option of LLVM's own command line, as `llc` takes it (`-name` or
+    // `-name=value`): for what the C interface has no call for. Once for each option in a
+    // process: LLVM stops at one given twice.
+    public void setOption(const string option) {
+        pointer argv = mem.alloc(16)
+        mem.writePtr(argv, 0, cbuf("fly"))
+        mem.writePtr(argv, 8, cbuf(option))
+        IntPtr2Args a = new IntPtr2Args()
+        a.n = 2
+        a.a = argv
+        a.b = cbuf("")
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMParseCommandLineOptions", a)
+        delete lib
+    }
+
+    // The type of `count` values of type `elem` in one register.
+    public void vectorType(const pointer elem, const int count, pointer ty) {
+        PtrIntArgs a = new PtrIntArgs()
+        a.a = elem
+        a.n = count
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMVectorType", a, ty)
+        delete lib
+    }
+
+    // The type of values of type `elem` in one register whose length only the processor knows:
+    // `count` for each 128 bits it has.
+    public void scalableVectorType(const pointer elem, const int count, pointer ty) {
+        PtrIntArgs a = new PtrIntArgs()
+        a.a = elem
+        a.n = count
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMScalableVectorType", a, ty)
+        delete lib
+    }
+
+    // The 16-bit floating-point type.
+    public void halfTypeInContext(const pointer ctx, pointer ty) {
+        Ptr1Args a = new Ptr1Args()
+        a.a = ctx
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMHalfTypeInContext", a, ty)
+        delete lib
+    }
+
+    // The 16-bit floating-point type with the exponent of a `float`.
+    public void bfloatTypeInContext(const pointer ctx, pointer ty) {
+        Ptr1Args a = new Ptr1Args()
+        a.a = ctx
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMBFloatTypeInContext", a, ty)
+        delete lib
+    }
+
+    // A value of `ty` that nothing has set.
+    public void getUndef(const pointer ty, pointer v) {
+        Ptr1Args a = new Ptr1Args()
+        a.a = ty
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMGetUndef", a, v)
+        delete lib
+    }
+
+    // The value at `index` of the vector `vec`.
+    public void buildExtractElement(const pointer b, const pointer vec, const pointer index, const string name,
+            pointer v) {
+        Ptr3StrArgs a = new Ptr3StrArgs()
+        a.a = b
+        a.b = vec
+        a.c = index
+        a.s = name
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMBuildExtractElement", a, v)
+        delete lib
+    }
+
+    // `vec` with `elem` at `index`.
+    public void buildInsertElement(const pointer b, const pointer vec, const pointer elem, const pointer index,
+            const string name, pointer v) {
+        Ptr4StrArgs a = new Ptr4StrArgs()
+        a.a = b
+        a.b = vec
+        a.c = elem
+        a.d = index
+        a.s = name
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMBuildInsertElement", a, v)
+        delete lib
+    }
+
+    // The values of `one` and then of `two` that the constant vector `mask` picks.
+    public void buildShuffleVector(const pointer b, const pointer one, const pointer two, const pointer mask,
+            const string name, pointer v) {
+        Ptr4StrArgs a = new Ptr4StrArgs()
+        a.a = b
+        a.b = one
+        a.c = two
+        a.d = mask
+        a.s = name
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMBuildShuffleVector", a, v)
+        delete lib
+    }
+
+    // A constant vector of the `count` constants at `values`.
+    public void constVector(const pointer values, const int count, pointer v) {
+        PtrIntArgs a = new PtrIntArgs()
+        a.a = values
+        a.n = count
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMConstVector", a, v)
+        delete lib
+    }
+
+    // The function of LLVM of number `id` in the module `mod`, for the `count` types at `types`: none for one
+    // that has a single version.
+    public void intrinsicDeclaration(const pointer mod, const int id, const pointer types, const int count,
+            pointer fn) {
+        IntrinsicArgs a = new IntrinsicArgs()
+        a.a = mod
+        a.id = id
+        a.b = types
+        a.n = (long)count
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMGetIntrinsicDeclaration", a, fn)
+        delete lib
+    }
+
+    // The type of the function `fn`.
+    public void functionTypeOf(const pointer fn, pointer ty) {
+        Ptr1Args a = new Ptr1Args()
+        a.a = fn
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMGlobalGetValueType", a, ty)
+        delete lib
+    }
+
+    // The type of the result of the function type `fnTy`.
+    public void returnTypeOf(const pointer fnTy, pointer ty) {
+        Ptr1Args a = new Ptr1Args()
+        a.a = fnTy
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMGetReturnType", a, ty)
+        delete lib
+    }
+
+    // intrinsicId — the number LLVM gives to its function `name`, `llvm.` included; 0 when it has
+    // none of that name.
+    public void intrinsicId(const string name, int id) {
+        StrLongArgs a = new StrLongArgs()
+        a.s = name
+        a.n = (long)str.len(name)
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMLookupIntrinsicID", a, id)
+        delete lib
+    }
+
     // x86, 32 and 64 bits.
     public void initX86() {
         CLang lib = new CLang("libLLVM-22.so")
@@ -539,6 +741,8 @@ public class LLVM {
         lib.call("LLVMInitializeX86Target", new NoArgs())
         lib.call("LLVMInitializeX86TargetMC", new NoArgs())
         lib.call("LLVMInitializeX86AsmPrinter", new NoArgs())
+        // the functions of the processor that are written in assembly (`asm_...`) need it read
+        lib.call("LLVMInitializeX86AsmParser", new NoArgs())
         delete lib
     }
     // 64-bit ARM.
@@ -692,6 +896,15 @@ public class LLVM {
         lib.call("LLVMInitializeVETarget", new NoArgs())
         lib.call("LLVMInitializeVETargetMC", new NoArgs())
         lib.call("LLVMInitializeVEAsmPrinter", new NoArgs())
+        delete lib
+    }
+    // LoongArch, 64 bits.
+    public void initLoongArch() {
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMInitializeLoongArchTargetInfo", new NoArgs())
+        lib.call("LLVMInitializeLoongArchTarget", new NoArgs())
+        lib.call("LLVMInitializeLoongArchTargetMC", new NoArgs())
+        lib.call("LLVMInitializeLoongArchAsmPrinter", new NoArgs())
         delete lib
     }
 
@@ -1222,6 +1435,11 @@ public class LLVM {
 
     // createEnumAttr — the attribute LLVM calls `name`, with no value of its own ("cold").
     public void createEnumAttr(const pointer ctx, const string name, pointer out) {
+        this.createNumberAttr(ctx, name, 0, out)
+    }
+
+    // createNumberAttr — the attribute LLVM calls `name` with the number `value`.
+    public void createNumberAttr(const pointer ctx, const string name, const long value, pointer out) {
         StrLongArgs k = new StrLongArgs()
         k.s = name
         k.n = str.len(name)
@@ -1231,7 +1449,7 @@ public class LLVM {
         PtrIntLongArgs a = new PtrIntLongArgs()
         a.a = ctx
         a.n = kind
-        a.v = 0
+        a.v = value
         lib.call("LLVMCreateEnumAttribute", a, out)
         delete lib
     }
@@ -1771,6 +1989,25 @@ public class LLVM {
             this.setCurrentDebugLocation(b, savedLoc)
         }
         delete lib
+        if this.farSlots != 0 {
+            this.farAddress(b, first, entry, cur, v)
+        }
+    }
+
+    // farAddress — the slot `v`, made before `first` in the block `entry`, as an address of any
+    // memory; the builder goes back to the end of `cur`.
+    void farAddress(const pointer b, const pointer first, const pointer entry, const pointer cur, pointer v) {
+        pointer savedLoc = 0
+        this.getCurrentDebugLocation(b, savedLoc)
+        if first != 0 {
+            this.positionBuilderBefore(b, first)
+        } else {
+            this.positionBuilderAtEnd(b, entry)
+        }
+        pointer slot = v
+        this.buildAddrSpaceCast(b, slot, this.farSlots, v)
+        this.positionBuilderAtEnd(b, cur)
+        this.setCurrentDebugLocation(b, savedLoc)
     }
 
     // Reads a `ty` from the address `ptr`.
@@ -1794,6 +2031,17 @@ public class LLVM {
         a.c = ptr
         CLang lib = new CLang("libLLVM-22.so")
         lib.call("LLVMBuildStore", a)
+        delete lib
+    }
+
+    // buildStoreOut — `buildStore`, and the store it made, to set its alignment.
+    public void buildStoreOut(const pointer b, const pointer val, const pointer ptr, pointer v) {
+        Ptr3Args a = new Ptr3Args()
+        a.a = b
+        a.b = val
+        a.c = ptr
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMBuildStore", a, v)
         delete lib
     }
 
@@ -1867,6 +2115,18 @@ public class LLVM {
         delete lib
     }
 
+    // abiAlignmentOfType — LLVMABIAlignmentOfType(TD, Ty): what the address of a Ty is a multiple of.
+    public int abiAlignmentOfType(const pointer td, const pointer ty) {
+        Ptr2Args a = new Ptr2Args()
+        a.a = td
+        a.b = ty
+        CLang lib = new CLang("libLLVM-22.so")
+        int n = 0
+        lib.call("LLVMABIAlignmentOfType", a, n)
+        delete lib
+        return n
+    }
+
     // structGetTypeAtIndex — LLVMStructGetTypeAtIndex(StructTy, Idx): a field's type.
     public void structGetTypeAtIndex(const pointer structTy, const int idx, pointer v) {
         PtrIntArgs a = new PtrIntArgs()
@@ -1936,6 +2196,33 @@ public class LLVM {
         a.size = size
         CLang lib = new CLang("libLLVM-22.so")
         lib.call("LLVMBuildMemCpy", a, v)
+        delete lib
+    }
+
+    // copyStruct — the struct `ty` at `src` copied to `dst`, in the module `mod`; `same` when the two
+    // may be one. Both are at an address its fields can be read from: without that, a processor that
+    // cannot read any address copies it a byte at a time.
+    public void copyStruct(const pointer mod, const pointer b, const pointer dst, const pointer src,
+            const pointer ty, const bool same) {
+        pointer layout = 0
+        this.getModuleDataLayout(mod, layout)
+        int align = this.abiAlignmentOfType(layout, ty)
+        pointer size = 0
+        this.sizeOf(ty, size)
+        MemCpyArgs a = new MemCpyArgs()
+        a.b = b
+        a.dst = dst
+        a.dstAlign = align
+        a.src = src
+        a.srcAlign = align
+        a.size = size
+        CLang lib = new CLang("libLLVM-22.so")
+        pointer v = 0
+        if same {
+            lib.call("LLVMBuildMemMove", a, v)
+        } else {
+            lib.call("LLVMBuildMemCpy", a, v)
+        }
         delete lib
     }
 
@@ -2079,6 +2366,18 @@ public class LLVM {
         delete lib
     }
 
+    // An address of one memory of a graphics card as that of another.
+    public void buildAddrSpaceCast(const pointer b, const pointer val, const pointer destTy, pointer v) {
+        Ptr3StrArgs a = new Ptr3StrArgs()
+        a.a = b
+        a.b = val
+        a.c = destTy
+        a.s = ""
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMBuildAddrSpaceCast", a, v)
+        delete lib
+    }
+
     // ── Atomics (orderings: 2 monotonic, 4 acquire, 5 release, 7 seq_cst) ─────
     // Makes a load or a store atomic, with the given ordering.
     public void setOrdering(const pointer inst, const int ordering) {
@@ -2120,6 +2419,34 @@ public class LLVM {
         CLang lib = new CLang("libLLVM-22.so")
         lib.call("LLVMBuildAtomicRMW", a, v)
         delete lib
+    }
+
+    // buildAtomicRMW among the threads of `scope` alone, a number of `syncScope`.
+    public void buildAtomicRMWIn(const pointer b, const int op, const pointer ptr, const pointer val,
+            const int ordering, const int scope, pointer v) {
+        PtrIntPtr2Int2Args a = new PtrIntPtr2Int2Args()
+        a.a = b
+        a.op = op
+        a.b = ptr
+        a.c = val
+        a.n = ordering
+        a.m = scope
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMBuildAtomicRMWSyncScope", a, v)
+        delete lib
+    }
+
+    // The number of the threads named `name`, that the target knows: "agent".
+    public int syncScope(const pointer ctx, const string name) {
+        PtrStrLenArgs a = new PtrStrLenArgs()
+        a.a = ctx
+        a.s = name
+        a.n = str.len(name)
+        pointer n
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMGetSyncScopeID", a, n)
+        delete lib
+        return (int)n
     }
 
     // Field `index` of an aggregate value (not of an address: see `buildStructGEP2`).
@@ -2212,6 +2539,127 @@ public class LLVM {
         delete lib
     }
 
+    // vectorSize — how many values the vector type `ty` has.
+    public int vectorSize(const pointer ty) {
+        Ptr1Args a = new Ptr1Args()
+        a.a = ty
+        int n = 0
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMGetVectorSize", a, n)
+        delete lib
+        return n
+    }
+
+    // signedValue — the number the constant integer `val` is, with its sign.
+    public long signedValue(const pointer val) {
+        Ptr1Args a = new Ptr1Args()
+        a.a = val
+        long n = 0
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMConstIntGetSExtValue", a, n)
+        delete lib
+        return n
+    }
+
+    // elementType — the type of one value of the vector or array type `ty`.
+    public void elementType(const pointer ty, pointer out) {
+        Ptr1Args a = new Ptr1Args()
+        a.a = ty
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMGetElementType", a, out)
+        delete lib
+    }
+
+    // setFastMath — what the operation `inst` may assume: 1 its values may be taken in any
+    // order, 2 none is a NaN (LLVMFastMathFlags).
+    public void setFastMath(const pointer inst, const int flags) {
+        PtrIntArgs a = new PtrIntArgs()
+        a.a = inst
+        a.n = flags
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMSetFastMathFlags", a)
+        delete lib
+    }
+
+    // replaceAllUses — everything that names `old` names `by`.
+    public void replaceAllUses(const pointer old, const pointer by) {
+        Ptr2Args a = new Ptr2Args()
+        a.a = old
+        a.b = by
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMReplaceAllUsesWith", a)
+        delete lib
+    }
+
+    // setOperand — the operand `index` of the instruction `inst` is `val`.
+    public void setOperand(const pointer inst, const int index, const pointer val) {
+        PtrIntPtrArgs a = new PtrIntPtrArgs()
+        a.a = inst
+        a.n = index
+        a.b = val
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMSetOperand", a)
+        delete lib
+    }
+
+    // setVisibility — who may see the symbol of `val`: 0 everyone, 1 the program or library it
+    // is linked in (LLVMVisibility).
+    public void setVisibility(const pointer val, const int visibility) {
+        PtrIntArgs a = new PtrIntArgs()
+        a.a = val
+        a.n = visibility
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMSetVisibility", a)
+        delete lib
+    }
+
+    // How many parameters the function `fn` has.
+    public int countParams(const pointer fn) {
+        Ptr1Args a = new Ptr1Args()
+        a.a = fn
+        int n = 0
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMCountParams", a, n)
+        delete lib
+        return n
+    }
+
+    // getNextUse — the use after `use`, 0 after the last.
+    public void getNextUse(const pointer use, pointer out) {
+        Ptr1Args a = new Ptr1Args()
+        a.a = use
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMGetNextUse", a, out)
+        delete lib
+    }
+
+    // getUser — what uses the value of `use`: an instruction, or a constant.
+    public void getUser(const pointer use, pointer out) {
+        Ptr1Args a = new Ptr1Args()
+        a.a = use
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMGetUser", a, out)
+        delete lib
+    }
+
+    // isACallInst — `value` when it is a call, else 0.
+    public void isACallInst(const pointer value, pointer out) {
+        Ptr1Args a = new Ptr1Args()
+        a.a = value
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMIsACallInst", a, out)
+        delete lib
+    }
+
+    // getInstructionParent — the block the instruction `value` is in.
+    public void getInstructionParent(const pointer value, pointer out) {
+        Ptr1Args a = new Ptr1Args()
+        a.a = value
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMGetInstructionParent", a, out)
+        delete lib
+    }
+
     // setCondition — the condition of the conditional branch `br` becomes `cond`.
     public void setCondition(const pointer br, const pointer cond) {
         Ptr2Args a = new Ptr2Args()
@@ -2256,6 +2704,26 @@ public class LLVM {
 
     // ── Build — call ──────────────────────────────────────────────────────────
 
+    // inlineAsm — instructions as the assembler reads them, in the form of AT&T, to call as a
+    // function of type `fnTy`: `constraints` says where each value goes in and comes out, as LLVM
+    // writes them. `sideEffects` when they do something beyond giving their results.
+    public void inlineAsm(const pointer fnTy, const string text, const string constraints, const bool sideEffects,
+            pointer v) {
+        InlineAsmArgs a = new InlineAsmArgs()
+        a.ty = fnTy
+        a.text = text
+        a.textLen = str.len(text)
+        a.constraints = constraints
+        a.constraintsLen = str.len(constraints)
+        a.sideEffects = sideEffects ? 1 : 0
+        a.alignStack = 0
+        a.dialect = 0
+        a.canThrow = 0
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMGetInlineAsm", a, v)
+        delete lib
+    }
+
     // Calls `fn`, a function or an address, as a function of type `fnTy`. `args` is a C array;
     // `name` must be empty when the function returns `void`.
     public void buildCall2(const pointer b, const pointer fnTy, const pointer fn, const pointer args, const int numArgs,
@@ -2285,14 +2753,14 @@ public class LLVM {
 
     // ── Constants ─────────────────────────────────────────────────────────────
 
-    // An integer constant: the low bits of `val` that fit the type. `signExtend` is ignored, so
-    // it matters only for a type wider than 64 bits.
+    // An integer constant: the low bits of `val` that fit the type. In a type wider than 64 bits
+    // `signExtend` fills the others with the sign of `val`, instead of zeros.
     public void constInt(const pointer intTy, const long val, const bool signExtend, pointer v) {
         // LLVMConstInt(IntTy, N, SignExtend) = (ptr, long, int)
         PtrLongIntArgs a = new PtrLongIntArgs()
         a.a = intTy
         a.n = val
-        a.p = 0
+        a.p = signExtend ? 1 : 0
         CLang lib = new CLang("libLLVM-22.so")
         lib.call("LLVMConstInt", a, v)
         delete lib
@@ -2426,7 +2894,17 @@ public class LLVM {
         a.b = ty
         a.s = name
         CLang lib = new CLang("libLLVM-22.so")
-        lib.call("LLVMAddGlobal", a, v)
+        if this.farSlots != 0 {
+            // a card of AMD would put it in a memory of its own: here every address is of any memory
+            GlobalInArgs far = new GlobalInArgs()
+            far.mod = mod
+            far.ty = ty
+            far.name = name
+            far.space = 0
+            lib.call("LLVMAddGlobalInAddressSpace", far, v)
+        } else {
+            lib.call("LLVMAddGlobal", a, v)
+        }
         delete lib
     }
 

@@ -878,6 +878,33 @@ public void fill(const BufReader r) {
 // the buffer. A read that fails fails `bufReadLine`.
 public bool, string bufReadLine(const BufReader r) {
     string res = ""
+    // The usual case first: the whole line is in the bytes the reader holds. It is found, copied
+    // once and taken, reading the reader's fields and nothing else.
+    const pointer have = r.buf_fill - r.pos
+    if have > 0 {
+        const pointer from = r.buf_ptr + r.pos
+        pointer nl = 0
+        runtime.memchr(from, 10, (ulong)have, nl)
+        if nl != 0 {
+            pointer w = nl - from
+            r.pos = r.pos + w + 1
+            if w > 0 {
+                byte cr = 0
+                llvm.ptrByteAt(from, w - 1, cr)
+                if cr == 13 {
+                    w = w - 1
+                }
+            }
+            if w == 0 {
+                return true, res
+            }
+            pointer line = 0
+            runtime.str_alloc(w, line)
+            llvm.memcpy(line, from, w)
+            llvm.strMake(line, (int)w, res)
+            return true, res
+        }
+    }
     // The line is looked for in the bytes the reader holds and copied once (fly-lang/fly#562);
     // `acc` grows only for a line that goes past the end of the reader's buffer.
     pointer acc = 0

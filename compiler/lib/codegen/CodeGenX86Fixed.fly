@@ -1,0 +1,701 @@
+namespace fly.compiler.codegen
+
+import llvm.api.*
+import fly.data.List
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// CodeGenX86Fixed — the functions of the table of x86 that have a number in the instruction and
+// no function of LLVM of their own (fly-lang/fly#608). The number says which values go where,
+// how two are compared, how a result is rounded; the code is the one Clang puts for it
+// (clang/lib/CodeGen/TargetBuiltins/X86.cpp).
+//
+// A register of 256 or 512 bits is mostly two or four of 128, its lanes: many of these work on
+// each lane alone.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// Made for the code of one call: the function `n`, whose result and arguments are of the types
+// named `t`, for the arguments `a`.
+class CodeGenX86Fixed {
+
+    VectorBuilder vb
+    LLVM llvm
+    string n
+    List<string> t
+    List<pointer> a
+
+    CodeGenX86Fixed(const VectorBuilder vb, const LLVM llvm, const string n, const List<string> t,
+            const List<pointer> a) {
+        this.vb = vb
+        this.llvm = llvm
+        this.n = n
+        this.t = t
+        this.a = a
+    }
+
+    // build — its value, 0 when it is none of these.
+    pointer build() {
+        pointer v = this.moved()
+        if v == 0 {
+            v = this.computed()
+        }
+        if v == 0 {
+            v = this.compared()
+        }
+        if v == 0 {
+            v = this.rounded()
+        }
+        if v == 0 {
+            v = this.scattered()
+        }
+        return v
+    }
+
+    bool starts(const string head) {
+        return str.startsWith(this.n, head)
+    }
+
+    // fixed — the number that argument `i` is.
+    int fixed(const int i) {
+        return (int)this.llvm.signedValue(this.a.get(i)) & 255
+    }
+
+    // count — how many values argument `i` has, the result when it is -1.
+    int count(const int i) {
+        return VectorBuilder.count(this.t.get(i + 1))
+    }
+
+    // pick — the values of `one` and then of `two` that `how` numbers. `how` is freed.
+    pointer pick(const pointer one, const pointer two, List<int> how) {
+        pointer v = this.vb.shuffle(one, two, how)
+        delete how
+        return v
+    }
+
+    // chosen — `v` where the bit of the mask `k` is set, `other` elsewhere.
+    pointer chosen(const pointer k, const pointer v, const pointer other) {
+        return this.vb.choose(this.vb.mask(k, this.count(-1)), v, other)
+    }
+
+    // ── the values that move ──────────────────────────────────────────────────
+
+    pointer moved() {
+        if this.starts("vec_ext_") {
+            return this.vb.get(this.a.get(0), this.vb.number("i32", this.fixed(1) & (this.count(0) - 1)))
+        }
+        if this.starts("vec_set_") {
+            return this.vb.put(this.a.get(0), this.a.get(1),
+                    this.vb.number("i32", this.fixed(2) & (this.count(0) - 1)))
+        }
+        if this.starts("palignr") {
+            return this.bytes(this.a.get(1), this.a.get(0), this.fixed(2))
+        }
+        if this.starts("pslldqi") {
+            int by = this.fixed(1)
+            if by > 15 {
+                return this.vb.zero(this.t.get(0))
+            }
+            return this.bytes(this.vb.zero(this.t.get(0)), this.a.get(0), 16 - by)
+        }
+        if this.starts("psrldqi") {
+            return this.bytes(this.a.get(0), this.vb.zero(this.t.get(0)), this.fixed(1))
+        }
+        if this.starts("pshuf") || this.starts("vpermilp") {
+            return this.inLanes()
+        }
+        if this.starts("shufp") {
+            return this.fromTwo()
+        }
+        if this.starts("shuf_") {
+            return this.lanes()
+        }
+        if this.starts("extract") || this.starts("vextract") {
+            return this.part()
+        }
+        if this.starts("insert") || this.starts("vinsert") {
+            return this.withPart()
+        }
+        if this.starts("vperm2f128") || str.equals(this.n, "permti256") {
+            return this.twoLanes()
+        }
+        if this.starts("kshift") {
+            return this.maskShift()
+        }
+        int many = this.count(-1)
+        List<int> how = new List<int>()
+        int i = 0
+        if this.starts("blendp") || this.starts("pblendw1") || this.starts("pblendw2") || this.starts("pblendd") {
+            int bits = this.fixed(2)
+            while i < many {
+                how.add(i + ((bits >> i % 8) & 1) * many)
+                i++
+            }
+            return this.pick(this.a.get(0), this.a.get(1), how)
+        }
+        if this.starts("permd") {
+            int bits = this.fixed(1)
+            while i < many {
+                how.add(i / 4 * 4 + ((bits >> i % 4 * 2) & 3))
+                i++
+            }
+            return this.pick(this.a.get(0), this.a.get(0), how)
+        }
+        if this.starts("align") {
+            int by = this.fixed(2) & (many - 1)
+            while i < many {
+                how.add(i + by)
+                i++
+            }
+            return this.pick(this.a.get(1), this.a.get(0), how)
+        }
+        delete how
+        return 0
+    }
+
+    // bytes — in each lane the 16 bytes that start `by` bytes in, of those of `low` and then of
+    // `high`; zeros after them.
+    pointer bytes(const pointer low, const pointer high, const int by) {
+        pointer zero = this.vb.zero(this.t.get(0))
+        if by > 31 {
+            return zero
+        }
+        pointer one = low
+        pointer two = high
+        int from = by
+        if by > 16 {
+            one = high
+            two = zero
+            from = by - 16
+        }
+        int many = this.count(-1)
+        List<int> how = new List<int>()
+        int i = 0
+        while i < many {
+            int at = i % 16 + from
+            if at > 15 {
+                at += many - 16
+            }
+            how.add(at + i / 16 * 16)
+            i++
+        }
+        return this.pick(one, two, how)
+    }
+
+    // inLanes — `pshufd`, `pshuflw`, `pshufhw`, `vpermilps`, `vpermilpd`: each lane takes its own
+    // values. Two bits of the number say one of four, one bit one of two; the lanes of the last
+    // go on with the next bits, the others start again.
+    pointer inLanes() {
+        int many = this.count(-1)
+        int inLane = 128 / VectorBuilder.bitsOf(this.t.get(0))
+        int bits = this.fixed(1)
+        List<int> how = new List<int>()
+        int i = 0
+        while i < many {
+            int k = i % inLane
+            int lane = i - k
+            if this.starts("pshuflw") {
+                how.add(k < 4 ? lane + ((bits >> k * 2) & 3) : i)
+            } elsif this.starts("pshufhw") {
+                how.add(k > 3 ? lane + 4 + ((bits >> (k - 4) * 2) & 3) : i)
+            } elsif inLane == 4 {
+                how.add(lane + ((bits >> k * 2) & 3))
+            } else {
+                how.add(lane + ((bits >> i) & 1))
+            }
+            i++
+        }
+        return this.pick(this.a.get(0), this.a.get(0), how)
+    }
+
+    // fromTwo — `shufps`, `shufpd`: the low half of each lane from the first, the high from the
+    // second.
+    pointer fromTwo() {
+        int many = this.count(-1)
+        int inLane = 128 / VectorBuilder.bitsOf(this.t.get(0))
+        int bits = this.fixed(2)
+        List<int> how = new List<int>()
+        int i = 0
+        while i < many {
+            int k = i % inLane
+            int at = 0
+            if inLane == 4 {
+                at = (bits >> k * 2) & 3
+            } else {
+                at = (bits >> i) & 1
+            }
+            if k >= inLane / 2 {
+                at += many
+            }
+            how.add(i - k + at)
+            i++
+        }
+        return this.pick(this.a.get(0), this.a.get(1), how)
+    }
+
+    // lanes — `shuf_f64x2`: whole lanes, the first half from the first, the others from the second.
+    pointer lanes() {
+        int many = this.count(-1)
+        int width = VectorBuilder.bitsOf(this.t.get(0)) * many
+        int lanes = width / 128
+        int inLane = many / lanes
+        int bits = this.fixed(2)
+        List<int> how = new List<int>()
+        int i = 0
+        while i < many {
+            int at = bits % lanes * inLane
+            bits = bits / lanes
+            if i >= many / 2 {
+                at += many
+            }
+            int k = 0
+            while k < inLane {
+                how.add(at + k)
+                k++
+            }
+            i += inLane
+        }
+        return this.pick(this.a.get(0), this.a.get(1), how)
+    }
+
+    // part — `extractf32x4_mask`: one of the parts as large as the result.
+    pointer part() {
+        int many = this.count(-1)
+        int at = (this.fixed(1) & (this.count(0) / many - 1)) * many
+        List<int> how = new List<int>()
+        int i = 0
+        while i < many {
+            how.add(at + i)
+            i++
+        }
+        pointer v = this.pick(this.a.get(0), this.a.get(0), how)
+        if this.a.size() == 4 {
+            return this.chosen(this.a.get(3), v, this.a.get(2))
+        }
+        return v
+    }
+
+    // withPart — `insertf32x4`: the first with one part replaced by the second.
+    pointer withPart() {
+        int many = this.count(-1)
+        int few = this.count(1)
+        int at = (this.fixed(2) & (many / few - 1)) * few
+        List<int> wide = new List<int>()
+        List<int> how = new List<int>()
+        int i = 0
+        while i < many {
+            wide.add(i < few ? i : -1)
+            how.add(i >= at && i < at + few ? i - at + many : i)
+            i++
+        }
+        pointer part = this.pick(this.a.get(1), this.a.get(1), wide)
+        return this.pick(this.a.get(0), part, how)
+    }
+
+    // twoLanes — `vperm2f128_pd256`: each half is one of the four halves of the two, or zeros.
+    pointer twoLanes() {
+        int many = this.count(-1)
+        int bits = this.fixed(2)
+        pointer zero = this.vb.zero(this.t.get(0))
+        List<pointer> from = new List<pointer>()
+        List<int> how = new List<int>()
+        int l = 0
+        while l < 2 {
+            int own = (bits >> l * 4) & 15
+            if (own & 8) != 0 {
+                from.add(zero)
+            } else {
+                from.add(this.a.get((own & 2) / 2))
+            }
+            int i = 0
+            while i < many / 2 {
+                how.add(l * many + i + (own & 1) * many / 2)
+                i++
+            }
+            l++
+        }
+        pointer v = this.pick(from.get(0), from.get(1), how)
+        delete from
+        return v
+    }
+
+    // maskShift — `kshiftlihi`, `kshiftrihi`: the bits of a mask, in a register of the masks.
+    pointer maskShift() {
+        int width = VectorBuilder.bitsOf(this.t.get(1))
+        int by = this.fixed(1)
+        string ty = "v{width}i1"
+        if by >= width {
+            return this.vb.zero(this.t.get(0))
+        }
+        pointer bits = this.vb.cast(this.a.get(0), ty)
+        List<int> how = new List<int>()
+        int i = 0
+        bool left = this.starts("kshiftl")
+        while i < width {
+            how.add(left ? width + i - by : i + by)
+            i++
+        }
+        pointer v = 0
+        if left {
+            v = this.pick(this.vb.zero(ty), bits, how)
+        } else {
+            v = this.pick(bits, this.vb.zero(ty), how)
+        }
+        return this.vb.cast(v, this.t.get(0))
+    }
+
+    // ── the values that change ────────────────────────────────────────────────
+
+    pointer computed() {
+        string r = this.t.get(0)
+        if this.starts("prol") || this.starts("prord") || this.starts("prorq") || this.starts("vprot") {
+            pointer by = this.vb.every(r, this.fixed(1) & (VectorBuilder.bitsOf(r) - 1))
+            string way = this.starts("pror") ? "fshr" : "fshl"
+            return this.vb.call3(way, this.vb.type(r), this.a.get(0), this.a.get(0), by)
+        }
+        if this.starts("vpshld") || this.starts("vpshrd") {
+            pointer by = this.vb.every(r, this.fixed(2) & (VectorBuilder.bitsOf(r) - 1))
+            if this.starts("vpshld") {
+                return this.vb.call3("fshl", this.vb.type(r), this.a.get(0), this.a.get(1), by)
+            }
+            return this.vb.call3("fshr", this.vb.type(r), this.a.get(1), this.a.get(0), by)
+        }
+        if this.starts("pternlog") {
+            string kind = str.substring(this.n, 8, 9)
+            pointer v = this.withNumber("x86.avx512.pternlog.{kind}.{this.width(r)}", 3, 3)
+            return this.chosen(this.a.get(4), v, str.endsWith(this.n, "_maskz") ? this.vb.zero(r) : this.a.get(0))
+        }
+        if this.starts("vp2intersect") {
+            string how = str.substring(this.n, 13, 14)
+            pointer both = this.vb.call2("x86.avx512.vp2intersect.{how}.{this.width(this.t.get(1))}", 0, this.a.get(0),
+                    this.a.get(1))
+            int many = this.count(0)
+            this.vb.store(this.vb.bits(this.vb.field(both, 0), many), this.a.get(2))
+            return this.vb.store(this.vb.bits(this.vb.field(both, 1), many), this.a.get(3))
+        }
+        if str.equals(this.n, "xgetbv") {
+            return this.vb.call1("x86.xgetbv", 0, this.a.get(0))
+        }
+        if str.equals(this.n, "xsetbv") {
+            pointer high = this.vb.of2("shr", "u64", this.a.get(1), this.vb.number("i64", 32))
+            return this.vb.call3("x86.xsetbv", 0, this.a.get(0), this.vb.convert(high, "i64", "i32"),
+                    this.vb.convert(this.a.get(1), "i64", "i32"))
+        }
+        return 0
+    }
+
+    // width — how many bits the type named `ty` has.
+    static int width(const string ty) {
+        return VectorBuilder.bitsOf(ty) * VectorBuilder.count(ty)
+    }
+
+    // withNumber — the function of LLVM `name` for the first `many` arguments and the number that
+    // is argument `at`.
+    pointer withNumber(const string name, const int many, const int at) {
+        List<pointer> none = new List<pointer>()
+        List<pointer> args = new List<pointer>()
+        int i = 0
+        while i < many {
+            args.add(this.a.get(i))
+            i++
+        }
+        args.add(this.a.get(at))
+        pointer v = this.vb.call(name, none, args)
+        delete args
+        delete none
+        return v
+    }
+
+    // ── the comparisons ───────────────────────────────────────────────────────
+
+    pointer compared() {
+        if this.starts("fpclass") || this.starts("vfpclass") {
+            int many = this.count(0)
+            int w = this.width(this.t.get(1))
+            string name = "x86.avx512.fpclass.{str.substring(this.n, 7, 9)}.{w}"
+            if this.starts("vfpclassbf16") {
+                name = "x86.avx10.fpclass.bf16.{w}"
+            } elsif this.starts("fpclassph") {
+                name = "x86.avx512fp16.fpclass.ph.{w}"
+            }
+            return this.masked(this.withNumber(name, 1, 1), many, this.a.get(2))
+        }
+        if this.starts("vpcom") {
+            return this.xopCompare()
+        }
+        if this.starts("cmpp") || this.starts("vcmpbf16") {
+            // the first letters tell `cmppd` from `cmpltpd`, which has no number
+            if this.a.size() < 3 {
+                return 0
+            }
+            int[] pred = {1, 4, 5, 8, 14, 11, 10, 7, 9, 12, 13, 0, 6, 3, 2, 15}
+            pointer v = 0
+            this.llvm.buildFCmp(this.vb.builder(), pred[this.fixed(2) & 15], this.a.get(0), this.a.get(1), "", v)
+            v = this.asMask(v, this.count(0))
+            if str.endsWith(this.n, "_mask") {
+                return this.masked(v, this.count(0), this.a.get(3))
+            }
+            return this.vb.spread(v, this.t.get(0))
+        }
+        if str.endsWith(this.n, "_mask") && (this.starts("cmp") || this.starts("ucmp")) {
+            string[] ops = {"eq", "lt", "le", "", "ne", "ge", "gt", ""}
+            return this.masked(this.ordered(ops[this.fixed(2) & 7], (this.fixed(2) & 7) == 7, this.starts("ucmp")),
+                    this.count(0), this.a.get(3))
+        }
+        return 0
+    }
+
+    // asMask — `v`, of `i1`: LLVM gives a comparison known now as one value for all.
+    pointer asMask(const pointer v, const int many) {
+        return this.vb.cast(v, "v{many}i1")
+    }
+
+    // ordered — whether `op` holds of each two whole numbers; `always` or never when it is "".
+    pointer ordered(const string op, const bool always, const bool unsigned) {
+        string ty = this.t.get(1)
+        if str.isEmpty(op) {
+            return this.vb.every("v{this.count(0)}i1", always ? -1 : 0)
+        }
+        if unsigned {
+            ty = str.replace(ty, "i", "u")
+        }
+        return this.vb.compare(op, ty, this.a.get(0), this.a.get(1))
+    }
+
+    // masked — the bits of `v`, of `many` values, that the mask `k` has too.
+    pointer masked(const pointer v, const int many, const pointer k) {
+        return this.vb.bits(this.vb.of2("and", "i1", v, this.vb.mask(k, many)), many)
+    }
+
+    // xopCompare — `vpcomud`: another order of the comparisons, all the bits of a value set or none.
+    pointer xopCompare() {
+        string[] ops = {"lt", "le", "gt", "ge", "eq", "ne", "", ""}
+        int how = this.fixed(2) & 7
+        return this.vb.spread(this.ordered(ops[how], how == 7, this.starts("vpcomu")), this.t.get(0))
+    }
+
+    // ── the results that are rounded ──────────────────────────────────────────
+    //
+    // The number 4 is the way the program rounds already: then it is the ordinary operation.
+
+    pointer rounded() {
+        string r = this.t.get(0)
+        if this.starts("roundp") {
+            string kind = str.substring(this.n, 5, 7)
+            if this.width(r) == 256 {
+                return this.withNumber("x86.avx.round.{kind}.256", 1, 1)
+            }
+            return this.withNumber("x86.sse41.round.{kind}", 1, 1)
+        }
+        if this.starts("rounds") {
+            return this.withNumber("x86.sse41.round.{str.substring(this.n, 5, 7)}", 2, 2)
+        }
+        if this.starts("sqrtp") {
+            string kind = str.substring(this.n, 4, 6)
+            if this.fixed(1) == 4 {
+                return this.vb.call1("sqrt", this.vb.type(r), this.a.get(0))
+            }
+            return this.withNumber("x86.{this.family()}.sqrt.{kind}.512", 1, 1)
+        }
+        if this.starts("sqrts") {
+            if this.fixed(4) != 4 {
+                return this.withNumber("x86.{this.family()}.mask.sqrt.{str.substring(this.n, 4, 6)}", 4, 4)
+            }
+            pointer at = this.vb.number("i32", 0)
+            pointer one = this.vb.call1("sqrt", this.vb.type(VectorBuilder.element(r)), this.vb.get(this.a.get(1), at))
+            return this.one(this.a.get(0), this.a.get(3), one, this.vb.get(this.a.get(2), at))
+        }
+        if str.endsWith(this.n, "512_mask") && this.a.size() == 4 && VectorBuilder.isFloat(r) &&
+                VectorBuilder.isFloat(this.t.get(1)) == false && this.starts("vcvtph2ps") == false {
+            return this.fromWhole()
+        }
+        if str.equals(this.n, "vcvtph2ps512_mask") && this.fixed(3) != 4 {
+            return this.withNumber("x86.avx512.mask.vcvtph2ps.512", 3, 3)
+        }
+        if this.starts("vfmaddc") || this.starts("vfcmaddc") {
+            return this.complexProduct()
+        }
+        if this.starts("vfm") && str.contains(this.n, "3_mask") {
+            return this.fusedOne()
+        }
+        if this.starts("vfm") && str.contains(this.n, "512_mask") {
+            return this.fused()
+        }
+        return 0
+    }
+
+    // family — where LLVM has its functions on these numbers.
+    string family() {
+        return VectorBuilder.bitsOf(this.t.get(0)) == 16 ? "avx512fp16" : "avx512"
+    }
+
+    // one — `all` with its first value `v`, or `other` when the first bit of `k` is not set.
+    pointer one(const pointer all, const pointer k, const pointer v, const pointer other) {
+        pointer at = this.vb.number("i32", 0)
+        pointer bit = this.vb.get(this.vb.cast(k, "v8i1"), at)
+        return this.vb.put(all, this.vb.choose(bit, v, other), at)
+    }
+
+    // fromWhole — `cvtdq2ps512_mask`: whole numbers as numbers with a point.
+    pointer fromWhole() {
+        bool unsigned = str.contains(this.n, "cvtu")
+        string from = this.t.get(1)
+        pointer v = 0
+        if this.fixed(3) == 4 {
+            v = this.vb.convert(this.a.get(0), unsigned ? str.replace(from, "i", "u") : from, this.t.get(0))
+        } else {
+            List<pointer> types = new List<pointer>()
+            types.add(this.vb.type(this.t.get(0)))
+            types.add(this.vb.type(from))
+            List<pointer> args = new List<pointer>()
+            args.add(this.a.get(0))
+            args.add(this.a.get(3))
+            v = this.vb.call("x86.avx512.{unsigned ? "uitofp" : "sitofp"}.round", types, args)
+            delete types
+            delete args
+        }
+        return this.chosen(this.a.get(2), v, this.a.get(1))
+    }
+
+    // complexProduct — `vfmaddcph512_mask`, `vfmaddcsh_round_mask`: products of complex numbers.
+    pointer complexProduct() {
+        string kind = str.contains(this.n, "cph") ? "cph.512" : "csh"
+        string op = this.starts("vfc") ? "vfcmadd" : "vfmadd"
+        pointer v = this.withNumber("x86.avx512fp16.mask.{op}.{kind}", 4, 4)
+        if str.endsWith(this.n, "_mask3") {
+            List<int> how = new List<int>()
+            how.add(0)
+            how.add(5)
+            how.add(6)
+            how.add(7)
+            return this.pick(v, this.a.get(2), how)
+        }
+        pointer k = this.a.get(3)
+        if str.equals(kind, "csh") {
+            k = this.vb.of2("and", "i8", k, this.vb.number("i8", 1))
+        }
+        return this.chosen(k, v, this.a.get(0))
+    }
+
+    // addend — the third argument, its sign turned for `vfmsub` and `vfmsubadd`.
+    pointer addend() {
+        pointer c = this.a.get(2)
+        if this.starts("vfmsub") {
+            pointer less = 0
+            this.llvm.buildFNeg(this.vb.builder(), c, "", less)
+            return less
+        }
+        return c
+    }
+
+    // fused — `vfmaddpd512_mask`, `vfmaddsubps512_maskz`…: a product and a sum rounded once. Where
+    // the mask is not set the first argument stays, zero (`_maskz`) or the third (`_mask3`).
+    pointer fused() {
+        string r = this.t.get(0)
+        bool turns = this.starts("vfmaddsub") || this.starts("vfmsubadd")
+        int end = 0
+        _, end = str.find(this.n, "512")
+        string kind = str.substring(this.n, end - 2, end)
+        pointer v = 0
+        if this.fixed(4) == 4 && turns == false {
+            v = this.vb.call3("fma", this.vb.type(r), this.a.get(0), this.a.get(1), this.addend())
+        } else {
+            v = this.product("x86.{this.family()}.{turns ? "vfmaddsub" : "vfmadd"}.{kind}.512", this.a.get(0),
+                    this.a.get(1), this.addend())
+        }
+        pointer other = this.a.get(0)
+        if str.endsWith(this.n, "_maskz") {
+            other = this.vb.zero(r)
+        } elsif str.endsWith(this.n, "_mask3") {
+            other = this.a.get(2)
+        }
+        return this.chosen(this.a.get(3), v, other)
+    }
+
+    // fusedOne — the same of the first value: `vfmaddsd3_mask`.
+    pointer fusedOne() {
+        string e = VectorBuilder.element(this.t.get(0))
+        pointer at = this.vb.number("i32", 0)
+        pointer x = this.vb.get(this.a.get(0), at)
+        pointer y = this.vb.get(this.a.get(1), at)
+        pointer z = this.vb.get(this.addend(), at)
+        pointer v = 0
+        if this.fixed(4) == 4 {
+            v = this.vb.call3("fma", this.vb.type(e), x, y, z)
+        } else {
+            v = this.product("x86.{this.family()}.vfmadd.{e}", x, y, z)
+        }
+        pointer all = this.a.get(0)
+        if str.endsWith(this.n, "_mask3") {
+            all = this.a.get(2)
+        }
+        pointer other = this.vb.get(all, at)
+        if str.endsWith(this.n, "_maskz") {
+            other = this.vb.zero(e)
+        }
+        return this.one(all, this.a.get(3), v, other)
+    }
+
+    // product — the function of LLVM `name` for three values and the way to round.
+    pointer product(const string name, const pointer x, const pointer y, const pointer z) {
+        List<pointer> none = new List<pointer>()
+        List<pointer> args = new List<pointer>()
+        args.add(x)
+        args.add(y)
+        args.add(z)
+        args.add(this.a.get(4))
+        pointer v = this.vb.call(name, none, args)
+        delete args
+        delete none
+        return v
+    }
+
+    // ── the values that are here and there in memory ──────────────────────────
+
+    // scattered — `gathersiv8df(other, at, index, mask, scale)`, `scatterdiv4sf(at, mask, index,
+    // values, scale)`: a value for each index.
+    pointer scattered() {
+        bool reads = this.starts("gather")
+        if (this.starts("scatter") == false && reads == false) || this.a.size() != 5 {
+            return 0
+        }
+        int len = str.len(this.n)
+        string kind = str.substring(this.n, len - 2, len)
+        string op = reads ? "gather" : "scatter"
+        string name = ""
+        int values = reads ? 0 : 3
+        int many = this.count(2)
+        if this.count(values) < many {
+            many = this.count(values)
+        }
+        if this.width(this.t.get(3)) == 512 || this.width(this.t.get(values + 1)) == 512 {
+            // the kinds of the index and of the values: `dpd`, `qps`, `dpq`, `qpi`
+            string index = str.contains(this.n, "siv") ? "d" : "q"
+            string of = "s"
+            if str.equals(kind, "df") {
+                of = "d"
+            } elsif str.equals(kind, "di") {
+                of = "q"
+            } elsif str.equals(kind, "si") {
+                of = "i"
+            }
+            name = "x86.avx512.mask.{op}.{index}p{of}.512"
+        } else {
+            name = "x86.avx512.mask.{str.substring(this.n, 0, len - 2)}.{kind}"
+        }
+        List<pointer> none = new List<pointer>()
+        List<pointer> args = new List<pointer>()
+        int i = 0
+        while i < 5 {
+            if i == (reads ? 3 : 1) {
+                args.add(this.vb.mask(this.a.get(i), many))
+            } else {
+                args.add(this.a.get(i))
+            }
+            i++
+        }
+        pointer v = this.vb.call(name, none, args)
+        delete args
+        delete none
+        return v
+    }
+}

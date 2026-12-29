@@ -1,11 +1,8 @@
-warning: 910513 objects not deleted (24984392 B)
+warning: 677009 objects not deleted (21080328 B)
   Person x211501, 3384016 B
   Link x200001, 4800024 B
-  fly.data.List<Link> x200001, 4800024 B
-  fly.data.RawList<Link> x200001, 8000040 B
-  fly.data.RawList<Person> x9000, 360000 B
-  fly.data.List<Person> x6000, 144000 B
-  fly.data.RawRing<Person> x6000, 336000 B
+  fly.data.List<Link> x200001, 9600048 B
+  fly.data.List<Person> x6000, 288000 B
   Player x5500, 88000 B
   Shared x5000, 120000 B
   Caller x3000, 144000 B
@@ -13,26 +10,18 @@ warning: 910513 objects not deleted (24984392 B)
   Mapped x3000, 144000 B
   Plain x3000, 384000 B
   Queued x3000, 72000 B
-  fly.data.Deque<Person> x3000, 72000 B
-  fly.data.List<(int)()> x3000, 72000 B
-  fly.data.List<Pair> x3000, 72000 B
-  fly.data.List<fly.data.List<Person>> x3000, 72000 B
-  fly.data.Map<Person, int> x3000, 72000 B
-  fly.data.Map<string, Person> x3000, 72000 B
-  fly.data.Queue<Person> x3000, 72000 B
-  fly.data.RawList<(int)()> x3000, 120000 B
-  fly.data.RawList<Pair> x3000, 120000 B
-  fly.data.RawList<fly.data.List<Person>> x3000, 120000 B
-  fly.data.RawTable<Person, bool> x3000, 240000 B
-  fly.data.RawTable<Person, int> x3000, 240000 B
-  fly.data.RawTable<string, Person> x3000, 240000 B
-  fly.data.Set<Person> x3000, 72000 B
-  fly.data.Stack<Person> x3000, 72000 B
+  fly.data.Deque<Person> x3000, 168000 B
+  fly.data.List<(int)()> x3000, 144000 B
+  fly.data.List<Pair> x3000, 144000 B
+  fly.data.List<fly.data.List<Person>> x3000, 144000 B
+  fly.data.Map<Person, int> x3000, 240000 B
+  fly.data.Map<string, Person> x3000, 240000 B
+  fly.data.Queue<Person> x3000, 168000 B
+  fly.data.Set<Person> x3000, 192000 B
+  fly.data.Stack<Person> x3000, 144000 B
   fly.data.Tree<Person, int> x3000, 168000 B
   fly.data.Tree<int, Person> x3000, 168000 B
   Squad x500, 16000 B
-  fly.data.List<Player> x500, 12000 B
-  fly.data.RawList<Player> x500, 20000 B
+  fly.data.List<Player> x500, 24000 B
   Named x3, 96 B
-  fly.data.List<Named> x3, 72 B
-  fly.data.RawList<Named> x3, 120 B
+  fly.data.List<Named> x3, 144 B

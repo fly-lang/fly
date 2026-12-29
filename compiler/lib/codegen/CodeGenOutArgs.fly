@@ -1,0 +1,102 @@
+namespace fly.compiler.codegen
+
+import fly.compiler.sema.*
+import fly.compiler.codegen.CodeGenBorrow
+import fly.compiler.codegen.CodeGenExpr
+import fly.compiler.codegen.CodeGenModule
+import fly.compiler.codegen.CodeGenOwn
+import fly.data.List
+
+// ─────────────────────────────────────────────────────────────────────────────
+// CodeGenOutArgs — the arguments of one call the function called may write: a
+// variable, a field or an array element given to a parameter that is not `const`.
+//
+// Each is passed by its own address, so what the function writes reaches it
+// (fly-lang/fly#610 for the fields and the elements). A struct is always passed by the
+// address of its storage (CodeGenCall.passValue), wherever it is.
+//
+// A field or an element may outlive the `wipe` call that runs: what the function
+// left there is checked after the call, as an assignment checks what it stores.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// Made for one call: `pass` for each argument, then `check` right after the call.
+public class CodeGenOutArgs {
+
+    // the fields and the elements the call may write, with their address, and the data of the
+    // array for an element, else 0
+    List<SemaExpr> places
+    List<pointer> addrs
+    List<pointer> arrays
+
+    public CodeGenOutArgs() {
+        this.places = new List<SemaExpr>()
+        this.addrs = new List<pointer>()
+        this.arrays = new List<pointer>()
+    }
+
+    delete() {
+        delete this.places
+        delete this.addrs
+        delete this.arrays
+    }
+
+    // pass — add to `argAddrs` the address of the argument `a` of `call` when the parameter `p`
+    // of `fn` writes it. False when the argument is an input, whose value is still to be passed.
+    public bool pass(const CodeGenExpr cge, const SemaExpr a, const SemaFunctionBase fn, const SemaParam p,
+            const List<pointer> argAddrs, const SemaExpr call) {
+        if p.isConstant() {
+            return false
+        }
+        if a.isVarExpr() {
+            pointer addr = cge.genAddr(a)
+            argAddrs.add(addr)
+            if a.getKind() == SemaKind.ATTRIBUTE {
+                this.note(a, addr, 0)
+            }
+            return true
+        }
+        if a.isPlaceFor(fn) == false || CodeGenOwn.structOf(a.getType()) != null {
+            return false
+        }
+        pointer at = cge.genAddr(a)
+        CodeGenBorrow.keepArray(cge, a, call)
+        argAddrs.add(at)
+        pointer data = 0
+        if a.getKind() == SemaKind.ARRAY_ACCESS {
+            data = cge.getLastArrayData()
+        }
+        this.note(a, at, data)
+        return true
+    }
+
+    // The place `a` is at `addr`: remembered for `check`.
+    void note(const SemaExpr a, const pointer addr, const pointer data) {
+        this.places.add(a)
+        this.addrs.add(addr)
+        this.arrays.add(data)
+    }
+
+    // check — right after the call: an object, an array or a function a `wipe` call made may not
+    // be left in a place that outlives it (CodeGenModule.emitWipeCheckValue).
+    public void check(const CodeGenExpr cge) {
+        CodeGenModule cgm = cge.getCgm()
+        for i in 0..(int)this.places.size() - 1 {
+            SemaExpr a = this.places.get(i)
+            SemaType t = a.getType()
+            if t.isArray() == false && t.isFunction() == false && CodeGenModule.isObjectRef(t) == false {
+                continue
+            }
+            pointer addr = this.addrs.get(i)
+            pointer v
+            cge.getLLVM().buildLoad2(cge.getBuilder(), cge.lowerType(t), addr, "outarg", v)
+            pointer data = this.arrays.get(i)
+            if a.isStaticStorage() {
+                cgm.emitWipeCheckValue(cge, 0, 0, v, t, "in a static field")
+            } elsif data != 0 {
+                cgm.emitWipeCheckValue(cge, data, 1, v, t, "in an array that outlives the call")
+            } else {
+                cgm.emitWipeCheckValue(cge, addr, 0, v, t, "in an object that outlives the call")
+            }
+        }
+    }
+}

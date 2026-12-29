@@ -142,6 +142,7 @@ public void manifestError(const int e) {
 public bool buildDeps(const Manifest m, const Builder b, const string prof, const bool withDev, const bool force) {
     // the versions, locks and fetch results built on the way go with this call
     b.setLtoAsked(LtoOption.on)
+    b.setLtoRefused(LtoOption.off)
     string ltoErr = b.ltoError()
     if str.isEmpty(ltoErr) == false {
         io.printErrLn(ltoErr)
@@ -512,9 +513,10 @@ public class FuzzOption {
 }
 
 // LtoOption — whether this run of `fly build`, `fly run` or `fly test` was given --lto
-// (fly-lang/fly#547).
+// (fly-lang/fly#547) or --no-lto (fly-lang/fly#588).
 public class LtoOption {
     public static bool on = false
+    public static bool off = false
 }
 
 // CoverageOption — whether this run of `fly build` or `fly test` was given --coverage

@@ -1,1 +1,0 @@
-The 0.23.0 seed accepts a wildcard import of a class (fly-lang/fly#560 point 4).

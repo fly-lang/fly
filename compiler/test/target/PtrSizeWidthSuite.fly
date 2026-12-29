@@ -75,5 +75,16 @@ suite PtrSizeWidthSuite {
             assert.assertTrue(str.contains(ir32, "load i32"), 3)
             assert.assertTrue(str.contains(ir32, "load i64"), 4)
         }
+        case "a cast between an address and a number has the width of the target": {
+            string src = "pointer up(const ulong a) \{ return (pointer)a \}"
+            src += "  ulong un(const pointer a) \{ return (ulong)a \}"
+            string ir64 = cgIRTarget(src, "x86_64-unknown-linux-gnu")
+            string ir32 = cgIRTarget(src, "riscv32-unknown-linux-gnu")
+            assert.assertFalse(str.contains(ir64, "trunc"), 5)
+            assert.assertFalse(str.contains(ir64, "zext"), 6)
+            // 8 bytes written where an address of 4 goes, and 4 where 8 are read
+            assert.assertTrue(str.contains(ir32, "trunc i64"), 7)
+            assert.assertTrue(str.contains(ir32, "zext i32"), 8)
+        }
     }
 }

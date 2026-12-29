@@ -190,6 +190,16 @@ public class CodeGenClosure {
                 llvm.buildStore(b, v, fp)
                 CodeGenOwn.deepenAt(cge, fp, t)
             }
+            // an environment that holds something of a wipe call is the call's: the
+            // function value may not leave it (fly-lang/fly#598). One on the stack
+            // never leaves its function.
+            if onStack == false {
+                pointer held = v
+                if sc != null {
+                    held = fp
+                }
+                cgm.emitWipeCheckValue(cge, env, 2, held, t, "in a function")
+            }
             i = i + 1
         }
         pointer zero

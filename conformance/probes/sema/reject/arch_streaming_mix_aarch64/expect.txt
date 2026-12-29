@@ -1,0 +1,2 @@
+error[streaming-mode-mix]
+'mixed' uses instructions of the streaming mode of the processor and instructions that do not work in it

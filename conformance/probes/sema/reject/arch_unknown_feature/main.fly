@@ -1,0 +1,5 @@
+import fly.arch.x86
+
+void main() {
+    bool b = x86.has("avx999")
+}

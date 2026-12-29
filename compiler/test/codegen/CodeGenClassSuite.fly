@@ -134,8 +134,9 @@ suite CodeGenClassSuite {
     }
 
     // fly-lang/fly#424: a method no override can stand for - any method of a
-    // final class, a final method - is called directly, with no load of the
-    // method table; the call through an interface still reads the slot.
+    // final class, a final method - is called directly, with no method read from
+    // the table (the table is only looked at for a deleted object, fly-lang/fly#602);
+    // the call through an interface still reads the slot.
     void finalTest() {
         case "a method of a final class is called directly": {
             string ir = cgIR("

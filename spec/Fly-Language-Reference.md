@@ -81,6 +81,7 @@ weight = 1
    - [11.3 Static Modifier](#static-modifier)
    - [11.4 Combining Modifiers](#combining-modifiers)
    - [11.5 Abstract and Final Modifiers](#abstract-and-final)
+   - [11.6 Inline Modifier](#inline-modifier)
 - [12. Concurrency](#concurrency)
    - [12.1 Starting and Ending a Thread](#thread-start)
    - [12.2 Failures of a Thread](#thread-failures)
@@ -188,11 +189,12 @@ case        class       complex     const       continue
 default     delete      double      else        elsif
 enum        error       fail        false       final
 float       for         handle      if          import
-in          int         interface   long        namespace
-new         null        pointer     private     protected
-public      return      short       static      string
-struct      suite       switch      test        true
-uint        ulong       ushort      void        while
+in          inline      int         interface   long
+namespace   new         null        pointer     private
+protected   public      return      short       static
+string      struct      suite       switch      test
+true        uint        ulong       ushort      void
+while
 ```
 
 **No reserved word can be used as a declared name**: a variable, a parameter, a
@@ -1325,7 +1327,30 @@ The three words may come in any order, each at most once.
 
 The `const` modifier on a parameter is **optional**. A `const` parameter is read-only inside the body (an input); a non-`const` parameter may be written and is the mechanism used for output parameters (including the hidden parameter generated for return values). A parameter may also declare a **default value** (see [Default values](#default-values) below). A call gives one argument for each parameter, in order, a parameter with a default value excepted, each of a type that goes to the parameter; any other call is an error ([8.6](#call-expressions)).
 
-A variable passed to a non-`const` parameter is passed itself, not a copy, so a write in the callee reaches the caller's variable. A `const` variable therefore cannot be passed there: `bump(k)` with `void bump(int x)` and `const int k` is `cannot assign to 'k': it is declared 'const'`, as `k = 4` is, with a note on the parameter (`declare it 'const' or pass a copy`). Pass it to a `const` parameter, or pass a copy (`int c = k` then `bump(c)`).
+A variable, a field (`o.f`, `this.f`, `C.f`) or an array element (`a[i]`) passed to a non-`const` parameter is passed itself, not a copy, so a write in the callee reaches it. Any other argument (`n + 1`, `3`, the result of a call) has no place to write to: the callee writes a copy.
+
+```fly
+class Player {
+    public int points
+}
+
+void addTen(int n) {
+    n += 10
+}
+
+void main() {
+    int[] scores = {1, 1}
+    Player p = new Player()
+    addTen(p.points)        // p.points is 10
+    addTen(scores[0])       // scores[0] is 11
+    addTen(scores[1] + 0)   // scores[1] is still 1
+    delete p
+}
+```
+
+The object and the index are evaluated once, with the arguments, before the call; an index out of range fails there. If the callee replaces the array meanwhile, it still writes into the array the element was in. The value goes both ways, so the types of a field or an element and of the parameter must each go to the other: an `int` field for a `long` parameter, or a field of type `Dog` for a parameter of its base class `Animal`, is an error; copy it into a variable first, and back after the call. What a [`wipe`](#wipe-functions) call leaves in a field or an element this way follows the rule of an assignment.
+
+A `const` variable therefore cannot be passed there: `bump(k)` with `void bump(int x)` and `const int k` is `cannot assign to 'k': it is declared 'const'`, as `k = 4` is, with a note on the parameter (`declare it 'const' or pass a copy`); so is a `const` field. Pass it to a `const` parameter, or pass a copy (`int c = k` then `bump(c)`).
 
 A parameter without `const` that the body never writes is reported by the `missing-const` warning (see [CLI — Warnings](@/docs/Fly-CLI.md)): the callee could write the caller's variable, so a parameter it only reads belongs as `const`. `const` protects the parameter itself, so writing a field or an element through it (`p.x = 1`) is allowed and does not count as a write.
 
@@ -2246,9 +2271,34 @@ After the destructor, `delete` releases the **values** the object's fields hold:
 
 **Another reference to a deleted object** (`Node b = a`, `delete a`, then `b`) is not `null`, and using it is an error the program must not make. The object heap limits what it can do:
 
-- **A method call** through it stops the program: `delete` gives the object its class's *dead* method table, and every entry stops with `error 134: use of a deleted 'Node'` (exit code 134), also through an interface.
+- **A method call** through it stops the program: `delete` gives the object its class's *dead* method table, and every entry stops with `error 134: use of a deleted 'Node'` (exit code 134), also through an interface. A method that is called by name, without the table — a method of a `final` class, a `final` method, a `private` one, a generic method — looks at the object's table before the call and stops in the same way. Through `this` and `super` such a call is not checked: the call that reached the method already was.
 - **A field** read or written through it is not checked: it reads what the object held, or writes into the freed slot. A freed slot is only ever reused by an object of the **same class**, so it can reach an object of its own class, never one of another: no `Account` is reached through a deleted `Box`. The heap keeps none of its own data in a freed slot either.
-- These cost nothing on a call or a field access: one store at each `delete`, and the memory of keeping each class's spans apart (about 1% for the compiler compiling itself).
+- These cost nothing on a call through the method table or on a field access: one store at each `delete`, and the memory of keeping each class's spans apart (about 1% for the compiler compiling itself). A call by name pays one look at the object's table.
+
+**Reach the fields of an object through its methods.** Since a method call on a deleted object stops and a field access does not, a field that other code reads or writes directly is the one place where a use after `delete` goes unseen. Declare the fields `private` (a field without a modifier is reachable from anywhere, [11.1](#modifiers-visibility)) and give the class the methods that read and change them: the object then also keeps to itself how it holds its data. A method this short is called by name or inlined: what it adds to the field access is the look at the object.
+
+```fly fragment
+public class Counter {
+
+    private int n
+
+    public int count() {
+        return this.n
+    }
+
+    public void add(const int k) {
+        this.n = this.n + k
+    }
+}
+
+Counter a = new Counter()
+Counter b = a
+delete a
+int k = b.count()     // error 134: use of a deleted 'Counter'
+                      // with a field `public int n`, `b.n` would read the deleted object
+```
+
+Inside the methods of the class, `this.n` is not checked: the call that reached the method was. A method that reads a field of **another** object of its class (`other.n`) reads it as any field access does.
 
 Deleting through **another** reference an object that is already gone — `Node b = a`, `delete a`, `delete b` — stops the program: `error 134: double delete of a 'Node' at main.fly:4:5`, exit code 134. The object heap no longer counts the object as live, so the second `delete` is caught before it runs anything.
 
@@ -2526,7 +2576,7 @@ The same holds for the function, array or string a `for … in` visits: the body
 
 **A place that gets another value releases the one it held**: a local, a field, an element, a parameter that is not `const` and a static field, with a string, an array, a function value or a struct in it. Two threads that assign the same static field without a `Mutex` are a race, as for a field of an object.
 
-**Libraries.** A library header (`.fly.h`) starts with the line `// fly-abi 5`, the version of how values are laid out and passed. A header with an older version, or without the line, is refused (`… was written by an older Fly, which lays out or passes values in another way: rebuild the library`). The compiler writes `keeps` after the parameters of a function that gives back no value a field, an element or a static field holds, so that its callers take no reference for it. The word belongs to headers: a source cannot write it.
+**Libraries.** A library header (`.fly.h`) starts with the line `// fly-abi 6`, the version of how values are laid out and passed. A header with an older version, or without the line, is refused (`… was written by an older Fly, which lays out or passes values in another way: rebuild the library`). The compiler writes `keeps` after the parameters of a function that gives back no value a field, an element or a static field holds, so that its callers take no reference for it. The word belongs to headers: a source cannot write it.
 
 #### Arrays: reference-counted, freed automatically {#array-lifetime}
 
@@ -2694,7 +2744,7 @@ void main() {
 | an array's **elements** | strings and arrays: a reference of their own; objects: wherever they came from | the array releases the strings, arrays and struct members it holds with its last reference; each object is freed by whoever is responsible for it |
 | a field or struct member of type `string`, array or `struct` | a reference of its own (string, array) / its own copy (struct) | the container: an assignment releases the old value, `delete` (or the end of a struct's scope) releases the rest |
 | `C[3] cells` (array of classes) | heap buffer + one `new C()` per index | the buffer automatically; the **instances** by the class convention |
-| an object created during a `wipe` call | the object heap, in spans of its class the call borrows | the end of the call, as at the end of `main` (see [Functions that free what they create](#wipe-functions)) |
+| an object created during a `wipe` call | the object heap, in blocks of the call (in spans of its class the call borrows, in a program that does not check its stores) | the end of the call, as at the end of `main` (see [Functions that free what they create](#wipe-functions)) |
 
 #### Functions that free what they create: `wipe` {#wipe-functions}
 
@@ -2711,7 +2761,8 @@ void serve(Request r) wipe {
 ```
 
 - **What it frees.** What counts is where an object was created, not the variable that points to it. An object created during the call, in the function or in anything it calls, a library included, is freed at the call's end; one created outside every `wipe` call is freed by `delete` or at the end of `main`, as before. Writing `wipe` is like writing the `delete` of everything the call created right before its `}`.
-- **Destructors run**, as at the end of `main`: an object before every object it holds, a child its parent's destructor already deleted skipped. A destructor that fails is the call's failure when the call returned, and is attached to the failure in flight when it failed (`  also: error …`); the release always goes to the end. A class whose release does nothing (no destructor in its chain, no field that owns a string, an array or a function value) is freed a whole span at a time, without a visit.
+- **Destructors run**, as at the end of `main`: an object before every object it holds, a child its parent's destructor already deleted skipped. A destructor that fails is the call's failure when the call returned, and is attached to the failure in flight when it failed (`  also: error …`); the release always goes to the end. An object that needs nothing (no destructor in its chain, no field that owns a string, a function value or an array kept outside the call's blocks) is never visited: its memory goes back with the block it is in.
+- **Blocks.** In a program that checks what its `wipe` calls store (the default), a call keeps what it creates in blocks of its own: an object of any class and an array whose elements need no release (numbers, truth values, references to objects, structs of those) are created by moving the start of the free part of a block forward, and every block goes back at the call's end. Each thread has the blocks of its own calls. A `delete` inside the call runs the destructor and makes any later use of the object stop the program at once, as anywhere; the memory of the object goes back with its block, at the call's end. Built with `--no-wipe-check`, or with no `wipe` function of its own, a program keeps the objects of a `wipe` call in spans of their classes, and frees the memory of a deleted one at once.
 - **Silent.** A `wipe` call prints no report: leaving objects to it is the point. The end-of-`main` report stays for what is outside every `wipe`.
 - **Nesting and recursion.** Every `wipe` call frees its own objects when it returns, whoever calls it.
 - **`delete` inside** frees at once, destructor included; the call skips the object later.
@@ -2735,13 +2786,15 @@ void serve(Request r) wipe {
 | `Node[] batch = {new Node(), new Node()}`, `Node[3] ns`, `batch[0] = n` (an array the call made) | allowed |
 | `xs[0] = new Node()` on the caller's array | `… is stored in an array that outlives the call at …` |
 | `b.arr = batch`, `return batch` (an array of objects the call made) | `an array created by a wipe call is stored in an object that outlives the call at …` / `… is returned by 'f', which frees the objects it holds` |
-| an `int[]` or a `string[]` the call made, returned or stored | allowed: it holds no object |
+| `b.sizes = counts`, `return counts` (an `int[]` the call made, or any array but the next) | the same / `… is returned by 'f', which frees it` |
+| a `string[]` or an array of functions the call made, returned or stored | allowed: strings and functions leave a call as they please |
+| `return () { return node.v }`, `b.read = () { return node.v }` (a function that holds an object or an array the call made) | `a function that holds what a wipe call created is returned by 'f', which frees what it holds` / `… is stored in an object that outlives the call at …` |
 | `return new Node()` from a `wipe` function | `… is returned by 'build', which frees it` |
 | a struct holding such an object copied into a field | the same as the field |
 
-An array is a buffer of its own that variables share, not an object of the object heap: an array that can hold objects (of a class, of structs holding objects, of such arrays), made while a `wipe` call runs, is recorded as the call's. It may then hold the call's objects and may not outlive the call; any other array lives as long as anyone holds it, and no object of a `wipe` call may go into it. The elements of an array literal and the default elements of `T[N]` are not checked: the array is made right there. A store is checked only in a program that has a `wipe` function, and always in the non-generic code of a library (`--lib`, `--lib-dyn`), which is compiled before it knows its program; generic code (`List`, `Map`…) is compiled in the program. With no `wipe` call running, a check is a load and a compare. **`--no-wipe-check`** turns the check off, for a program or a library.
+An array is a buffer of its own that variables share, not an object of the object heap. An array made while a `wipe` call runs belongs to the call, as an object does: it may hold the call's objects and may not outlive the call. The exceptions are an array of strings, an array of functions and an array of such arrays, which live as long as anyone holds them, like the strings and the functions themselves. To hand numbers back, a `wipe` function fills an array its caller gives it. A function value is the call's when the lambda it comes from captured an object or an array of the call: it is checked where it is stored in a field or an array and where it is returned, as an array is; one put in a container, or handed to a thread, is judged when the call ends: `error 134: a function that holds what 'f' created outlives the call, which frees it` if something the call did not free still keeps it. One that captured only numbers, strings or what was made outside the call leaves it freely, and so does every named function. An array made outside every `wipe` call lives as long as anyone holds it, and no object of a `wipe` call may go into it. The elements of an array literal and the default elements of `T[N]` are not checked: the array is made right there. A store is checked only in a program that has a `wipe` function, and always in the non-generic code of a library (`--lib`, `--lib-dyn`), which is compiled before it knows its program; generic code (`List`, `Map`…) is compiled in the program. With no `wipe` call running, a check is a load and a compare. **`--no-wipe-check`** turns the check off, for a program or a library.
 
-Measured (2 million requests of 20 objects linked by a field, `-O2`): every object deleted by hand 3.42 s; a `wipe` function 1.29 s; the same with `--no-wipe-check` 1.09 s. With an array of 10 objects made in each of 1 million calls: 0.48 s, 0.41 s with `--no-wipe-check` (the record of the array). A program with no `wipe` function pays nothing.
+Measured on Linux x86-64, `-O2`, with a tree of 5461 nodes, each holding an array of its four children or an array of 1 to 10 numbers, built and dropped ten thousand times: every node deleted by hand 10.4 thousand million cycles; a `wipe` function 4.8. A program with no `wipe` function pays nothing.
 
 #### Functions that wait for their threads: `wait` {#wait-functions}
 
@@ -5409,6 +5462,62 @@ in the generic templates, which are compiled inside the user's program, where a 
 or `runtime` may exist; in the toolchain itself, which has a namespace `llvm.api`; and in
 `fly.runtime`, which never prefixes its own namespace. The long form needs no import.
 
+#### 10.4.1 The modules of a processor {#processor-modules}
+
+`fly.arch.x86` holds the instructions of an x86 processor as functions, with the names, the
+arguments and the value structs (`__m128i`, `__m256d`, …) Intel gives them; `fly.arch.aarch64`
+holds those of a 64-bit ARM processor, with the names of ARM (`vaddq_s32`, `int32x4_t`, `__crc32b`);
+there is a module for each family of processors Fly builds programs for.
+Each is a module of the toolchains for that processor only: elsewhere importing it is an error, as
+for any module that is not there.
+
+```fly fragment
+import fly.arch.x86
+
+long firstOfEight(const x86.__m512i v) {
+    return x86._mm_cvtsi128_si64(x86._mm512_castsi512_si128(v))
+}
+
+void main() {
+    if x86.has("avx512f") {
+        long n = firstOfEight(x86._mm512_set1_epi64(5))
+    }
+}
+```
+
+- `x86.has("avx512f")` says whether the processor the program runs on has these instructions. The
+  name is a literal, one the compiler knows: any other is an error (`unknown-processor-feature`).
+  The names are those `__builtin_cpu_supports` of Clang takes: `x86.has("pclmul")`, and for 64-bit
+  ARM the names ARM gives its extensions, `aarch64.has("fp16")`, `aarch64.has("fcma")`,
+  `aarch64.has("rng")`, `aarch64.has("dpb2")`.
+- A function that uses instructions beyond those of every x86-64 processor, or of every 64-bit ARM
+  one, asks the processor before it runs, and the program stops with a fatal error that names them
+  when it has none.
+- An argument that is a part of the instruction is a constant (`argument-not-constant`), and one of
+  the numbers the instruction takes (`argument-out-of-set`). A function with such an argument is
+  called by its name: it is not a value (`fixed-function-value`).
+- A struct of ARM that is a group of vectors, `int32x4x2_t`, has a field for each: `val0`, `val1`.
+- A value of ARM whose length only the processor knows, `svint32_t` or `svbool_t`, is a struct like
+  the others: it may be a field or an element of an array. It has room for the longest there can be,
+  256 bytes, 32 for `svbool_t` and `svcount_t`, and only what the processor has of it is read,
+  written and copied.
+- Where the C of a maker chooses a function by the type of a pointer, which a `pointer` does not
+  have, the function takes the type between `<` and `>`: `first<int>(p)`. A type for which the
+  processor has no instruction is an error (`no-form-for-type`).
+- The numbers Intel and ARM give a name to are the constants of the class `Const`:
+  `x86.Const._CMP_LT_OQ`, `aarch64.Const.SV_ALL`.
+- The matrix instructions of ARM, SME, work in a mode of the processor, the streaming one, and on
+  registers that are on only when asked, ZA and ZT0. A function that calls them enters the mode and
+  gets the registers new, zeroed, and leaves both as it found them when it returns. An `inline`
+  function works in the mode and on the registers of the function that calls it: that is how a
+  computation on one matrix is written in several functions. Some other instructions do not work
+  in the streaming mode: a function that uses both is an error (`streaming-mode-mix`).
+- On x86 one number of 16 bits with a point is a struct, `_Float16` or `__bf16`, as `float16_t` is
+  on ARM.
+- A function of Intel that writes a struct through a pointer, or the registers of the processor
+  into variables, is a function that writes its parameters: `x86.__tile_loadd(t, base, stride)`,
+  `x86.__cpuid(1, a, b, c, d)`.
+
 ---
 
 ## 11. Modifiers {#modifiers}
@@ -5954,6 +6063,88 @@ void main() {
 }
 ```
 
+### 11.6 Inline Modifier {#inline-modifier}
+
+`inline` on a function or a method tells the compiler to put its body in every call that names it, in place of the call:
+
+```fly
+class Counter {
+    int n
+
+    public Counter() {
+        this.n = 0
+    }
+
+    public inline void add(const int by) {
+        this.n = this.n + by
+    }
+
+    public int value() {
+        return this.n
+    }
+}
+
+inline int twice(const int n) {
+    return n + n
+}
+
+void main() {
+    Counter c = new Counter()
+    for int i = 0; i < 1000; i++ {
+        c.add(twice(i))         // no call is made here: the two bodies are in the loop
+    }
+    int total = c.value()
+    delete c
+}
+```
+
+It is an order, not a hint. Without the word the compiler decides by the size of the body, and a body it judges too large stays a call; with it the size is not looked at. What a program does never changes: only its speed and its size do, since the body is copied in every place that calls it. It is for a small function called in a loop that was measured; on a large one called from many places it makes the program larger and may make it slower. A program built without optimization (`-O0`) keeps the calls.
+
+The word applies where the compiler knows which function is called. A method reached through a reference of a base class or of an interface is found in the object when the program runs ([6.8](#inheritance)), and that call stays a call:
+
+```fly
+abstract class Shape {
+    public abstract int area()
+}
+
+class Square : Shape {
+    int side
+
+    public Square(const int side) {
+        this.side = side
+    }
+
+    public inline int area() {
+        return this.side * this.side
+    }
+}
+
+void main() {
+    Square q = new Square(3)
+    int a = q.area()            // the body of Square.area is put here
+    Shape s = q
+    int b = s.area()            // a call: which area() runs is known only when the program runs
+    delete q
+}
+```
+
+A lambda given to an `inline` method goes in the caller with it, so it needs no word of its own.
+
+An order that cannot be carried out is an error. A function or method that calls itself cannot have its body inside itself (`'fact' is 'inline' and calls itself: a body cannot be put inside itself`); a method with no body, abstract or of an interface, has nothing to put in a call (`method 'area' is 'inline' and has no body: 'inline' puts the body of a method in its calls`); and the word is for a function or a method only (`'inline' is for a function or a method, not for a field`):
+
+```fly compile_fail
+inline int fact(const int n) {
+    if n <= 1 {
+        return 1
+    }
+    return n * fact(n - 1)      // error: 'fact' is 'inline' and calls itself
+}
+
+void main() {
+    int f = fact(5)
+}
+```
+
 ---
 
 
@@ -6180,7 +6371,7 @@ its sources, and links its code.
 
 ### 13.2 Headers {#library-headers}
 
-A header is Fly source with a fixed first line, `// fly-abi 5`, the version of how values
+A header is Fly source with a fixed first line, `// fly-abi 6`, the version of how values
 are laid out and passed. A header without the line, or with another version, is refused,
 and the message says which:
 
@@ -6207,7 +6398,7 @@ The compiler writes the header; a program only reads it. What it holds:
   `keeps` cannot be written in a source.
 
 ```fly fragment
-// fly-abi 5
+// fly-abi 6
 // fly-lib geom
 namespace geom
 
@@ -6630,7 +6821,7 @@ Import        ::= 'import' QualName [ '.' '*' | 'as' Name ]
 TopDecl       ::= Modifiers ( ClassDecl | EnumDecl | FunctionDecl )
 
 Modifiers     ::= { 'public' | 'private' | 'protected'
-                  | 'const' | 'static' | 'abstract' | 'final' }
+                  | 'const' | 'static' | 'abstract' | 'final' | 'inline' }
                   (* each at most once; at most one of public, private, protected *)
 ```
 
@@ -7106,11 +7297,12 @@ case        class       complex     const       continue
 default     delete      double      else        elsif
 enum        error       fail        false       final
 float       for         handle      if          import
-in          int         interface   long        namespace
-new         null        pointer     private     protected
-public      return      short       static      string
-struct      suite       switch      test        true
-uint        ulong       ushort      void        while
+in          inline      int         interface   long
+namespace   new         null        pointer     private
+protected   public      return      short       static
+string      struct      suite       switch      test
+true        uint        ulong       ushort      void
+while
 ```
 
 > `this` is **not** a reserved keyword (see [Section 2.1](#keywords)), and neither is `out`. `nofail`, `wipe` and `wait` are modifiers after a parameter list and names everywhere else. `unique`, `shared` and `weak` are ordinary names; `new unique C()`, `new shared C()` and `weak h` are errors that name the replacement (`'new unique' was removed from the language: create the object with 'new' and delete it with 'delete'`; see [Releasing is written by the program](#explicit-release)).

@@ -1,0 +1,49 @@
+import fly.arch.aarch64
+import fly.assert
+
+// The values of a 64-bit ARM processor whose length only the processor knows (fly-lang/fly#608):
+// each is a struct like another, a variable, a field, an element of an array, a result.
+struct Total {
+    aarch64.svint32_t values
+    int times
+}
+
+Total added(const Total t, const aarch64.svbool_t those, const aarch64.svint32_t more) {
+    Total r = t
+    r.values = aarch64.svadd_s32_m(those, t.values, more)
+    r.times++
+    return r
+}
+
+// the sum of the numbers from 1 to `n`, as many at a time as the processor takes
+void check(const int n) {
+    aarch64.svbool_t all = aarch64.svptrue_b32()
+    const int each = (int)aarch64.svcntw()
+    Total t
+    t.values = aarch64.svdup_n_s32(0)
+    t.times = 0
+    int i = 0
+    while i < n {
+        t = added(t, aarch64.svwhilelt_b32_s32(i, n), aarch64.svindex_s32(i + 1, 1))
+        i += each
+    }
+    assert.assertTrue(aarch64.svaddv_s32(all, t.values) == n * (n + 1) / 2, 1)
+    assert.assertTrue(t.times == (n + each - 1) / each, 2)
+
+    aarch64.svint32_t[] kept = {aarch64.svdup_n_s32(3), t.values}
+    kept[1] = kept[0]
+    assert.assertTrue(aarch64.svaddv_s32(all, kept[1]) == 3 * each, 3)
+
+    aarch64.svint32x2_t two = aarch64.svcreate2_s32(aarch64.svdup_n_s32(1), aarch64.svdup_n_s32(2))
+    aarch64.svint32x2_t same = two
+    assert.assertTrue(aarch64.svaddv_s32(all, same.val1) == 2 * each, 4)
+    two = aarch64.svset2_s32(two, 0, same.val1)
+    assert.assertTrue(aarch64.svaddv_s32(all, aarch64.svget2_s32(two, 0)) == 2 * each, 5)
+    assert.assertTrue(aarch64.svcntp_b32(all, aarch64.svcmpgt_n_s32(all, same.val0, 1)) == 0, 6)
+}
+
+void main() {
+    if aarch64.has("sve") {
+        check(100)
+    }
+}

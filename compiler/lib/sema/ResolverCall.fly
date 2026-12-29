@@ -3,6 +3,7 @@ namespace fly.compiler.sema
 import fly.compiler.sema.*
 import fly.compiler.ast.*
 import fly.compiler.basic.*
+import fly.compiler.target.processorKnows
 import fly.data.List
 import fly.str
 
@@ -452,6 +453,7 @@ public class ResolverCall {
             }
         }
         ResolverCall.checkArgNarrowing(r, sema, astArgs, argExprs, argLits)
+        ResolverCall.fixArgs(r, sema, astArgs, argExprs)
         // Multi-assignment verification (B027): the parser lowered `q, r = f(x)`
         // to the full call form and recorded the receiver count — the matched
         // callee must expose EXACTLY that many out slots, or a same-arity
@@ -520,6 +522,17 @@ public class ResolverCall {
             sema.setParent(parentExpr)
         }
 
+        // an `inline` function that calls itself (fly-lang/fly#605): its body cannot go
+        // inside itself. The declaration tells: a method is found again through the class
+        // of its receiver, another object for the same method.
+        SemaFunctionBase called = sema.getFunction()
+        SemaFunctionBase caller = r.getCurrentFunction()
+        if called != null && caller != null && called.isInline() {
+            ASTFunction calledAst = called.getAST()
+            if calledAst != null && calledAst == caller.getAST() {
+                r.diagStr(node.getLoc(), DiagID.inline_calls_itself, calledAst.getName())
+            }
+        }
         ResolverCall.synthOutVar(r, node, sema)
         r.setCurrentScope(savedScope)
         r.setCurrentExpr(sema)
@@ -858,10 +871,18 @@ public class ResolverCall {
                 ASTArg a = astArgs.get(i)
                 ASTNode ae = a.getExpr()
                 checkNullValue(r, ae.getLoc(), p.getType(), ax)
-                if p.isConstant() || ax.isVarExpr() == false {
-                    // a const parameter, or any value that is not a variable: an input
+                bool place = ax.isPlaceFor(fn)
+                if p.isConstant() || (ax.isVarExpr() == false && place == false) {
+                    // a const parameter, or any value that has no place: an input
                     checkNarrowing(r, ae.getLoc(), p.getType(), ax)
                 } else {
+                    // a field or an element is read and written through the parameter:
+                    // its value goes in, and what the callee writes comes out
+                    // (fly-lang/fly#610)
+                    if place {
+                        checkNarrowing(r, ae.getLoc(), p.getType(), ax)
+                        checkAssignTypes(r, ae.getLoc(), ax.getType(), p.getType())
+                    }
                     // a variable for a non-const parameter is an OUT argument: the callee
                     // writes it back into the caller's variable, so the value flows the
                     // other way (`ptrReadLong(p, i, aPointer)` stores a long into a pointer)
@@ -881,6 +902,9 @@ public class ResolverCall {
                     if cid != null {
                         cname = cid.getName()
                     }
+                    if oe != null && oe.asMember() != null {
+                        cname = oe.asMember().getName()
+                    }
                     if ax.isCaptured() {
                         r.diagStr(ae.getLoc(), DiagID.capture_assign, cname)
                     } elsif oe != null && ResolverExpr.writesConst(r, oe, ax) {
@@ -896,6 +920,112 @@ public class ResolverCall {
             i = i + 1
         }
     }
+
+    // fixArgs — a call to a function of `fly.arch` that takes a parameter constant
+    // (fly-lang/fly#608) goes to its instance for the values of the call. A value that is not
+    // constant is an error.
+    static void fixArgs(const Resolver r, const SemaCall sema, const List<ASTArg> astArgs,
+            const List<SemaExpr> argExprs) {
+        SemaFunctionBase fb = sema.getFunction()
+        if fb == null || fb.asFunction() == null || fb.asFunction().isFixed() == false {
+            return
+        }
+        SemaFunction fn = fb.asFunction()
+        List<SemaConstValue> vals = new List<SemaConstValue>()
+        string key = ""
+        bool good = true
+        int i = 0
+        for p in fn.getParams() {
+            SemaConstValue v = null
+            if i < argExprs.size() && str.contains(fn.getAST().getFixed(), ",{p.getName()}=") {
+                SemaConstFold f = new SemaConstFold()
+                f.setRunTimeShifts(true)
+                v = f.fold(argExprs.get(i))
+                delete f
+                if v == null {
+                    r.diagStr2(astArgs.get(i).getExpr().getLoc(), DiagID.argument_not_constant, p.getName(),
+                            fn.getName())
+                    good = false
+                } elsif v.getKind() == SemaConstKind.CONST_STRING {
+                    key += ".{v.getText()}"
+                    // `x86.has("avx2")`: the text is a feature
+                    if str.equals(fn.getName(), "has") &&
+                            processorKnows(fn.getNamespaceName(), v.getText()) == false {
+                        r.diagStr(astArgs.get(i).getExpr().getLoc(), DiagID.unknown_processor_feature, v.getText())
+                        good = false
+                    }
+                } else {
+                    long n = v.getInt()
+                    if v.getKind() == SemaConstKind.CONST_BOOL {
+                        n = (v.getBool() ? 1 : 0)
+                    }
+                    key += ".{n}"
+                    string takes = ResolverCall.fixedTakes(fn, p.getName())
+                    if ResolverCall.isTaken(takes, n) == false {
+                        r.diagStr2(astArgs.get(i).getExpr().getLoc(), DiagID.argument_out_of_set,
+                                "'{p.getName()}' of '{fn.getName()}' is {n}",
+                                str.replace(str.replace(takes, " ", ", "), "/", " in steps of "))
+                        good = false
+                    }
+                }
+            }
+            vals.add(v)
+            i++
+        }
+        if good {
+            SemaFunction spec = SemaBuilder.CreateFixedInstance(fn, key)
+            if spec.getParams().size() == 0 {
+                ResolverFunctionValue.resolveInstance(r, spec, vals)
+            }
+            sema.setFunction(spec)
+        }
+        delete vals
+    }
+
+    // fixedTakes — the numbers the constant parameter `name` of `fn` takes: "0-255", "4 8-11",
+    // "0-56/8" for the multiples of 8 up to 56; "" for any.
+    static string fixedTakes(const SemaFunction fn, const string name) {
+        string all = fn.getAST().getFixed()
+        int at = 0
+        _, at = str.find(all, ",{name}=")
+        string rest = str.substring(all, at + str.len(name) + 2, str.len(all))
+        int end = 0
+        _, end = str.find(rest, ",")
+        return str.substring(rest, 0, end)
+    }
+
+    // isTaken — is `n` one of the numbers `takes`?
+    static bool isTaken(const string takes, const long n) {
+        if str.isEmpty(takes) {
+            return true
+        }
+        bool yes = false
+        for one in str.pieces(takes, " ") {
+            string part = one
+            bool steps = false
+            int by = 0
+            steps, by = str.find(one, "/")
+            if steps {
+                long step = str.toLong(str.substring(one, by + 1, str.len(one)))
+                if n % step != 0 {
+                    continue
+                }
+                part = str.substring(one, 0, by)
+            }
+            bool two = false
+            int at = 0
+            // the first character may be the sign of the smallest
+            two, at = str.find(str.substring(part, 1, str.len(part)), "-")
+            if two {
+                yes = yes || (n >= str.toLong(str.substring(part, 0, at + 1)) &&
+                        n <= str.toLong(str.substring(part, at + 2, str.len(part))))
+            } else {
+                yes = yes || n == str.toLong(part)
+            }
+        }
+        return yes
+    }
+
     // isDiscardName — is `e` the bare name `_`, which discards a value in a
     // multi-assignment (fly-lang/fly#391).
     public static bool isDiscardName(const ASTExpr e) {
@@ -996,6 +1126,16 @@ public class ResolverCall {
             return null
         }
 
+        // a function of a processor has code of its own for each type
+        if str.startsWith(tpl.getNamespaceName(), "fly.arch.") {
+            SemaFunction form = ResolverCall.formFor(r, node, tpl, inferred.get(0), argTypes)
+            delete inferred
+            if form == null {
+                return null
+            }
+            return SemaBuilder.CreateCall(node, ResolverCall.callResultType(form), form)
+        }
+
         // every inferred type satisfies the constraints of its parameter, or
         // the call is refused here, at the line that makes the instance
         // (fly-lang/fly#382)
@@ -1074,6 +1214,26 @@ public class ResolverCall {
         SemaCall result = SemaBuilder.CreateCall(node, ResolverCall.callResultType(spec), spec)
         delete inferred
         return result
+    }
+
+    // formFor — `first<int>` of a module of `fly.arch` (fly-lang/fly#608): the function
+    // `vec_xl_vector_float` beside the generic `tpl`, whose own body is never used. The C of the
+    // maker chooses it by the type of a pointer, which a `pointer` of Fly does not have. A type
+    // that has none is an error; arguments that fit none are the caller's to report.
+    static SemaFunction formFor(const Resolver r, const ASTCall node, const SemaFunction tpl, const SemaType t,
+            const List<SemaType> argTypes) {
+        SymbolTable scope = tpl.getSymbols().getParent()
+        string name = "{tpl.getName()}_{t.getName()}"
+        Symbol sym = r.getReg().LookupFunction(name, argTypes, scope)
+        if sym == null || sym.getRef() == null {
+            if r.getReg().LookupName(name, scope) == null {
+                r.diagStr2(node.getLoc(), DiagID.no_form_for_type, tpl.getName(), t.getName())
+            }
+            return null
+        }
+        sym.setUsed(true)
+        SemaFunctionBase form = sym.getRef().asFunctionBase()
+        return form.asFunction()
     }
 
     // inferTypeArgs — each type parameter of `tps` bound by the first argument
@@ -1297,6 +1457,8 @@ public class ResolverCall {
             target = "fly.llvm."
         } elsif str.equals(fn.getNamespaceName(), "fly.runtime") {
             target = "fly.runtime."
+        } elsif str.startsWith(fn.getNamespaceName(), "fly.llvm.") {
+            target = "{fn.getNamespaceName()}."
         } else {
             return
         }

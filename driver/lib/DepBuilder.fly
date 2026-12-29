@@ -470,6 +470,9 @@ public class DepBuilder {
             b.setOutRoot(path.join(this.outBase, name))
             b.setForce(this.force)
             b.setLtoDep(this.lto)
+            // without lto in the project, none in its dependencies either: the optLevel
+            // alone would write the second form for nobody (fly-lang/fly#588)
+            b.setLtoRefused(this.lto == false)
             b.setProjectProfile(this.projectProfile)
             b.setDeps(this.libDirs, this.stampOf(this.libDirs))
             List<string> rules = this.indirectFor(name, this.manifests.get(idx), false)

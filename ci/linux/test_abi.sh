@@ -40,8 +40,9 @@
 #   from 0.23, whose seed has the header ABI of the tree. On the 0.24 line the
 #   static fields of a library get their values before `main`, where a library of
 #   the 0.23.0 seed waits for the first use (fly-lang/fly#529): its header is
-#   REFUSED, and the probe checks that it is, until the seed is 0.24.0
-#   (seedRefused).
+#   REFUSED, and the probe checked that it was (seedRefused). On the 0.25 line a
+#   map keeps a short string key in its bucket, where a library of the 0.24.0 seed
+#   keeps the string (fly-lang/fly#574): refused again, until the seed is 0.25.0.
 #
 # STAGE selects the self-host under test (default 2, the compiler that ships).
 # -----------------------------------------------------------------------------
@@ -71,7 +72,7 @@ STDLIB="$(dirname "$(dirname "$FLY")")/lib"
 OUT='.fly/bootstrap/test/abi'
 mkdir -p "$OUT"
 
-# a library of the seed sets its static fields later: see above
+# 1 on a line whose seed lays a library out in another way than the tree: see above
 seedRefused=1
 failed=0
 passed=0

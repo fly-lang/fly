@@ -18,6 +18,7 @@ import fly.data.List
 //   ptr  @__fly_heap_buf(i64 size)                buf_alloc
 //   void @__fly_heap_buf_free(ptr buffer)         arr_free
 //   void @__fly_str_drop(ptr bytes)               str_release
+//   ptr  @__fly_heap_wipe_array(i64 size)         arr_alloc_wipe
 //
 // The last three are for a string's buffer (fly-lang/fly#567), on a target where
 // each thread has its own words: word 0 is the thread's data blocks, word 1 + c
@@ -41,6 +42,13 @@ import fly.data.List
 //   0 quick (i32)   4 quick and small arrays in the heap (i32)   8 control block
 //   16 a thread may keep a slot it gives back (i32)   24 the end of the heap
 //
+// While a wipe call runs in a program that checks its stores, the call keeps what it
+// creates in blocks (fly-lang/fly#596): the thread's words 30 and 31 are the start
+// and the end of the free part of the block it takes from, both 0 when it has none.
+// `new` and the array of `__fly_heap_wipe_array`, one whose elements need no
+// release, are taken there by moving the start; an object gets the 8 bytes of a
+// block's object before it and its start bit in the block (128).
+//
 // The layouts read here are the runtime's (runtime/lib/ObjHeapState.fly): of a
 // small span, 0 kind, 8 slot size, 12 slot count, 16 live, 20 bump index, 24
 // search hint, 48 in the partial list, 52 first slot, 72 ceil(2^40 / slot size),
@@ -60,6 +68,7 @@ public class CodeGenHeap {
     public static const int BUF = 5
     public static const int BUF_FREE = 6
     public static const int STR_DROP = 7
+    public static const int WIPE_ARRAY = 8
 
     // LLVM's integer comparisons
     public static const int EQ = 32
@@ -80,6 +89,8 @@ public class CodeGenHeap {
     // what `slot` found
     pointer span
     pointer index
+    // what `fromBlock` took, rounded
+    pointer taken
 
     public CodeGenHeap(const CodeGenModule cgm) {
         this.cgm = cgm
@@ -96,6 +107,7 @@ public class CodeGenHeap {
         this.i64Ty = t
         this.span = 0
         this.index = 0
+        this.taken = 0
     }
 
     // name — the function `which` in the module.
@@ -121,6 +133,9 @@ public class CodeGenHeap {
         if which == CodeGenHeap.STR_DROP {
             return "__fly_str_drop"
         }
+        if which == CodeGenHeap.WIPE_ARRAY {
+            return "__fly_heap_wipe_array"
+        }
         return "__fly_heap_array_free"
     }
 
@@ -136,6 +151,12 @@ public class CodeGenHeap {
         // buffer back: that one is built first, not in the middle of this one
         if which == CodeGenHeap.STR_DROP {
             if CodeGenHeap.get(cgm, CodeGenHeap.BUF_FREE) == 0 {
+                return 0
+            }
+        }
+        // and so the array of a wipe call's block, which is any array outside one
+        if which == CodeGenHeap.WIPE_ARRAY {
+            if CodeGenHeap.get(cgm, CodeGenHeap.ARRAY) == 0 {
                 return 0
             }
         }
@@ -164,7 +185,7 @@ public class CodeGenHeap {
         } elsif which == CodeGenHeap.BEGIN {
             ps.add(ptrTy)
             ret = i32Ty
-        } elsif which == CodeGenHeap.ARRAY || which == CodeGenHeap.BUF {
+        } elsif which == CodeGenHeap.ARRAY || which == CodeGenHeap.BUF || which == CodeGenHeap.WIPE_ARRAY {
             ps.add(i64Ty)
             ret = ptrTy
         } else {
@@ -183,7 +204,7 @@ public class CodeGenHeap {
         if which == CodeGenHeap.NEW || which == CodeGenHeap.BEGIN || which == CodeGenHeap.ARRAY {
             label = "heap"
         }
-        if which == CodeGenHeap.BUF {
+        if which == CodeGenHeap.BUF || which == CodeGenHeap.WIPE_ARRAY {
             label = "heap"
         }
         pointer v
@@ -397,6 +418,24 @@ public class CodeGenHeap {
         this.at(doneBB)
         pointer off = this.add(this.mul(idx, this.load32(s, 8)), this.load32(s, 52))
         return this.addr(s, off)
+    }
+
+    // fromBlock — `size` bytes, rounded to 16 after `extra` more, from the block the
+    // thread takes from: its start (word 30 of the thread) moves forward. To `no` when
+    // the thread has no words, no block or no room in it: the runtime then gives a
+    // block, or says there is none to have. Gives where the bytes start, as a number.
+    pointer fromBlock(const pointer size, const long extra, const pointer no) {
+        pointer okBB = this.block("block.ok")
+        pointer words = this.words(no)
+        pointer lim = this.load(this.i64Ty, words, 248)
+        pointer cur = this.load(this.i64Ty, words, 240)
+        pointer n = this.both(this.add(size, this.c64(15 + extra)), this.c64(-16))
+        pointer end = this.add(cur, n)
+        this.branch(this.cmp(CodeGenHeap.UGE, lim, end), okBB, no)
+        this.at(okBB)
+        this.llvm.buildStore(this.b, end, this.addr(words, this.c64(240)))
+        this.taken = n
+        return cur
     }
 
     pointer cttz(const pointer x) {
@@ -681,7 +720,7 @@ public class CodeGenHeap {
         pointer slowBB = this.block("slow")
         this.at(entryBB)
         pointer counter = 0
-        if which == CodeGenHeap.ARRAY {
+        if which == CodeGenHeap.ARRAY || which == CodeGenHeap.WIPE_ARRAY {
             this.llvm.buildAlloca(this.b, this.i64Ty, "", counter)
             // the few words of a small array are cleared here: the optimizer would turn
             // the loop into a call of memset, which costs more than the words do
@@ -693,13 +732,74 @@ public class CodeGenHeap {
         List<pointer> tys = new List<pointer>()
         List<pointer> args = new List<pointer>()
         pointer r
-        if which == CodeGenHeap.NEW {
+        if which == CodeGenHeap.WIPE_ARRAY {
+            // no wipe call runs: any array. One runs: from its block, the bytes
+            // cleared here; the runtime for what the block cannot give
+            pointer wipeBB = this.block("wipe")
+            pointer loopBB = this.block("loop")
+            pointer doneBB = this.block("done")
+            pointer size = this.param(0)
+            pointer plainBB = this.block("plain")
+            this.branch(this.cmp(CodeGenHeap.EQ, this.load32(g, 0), this.c64(0)), wipeBB, plainBB)
+            this.at(plainBB)
+            pointer plain
+            this.llvm.getNamedFunction(this.cgm.getModule(), CodeGenHeap.name(CodeGenHeap.ARRAY), plain)
+            args.add(size)
+            pointer pv
+            this.cgm.getCg().buildCallN(this.b, CodeGenHeap.typeOf(this.cgm, CodeGenHeap.ARRAY), plain, args, "", pv)
+            this.llvm.buildRet(this.b, pv, r)
+            this.at(wipeBB)
+            pointer at = this.fromBlock(size, 0, slowBB)
+            pointer bytes = this.taken
+            pointer p
+            this.llvm.buildIntToPtr(this.b, at, this.ptrTy, "", p)
+            this.llvm.buildStore(this.b, this.c64(0), counter)
+            this.go(loopBB)
+            this.at(loopBB)
+            pointer i
+            this.llvm.buildLoad2(this.b, this.i64Ty, counter, "", i)
+            pointer cell = this.addr(p, i)
+            this.llvm.buildStore(this.b, this.c64(0), cell)
+            this.llvm.buildStore(this.b, this.c64(0), this.addr(cell, this.c64(8)))
+            pointer next = this.add(i, this.c64(16))
+            this.llvm.buildStore(this.b, next, counter)
+            this.branch(this.cmp(CodeGenHeap.ULT, next, bytes), loopBB, doneBB)
+            this.at(doneBB)
+            this.llvm.buildRet(this.b, p, r)
+            this.at(slowBB)
+            args.clear()
+            tys.add(this.i64Ty)
+            args.add(size)
+            this.llvm.buildRet(this.b, this.runtime("arr_alloc_wipe", this.ptrTy, tys, args), r)
+        } elsif which == CodeGenHeap.NEW {
             pointer quickBB = this.block("quick")
             this.branch(this.cmp(CodeGenHeap.EQ, this.load32(g, 0), this.c64(0)), slowBB, quickBB)
             this.at(quickBB)
             pointer p = this.take(this.param(1), slowBB)
             this.llvm.buildRet(this.b, p, r)
             this.at(slowBB)
+            // a wipe call's block: the 8 bytes of a block's object, then the object,
+            // and its start bit in the block
+            pointer callBB = this.block("call")
+            pointer at = this.fromBlock(this.param(0), 8, callBB)
+            pointer head
+            this.llvm.buildIntToPtr(this.b, at, this.ptrTy, "", head)
+            this.llvm.buildStore(this.b, this.c64(5074564204514508800), head)      // "FlyB" << 32
+            pointer objAt = this.add(at, this.c64(8))
+            pointer blockAt = this.both(objAt, this.c64(-65536))
+            pointer unit = this.shr(this.sub(objAt, blockAt), 4)
+            pointer bitsAt
+            this.llvm.buildIntToPtr(this.b, this.add(blockAt, this.add(this.shl(this.shr(unit, 6), 3), this.c64(128))),
+                this.ptrTy, "", bitsAt)
+            pointer bits
+            this.llvm.buildLoad2(this.b, this.i64Ty, bitsAt, "", bits)
+            pointer bit
+            this.llvm.buildShl(this.b, this.c64(1), this.both(unit, this.c64(63)), "", bit)
+            this.llvm.buildStore(this.b, this.either(bits, bit), bitsAt)
+            pointer obj
+            this.llvm.buildIntToPtr(this.b, objAt, this.ptrTy, "", obj)
+            this.llvm.buildRet(this.b, obj, r)
+            this.at(callBB)
             tys.add(this.i64Ty)
             tys.add(this.ptrTy)
             args.add(this.param(0))

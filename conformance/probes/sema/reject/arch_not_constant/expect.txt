@@ -1,0 +1,1 @@
+main.fly:6:34: error[argument-not-constant]

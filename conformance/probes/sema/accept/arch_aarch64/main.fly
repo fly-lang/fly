@@ -1,0 +1,39 @@
+import fly.arch.aarch64
+import fly.assert
+
+// The instructions of a 64-bit ARM processor as functions (fly-lang/fly#608): a number that is
+// part of the instruction, a group of vectors, a number of 16 bits with a point, and what the
+// processor has asked before using it.
+int sum(const aarch64.int32x4_t v) {
+    return aarch64.vaddvq_s32(v)
+}
+
+void main() {
+    aarch64.int32x4_t v = aarch64.vsetq_lane_s32(7, aarch64.vdupq_n_s32(1), 3)
+    assert.assertTrue(sum(v) == 10, 1)
+    assert.assertTrue(aarch64.vgetq_lane_s32(aarch64.vextq_s32(v, v, 1), 2) == 7, 2)
+    aarch64.int32x4x2_t p = aarch64.vzipq_s32(v, aarch64.vdupq_n_s32(5))
+    assert.assertTrue(sum(p.val0) == 12 && sum(p.val1) == 18, 3)
+    aarch64.float16x4_t h = aarch64.vcvt_f16_f32(aarch64.vdupq_n_f32(1.5))
+    assert.assertTrue(aarch64.vgetq_lane_f32(aarch64.vcvt_f32_f16(h), 0) == 1.5, 4)
+    assert.assertTrue(aarch64.__ror((uint)1, (uint)1) == 2147483648, 5)
+    if aarch64.has("crc") {
+        // of the nine bytes "123456789" the CRC-32 is cbf43926
+        uint c = 4294967295
+        int i = 49
+        while i <= 57 {
+            c = aarch64.__crc32b(c, (byte)i)
+            i++
+        }
+        assert.assertTrue((c ^ 4294967295) == 3421780262, 6)
+    }
+    // the names ARM gives its extensions
+    assert.assertTrue(aarch64.has("simd") && aarch64.has("fp"), 8)
+    if aarch64.has("fp16") || aarch64.has("fcma") || aarch64.has("rng") {
+        assert.assertTrue(aarch64.has("simd"), 9)
+    }
+    if aarch64.has("dotprod") {
+        aarch64.int8x16_t b = aarch64.vdupq_n_s8((byte)3)
+        assert.assertTrue(sum(aarch64.vdotq_s32(aarch64.vdupq_n_s32(1), b, b)) == 148, 7)
+    }
+}

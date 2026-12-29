@@ -1,0 +1,2 @@
+error[unknown-processor-feature]
+'avx2'

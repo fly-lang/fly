@@ -1,1 +1,0 @@
-The 0.23.0 seed accepts a field that repeats an inherited one with another type (fly-lang/fly#561).

@@ -1,0 +1,2 @@
+main.fly:4:60: error[argument-out-of-set]
+is 4, and the instruction takes only 0-3

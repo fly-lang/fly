@@ -345,6 +345,8 @@ public class HeaderGen {
                 s = str.concat(s, "abstract ")
             } elsif k == ASTModifierKind.MOD_FINAL {
                 s = str.concat(s, "final ")
+            } elsif k == ASTModifierKind.MOD_INLINE {
+                s = str.concat(s, "inline ")
             }
             i = i + 1
         }
@@ -575,8 +577,23 @@ public class HeaderGen {
                 // body.
                 if f.getFunctionKind() == ASTFunctionKind.F_FUNCTION && f.getTypeParams().size() == 0 {
                     if HeaderGen.hasModifier(f.getModifiers(), ASTModifierKind.MOD_PUBLIC) {
-                        h = str.concat(h, HeaderGen.funcSig(f))
-                        string shortBody = HeaderGen.shortBody(m, f, shortSrc)
+                        string sig = HeaderGen.funcSig(f)
+                        string shortBody = ""
+                        if HeaderGen.isFixed(m, f) {
+                            if HeaderGen.hasModifier(f.getModifiers(), ASTModifierKind.MOD_INLINE) {
+                                sig = str.replace(sig, "public ", "public inline ")
+                            }
+                            // each program makes the instances it calls (fly-lang/fly#608)
+                            shortBody = HeaderGen.bodyText(f, shortSrc)
+                        } else {
+                            shortBody = HeaderGen.shortBody(m, f, shortSrc)
+                            if str.isEmpty(shortBody) == false &&
+                                    HeaderGen.hasModifier(f.getModifiers(), ASTModifierKind.MOD_INLINE) {
+                                // its body goes into every function that calls it, of a program too
+                                sig = str.replace(sig, "public ", "public inline ")
+                            }
+                        }
+                        h = str.concat(h, sig)
                         if str.isEmpty(shortBody) == false {
                             h = "{h} {shortBody}"
                         }
@@ -919,14 +936,15 @@ public class HeaderGen {
     // goes back to the runtime (arr_free, fly-lang/fly#534), not to the system's free(),
     // and so does the buffer of a container (buf_free, fly-lang/fly#552).
     // The number of an interface holds its type arguments too (CodeGenClass.ifaceId,
-    // fly-lang/fly#527).
+    // fly-lang/fly#527). 6: a hash table has one block of buckets, and a string key
+    // of up to 15 bytes is in its bucket itself (fly-lang/fly#574).
     public static string abiMark() {
         return "// fly-abi {HeaderGen.abiVersion()}"
     }
 
     // abiVersion — the version of the headers this Fly writes and reads.
     public static int abiVersion() {
-        return 5
+        return 6
     }
 
     // abiOf — the version the first line of the header text `src` gives, -1 when
@@ -970,7 +988,7 @@ public class HeaderGen {
         for l in lines {
             string t = str.trim(l)
             if done == false && str.isEmpty(t) == false && str.startsWith(t, "//") == false {
-                found = t == "namespace fly.llvm" || t == "namespace fly.runtime"
+                found = t == "namespace fly.llvm" || t == "namespace fly.runtime" || str.startsWith(t, "namespace fly.llvm.")
                 done = true
             }
         }
@@ -982,7 +1000,7 @@ public class HeaderGen {
     // runtime (fly.runtime) only reads a string's bytes, never builds or frees
     // one, and fly.llvm declares intrinsics the compiler expands itself.
     public static bool abiExempt(const string ns) {
-        return str.equals(ns, "fly.runtime") || str.equals(ns, "fly.llvm")
+        return str.equals(ns, "fly.runtime") || str.equals(ns, "fly.llvm") || str.startsWith(ns, "fly.llvm.")
     }
 
     // emitPrelude — `namespace …` + the module's imports. The header opens with it:
@@ -1087,6 +1105,29 @@ public class HeaderGen {
         return false
     }
 
+    // isFixed — does the function `f` of `m` take a constant (SemaFunction.isFixed)?
+    static bool isFixed(const ASTModule m, const ASTFunction f) {
+        ASTNameSpace ns = m.getNameSpace()
+        if str.isEmpty(f.getFixed()) || ns == null || ns.getNames().size() != 3 {
+            return false
+        }
+        return str.equals(ns.getNames().get(0).getName(), "fly") && str.equals(ns.getNames().get(1).getName(), "arch")
+    }
+
+    // bodyText — the body of `f` as its source `src` writes it, braces included, "" when it is
+    // not there.
+    static string bodyText(const ASTFunction f, const string src) {
+        const int from = f.getBody().getLoc().getOffset()
+        const int to = f.getEndLoc().getOffset()
+        if from <= 0 || to <= from || to >= str.len(src) {
+            return ""
+        }
+        if HeaderGen.charAt(src, from) != 123 || HeaderGen.charAt(src, to) != 125 {
+            return ""
+        }
+        return str.substring(src, from, to + 1)
+    }
+
     // shortBody — the body of `f` as its source `src` writes it, braces included,
     // when it can go into the header: 24 lines at most, no `wipe` and no `wait`,
     // nothing in it named like a declaration of the module that is not public
@@ -1101,15 +1142,10 @@ public class HeaderGen {
         if body == null || str.isEmpty(src) || f.isWipe() || f.isWait() {
             return ""
         }
-        const int from = body.getLoc().getOffset()
-        const int to = f.getEndLoc().getOffset()
-        if from <= 0 || to <= from || to >= str.len(src) {
+        string text = HeaderGen.bodyText(f, src)
+        if str.isEmpty(text) {
             return ""
         }
-        if HeaderGen.charAt(src, from) != 123 || HeaderGen.charAt(src, to) != 125 {
-            return ""
-        }
-        string text = str.substring(src, from, to + 1)
         if str.count(text, "\n") > 24 {
             return ""
         }
@@ -1124,9 +1160,11 @@ public class HeaderGen {
                 }
             }
         }
-        // `llvm` and `runtime` in the body are the two imports, or the body stays
+        // `llvm` and `runtime` in the body are the two imports, or the body stays. A name written in
+        // full, `fly.llvm.x86.pshufb128`, needs neither: the functions of a processor are written so
+        // (fly-lang/fly#608), and without their bodies a program would call each one
         for prefix in {"llvm", "runtime"} {
-            if HeaderGen.containsWord(text, prefix) {
+            if HeaderGen.containsWord(str.replace(text, "fly.{prefix}.", ""), prefix) {
                 if HeaderGen.importsPlain(m, "fly", prefix) == false {
                     return ""
                 }
@@ -1555,6 +1593,9 @@ public class HeaderGen {
         if str.equals(w, "final") {
             return true
         }
+        if str.equals(w, "inline") {
+            return true
+        }
         if str.equals(w, "abstract") {
             return true
         }
@@ -1592,6 +1633,9 @@ public class HeaderGen {
         }
         if HeaderGen.hasModifier(mods, ASTModifierKind.MOD_FINAL) {
             s = str.concat(s, "final ")
+        }
+        if HeaderGen.hasModifier(mods, ASTModifierKind.MOD_INLINE) {
+            s = str.concat(s, "inline ")
         }
         if HeaderGen.hasModifier(mods, ASTModifierKind.MOD_ABSTRACT) {
             s = str.concat(s, "abstract ")
@@ -2023,10 +2067,14 @@ public class HeaderGen {
                         // (fly-lang/fly#243). An archive whose header says nothing
                         // (one built by an older release) is never called.
                         // A static field has no mark: its library gives it its value
-                        // before `main` (startMark, fly-lang/fly#529).
+                        // before `main` (startMark, fly-lang/fly#529). The value of
+                        // a `static const` number is written: a program uses it where a
+                        // constant is asked for (fly-lang/fly#608).
                         bool isStatic = HeaderGen.hasModifier(v.getModifiers(), ASTModifierKind.MOD_STATIC)
                         if isStatic == false && v.getExpr() != null {
                             h = str.concat(h, " = 0  // set by the archive's field initializer")
+                        } elsif isStatic && str.isEmpty(v.getConstText()) == false {
+                            h = "{h} = {v.getConstText()}"
                         }
                         h = str.concat(h, lf)
                     }
@@ -2225,7 +2273,8 @@ public class HeaderGen {
     // leave (fly-lang/fly#317): written so, or found so by the compiler. A caller
     // reading the header then skips the check after the call. Then " keeps" when
     // the compiler found that a call gives back no value a field, an element or a
-    // static field holds (fly-lang/fly#501): a caller lends it one as it is.
+    // static field holds (fly-lang/fly#501): a caller lends it one as it is. Then
+    // ` needs "avx"` for an `inline` function of instructions not every processor has.
     public static string nofailStr(const ASTFunction f) {
         string s = ""
         if f.isNofail() || f.isInferredNofail() {
@@ -2233,6 +2282,9 @@ public class HeaderGen {
         }
         if f.isInferredKeeps() {
             s += " keeps"
+        }
+        if str.isEmpty(f.getNeeds()) == false {
+            s += " needs \"{f.getNeeds()}\""
         }
         return s
     }

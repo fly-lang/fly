@@ -1,0 +1,397 @@
+namespace fly.compiler.codegen
+
+import fly.compiler.basic.*
+import fly.compiler.sema.*
+import fly.compiler.target.*
+import llvm.api.*
+import fly.data.List
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// CodeGenProcessor — the check a function makes when it is entered, that the processor has the
+// instructions it uses (fly-lang/fly#608).
+//
+// The function is made two. Its code goes into `name.with`, which may use the instructions; the
+// name stays to a door, written with those every processor has, that reads the table of the
+// processor and goes on to the code, or stops the program. One function would not do: LLVM is
+// free to use the instructions before the check, to save a register for example.
+//
+// A call from a function that has the same instructions already goes to the code directly:
+// it was checked at its own door, and LLVM may put the code in it.
+//
+// The table is the one of compiler-rt, that `__builtin_cpu_supports` reads in C. It is filled
+// before the program starts, but on macOS, where who reads it asks for it first.
+// ─────────────────────────────────────────────────────────────────────────────
+class CodeGenProcessor {
+
+    CodeGenModule cgm
+    LLVM llvm
+    bool arm                // is it a 64-bit ARM processor, not an x86 one?
+    List<string> kinds      // the rows of its table, processorKinds
+
+    CodeGenProcessor(const CodeGenModule cgm) {
+        this.cgm = cgm
+        this.llvm = cgm.getCg().getLLVM()
+        this.arm = cgm.getArch() == Arch.AARCH64
+        this.kinds = str.split(processorKinds(cgm.getArch()), "\n")
+    }
+
+    // number — the number of the instructions `kind` in the table, less than 0 when
+    // there is nothing to ask.
+    int number(const string kind) {
+        string head = "{kind}|"
+        for row in this.kinds {
+            if str.startsWith(row, head) {
+                string rest = str.substring(row, str.len(head), str.len(row))
+                return str.toInt(str.substring(rest, 0, CodeGenProcessor.bar(rest)))
+            }
+        }
+        return -2
+    }
+
+    // with — the kinds of instructions that come with `kind`: `,avx,sse3,`.
+    string with(const string kind) {
+        string head = "{kind}|"
+        for row in this.kinds {
+            if str.startsWith(row, head) {
+                string rest = str.substring(row, str.len(head), str.len(row))
+                return ",{str.substring(rest, CodeGenProcessor.bar(rest) + 1, str.len(rest))},"
+            }
+        }
+        return ","
+    }
+
+    // bar — where the first `|` of `text` is, its length when it has none.
+    static int bar(const string text) {
+        bool found = false
+        int at = 0
+        found, at = str.find(text, "|")
+        if found {
+            return at
+        }
+        return str.len(text)
+    }
+
+    // whole — the features `set` (`,+avx2,+fma`) and those that come with them: `,avx2,…,fma,…,`.
+    string whole(const string set) {
+        string all = ","
+        for f in str.pieces(str.replace(set, "+", ""), ",") {
+            if str.isEmpty(f) == false {
+                string more = this.with(f)
+                all += "{f}{more}"
+            }
+        }
+        return all
+    }
+
+    // asked — of the features `set`, those to ask the processor for: not what comes with another,
+    // nor `shstk`, whose instructions do nothing where they are not known.
+    List<string> asked(const string set) {
+        List<string> names = str.split(str.replace(set, "+", ""), ",")
+        List<string> ask = new List<string>()
+        for f in names {
+            if str.isEmpty(f) || this.number(f) < 0 || str.equals(f, "shstk") {
+                continue
+            }
+            bool other = false
+            for g in names {
+                if str.contains(this.with(g), ",{f},") {
+                    other = true
+                }
+            }
+            if other == false {
+                ask.add(f)
+            }
+        }
+        delete names
+        return ask
+    }
+
+    // covers — has a function with the features `whole` (whole) every one of `set`?
+    static bool covers(const string whole, const string set) {
+        for f in str.pieces(str.replace(set, "+", ""), ",") {
+            if str.isEmpty(f) == false && str.contains(whole, ",{f},") == false {
+                return false
+            }
+        }
+        return true
+    }
+
+    // door — gives the function `fn`, which uses the features `set`, its door. `of` is the
+    // function of the source, null for one the compiler made. The body goes in the calls when
+    // `inlined`, so only its address needs one.
+    void door(const pointer fn, const string set, const SemaFunctionBase of, const bool inlined) {
+        List<string> ask = this.asked(set)
+        if ask.size() == 0 || (inlined && this.valued(fn) == false) {
+            delete ask
+            return
+        }
+        pointer mod = this.cgm.getModule()
+        string name = this.llvm.valueName(fn)
+        pointer fnTy = 0
+        this.llvm.functionTypeOf(fn, fnTy)
+        pointer outer = 0
+        if inlined {
+            this.llvm.addFunction(mod, "{name}.door", fnTy, outer)
+            this.llvm.setLinkage(outer, 8)
+        } else {
+            this.llvm.setValueName2(fn, "{name}.with")
+            this.llvm.addFunction(mod, name, fnTy, outer)
+            int linkage = 0
+            this.llvm.getLinkage(fn, linkage)
+            this.llvm.setLinkage(outer, linkage)
+            pointer comdat = 0
+            this.llvm.getComdat(fn, comdat)
+            if comdat != 0 {
+                this.llvm.setComdat(outer, comdat)
+                this.llvm.setComdat(fn, 0)
+            }
+            this.llvm.setLinkage(fn, 8)
+        }
+        this.turn(fn, outer, set)
+        this.write(outer, fn, fnTy, ask, of)
+        delete ask
+    }
+
+    // valued — is the function `fn` used otherwise than by a call to it?
+    bool valued(const pointer fn) {
+        pointer use = 0
+        this.llvm.getFirstUse(fn, use)
+        while use != 0 {
+            pointer user = 0
+            this.llvm.getUser(use, user)
+            if this.calls(user, fn) == false {
+                return true
+            }
+            pointer next = 0
+            this.llvm.getNextUse(use, next)
+            use = next
+        }
+        return false
+    }
+
+    // calls — is `user` a call to `fn`?
+    bool calls(const pointer user, const pointer fn) {
+        pointer call = 0
+        this.llvm.isACallInst(user, call)
+        if call == 0 {
+            return false
+        }
+        pointer to = 0
+        // the function called is the last operand of a call
+        this.llvm.getOperand(call, this.llvm.numOperands(call) - 1, to)
+        return to == fn
+    }
+
+    // turn — what named `fn` names `outer`, but for the calls of the functions that have `set`.
+    void turn(const pointer fn, const pointer outer, const string set) {
+        List<pointer> straight = new List<pointer>()
+        pointer use = 0
+        this.llvm.getFirstUse(fn, use)
+        while use != 0 {
+            pointer user = 0
+            this.llvm.getUser(use, user)
+            if this.calls(user, fn) {
+                pointer bb = 0
+                this.llvm.getInstructionParent(user, bb)
+                pointer caller = 0
+                this.llvm.getBasicBlockParent(bb, caller)
+                if CodeGenProcessor.covers(this.whole(this.cgm.featuresOf(caller)), set) {
+                    straight.add(user)
+                }
+            }
+            pointer next = 0
+            this.llvm.getNextUse(use, next)
+            use = next
+        }
+        this.llvm.replaceAllUses(fn, outer)
+        for call in straight {
+            this.llvm.setOperand(call, this.llvm.numOperands(call) - 1, fn)
+        }
+        delete straight
+    }
+
+    // write — the code of the door `outer` of `fn`: every feature of `ask`, then `fn`.
+    void write(const pointer outer, const pointer fn, const pointer fnTy, const List<string> ask,
+            const SemaFunctionBase of) {
+        pointer savedLoc = this.cgm.helperEnter()
+        pointer callerBB = this.cgm.helperCaller()
+        pointer b = this.cgm.getBuilder()
+        pointer ctx = this.cgm.getCtx()
+        pointer i32Ty = 0
+        this.llvm.int32TypeInContext(ctx, i32Ty)
+        pointer bb = 0
+        this.llvm.appendBasicBlockInContext(ctx, outer, "entry", bb)
+        this.llvm.positionBuilderAtEnd(b, bb)
+        this.fill(b)
+        string names = ""
+        for f in ask {
+            if str.isEmpty(names) == false {
+                names += ", "
+            }
+            names += f
+        }
+        pointer stop = 0
+        this.llvm.appendBasicBlockInContext(ctx, outer, "stop", stop)
+        pointer br = 0
+        int word = 0
+        while word < 4 {
+            int mask = 0
+            for f in ask {
+                int n = this.number(f)
+                if n / 32 == word {
+                    mask = mask | CodeGenProcessor.bit(n % 32)
+                }
+            }
+            if mask != 0 {
+                pointer has = 0
+                this.llvm.buildLoad2(b, i32Ty, this.table(word, b, i32Ty), "", has)
+                pointer want = 0
+                this.llvm.constInt(i32Ty, mask, true, want)
+                pointer both = 0
+                this.llvm.buildAnd(b, has, want, "", both)
+                pointer all = 0
+                this.llvm.buildICmp(b, 32, both, want, "", all)
+                pointer next = 0
+                this.llvm.appendBasicBlockInContext(ctx, outer, "has", next)
+                this.llvm.buildCondBr(b, all, next, stop, br)
+                this.llvm.positionBuilderAtEnd(b, next)
+            }
+            word++
+        }
+        List<pointer> args = new List<pointer>()
+        int count = this.llvm.countParams(outer)
+        int i = 0
+        while i < count {
+            pointer a = 0
+            this.llvm.getParam(outer, i, a)
+            args.add(a)
+            i++
+        }
+        pointer v = 0
+        this.cgm.getCg().buildCallN(b, fnTy, fn, args, "", v)
+        delete args
+        this.llvm.buildRetVoid(b, v)
+        this.llvm.positionBuilderAtEnd(b, stop)
+        this.stop(names, of)
+        this.cgm.helperLeave(callerBB, savedLoc)
+    }
+
+    // has — does the processor have the instructions `kind`? An `i1`, 0 when nobody can tell.
+    public pointer has(const string kind) {
+        pointer ctx = this.cgm.getCtx()
+        pointer v = 0
+        int n = this.number(kind)
+        if n == -2 {
+            return v
+        }
+        if n == -1 {
+            pointer i1Ty = 0
+            this.llvm.int1TypeInContext(ctx, i1Ty)
+            this.llvm.constInt(i1Ty, 1, false, v)
+            return v
+        }
+        pointer b = this.cgm.getBuilder()
+        this.fill(b)
+        pointer i32Ty = 0
+        this.llvm.int32TypeInContext(ctx, i32Ty)
+        pointer word = 0
+        this.llvm.buildLoad2(b, i32Ty, this.table(n / 32, b, i32Ty), "", word)
+        pointer mask = 0
+        this.llvm.constInt(i32Ty, CodeGenProcessor.bit(n % 32), true, mask)
+        pointer both = 0
+        this.llvm.buildAnd(b, word, mask, "", both)
+        this.llvm.buildICmp(b, 32, both, mask, "", v)
+        return v
+    }
+
+    // bit — the number with the bit `n` alone, as LLVM writes it: the last one is negative.
+    static int bit(const int n) {
+        if n == 31 {
+            return -2147483647 - 1
+        }
+        return 1 << n
+    }
+
+    // fill — on macOS asks compiler-rt to fill the table, which it does once.
+    void fill(const pointer b) {
+        if this.arm == false || this.cgm.isMachO() == false {
+            return
+        }
+        pointer mod = this.cgm.getModule()
+        pointer voidTy = 0
+        this.llvm.voidTypeInContext(this.cgm.getCtx(), voidTy)
+        pointer fnTy = 0
+        this.llvm.functionType(voidTy, 0, 0, false, fnTy)
+        pointer fn = 0
+        this.llvm.getNamedFunction(mod, "__init_cpu_features_resolver", fn)
+        if fn == 0 {
+            this.llvm.addFunction(mod, "__init_cpu_features_resolver", fnTy, fn)
+        }
+        List<pointer> none = new List<pointer>()
+        pointer v = 0
+        this.cgm.getCg().buildCallN(b, fnTy, fn, none, "", v)
+        delete none
+    }
+
+    // table — the address of the word `word` of the table: of x86 the first is the fourth of
+    // `__cpu_model`, the others are `__cpu_features2`; of ARM they are the two halves of
+    // `__aarch64_cpu_features`.
+    pointer table(const int word, const pointer b, const pointer i32Ty) {
+        string name = "__cpu_features2"
+        int at = word - 1
+        int size = 3
+        if this.arm {
+            name = "__aarch64_cpu_features"
+            at = word
+            size = 2
+        } elsif word == 0 {
+            name = "__cpu_model"
+            at = 3
+            size = 4
+        }
+        pointer mod = this.cgm.getModule()
+        pointer g = 0
+        this.llvm.getNamedGlobal(mod, name, g)
+        if g == 0 {
+            pointer ty = 0
+            this.llvm.arrayType(i32Ty, size, ty)
+            this.llvm.addGlobal(mod, ty, name, g)
+            // of the program itself, never of a library loaded with it
+            this.llvm.setVisibility(g, 1)
+        }
+        pointer i = 0
+        this.llvm.constInt(i32Ty, at, false, i)
+        List<pointer> index = new List<pointer>()
+        index.add(i)
+        pointer v = 0
+        this.cgm.getCg().buildGEP2N(b, i32Ty, g, index, "", v)
+        delete index
+        return v
+    }
+
+    // stop — ends the program: the function `of` needs a processor with `names`.
+    void stop(const string names, const SemaFunctionBase of) {
+        if of == null || of.getAST() == null {
+            this.cgm.emitNullTrap("this program needs a processor with {names}")
+            return
+        }
+        string what = "the function '{of.getName()}' needs a processor with {names}"
+        SourceLocation loc = of.getAST().getLoc()
+        if loc == null || loc.getSourceManager() == null {
+            this.cgm.emitNullTrap(what)
+            return
+        }
+        SourceManager sm = loc.getSourceManager()
+        string path = sm.getFilename()
+        CodeGenOptions o = this.cgm.getCodeGenOpts()
+        if o != null {
+            path = remapPath(path, o.getDebugPrefixMap())
+        }
+        this.cgm.emitTrapAt(what, path, sm.getLineNumber(loc), sm.getColumnNumber(loc))
+    }
+
+    delete() {
+        delete this.kinds
+    }
+}

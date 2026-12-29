@@ -1,0 +1,99 @@
+namespace fly.compiler.target
+
+// ─────────────────────────────────────────────────────────────────────────────
+// aarch64Processor — the kinds of instructions a processor of the family 64-bit ARM may have or not
+// (fly-lang/fly#608).
+//
+// GENERATED from LLVM and Clang 22.1.8 (Apache License v2.0 with LLVM Exceptions,
+// https://llvm.org/LICENSE.txt): not to be changed by hand.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// One kind a row: its name, its number in the table of the processor that compiler-rt fills, and
+// the kinds that come with it. The number is -1 when every 64-bit ARM processor has it, and
+// -2 when the table does not tell.
+public string aarch64Processor() {
+    return "
+aes|15|
+altnzcv|2|
+bf16|27|
+bti|50|
+ccdp|19|
+ccpp|18|
+complxnum|21|
+crc|10|
+cssc|11|
+d128|-2|lse
+dit|17|
+dotprod|4|
+f32mm|34|fullfp16,sve
+f64mm|35|fullfp16,sve
+f8f16mm|-2|fp8
+f8f32mm|-2|fp8
+faminmax|-2|
+flagm|1|
+fp-armv8|-1|
+fp16fml|3|fullfp16
+fp8|-2|
+fp8dot2|-2|fp8
+fp8dot4|-2|fp8
+fp8fma|-2|fp8
+fptoint|24|
+fullfp16|16|
+gcs|-2|
+i8mm|26|
+jsconv|20|
+ls64|-2|
+lse|7|
+lut|-2|
+mops|59|
+mte|44|
+neon|-1|
+rand|0|
+rcpc|22|
+rcpc-immo|23|
+rcpc3|58|rcpc,rcpc-immo
+rdm|6|
+sb|46|
+sha2|12|
+sha3|13|sha2
+sm4|5|
+sme|42|bf16,fullfp16
+sme-b16b16|-2|bf16,fullfp16,sme,sme2,sve-b16b16
+sme-f16f16|-2|bf16,fullfp16,sme,sme2
+sme-f64f64|55|bf16,fullfp16,sme
+sme-f8f16|-2|bf16,fp8,fullfp16,sme,sme2
+sme-f8f32|-2|bf16,fp8,fullfp16,sme,sme2
+sme-fa64|-2|bf16,fullfp16,sme,sve,sve2
+sme-i16i64|56|bf16,fullfp16,sme
+sme-lutv2|-2|bf16,fullfp16,sme,sme2
+sme-mop4|-2|bf16,fullfp16,sme,sme2
+sme-tmop|-2|bf16,fullfp16,sme,sme2
+sme2|57|bf16,fullfp16,sme
+sme2p1|-2|bf16,fullfp16,sme,sme2
+sme2p2|-2|bf16,fullfp16,sme,sme2,sme2p1
+ssbs|49|
+ssve-aes|-2|aes,bf16,fullfp16,sme,sme2,sve-aes
+ssve-bitperm|-2|bf16,fullfp16,sme,sme2,sve-bitperm
+ssve-fp8dot2|-2|bf16,fp8,fullfp16,sme,sme2
+ssve-fp8dot4|-2|bf16,fp8,fullfp16,sme,sme2
+ssve-fp8fma|-2|bf16,fp8,fullfp16,sme,sme2
+sve|30|fullfp16
+sve-aes|-2|aes
+sve-aes2|-2|
+sve-b16b16|-2|
+sve-bfscale|-2|
+sve-bitperm|-2|
+sve-f16f32mm|-2|fullfp16,sve
+sve-sha3|-2|sha2,sha3
+sve-sm4|-2|sm4
+sve2|36|fullfp16,sve
+sve2-aes|38|aes,fullfp16,sve,sve-aes,sve2
+sve2-bitperm|39|fullfp16,sve,sve-bitperm,sve2
+sve2-sha3|40|fullfp16,sha2,sha3,sve,sve-sha3,sve2
+sve2-sm4|41|fullfp16,sm4,sve,sve-sm4,sve2
+sve2p1|-2|fullfp16,sve,sve2
+sve2p2|-2|fullfp16,sve,sve2,sve2p1
+the|-2|
+wfxt|54|
+"
+}

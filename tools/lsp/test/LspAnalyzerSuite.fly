@@ -164,7 +164,7 @@ string hdrFixtureDir() {
 void writeHdrFixture() {
     fs.dirCreateAll("lsp_suite_fx_hdr/lib", 493)
     fs.dirCreateAll("lsp_suite_fx_hdr/app", 493)
-    string h = "// fly-abi 5\nnamespace fxhdr.greet\n\npublic string hello()\n"
+    string h = "// fly-abi 6\nnamespace fxhdr.greet\n\npublic string hello()\n"
     fs.writeStr("lsp_suite_fx_hdr/lib/greet.fly.h", h, 420)
     string m = "namespace fxhdr.app\n\nimport fxhdr.greet\n\nvoid main() \{\n    string s = greet.hello()\n\}\n"
     fs.writeStr("lsp_suite_fx_hdr/app/main.fly", m, 420)
@@ -210,8 +210,8 @@ void writeLibDirsFixture() {
     mf = str.concat(mf, "          libDirs = \{ \"deps\", \"@out/lib/extra\", \"deps\", \"missing\", \"@out/lib\" \} \}\n")
     mf = str.concat(mf, "    \}\n\}\n")
     fs.writeStr("lsp_suite_fx_libdirs/Manifest.fly", mf, 420)
-    fs.writeStr("lsp_suite_fx_libdirs/deps/one.fly.h", "// fly-abi 5\nnamespace fxlib.one\n\npublic int one()\n", 420)
-    fs.writeStr("lsp_suite_fx_libdirs/tc/lib/extra/nine.fly.h", "// fly-abi 5\nnamespace fxlib.nine\n\npublic int nine()\n", 420)
+    fs.writeStr("lsp_suite_fx_libdirs/deps/one.fly.h", "// fly-abi 6\nnamespace fxlib.one\n\npublic int one()\n", 420)
+    fs.writeStr("lsp_suite_fx_libdirs/tc/lib/extra/nine.fly.h", "// fly-abi 6\nnamespace fxlib.nine\n\npublic int nine()\n", 420)
     string m = "namespace fxlib.app\n\nimport fxlib.one\nimport fxlib.nine\n\nvoid main() \{\n"
     m = str.concat(m, "    int x = one.one() + nine.nine()\n    if x == 10 \{\n        return\n    \}\n\}\n")
     fs.writeStr("lsp_suite_fx_libdirs/app/main.fly", m, 420)
