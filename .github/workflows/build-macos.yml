@@ -94,6 +94,8 @@ jobs:
       # in which group it happened.
       - name: Debug - the aarch64 probes with their output (temporary branch, not for a release)
         run: |
+          set +e
+          find $PWD/.fly/bootstrap/stage1 -name 'libclang_rt*'
           FLY=$PWD/.fly/bootstrap/stage1/bin/fly
           L=$PWD/.fly/bootstrap/stage1/lib
           export DYLD_LIBRARY_PATH="$PWD/.fly/bootstrap/llvm/lib:$L:${DYLD_LIBRARY_PATH:-}"
@@ -107,7 +109,8 @@ jobs:
             echo "== accept/$n --no-output"
             (cd /tmp/d_$n && $FLY --no-output --src-dir $P/sema/accept/$n; echo "exit $?")
           done
-          exit 1
+          nm -g $(find $PWD/.fly/bootstrap/llvm -name libclang_rt.osx.a) 2>/dev/null | grep -i 'arm_sme_state\|tpidr2\|aarch64_cpu_features\|init_cpu_features' | sort -u
+          true
 
       - name: Test stage 1, runtime (self-host built by the seed)
         env:
