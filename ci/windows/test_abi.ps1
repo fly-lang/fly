@@ -41,7 +41,8 @@
 #   the 0.23.0 seed waits for the first use (fly-lang/fly#529): its header is
 #   REFUSED, and the probe checked that it was ($seedRefused). On the 0.25 line a
 #   map keeps a short string key in its bucket, where a library of the 0.24.0 seed
-#   keeps the string (fly-lang/fly#574): refused again, until the seed is 0.25.0.
+#   keeps the string (fly-lang/fly#574): refused again; back from 0.25.1,
+#   whose seed (0.25.0) has the header ABI of the tree.
 #
 # STAGE selects the self-host under test (default 2, the compiler that ships).
 # -----------------------------------------------------------------------------
@@ -79,7 +80,7 @@ $OUT = '.fly/bootstrap/test/abi'
 New-Item -ItemType Directory -Force $OUT | Out-Null
 
 # true on a line whose seed lays a library out in another way than the tree: see above
-$seedRefused = $true
+$seedRefused = $false
 $failed = 0
 $passed = 0
 $probes = @(Get-ChildItem 'ci/abi_probes' -Directory -ErrorAction SilentlyContinue | Sort-Object Name)
