@@ -1013,6 +1013,8 @@ public class CodeGenArray {
 
     // elementPtr — the ADDRESS of `base[index]`, bounds-checked.
     //
+    // GUARD index: an index outside `0 <= i < len` is a failure with code 2989.
+    //
     // The check is TWO-SIDED (`0 <= i < len`) and SIGNED on purpose: testing only
     // the upper bound would let a negative index read before the buffer, which is
     // the quieter and nastier of the two failures.
@@ -1052,25 +1054,29 @@ public class CodeGenArray {
         cgm.getEffects().closeSince(wins)
         pointer idxV = cge.coerce(idxRaw, idxE.getType(), SemaBuiltin.getLongType())
 
-        pointer zero64
-        llvm.constInt(i64t, 0, true, zero64)
-        pointer tooLow
-        llvm.buildICmp(b, 40, idxV, zero64, "arr.low", tooLow)     // 40 = LLVMIntSLT
-        pointer tooHigh
-        llvm.buildICmp(b, 39, idxV, lenV, "arr.high", tooHigh)     // 39 = LLVMIntSGE
-        pointer oob
-        llvm.buildOr(b, tooLow, tooHigh, "arr.oob", oob)
+        // RULE loop-index: no check where the test before the loop proved the index
+        // inside the array (CodeGenLoop)
+        if cge.indexProven(node) == false {
+            pointer zero64
+            llvm.constInt(i64t, 0, true, zero64)
+            pointer tooLow
+            llvm.buildICmp(b, 40, idxV, zero64, "arr.low", tooLow)     // 40 = LLVMIntSLT
+            pointer tooHigh
+            llvm.buildICmp(b, 39, idxV, lenV, "arr.high", tooHigh)     // 39 = LLVMIntSGE
+            pointer oob
+            llvm.buildOr(b, tooLow, tooHigh, "arr.oob", oob)
 
-        pointer failBB = cge.newBlock("arr.oob.fail")
-        pointer okBB = cge.newBlock("arr.oob.ok")
-        pointer cbr
-        llvm.buildCondBr(b, oob, failBB, okBB, cbr)
-        cge.setTerminated(true)
+            pointer failBB = cge.newBlock("arr.oob.fail")
+            pointer okBB = cge.newBlock("arr.oob.ok")
+            pointer cbr
+            llvm.buildCondBr(b, oob, failBB, okBB, cbr)
+            cge.setTerminated(true)
 
-        cge.position(failBB)
-        CodeGenError.failAt(cge, CodeGenArray.oobCode(), "index out of range")
+            cge.position(failBB)
+            CodeGenError.failAt(cge, CodeGenArray.oobCode(), "index out of range")
 
-        cge.position(okBB)
+            cge.position(okBB)
+        }
         List<pointer> gidx = new List<pointer>()
         gidx.add(idxV)
         pointer elemPtr

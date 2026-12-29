@@ -205,6 +205,9 @@ public class CodeGenClass {
         llvm.addFunction(cgm.getModule(), name, fnTy, f)
         m.setLlvmFn(f)
         cgm.ownSlots(f, params, 2)
+        if cls.getClassKind() != SemaClassKind.SUITE {
+            cgm.readableSlots(f, params, 2)
+        }
         delete ptypes
     }
 
@@ -1860,7 +1863,13 @@ public class CodeGenClass {
         // at the table first (fly-lang/fly#602). Not through `this` or `super`, as for null:
         // the object was looked at by the call that brought it here.
         if direct && looped == false && node.isSuper() == false && needsDeletedCheck(parent, cls) {
+            // RULE loop-live: not when the loop found the object live and deletes nothing
+            pointer after = CodeGenClass.lookIf(cge, parent)
             deletedCheck(cge, structTy, objPtr)
+            if after != 0 {
+                cge.br(after)
+                cge.position(after)
+            }
         }
         pointer fnPtr
         int vslot = 0 - 1      // the method's place: in the interface's own order, or in
@@ -1987,7 +1996,8 @@ public class CodeGenClass {
             cg.buildCallN(b, cge.getFrameTy(), cge.getFrameFn(), argAddrs, "", fv)
             cge.markFrameUsed()
         } elsif guarded {
-            pointer tv = CodeGenClass.guardedCall(cge, fnTy, fnPtr, likely, argAddrs, only)
+            bool live = only && cge.liveProven(parent)
+            pointer tv = CodeGenClass.guardedCall(cge, fnTy, fnPtr, likely, argAddrs, only, live)
             cgm.ownArgs(tv, mParams, 2)
         } else {
             pointer cv
@@ -2044,16 +2054,31 @@ public class CodeGenClass {
     // is found is that stop, which does not return, so nothing comes back from the table
     // into the code after the call, and the optimizer follows the values across it. Gives
     // the call by name then.
+    // With `live` (and `only`) the object was found live before the loop this call is in
+    // (RULE loop-live, CodeGenLoop): the comparison is under a branch that CodeGenEffects
+    // drops when nothing in the loop can delete an object.
     public static pointer guardedCall(const CodeGenExpr cge, const pointer fnTy, const pointer found,
-            const pointer likely, const List<pointer> args, const bool only) {
+            const pointer likely, const List<pointer> args, const bool only, const bool live) {
         LLVM llvm = cge.getLLVM()
         pointer b = cge.getBuilder()
         CodeGenLLVM cg = cge.getCgm().getCg()
-        pointer same
-        llvm.buildICmp(b, 32, found, likely, "known", same)
         pointer knownBB = cge.newBlock("call.known")
         pointer tableBB = cge.newBlock("call.table")
         pointer doneBB = cge.newBlock("call.done")
+        if live {
+            pointer lookBB = cge.newBlock("call.look")
+            pointer i1t
+            llvm.int1TypeInContext(cge.getCgm().getCtx(), i1t)
+            pointer yes
+            llvm.constInt(i1t, 1, false, yes)
+            pointer lbr
+            llvm.buildCondBr(b, yes, lookBB, knownBB, lbr)
+            cge.getCgm().getEffects().look(lbr, cge.getLiveWindow())
+            cge.setTerminated(true)
+            cge.position(lookBB)
+        }
+        pointer same
+        llvm.buildICmp(b, 32, found, likely, "known", same)
         pointer br
         llvm.buildCondBr(b, same, knownBB, tableBB, br)
         cge.setTerminated(true)
@@ -2762,6 +2787,87 @@ public class CodeGenClass {
     // object first? As needsNullCheck: every reference to an object but `this`.
     public static bool needsDeletedCheck(const SemaExpr receiver, const SemaClassType cls) {
         return cls.getClassKind() == SemaClassKind.CLASS && receiver.getKind() != SemaKind.INSTANCE_VAR
+    }
+
+    // looksAtDeleted — does the method call `node` look whether its object was deleted
+    // before it goes on: a call by name with deletedCheck, or a guarded call in whose table
+    // nothing but the stop of a deleted object can be (methodCall)? What RULE loop-live
+    // (CodeGenLoop) can leave out; a loop with none of them is not generated twice.
+    public static bool looksAtDeleted(const CodeGenModule cgm, const SemaCall node) {
+        SemaFunctionBase fn = node.getFunction()
+        SemaExpr parent = node.getParent()
+        if fn == null || parent == null || node.isSuper() {
+            return false
+        }
+        SemaType pt = parent.getType()
+        if pt == null {
+            return false
+        }
+        SemaClassType cls = pt.asClass()
+        SemaClassMethod m = fn.asClassMethod()
+        if cls == null || m == null {
+            return false
+        }
+        if cls.getClassKind() != SemaClassKind.CLASS {
+            return false
+        }
+        if callsDirect(cls, m) {
+            return needsDeletedCheck(parent, cls)
+        }
+        if cgm.dynamicBelow(cls) < 0 {
+            return false
+        }
+        return cgm.likelyDirect(cls, m, methodSlot(cls, fn) - 1)
+    }
+
+    // lookIf — before a look at a deleted object on the receiver `receiver`: when the loop
+    // being generated found it live (RULE loop-live, CodeGenLoop), the look goes under a
+    // branch that CodeGenEffects drops if nothing in the loop can delete an object. Gives
+    // the block the caller goes on in after the look, 0 when the look is not under one.
+    static pointer lookIf(const CodeGenExpr cge, const SemaExpr receiver) {
+        if cge.liveProven(receiver) == false {
+            return 0
+        }
+        LLVM llvm = cge.getLLVM()
+        pointer lookBB = cge.newBlock("deleted.look")
+        pointer afterBB = cge.newBlock("deleted.known")
+        pointer i1t
+        llvm.int1TypeInContext(cge.getCgm().getCtx(), i1t)
+        pointer yes
+        llvm.constInt(i1t, 1, false, yes)
+        pointer lbr
+        llvm.buildCondBr(cge.getBuilder(), yes, lookBB, afterBB, lbr)
+        cge.getCgm().getEffects().look(lbr, cge.getLiveWindow())
+        cge.setTerminated(true)
+        cge.position(lookBB)
+        return afterBB
+    }
+
+    // liveBit — the i1 that is true when the object `obj`, not null, was not deleted: its
+    // table has the magic word (see deletedCheck).
+    public static pointer liveBit(const CodeGenExpr cge, const pointer obj) {
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        CodeGenModule cgm = cge.getCgm()
+        pointer ptrTy = cgm.getTypes().ptrType()
+        pointer i64Ty
+        llvm.int64TypeInContext(cgm.getCtx(), i64Ty)
+        pointer vt
+        llvm.buildLoad2(b, ptrTy, obj, "vt", vt)
+        pointer back3
+        llvm.constInt(i64Ty, 0 - 3, true, back3)
+        List<pointer> idx = new List<pointer>()
+        idx.add(back3)
+        pointer magicSlot
+        cgm.getCg().buildGEP2N(b, ptrTy, vt, idx, "magicslot", magicSlot)
+        delete idx
+        pointer magic
+        llvm.buildLoad2(b, ptrTy, magicSlot, "magic", magic)
+        pointer nul
+        llvm.constPointerNull(ptrTy, nul)
+        pointer live
+        llvm.buildICmp(b, 33, magic, nul, "islive", live)       // 33 = LLVMIntNE
+        return live
     }
 
     // deletedCheck — stop with "error 134: use of a deleted '<Class>'" when the object

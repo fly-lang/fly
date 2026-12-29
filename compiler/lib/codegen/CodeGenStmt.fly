@@ -12,6 +12,7 @@ import fly.compiler.codegen.CodeGenDebug
 import fly.compiler.codegen.CodeGenError
 import fly.compiler.codegen.CodeGenEscape
 import fly.compiler.codegen.CodeGenHold
+import fly.compiler.codegen.CodeGenLoop
 import llvm.api.*
 import fly.data.List
 
@@ -397,7 +398,7 @@ public class CodeGenStmt {
             // most objects are of the class their reference names: its entry by name,
             // where LLVM can inline it, when the table holds it (fly-lang/fly#534). Not
             // of a library's class: its entry is built with its table, there
-            CodeGenClass.guardedCall(cge, cgm.destroyFnTy(), entry, cgm.destroyFn(cls), args, false)
+            CodeGenClass.guardedCall(cge, cgm.destroyFnTy(), entry, cgm.destroyFn(cls), args, false, false)
         } else {
             pointer cv
             cgm.getCg().buildCallN(b, cgm.destroyFnTy(), entry, args, "", cv)
@@ -648,6 +649,63 @@ public class CodeGenStmt {
             s.accept(cge)
             i = i + 1
         }
+
+        // RULE loop-index (CodeGenLoop): when the index checks of the loop can be
+        // made once, here, the loop is generated twice. The first copy runs when
+        // the test holds and leaves those checks out; the second is the loop as
+        // it is written. After them, what both copies know.
+        CodeGenLoop plan = CodeGenLoop.plan(cge, node)
+        if plan == null {
+            CodeGenStmt.loopTurns(cge, node)
+            return
+        }
+        pointer fastBB = cge.newBlock("loopfast")
+        pointer slowBB = cge.newBlock("loopslow")
+        pointer doneBB = cge.newBlock("loopdone")
+        pointer ok = plan.emitTest(cge, slowBB)
+        pointer pbr
+        llvm.buildCondBr(b, ok, fastBB, slowBB, pbr)
+        cge.setTerminated(true)
+        NullFacts facts = cge.getNull()
+        NullState before = facts.save(false)
+
+        cge.position(fastBB)
+        List<SemaArrayAccess> outer = cge.getProvenIndex()
+        cge.setProvenIndex(plan.getProven())
+        // RULE loop-live: what runs in this copy is a window of CodeGenEffects, which says at
+        // the end of the module whether an object can be deleted in it
+        List<SemaExpr> outerLive = cge.getLiveVars()
+        bool outerSelf = cge.isLiveThis()
+        int outerWindow = cge.getLiveWindow()
+        CodeGenEffects effects = cge.getCgm().getEffects()
+        int window = effects.open()
+        cge.setLive(plan.getLives(), plan.isLiveSelf(), window)
+        CodeGenStmt.loopTurns(cge, node)
+        effects.close(window)
+        cge.setLive(outerLive, outerSelf, outerWindow)
+        cge.setProvenIndex(outer)
+        NullState fastEnd = facts.save(cge.isTerminated())
+        cge.br(doneBB)
+
+        cge.position(slowBB)
+        facts.restore(before, null, true)
+        CodeGenStmt.loopTurns(cge, node)
+        NullState slowEnd = facts.save(cge.isTerminated())
+        cge.br(doneBB)
+
+        facts.meet(fastEnd, slowEnd)
+        delete before
+        delete fastEnd
+        delete slowEnd
+        delete plan
+        cge.position(doneBB)
+    }
+
+    // loopTurns — the loop itself, after its first statements: cond → body → post
+    // → cond. Generated twice for a loop whose index checks are made before it.
+    static void loopTurns(const CodeGenExpr cge, const SemaLoopStmt node) {
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
 
         pointer condBB = cge.newBlock("loopcond")
         pointer bodyBB = cge.newBlock("loopbody")

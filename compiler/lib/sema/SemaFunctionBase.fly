@@ -40,6 +40,8 @@ public class SemaFunctionBase : SemaNode {
     // fly-lang/fly#501, set by codegen: a call to it may give back a value that a
     // field, an element or a static field holds (CodeGenEffects).
     bool releasing
+    // fly-lang/fly#544, set by codegen: a call to it may delete an object (CodeGenEffects).
+    bool deleting
     bool returnBuilt     // its one return value is built in the caller's slot (NRVO)
     int startNumber      // its number in CodeGenStatics, 0 none (fly-lang/fly#529)
     // the name in the symbol of a function whose source name is not unique: a
@@ -65,6 +67,7 @@ public class SemaFunctionBase : SemaNode {
         this.returnBuilt = false
         this.failsHere = false
         this.releasing = false
+        this.deleting = false
         this.startNumber = 0
         this.linkName = ""
     }
@@ -124,6 +127,12 @@ public class SemaFunctionBase : SemaNode {
     }
     public void setReleasing(const bool v) {
         this.releasing = v
+    }
+    public bool isDeleting() {
+        return this.deleting
+    }
+    public void setDeleting(const bool v) {
+        this.deleting = v
     }
     // getNeeds — the features of the processor its `inline` body needs, `avx,fma`, as its
     // header says or as CodeGenModule.spreadFeatures found (fly-lang/fly#608).

@@ -69,6 +69,7 @@ public class CodeGenModule {
     static bool jumpsKept = false   // LLVM was told to keep the jumps off the boundaries (fly-lang/fly#607)
     pointer keptAttr       // `captures(none)`: the function keeps no copy of the address (ownSlots)
     pointer noaliasAttr    // of the slots a caller makes for one call (ownSlots); null until first use
+    pointer nonnullAttr    // `nonnull`: a slot the caller always makes (readableSlots); null until first use
     pointer coldAttr       // the two attributes of a call made only when something failed
     pointer freeAttr       // (markCold); null until first use
     pointer trapAtFn       // `@__fly_trap_at`, the trap with a position; null until first use
@@ -1450,6 +1451,30 @@ public class CodeGenModule {
         int k = 0
         while k < this.groupSize(g) {
             if CodeGenEffects.mayRelease(this.groupFn(g, k)) {
+                return true
+            }
+            k = k + 1
+        }
+        return false
+    }
+
+    // groupDeletes — can a call that reaches one of group `g` delete an object
+    // (CodeGenEffects.mayDelete)? As groupReleases.
+    public bool groupDeletes(const int g) {
+        if g < 0 {
+            int s = 0 - 2 - g
+            int i = 0
+            while i < this.valFns.size() {
+                if this.valShape.get(i) == s && CodeGenEffects.mayDelete(this.valFns.get(i)) {
+                    return true
+                }
+                i = i + 1
+            }
+            return false
+        }
+        int k = 0
+        while k < this.groupSize(g) {
+            if CodeGenEffects.mayDelete(this.groupFn(g, k)) {
                 return true
             }
             k = k + 1
@@ -3478,6 +3503,7 @@ public class CodeGenModule {
         llvm.addFunction(this.module, name, fnTy, f)
         fn.setLlvmFn(f)
         this.ownSlots(f, params, 1)
+        this.readableSlots(f, params, 1)
         delete ptypes
     }
 
@@ -3508,6 +3534,105 @@ public class CodeGenModule {
             }
             i = i + 1
         }
+    }
+
+    // readableSlots — tell LLVM which pointers of the function `f` always lead to memory it may
+    // read: the slot of a `const` value and the slot of what the function returns are made by the
+    // caller for the call (ownSlot), never null, as large as the value and aligned as a variable
+    // of its type (`nonnull`, `dereferenceable(n)`, `align`). LLVM may then read such a slot before
+    // a check that could leave the function: the address of an array a loop subscripts is read
+    // once, before the loop, where it was read again at every turn, under the index check
+    // (fly-lang/fly#544). No check is left out.
+    // Not an object (it may be null, or deleted), not a struct (its size is not asked here), not a
+    // variable given to a parameter that is not `const`. Not for the methods of a suite: the test
+    // runner calls them with null for every parameter (emitSuiteMethodCall).
+    public void readableSlots(const pointer f, const List<SemaParam> params, const int first) {
+        LLVM llvm = this.cg.getLLVM()
+        if this.nonnullAttr == 0 {
+            pointer made
+            llvm.createEnumAttr(this.ctx, "nonnull", made)
+            this.nonnullAttr = made
+        }
+        int i = 0
+        for p in params {
+            long n = 0
+            if CodeGenModule.ownSlot(p) {
+                n = this.slotBytes(p)
+            }
+            if n > 0 {
+                pointer sized
+                llvm.createNumberAttr(this.ctx, "dereferenceable", n, sized)
+                llvm.addParamAttr(f, first + i, this.nonnullAttr)
+                llvm.addParamAttr(f, first + i, sized)
+                // a slot is a variable of its type: aligned as its largest part, a word at most.
+                // Without it LLVM may not move a read: it could not say the read is aligned
+                long word = this.types.pointerWidth() / 8
+                long a = n
+                if a > word || p.getType().isString() {
+                    a = word
+                }
+                pointer aligned
+                llvm.createNumberAttr(this.ctx, "align", a, aligned)
+                llvm.addParamAttr(f, first + i, aligned)
+            }
+            i = i + 1
+        }
+    }
+
+    // slotBytes — how many bytes the slot of parameter `p` holds for sure: the value itself for
+    // a number, a bool, an enum, a string ({address, i32}: 12), an array ({address, length}) and
+    // a function value ({code, environment}); the address of the object or of the struct for
+    // what a function returns. 0 when it is not known here.
+    long slotBytes(const SemaParam p) {
+        SemaType t = p.getType()
+        if t == null {
+            return 0
+        }
+        long word = this.types.pointerWidth() / 8
+        if t.asClass() != null {
+            if p.isSynthetic() {
+                return word
+            }
+            return 0
+        }
+        if t.isBool() {
+            return 1
+        }
+        if t.isInteger() {
+            if str.equals(t.getName(), "pointer") {
+                return word
+            }
+            int rank = t.getRank()
+            if rank <= 8 {
+                return 1
+            }
+            if rank <= 16 {
+                return 2
+            }
+            if rank <= 32 {
+                return 4
+            }
+            return 8
+        }
+        if t.isFloat() {
+            if t.getRank() <= 320 {
+                return 4
+            }
+            return 8
+        }
+        if t.getKind() == SemaKind.TYPE_ENUM {
+            return 4
+        }
+        if t.isString() {
+            return word + 4
+        }
+        if t.isArray() {
+            return word + 8
+        }
+        if t.isFunction() {
+            return word + word
+        }
+        return 0
     }
 
     // ownSlot — is the slot of parameter `p` made by the caller for the call alone.
@@ -3723,6 +3848,8 @@ public class CodeGenModule {
         fTys.add(ptrTy)
         List<pointer> fArgs = new List<pointer>()
         if wipes {
+            // the objects of the call are deleted when it ends (CodeGenEffects)
+            this.getEffects().ends(fn)
             llvm.buildAlloca(b, frameTy, "wipe.frame", frame)
             llvm.setAlignment(frame, 16)
             fArgs.add(frame)

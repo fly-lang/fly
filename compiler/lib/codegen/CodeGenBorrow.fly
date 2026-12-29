@@ -263,7 +263,7 @@ public class CodeGenBorrow : SemaVisitor {
                 }
             }
         }
-        cge.getCgm().getEffects().touch(fn)
+        cge.getCgm().getEffects().wrote(fn)
     }
 
     // ── the walk ──────────────────────────────────────────────────────────────

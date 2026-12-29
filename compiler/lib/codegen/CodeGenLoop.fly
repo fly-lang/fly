@@ -1,0 +1,966 @@
+namespace fly.compiler.codegen
+
+import fly.compiler.sema.*
+import fly.compiler.ast.ASTBinaryKind
+import fly.compiler.ast.ASTUnaryKind
+import fly.compiler.codegen.CodeGenExpr
+import fly.compiler.codegen.CodeGenClass
+import fly.compiler.codegen.CodeGenModule
+import llvm.api.*
+import fly.data.List
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// CodeGenLoop — the index checks of a loop, made once before it (fly-lang/fly#544).
+//
+// RULE loop-index. `xs[i]` is checked at every turn (GUARD index, code 2989:
+// CodeGenArray.elementPtr). An index out of range is a failure that leaves what
+// the turns before it did, so the check cannot move before the loop. The loop is
+// generated twice instead (CodeGenStmt.loopStmt):
+//
+//     if <every index the loop can use is inside its array> {
+//         the loop, without those checks
+//     } else {
+//         the loop as it is written, every check in place
+//     }
+//
+// The test runs once. When it holds no check left out could have failed; when it
+// does not, the second copy runs and fails where and when the loop always did.
+// The program cannot tell the two apart.
+//
+// What is proven, for a loop `while low < high` (or `<=`, `>`, `>=`; a `for` is
+// the same loop with its last statements apart):
+//   - `low` and `high` are local variables or `const` parameters of type `int`
+//     or `long` (`high` may be a literal): nothing but this function writes them;
+//   - `low` is written in the loop only by statements of the loop's own sequence
+//     that add a literal to it (`low++`, `low += 2`, `low = low + 1`), `high`
+//     only by ones that take a literal away. So `low` never goes under the value
+//     it had before the loop, `high` never over its own: an overflow stops the
+//     program. In place of the literal, a variable of the same kind the loop
+//     never writes (`low = low + step`): the test then asks that it is not
+//     negative;
+//   - before the first of those statements in a turn the condition still
+//     holds: `low0 <= low < high <= high0`.
+// So, with `xs` a local array or a `const` array parameter the loop never
+// writes (its length is then the one read before the loop):
+//   - `xs[low]`  needs `low0 >= 0` and `high0 <= length` (`<` with `<=`);
+//   - `xs[high]` needs `low0 >= 0` and `high0 < length`;
+//   - `xs[k]`, `k` a variable the loop never writes, needs `0 <= k < length`,
+//     and holds anywhere in the loop;
+//   - the same with a literal added or taken away (`xs[low + 1]`), for `int`
+//     variables, whose sums cannot overflow the 64 bits the test is made in.
+//
+// RULE loop-live. A call `x.m()` by name looks first whether the object was deleted
+// (GUARD deleted-object: CodeGenClass.deletedCheck, and the comparison of
+// guardedCall where nothing but the stop of a deleted object can be in the table).
+// An object is deleted only by a `delete`, by the end of a `wipe` call or of the
+// loop of a `for … in` that owns it. So the test before the loop also asks, for
+// every `x` the loop calls a method of and never writes — a local variable, a
+// `const` parameter, `this` — that it is not null and was not deleted. In the
+// first copy the looks on those objects are generated under a branch, and
+// CodeGenEffects drops them at the end of the module when nothing that runs in
+// the loop can delete an object: the object found live before the loop is live at
+// every call. Any loop will do, whatever its condition.
+//
+// The loop is left as it is when the optimizer does not run, when the coverage
+// counts its lines, when its condition is tested at the end, when it holds
+// another loop (the code would double at every level), a `handle`, or a
+// function value, and when nothing in it can be proven.
+//
+// As a visitor the class walks the loop once: every write of a variable with
+// its kind and place, every subscript with its place.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// The index checks one loop can leave out, and the test that allows it.
+public class CodeGenLoop : SemaVisitor {
+
+    SemaExpr low                // the smaller side of the condition, a variable
+    SemaExpr high               // the larger side, a variable or a literal
+    bool highVar                // `high` is a variable
+    bool inclusive              // the condition is `low <= high`
+
+    CodeGenModule cgm
+    bool shaped                 // the condition is one the index rule knows: low and high are set
+
+    bool unfit                  // the loop holds what is never generated twice
+    bool probing                // looking at one node only: nothing is walked
+    SemaIntValue lit            // the literal a probe found
+    bool body                   // the next block is the loop's body
+    bool top                    // the statement visited is one of the loop's own sequence
+    int seq                     // its place in that sequence: body first, then the last statements
+
+    List<SemaExpr> wVar         // every variable written,
+    List<int> wHow              // how (1 a literal added, 2 taken away, 3 anything else)
+    List<int> wAt               // by which statement of the sequence,
+    List<SemaExpr> wBy          // and the variable added or taken away, or null
+    List<SemaArrayAccess> reads // every subscript,
+    List<int> readAt            // and in which statement of the sequence
+
+    List<SemaExpr> recv         // the variables the loop calls a method of,
+    SemaExpr self               // and `this`, when it calls one of its own
+    List<SemaExpr> lives        // those of them found live by the test, when the loop never writes them
+    bool liveSelf               // and `this` among them
+
+    List<SemaArrayAccess> proven    // the subscripts whose check is left out,
+    List<SemaExpr> pVar             // the variable of each index,
+    List<SemaExpr> pOff             // the literal beside it, or null,
+    List<int> pNeg                  // 1 when that literal is taken away,
+    List<int> pKind                 // and what the test must hold: 1 `low`, 2 `high`, 3 never written
+    List<SemaExpr> amounts          // the variables `low` and `high` are stepped by: not negative
+
+    public CodeGenLoop(const SemaExpr low, const SemaExpr high, const bool highVar, const bool inclusive) {
+        this.low = low
+        this.high = high
+        this.highVar = highVar
+        this.inclusive = inclusive
+        this.cgm = null
+        this.shaped = low != null
+        this.recv = new List<SemaExpr>()
+        this.self = null
+        this.lives = new List<SemaExpr>()
+        this.liveSelf = false
+        this.unfit = false
+        this.probing = false
+        this.lit = null
+        this.body = false
+        this.top = false
+        this.seq = 0
+        this.wVar = new List<SemaExpr>()
+        this.wHow = new List<int>()
+        this.wAt = new List<int>()
+        this.wBy = new List<SemaExpr>()
+        this.reads = new List<SemaArrayAccess>()
+        this.readAt = new List<int>()
+        this.proven = new List<SemaArrayAccess>()
+        this.pVar = new List<SemaExpr>()
+        this.pOff = new List<SemaExpr>()
+        this.pNeg = new List<int>()
+        this.pKind = new List<int>()
+        this.amounts = new List<SemaExpr>()
+    }
+
+    delete() {
+        delete this.recv
+        delete this.lives
+        delete this.wVar
+        delete this.wHow
+        delete this.wAt
+        delete this.wBy
+        delete this.reads
+        delete this.readAt
+        delete this.proven
+        delete this.pVar
+        delete this.pOff
+        delete this.pNeg
+        delete this.pKind
+        delete this.amounts
+    }
+
+    // ── the questions ─────────────────────────────────────────────────────────
+
+    // plan — the checks the loop `node` can leave out, or null when it stays as it
+    // is (see above). The caller deletes the answer.
+    public static CodeGenLoop plan(const CodeGenExpr cge, const SemaLoopStmt node) {
+        CodeGenModule cgm = cge.getCgm()
+        if cgm.optimized() == false || cgm.getCoverage() != null {
+            return null
+        }
+        CodeGenLoop w = CodeGenLoop.shape(node)
+        w.cgm = cgm
+        w.scan(node)
+        if w.unfit == false {
+            w.decide()
+        }
+        if w.unfit || (w.proven.size() == 0 && w.lives.size() == 0 && w.liveSelf == false) {
+            delete w
+            return null
+        }
+        return w
+    }
+
+    // shape — the walker for the loop `node`: with `low` and `high` when its condition is
+    // one the index rule knows, without them for any other loop.
+    static CodeGenLoop shape(const SemaLoopStmt node) {
+        SemaExpr cond = node.getCond()
+        if node.hasVerifyConditionAtEnd() || cond == null {
+            return new CodeGenLoop(null, null, false, false)
+        }
+        SemaBinary cmp = cond.asBinary()
+        if cmp == null {
+            return new CodeGenLoop(null, null, false, false)
+        }
+        ASTBinaryKind k = cmp.getAST().getBinaryKind()
+        SemaExpr lo = cmp.getLeft()
+        SemaExpr hi = cmp.getRight()
+        bool incl = false
+        if k == ASTBinaryKind.OP_BINARY_COMPARE_LTE {
+            incl = true
+        } elsif k == ASTBinaryKind.OP_BINARY_COMPARE_GT {
+            lo = cmp.getRight()
+            hi = cmp.getLeft()
+        } elsif k == ASTBinaryKind.OP_BINARY_COMPARE_GTE {
+            lo = cmp.getRight()
+            hi = cmp.getLeft()
+            incl = true
+        } elsif k != ASTBinaryKind.OP_BINARY_COMPARE_LT {
+            return new CodeGenLoop(null, null, false, false)
+        }
+        if CodeGenLoop.local(lo) == false || lo == hi {
+            return new CodeGenLoop(null, null, false, false)
+        }
+        int bits = CodeGenLoop.width(lo.getType())
+        if bits == 0 || CodeGenLoop.width(hi.getType()) != bits {
+            return new CodeGenLoop(null, null, false, false)
+        }
+        bool hiVar = CodeGenLoop.local(hi)
+        CodeGenLoop w = new CodeGenLoop(lo, hi, hiVar, incl)
+        if hiVar == false && w.literal(hi) == null {
+            delete w
+            return new CodeGenLoop(null, null, false, false)
+        }
+        return w
+    }
+
+    // getLives — the variables whose object the test finds live; isLiveSelf: `this` too.
+    public List<SemaExpr> getLives() {
+        return this.lives
+    }
+    public bool isLiveSelf() {
+        return this.liveSelf
+    }
+
+    // getProven — the subscripts whose check the first copy of the loop leaves out.
+    public List<SemaArrayAccess> getProven() {
+        return this.proven
+    }
+
+    // local — a variable nothing but this function writes: a local variable, or a
+    // `const` parameter, whose value the caller keeps for the whole call. Not a
+    // parameter that is not `const`: its place is the caller's, and another
+    // parameter may be the same place.
+    static bool local(const SemaExpr e) {
+        if e == null {
+            return false
+        }
+        if e.isStaticStorage() {
+            return false
+        }
+        SemaKind k = e.getKind()
+        if k == SemaKind.LOCAL_VAR {
+            return true
+        }
+        return k == SemaKind.PARAM_VAR && e.isConstVar()
+    }
+
+    // width — 32 for `int`, 64 for `long`, 0 for every other type: the two the
+    // rule knows, both signed, as the index check is.
+    static int width(const SemaType t) {
+        if t == null {
+            return 0
+        }
+        if t.isEquals(SemaBuiltin.getIntType()) {
+            return 32
+        }
+        if t.isEquals(SemaBuiltin.getLongType()) {
+            return 64
+        }
+        return 0
+    }
+
+    // literal — `e` as an integer literal, or null.
+    SemaIntValue literal(const SemaExpr e) {
+        if e == null {
+            return null
+        }
+        if e.getKind() != SemaKind.VALUE {
+            return null
+        }
+        this.lit = null
+        this.probing = true
+        e.accept(this)
+        this.probing = false
+        return this.lit
+    }
+
+    // amount — is `e` a literal that is not negative: what a step adds or takes away.
+    bool amount(const SemaExpr e) {
+        SemaIntValue v = this.literal(e)
+        if v == null {
+            return false
+        }
+        return str.startsWith(v.getValue(), "-") == false
+    }
+
+    // ── what the loop does ────────────────────────────────────────────────────
+
+    // scan — walks the loop: the statements of the body, then the last statements
+    // of a `for`, each with its place in the sequence.
+    void scan(const SemaLoopStmt node) {
+        this.seq = 0
+        SemaStmt b = node.getBody()
+        if b != null {
+            this.body = true
+            b.accept(this)
+            this.body = false
+        }
+        List<SemaStmt> post = node.getPost()
+        int i = 0
+        while i < post.size() {
+            this.own(post.get(i))
+            i = i + 1
+        }
+    }
+
+    // own — one statement of the loop's own sequence.
+    void own(const SemaStmt s) {
+        this.top = true
+        s.accept(this)
+        this.top = false
+        this.seq = this.seq + 1
+    }
+
+    // note — `left` gets another value: the variable it is, or is a member of. An
+    // element written leaves its array the length it had.
+    void note(const SemaExpr left, const int how) {
+        this.noteBy(left, how, null)
+    }
+
+    // noteBy — as `note`, for a step that adds or takes away the variable `by`.
+    void noteBy(const SemaExpr left, const int how, const SemaExpr by) {
+        SemaExpr r = left
+        while r != null && r.getKind() == SemaKind.MEMBER {
+            r = r.getParent()
+        }
+        if r == null {
+            return
+        }
+        if r.isVarExpr() == false {
+            return
+        }
+        this.wVar.add(r)
+        this.wHow.add(how)
+        this.wAt.add(this.seq)
+        this.wBy.add(by)
+    }
+
+    // stepBy — may `e` be what a step adds to `v` or takes away from it: another
+    // variable of this function, of the type of `v`?
+    static bool stepBy(const SemaExpr v, const SemaExpr e) {
+        if CodeGenLoop.local(e) == false || e == v {
+            return false
+        }
+        int bits = CodeGenLoop.width(v.getType())
+        return bits != 0 && CodeGenLoop.width(e.getType()) == bits
+    }
+
+    // step — is the statement `e` of the loop's own sequence a literal added to a
+    // variable or taken away from it? Then it is noted as that, and nothing else
+    // in it needs a look.
+    bool step(const SemaExpr e) {
+        if e == null {
+            return false
+        }
+        SemaUnary u = e.asUnary()
+        if u != null {
+            if CodeGenLoop.local(u.getExpr()) == false {
+                return false
+            }
+            ASTUnaryKind uk = u.getAST().getOpKind()
+            if uk == ASTUnaryKind.OP_UNARY_PRE_INCR || uk == ASTUnaryKind.OP_UNARY_POST_INCR {
+                this.note(u.getExpr(), 1)
+                return true
+            }
+            if uk == ASTUnaryKind.OP_UNARY_PRE_DECR || uk == ASTUnaryKind.OP_UNARY_POST_DECR {
+                this.note(u.getExpr(), 2)
+                return true
+            }
+            return false
+        }
+        SemaBinary b = e.asBinary()
+        if b == null {
+            return false
+        }
+        SemaExpr v = b.getLeft()
+        if CodeGenLoop.local(v) == false {
+            return false
+        }
+        ASTBinaryKind k = b.getAST().getBinaryKind()
+        if k == ASTBinaryKind.OP_BINARY_ASSIGN_ADD || k == ASTBinaryKind.OP_BINARY_ASSIGN_SUB {
+            int dir = 1
+            if k == ASTBinaryKind.OP_BINARY_ASSIGN_SUB {
+                dir = 2
+            }
+            if this.amount(b.getRight()) {
+                this.note(v, dir)
+                return true
+            }
+            if CodeGenLoop.stepBy(v, b.getRight()) {
+                this.noteBy(v, dir, b.getRight())
+                return true
+            }
+            return false
+        }
+        if k != ASTBinaryKind.OP_BINARY_ASSIGN || b.getRight() == null {
+            return false
+        }
+        // `v = v + 1`, `v = v - 1`
+        SemaBinary r = b.getRight().asBinary()
+        if r == null {
+            return false
+        }
+        if r.getLeft() != v {
+            return false
+        }
+        ASTBinaryKind rk = r.getAST().getBinaryKind()
+        int way = 0
+        if rk == ASTBinaryKind.OP_BINARY_ARITH_ADD {
+            way = 1
+        } elsif rk == ASTBinaryKind.OP_BINARY_ARITH_SUB {
+            way = 2
+        }
+        if way == 0 {
+            return false
+        }
+        if this.amount(r.getRight()) {
+            this.note(v, way)
+            return true
+        }
+        if CodeGenLoop.stepBy(v, r.getRight()) {
+            this.noteBy(v, way, r.getRight())
+            return true
+        }
+        return false
+    }
+
+    // steady — is every variable that steps `low` or `high` never written in the
+    // loop? They are kept in `amounts`, for the test.
+    bool steady() {
+        int i = 0
+        while i < this.wVar.size() {
+            SemaExpr v = this.wVar.get(i)
+            SemaExpr by = this.wBy.get(i)
+            i = i + 1
+            if by == null {
+                continue
+            }
+            if v != this.low && v != this.high {
+                continue
+            }
+            if this.how(by) != 0 {
+                return false
+            }
+            this.amounts.add(by)
+        }
+        return true
+    }
+
+    // how — the writes of `v` in the loop: 0 none, 1 every one adds a literal,
+    // 2 every one takes a literal away, 3 anything else.
+    int how(const SemaExpr v) {
+        int r = 0
+        int i = 0
+        while i < this.wVar.size() {
+            if this.wVar.get(i) == v {
+                int h = this.wHow.get(i)
+                if r == 0 {
+                    r = h
+                } elsif r != h {
+                    r = 3
+                }
+            }
+            i = i + 1
+        }
+        return r
+    }
+
+    // firstWrite — the first statement of the sequence that writes `low` or `high`;
+    // past the last one when none does.
+    int firstWrite() {
+        int first = this.seq
+        int i = 0
+        while i < this.wVar.size() {
+            SemaExpr v = this.wVar.get(i)
+            if (v == this.low || v == this.high) && this.wAt.get(i) < first {
+                first = this.wAt.get(i)
+            }
+            i = i + 1
+        }
+        return first
+    }
+
+    // decide — which subscripts the test proves inside their array (see the rule
+    // at the top of the file).
+    void decide() {
+        this.decideLive()
+        if this.shaped == false {
+            return
+        }
+        int lowHow = this.how(this.low)
+        int highHow = 0
+        if this.highVar {
+            highHow = this.how(this.high)
+        }
+        bool ranged = (lowHow == 0 || lowHow == 1) && (highHow == 0 || highHow == 2)
+        if ranged && this.steady() == false {
+            ranged = false
+        }
+        bool moved = false
+        int first = this.firstWrite()
+        int i = 0
+        while i < this.reads.size() {
+            SemaArrayAccess r = this.reads.get(i)
+            int at = this.readAt.get(i)
+            i = i + 1
+            SemaExpr base = r.getBase()
+            if CodeGenLoop.local(base) == false || base.getType() == null {
+                continue
+            }
+            if base.getType().isArray() == false || this.how(base) != 0 {
+                continue
+            }
+            SemaExpr v = r.getIndex()
+            SemaExpr off = null
+            int neg = 0
+            if CodeGenLoop.local(v) == false {
+                // `low + 1`, `low - 1`: only where the sum fits the 64 bits of the test
+                if v == null {
+                    continue
+                }
+                SemaBinary b = v.asBinary()
+                if b == null {
+                    continue
+                }
+                ASTBinaryKind k = b.getAST().getBinaryKind()
+                if k == ASTBinaryKind.OP_BINARY_ARITH_SUB {
+                    neg = 1
+                } elsif k != ASTBinaryKind.OP_BINARY_ARITH_ADD {
+                    continue
+                }
+                v = b.getLeft()
+                off = b.getRight()
+                if CodeGenLoop.local(v) == false || this.literal(off) == null {
+                    continue
+                }
+                if CodeGenLoop.width(v.getType()) != 32 || CodeGenLoop.width(off.getType()) != 32 {
+                    continue
+                }
+            }
+            if CodeGenLoop.width(v.getType()) == 0 {
+                continue
+            }
+            int kind = 0
+            if this.how(v) == 0 {
+                kind = 3
+            } elsif ranged && at < first && v == this.low {
+                kind = 1
+            } elsif ranged && at < first && this.highVar && v == this.high {
+                kind = 2
+            }
+            if kind == 0 {
+                continue
+            }
+            if kind != 3 {
+                moved = true
+            }
+            this.proven.add(r)
+            this.pVar.add(v)
+            this.pOff.add(off)
+            this.pNeg.add(neg)
+            this.pKind.add(kind)
+        }
+        // nothing leans on the steps: their amounts are not asked about
+        if moved == false {
+            this.amounts.clear()
+        }
+    }
+
+    // object — is `t` the type of an object: a class, not a struct nor an interface.
+    static bool object(const SemaType t) {
+        if t == null {
+            return false
+        }
+        SemaClassType c = t.asClass()
+        return c != null && c.getClassKind() == SemaClassKind.CLASS
+    }
+
+    // decideLive — which receivers the test can find live once for the whole loop: the
+    // ones the loop never writes (see RULE loop-live at the top of the file).
+    void decideLive() {
+        this.liveSelf = this.self != null && CodeGenLoop.object(this.self.getType())
+        int i = 0
+        while i < this.recv.size() {
+            SemaExpr x = this.recv.get(i)
+            i = i + 1
+            if this.how(x) != 0 || CodeGenLoop.object(x.getType()) == false {
+                continue
+            }
+            bool have = false
+            int j = 0
+            while j < this.lives.size() {
+                if this.lives.get(j) == x {
+                    have = true
+                }
+                j = j + 1
+            }
+            if have == false {
+                this.lives.add(x)
+            }
+        }
+    }
+
+    // ── the test ──────────────────────────────────────────────────────────────
+
+    // wide — the value of the variable or literal `e`, as 64 bits.
+    static pointer wide(const CodeGenExpr cge, const SemaExpr e) {
+        pointer v = cge.gen(e)
+        return cge.coerce(v, e.getType(), SemaBuiltin.getLongType())
+    }
+
+    // emitTest — the i1 that is true when no check left out can fail (see the rule
+    // at the top of the file). It reads variables, lengths and the tables of objects that
+    // are not null: it cannot fail. A null object leaves for `slow`, the loop as written.
+    public pointer emitTest(const CodeGenExpr cge, const pointer slow) {
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        pointer ctx = cge.getCgm().getCtx()
+        pointer i64t
+        llvm.int64TypeInContext(ctx, i64t)
+        pointer i1t
+        llvm.int1TypeInContext(ctx, i1t)
+        pointer zero
+        llvm.constInt(i64t, 0, true, zero)
+        pointer ok
+        llvm.constInt(i1t, 1, false, ok)
+
+        pointer low0 = 0
+        pointer high0 = 0
+        if this.shaped {
+            low0 = CodeGenLoop.wide(cge, this.low)
+            high0 = CodeGenLoop.wide(cge, this.high)
+        }
+        // a step by a variable goes the way the rule says only when it is not negative
+        int a = 0
+        while a < this.amounts.size() {
+            pointer by = CodeGenLoop.wide(cge, this.amounts.get(a))
+            pointer byOk
+            llvm.buildICmp(b, 39, by, zero, "loop.step", byOk)             // 39 = LLVMIntSGE
+            llvm.buildAnd(b, ok, byOk, "loop.ok", ok)
+            a = a + 1
+        }
+        int i = 0
+        while i < this.proven.size() {
+            SemaExpr base = this.proven.get(i).getBase()
+            pointer slot = cge.genAddr(base)
+            pointer lenP
+            llvm.buildStructGEP2(b, cge.lowerType(base.getType()), slot, 1, "loop.len.p", lenP)
+            pointer len
+            llvm.buildLoad2(b, i64t, lenP, "loop.len", len)
+
+            // what the index is at least, and what it is under (or at most)
+            int kind = this.pKind.get(i)
+            pointer least = low0
+            pointer most = high0
+            bool under = true
+            if kind == 1 {
+                under = this.inclusive
+            } elsif kind == 3 {
+                least = CodeGenLoop.wide(cge, this.pVar.get(i))
+                most = least
+            }
+            SemaExpr off = this.pOff.get(i)
+            if off != null {
+                pointer c = CodeGenLoop.wide(cge, off)
+                if this.pNeg.get(i) == 1 {
+                    llvm.buildSub(b, least, c, "loop.least", least)
+                    llvm.buildSub(b, most, c, "loop.most", most)
+                } else {
+                    llvm.buildAdd(b, least, c, "loop.least", least)
+                    llvm.buildAdd(b, most, c, "loop.most", most)
+                }
+            }
+            pointer lowOk
+            llvm.buildICmp(b, 39, least, zero, "loop.low", lowOk)          // 39 = LLVMIntSGE
+            pointer highOk
+            if under {
+                llvm.buildICmp(b, 40, most, len, "loop.high", highOk)      // 40 = LLVMIntSLT
+            } else {
+                llvm.buildICmp(b, 41, most, len, "loop.high", highOk)      // 41 = LLVMIntSLE
+            }
+            llvm.buildAnd(b, ok, lowOk, "loop.ok", ok)
+            llvm.buildAnd(b, ok, highOk, "loop.ok", ok)
+            i = i + 1
+        }
+        // RULE loop-live: every object is there and was not deleted
+        if this.liveSelf {
+            pointer selfLive = CodeGenClass.liveBit(cge, cge.gen(this.self))
+            llvm.buildAnd(b, ok, selfLive, "loop.ok", ok)
+        }
+        pointer ptrTy = cge.ptrType()
+        pointer nul
+        llvm.constPointerNull(ptrTy, nul)
+        int v = 0
+        while v < this.lives.size() {
+            pointer obj = cge.gen(this.lives.get(v))
+            pointer none
+            llvm.buildICmp(b, 32, obj, nul, "loop.none", none)             // 32 = LLVMIntEQ
+            pointer thereBB = cge.newBlock("loop.there")
+            pointer nbr
+            llvm.buildCondBr(b, none, slow, thereBB, nbr)
+            cge.setTerminated(true)
+            cge.position(thereBB)
+            pointer live = CodeGenClass.liveBit(cge, obj)
+            llvm.buildAnd(b, ok, live, "loop.ok", ok)
+            v = v + 1
+        }
+        return ok
+    }
+
+    // ── the walk ──────────────────────────────────────────────────────────────
+
+    // The expression, when there is one: null is accepted, for the optional parts of a node.
+    void walk(const SemaExpr e) {
+        if e != null && this.probing == false {
+            e.accept(this)
+        }
+    }
+    // The statement, when there is one: null is accepted, as in `walk`.
+    void walkStmt(const SemaStmt s) {
+        if s != null {
+            s.accept(this)
+        }
+    }
+    // Every statement of the list, which may be null.
+    void walkStmts(const List<SemaStmt> l) {
+        if l == null {
+            return
+        }
+        int i = 0
+        while i < l.size() {
+            this.walkStmt(l.get(i))
+            i = i + 1
+        }
+    }
+    // Every expression of the list, which may be null.
+    void walkExprs(const List<SemaExpr> l) {
+        if l == null {
+            return
+        }
+        int i = 0
+        while i < l.size() {
+            this.walk(l.get(i))
+            i = i + 1
+        }
+    }
+    // The condition and the body of each `elsif` or `case`; the list may be null.
+    void walkRules(const List<SemaRuleStmt> l) {
+        if l == null {
+            return
+        }
+        int i = 0
+        while i < l.size() {
+            SemaRuleStmt r = l.get(i)
+            this.walk(r.getExpr())
+            this.walkStmt(r.getStmt())
+            i = i + 1
+        }
+    }
+
+    // ── statements ────────────────────────────────────────────────────────────
+
+    // The body of the loop gives the statements of the sequence; any other block is inside one.
+    public void visit(const SemaBlockStmt node) {
+        this.top = false
+        if this.body == false {
+            this.walkStmts(node.getContent())
+            return
+        }
+        this.body = false
+        List<SemaStmt> l = node.getContent()
+        int i = 0
+        while i < l.size() {
+            this.own(l.get(i))
+            i = i + 1
+        }
+    }
+    // A declaration in the loop writes its variable at every turn.
+    public void visit(const SemaDeclStmt node) {
+        this.top = false
+        this.note(node.getVar(), 3)
+        this.walk(node.getExpr())
+    }
+    public void visit(const SemaExprStmt node) {
+        bool own = this.top
+        this.top = false
+        if own && this.step(node.getExpr()) {
+            return
+        }
+        this.walk(node.getExpr())
+    }
+    public void visit(const SemaReturnStmt node) {
+        this.top = false
+        this.walk(node.getExpr())
+    }
+    // The condition and every branch: which one runs is not known here.
+    public void visit(const SemaIfStmt node) {
+        this.top = false
+        this.walk(node.getCond())
+        this.walkStmt(node.getThen())
+        this.walkRules(node.getElsif())
+        this.walkStmt(node.getElse())
+    }
+    public void visit(const SemaSwitchStmt node) {
+        this.top = false
+        this.walk(node.getExpr())
+        this.walkRules(node.getCases())
+        this.walkStmt(node.getDefault())
+    }
+    // A loop in the loop: left as it is.
+    public void visit(const SemaLoopStmt node) {
+        this.unfit = true
+    }
+    public void visit(const SemaLoopInStmt node) {
+        this.unfit = true
+    }
+    public void visit(const SemaBreakStmt node) { }
+    public void visit(const SemaContinueStmt node) { }
+    public void visit(const SemaFailStmt node) {
+        this.top = false
+        this.walk(node.getFirst())
+        this.walk(node.getSecond())
+    }
+    public void visit(const SemaHandleStmt node) {
+        this.unfit = true
+    }
+    public void visit(const SemaDeleteStmt node) {
+        this.top = false
+        this.note(node.getExpr(), 3)
+        this.walk(node.getExpr())
+    }
+    public void visit(const SemaCaseStmt node) {
+        this.unfit = true
+    }
+    public void visit(const SemaTestStmt node) {
+        this.unfit = true
+    }
+
+    // ── expressions ───────────────────────────────────────────────────────────
+
+    // A call writes the variables given to a parameter that is not `const`, and those that
+    // receive its results; a call through a value may write every argument.
+    public void visit(const SemaCall node) {
+        // the receiver of a method call: an object the test may find live
+        SemaExpr on = node.getParent()
+        if on != null && node.getCallee() == null && CodeGenClass.looksAtDeleted(this.cgm, node) {
+            if on.getKind() == SemaKind.INSTANCE_VAR {
+                if this.self == null {
+                    this.self = on
+                }
+            } elsif CodeGenLoop.local(on) {
+                this.recv.add(on)
+            }
+        }
+        this.walk(node.getCallee())
+        this.walk(node.getParent())
+        List<SemaExpr> args = node.getArgs()
+        List<SemaParam> ps = null
+        SemaFunctionBase fn = node.getFunction()
+        if fn != null {
+            ps = fn.getParams()
+        }
+        int i = 0
+        while i < args.size() {
+            SemaExpr a = args.get(i)
+            bool lent = false
+            if ps != null && i < ps.size() {
+                SemaParam p = ps.get(i)
+                lent = p.isConstant()
+            }
+            if lent == false {
+                this.note(a, 3)
+            }
+            this.walk(a)
+            i = i + 1
+        }
+        this.note(node.getOutVar(), 3)
+        List<SemaLocalVar> outs = node.getOutVars()
+        if outs == null {
+            return
+        }
+        int j = 0
+        while j < outs.size() {
+            this.note(outs.get(j), 3)
+            j = j + 1
+        }
+    }
+    // An assignment, plain or compound, writes its left side.
+    public void visit(const SemaBinary node) {
+        if node.getAST().getBinaryKind() >= ASTBinaryKind.OP_BINARY_ASSIGN {
+            this.note(node.getLeft(), 3)
+        }
+        this.walk(node.getLeft())
+        this.walk(node.getRight())
+    }
+    // `++` and `--` inside an expression write their operand.
+    public void visit(const SemaUnary node) {
+        ASTUnaryKind k = node.getAST().getOpKind()
+        if k != ASTUnaryKind.OP_UNARY_NOT_LOG && k != ASTUnaryKind.OP_UNARY_NEG {
+            this.note(node.getExpr(), 3)
+        }
+        this.walk(node.getExpr())
+    }
+    public void visit(const SemaTernary node) {
+        this.walk(node.getCond())
+        this.walk(node.getTrueExpr())
+        this.walk(node.getFalseExpr())
+    }
+    public void visit(const SemaMember node) {
+        this.walk(node.getRef())
+        this.walk(node.getParent())
+    }
+    public void visit(const SemaCast node) {
+        this.walk(node.getExpr())
+    }
+    public void visit(const SemaEnumEntry node) { }
+    public void visit(const SemaEnumAccessor node) { }
+
+    // values
+    public void visit(const SemaBoolValue node) { }
+    public void visit(const SemaIntValue node) {
+        this.lit = node
+    }
+    public void visit(const SemaFloatValue node) { }
+    public void visit(const SemaStringValue node) { }
+    public void visit(const SemaArrayValue node) {
+        this.walkExprs(node.getValues())
+    }
+    public void visit(const SemaStructValue node) {
+        this.walkExprs(node.getExprs())
+    }
+    public void visit(const SemaNullValue node) { }
+
+    // variable references
+    public void visit(const SemaLocalVar node) { }
+    public void visit(const SemaParam node) { }
+    public void visit(const SemaClassInstance node) { }
+    public void visit(const SemaClassAttribute node) { }
+    public void visit(const SemaError node) { }
+
+    // A subscript: its check is the one the rule is about.
+    public void visit(const SemaArrayAccess node) {
+        this.reads.add(node)
+        this.readAt.add(this.seq)
+        this.walk(node.getBase())
+        this.walk(node.getIndex())
+    }
+    public void visit(const SemaValueOp node) {
+        this.walk(node.getReceiver())
+        this.walk(node.getArg())
+    }
+    // A function value made in the loop: left as it is.
+    public void visit(const SemaFuncRef node) {
+        this.unfit = true
+    }
+    public void visit(const SemaInterp node) {
+        this.walkExprs(node.getExprs())
+    }
+}

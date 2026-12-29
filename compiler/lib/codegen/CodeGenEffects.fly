@@ -27,6 +27,14 @@ import fly.str
 // fixpoint, so a recursion that gives nothing back is known for what it is). One
 // of a library says so in its header: `keeps` after the parameters is a function
 // that gives nothing back; without the word it may.
+//
+// The same edges say which code can DELETE AN OBJECT (fly-lang/fly#544): a
+// `delete`, the end of a `wipe` call, the iterator of a `for … in` at the end of
+// its loop, code of which nothing is known, and every function of a library. An
+// assignment gives a value back and deletes nothing. A loop in which nothing can
+// delete leaves out the look at a deleted object (GUARD deleted-object) for the
+// objects it found live before its first turn (RULE loop-live, CodeGenLoop): those
+// looks are generated under a branch too, dropped by settle().
 // ─────────────────────────────────────────────────────────────────────────────
 
 // One per module: it grows while the bodies are emitted, and `settle` reads it once, at the end.
@@ -36,12 +44,17 @@ public class CodeGenEffects {
     List<SemaFunctionBase> callers      // null: code outside every function
     List<SemaFunctionBase> callees      // null: the group says
     List<int> groups                    // CodeGenModule.addGroup, -2 - a shape, -1 unknown: it may
+    List<int> kinds                     // 0 as the callee or the group says; 1 an object is deleted and
+                                        // nothing is given back; 2 a value is given back, nothing deleted
     // the windows: the edges [from, to)
     List<int> from
     List<int> to
     // the branches around the retains and the releases, and their windows
     List<pointer> branches
     List<int> windows
+    // the branches around the looks at a deleted object, and their windows
+    List<pointer> looks
+    List<int> lookWindows
 
     public CodeGenEffects() {
         this.callers = new List<SemaFunctionBase>()
@@ -51,6 +64,9 @@ public class CodeGenEffects {
         this.to = new List<int>()
         this.branches = new List<pointer>()
         this.windows = new List<int>()
+        this.kinds = new List<int>()
+        this.looks = new List<pointer>()
+        this.lookWindows = new List<int>()
     }
 
     delete() {
@@ -61,6 +77,9 @@ public class CodeGenEffects {
         delete this.to
         delete this.branches
         delete this.windows
+        delete this.kinds
+        delete this.looks
+        delete this.lookWindows
     }
 
     // call — `caller` calls `callee`, or, when it is null, one of the group `g`
@@ -69,6 +88,70 @@ public class CodeGenEffects {
         this.callers.add(caller)
         this.callees.add(callee)
         this.groups.add(g)
+        this.kinds.add(0)
+    }
+
+    // ends — `caller` deletes an object here, and gives back nothing that was lent: the
+    // iterator of a `for … in` at the end of its loop, the objects of a `wipe` call.
+    public void ends(const SemaFunctionBase caller) {
+        this.call(caller, null, 0 - 1)
+        this.kinds.set((int)this.kinds.size() - 1, 1)
+    }
+
+    // wrote — `caller` assigns a field, an element or a static field: the value it held is
+    // given back, and no object is deleted.
+    public void wrote(const SemaFunctionBase caller) {
+        this.call(caller, null, 0 - 1)
+        this.kinds.set((int)this.kinds.size() - 1, 2)
+    }
+
+    // look — the branch `br` around a look at a deleted object is needed only if the
+    // window `w` may delete an object.
+    public void look(const pointer br, const int w) {
+        this.looks.add(br)
+        this.lookWindows.add(w)
+    }
+
+    // mayDelete — can a call to `fn` delete an object? As found so far for a function
+    // defined here; one of a library may (its header does not say).
+    public static bool mayDelete(const SemaFunctionBase fn) {
+        if fn.isBodyEmitted() {
+            return fn.isDeleting()
+        }
+        return true
+    }
+
+    // Whether the edge number `i` may delete an object, as found so far.
+    bool edgeDeletes(const CodeGenModule cgm, const pointer i) {
+        int kind = this.kinds.get(i)
+        if kind == 1 {
+            return true
+        }
+        if kind == 2 {
+            return false
+        }
+        SemaFunctionBase fn = this.callees.get(i)
+        if fn != null {
+            return CodeGenEffects.mayDelete(fn)
+        }
+        int g = this.groups.get(i)
+        if g == 0 - 1 {
+            return true
+        }
+        return cgm.groupDeletes(g)
+    }
+
+    // Whether one of the edges of the window `w`, which must be closed, may delete an object.
+    bool windowDeletes(const CodeGenModule cgm, const int w) {
+        pointer i = this.from.get(w)
+        pointer end = this.to.get(w)
+        while i < end {
+            if this.edgeDeletes(cgm, i) {
+                return true
+            }
+            i = i + 1
+        }
+        return false
     }
 
     // touch — `caller` may give back a value held by a field, an element or a static
@@ -121,6 +204,10 @@ public class CodeGenEffects {
     // Whether the edge number `i` may give a value back, as found so far. Nothing is known of
     // group -1, so it may.
     bool edge(const CodeGenModule cgm, const pointer i) {
+        int kind = this.kinds.get(i)
+        if kind == 1 {
+            return false
+        }
         SemaFunctionBase fn = this.callees.get(i)
         if fn != null {
             return CodeGenEffects.mayRelease(fn)
@@ -161,11 +248,32 @@ public class CodeGenEffects {
                 i = i + 1
             }
         }
+        // the same for the functions that may delete an object
+        changed = true
+        while changed {
+            changed = false
+            pointer d = 0
+            while d < this.callers.size() {
+                SemaFunctionBase fn = this.callers.get(d)
+                if fn != null && fn.isDeleting() == false && this.edgeDeletes(cgm, d) {
+                    fn.setDeleting(true)
+                    changed = true
+                }
+                d = d + 1
+            }
+        }
         LLVM llvm = cgm.getCg().getLLVM()
         pointer i1
         llvm.int1TypeInContext(cgm.getCtx(), i1)
         pointer never
         llvm.constInt(i1, 0, false, never)
+        pointer k = 0
+        while k < this.looks.size() {
+            if this.windowDeletes(cgm, this.lookWindows.get(k)) == false {
+                llvm.setCondition(this.looks.get(k), never)
+            }
+            k = k + 1
+        }
         pointer j = 0
         int last = 0 - 1
         bool releases = true
