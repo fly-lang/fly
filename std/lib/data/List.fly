@@ -180,7 +180,7 @@ public class List<T> : Iterable<T> {
     }
 
     // Puts `val` after the last element.
-    public void add(const T val) {
+    public inline void add(const T val) {
         this.room(val)
         fly.llvm.slotPokeT(this.items, this.len * this.stride, val)
         this.len = this.len + 1
@@ -189,7 +189,7 @@ public class List<T> : Iterable<T> {
 
     // The element at `idx`. An index not below `size()` fails with `RuntimeError.INDEX`, as an
     // array index does.
-    public T get(const pointer idx) {
+    public inline T get(const pointer idx) {
         if idx >= this.len {
             fail RuntimeError.INDEX, "index out of range"
         }
@@ -201,7 +201,7 @@ public class List<T> : Iterable<T> {
     // The element at `idx` becomes `val`. An index not below `size()` fails with
     // `RuntimeError.INDEX`. It does not count as a change for a loop that walks the list. An object
     // that was there is not deleted.
-    public void set(const pointer idx, const T val) {
+    public inline void set(const pointer idx, const T val) {
         if idx >= this.len {
             fail RuntimeError.INDEX, "index out of range"
         }
@@ -216,7 +216,7 @@ public class List<T> : Iterable<T> {
     }
 
     // The number of elements.
-    public pointer size() {
+    public inline pointer size() {
         return this.len
     }
 

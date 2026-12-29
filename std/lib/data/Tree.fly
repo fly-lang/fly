@@ -50,7 +50,7 @@ public class Tree<K : Comparable<K>, V> : Iterable<Entry<K, V>> {
     // Gives `key` the value `val`: a new key goes in, the value of a key already there is replaced.
     // Only a new key counts as a change for a loop that walks the tree. An object that is replaced
     // is not deleted.
-    public void put(const K key, const V val) {
+    public inline void put(const K key, const V val) {
         if this.kstride == 0 {
             int ks = 0
             fly.llvm.slotSizeT(key, ks)
@@ -64,7 +64,7 @@ public class Tree<K : Comparable<K>, V> : Iterable<Entry<K, V>> {
 
     // The value of `key`. A key that is not in the tree fails with `DataError.NO_KEY`: use `find`
     // for one that may be missing.
-    public V get(const K key) {
+    public inline V get(const K key) {
         V res
         pointer valOff = this.kstride
         pointer leftOff = this.kstride + this.vstride
@@ -90,7 +90,7 @@ public class Tree<K : Comparable<K>, V> : Iterable<Entry<K, V>> {
     }
 
     // True when `key` is in the tree.
-    public bool has(const K key) {
+    public inline bool has(const K key) {
         pointer leftOff = this.kstride + this.vstride
         pointer rightOff = leftOff + 8
         pointer cur = this.root
@@ -130,7 +130,7 @@ public class Tree<K : Comparable<K>, V> : Iterable<Entry<K, V>> {
     // found, name = names.find(8)         // false, "": not in the tree
     // delete names
     // ```
-    public bool, V find(const K key) {
+    public inline bool, V find(const K key) {
         V res
         pointer valOff = this.kstride
         pointer leftOff = this.kstride + this.vstride
@@ -173,7 +173,7 @@ public class Tree<K : Comparable<K>, V> : Iterable<Entry<K, V>> {
     }
 
     // The number of keys.
-    public pointer size() {
+    public inline pointer size() {
         return this.count
     }
 

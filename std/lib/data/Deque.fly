@@ -162,7 +162,7 @@ public class Deque<T> : Iterable<T> {
     }
 
     // The number of elements.
-    public pointer size() {
+    public inline pointer size() {
         return this.len
     }
 

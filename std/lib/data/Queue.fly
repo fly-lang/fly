@@ -85,7 +85,7 @@ public class Queue<T> : Iterable<T> {
     }
 
     // The number of elements.
-    public pointer size() {
+    public inline pointer size() {
         return this.len
     }
 
