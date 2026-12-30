@@ -2593,6 +2593,10 @@ An array is a **fat pointer**, `{data, size}`, held in the variable's own storag
 
 **Where the buffer comes from.** A buffer of up to 2048 bytes comes from the runtime's own heap, next to the object heap, and a larger one from the system allocator. A program cannot tell the two apart: the count, the checks on an index and the moment the buffer is freed are the same.
 
+**An array that never leaves its function.** The compiler may keep the elements of an array local in the frame of its function instead, as it keeps a struct: an optimized build does it for an array that no one can hold once its block has ended. Every use of its name is then a subscript (`a[i]`), the list of a `for … in`, or an argument to a `const` parameter of a function that uses it in the same ways. A second name, a `return`, a field, a static field, a lambda that captures it, a container, an element of another array, an assignment, a parameter that is not `const`: each of these keeps the array in the heap, and so does every way to another thread, which is one of them. The elements must be numbers, `bool`, enum values or references to objects; and the arrays of one function take about a kilobyte of its frame at most, none in a function that calls itself. An array whose size is known only at run time goes in the frame when it is small, in the heap otherwise.
+
+A program cannot tell where an array is either: the values, the failure of an index out of range (2989) and of a negative size (2992), the order of the releases and the [leak report](#leak-report) are the same. Only the [stack](#stack-size) a call takes differs.
+
 Arrays therefore have **reference semantics**, and this is the one place where Fly deliberately diverges from the rest of the language — a struct copies and a string never changes where another holder sees it, while an array is shared and written through:
 
 ```fly

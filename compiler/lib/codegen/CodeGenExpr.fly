@@ -1304,7 +1304,7 @@ public class CodeGenExpr : SemaVisitor {
                         isArr = vty.isArray()
                     }
                     if isArr {
-                        CodeGenArray.emitRelease(this, v.getLlvmAlloca(), vty.asArray())
+                        CodeGenArray.leaveLocal(this, v, vty.asArray())
                     }
                     // a function value: one reference to its environment (fly-lang/fly#378)
                     if vty != null && vty.isFunction() {
@@ -1314,6 +1314,47 @@ public class CodeGenExpr : SemaVisitor {
             }
         }
     }
+    // ── arrays in the frame (fly-lang/fly#622, CodeGenArray.markFrame) ────────
+
+    // The list of values being generated as the initializer of a local whose array stays in
+    // the frame, and the slot it goes in: CodeGenArray.arrayValue takes the slot for that
+    // list and for no other one inside it.
+    SemaExpr frameLit
+    pointer frameBuf
+    // The function whose arrays are being counted, and the bytes they took in its frame.
+    SemaFunctionBase arrFn
+    long arrBytes
+
+    public void setFrameLit(const SemaExpr e, const pointer buf) {
+        this.frameLit = e
+        this.frameBuf = buf
+    }
+
+    public SemaExpr getFrameLit() {
+        return this.frameLit
+    }
+
+    public pointer getFrameBuf() {
+        return this.frameBuf
+    }
+
+    // frameLeft — the bytes the arrays of `fn` may still take in its frame.
+    public long frameLeft(const SemaFunctionBase fn) {
+        if this.arrFn != fn {
+            return CodeGenArray.frameTotal()
+        }
+        return CodeGenArray.frameTotal() - this.arrBytes
+    }
+
+    // frameTake — `bytes` of the frame of `fn` go to one more array.
+    public void frameTake(const SemaFunctionBase fn, const long bytes) {
+        if this.arrFn != fn {
+            this.arrFn = fn
+            this.arrBytes = 0
+        }
+        this.arrBytes = this.arrBytes + bytes
+    }
+
     // emitIteratorDelete — delete the iterator a `for … in` holds in `v` as the
     // loop's scope is left (fly-lang/fly#394). At the end of the loop it is a
     // `delete`: a destructor that fails is a failure of the loop, whose exit

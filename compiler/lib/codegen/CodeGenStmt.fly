@@ -52,7 +52,13 @@ public class CodeGenStmt {
                 pointer aalloca
                 llvm.buildAlloca(b, ty, "arr", aalloca)
                 SemaExpr ainit = node.getExpr()
+                // an array that never leaves the function gets a slot in its frame
+                // (fly-lang/fly#622); the two branches below fill it
+                CodeGenArray.markFrame(cge, v, vt.asArray(), ainit)
                 if ainit != null {
+                    if v.getArrBuf() != 0 {
+                        cge.setFrameLit(ainit, v.getArrBuf())
+                    }
                     pointer av = CodeGenArray.elementArrayValue(cge, ainit, cge.gen(ainit))
                     // `int[] j = k` binds a SECOND OWNER to one buffer: retain, or
                     // the first scope exit frees it under the other name. This is
@@ -66,7 +72,11 @@ public class CodeGenStmt {
                     v.setLlvmAlloca(aalloca)
                 } else {
                     v.setLlvmAlloca(aalloca)
-                    CodeGenArray.storeDefault(cge, aalloca, vt.asArray())
+                    if v.getArrBuf() != 0 {
+                        CodeGenArray.storeFrame(cge, v, aalloca, vt.asArray())
+                    } else {
+                        CodeGenArray.storeDefault(cge, aalloca, vt.asArray())
+                    }
                 }
                 return
             }

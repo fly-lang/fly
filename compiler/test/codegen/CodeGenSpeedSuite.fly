@@ -446,7 +446,10 @@ suite CodeGenSpeedSuite {
             public class Box \{ int v \}
             void main() \{ Box b = new Box()
                 int[3] xs
-                xs[0] = 1
+                // a second name: the array stays in the heap (one that never leaves its
+                // function is in the frame, CodeGenFrameArraySuite)
+                int[] ys = xs
+                ys[0] = 1
                 delete b
                 fail xs[0]
             \}

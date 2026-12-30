@@ -67,6 +67,7 @@ public class CodeGenModule {
     List<pointer> bodies        // the functions with a body here and, at the same place,
     List<SemaFunctionBase> bodyOf   // those of the source they are of (noteBody)
     static bool jumpsKept = false   // LLVM was told to keep the jumps off the boundaries (fly-lang/fly#607)
+    static bool slpNarrowed = false // LLVM was told to make no vector of more than SLP_WIDEST values (fly-lang/fly#622)
     pointer keptAttr       // `captures(none)`: the function keeps no copy of the address (ownSlots)
     pointer noaliasAttr    // of the slots a caller makes for one call (ownSlots); null until first use
     pointer nonnullAttr    // `nonnull`: a slot the caller always makes (readableSlots); null until first use
@@ -918,6 +919,12 @@ public class CodeGenModule {
         pointer cv
         this.cg.buildCallN(this.builder, this.envDropTy(), fn, args, "", cv)
         delete args
+    }
+
+    // slpWidest — the most values LLVM's SLP vectorizer puts in one vector on x86-64
+    // (fly-lang/fly#622): 4, twice what a register of 128 bits holds of `double`.
+    public static int slpWidest() {
+        return 4
     }
 
     // envStackCount — the count of an environment on the stack (fly-lang/fly#379)
@@ -7468,6 +7475,16 @@ public class CodeGenModule {
         if tr.getArch() == Arch.X86_64 && CodeGenModule.jumpsKept == false {
             llvm.setOption("-x86-branches-within-32B-boundaries")
             CodeGenModule.jumpsKept = true
+        }
+        // x86-64: the vectorizer of straight-line code (SLP) makes no vector of more than
+        // slpWidest() values. With arrays in the frame it knows that they overlap nothing,
+        // and it packed the twelve numbers of a loop into one vector that it built and took
+        // apart at every turn: mandelbrot of the Benchmarks Game ran 25% slower, 2% with the
+        // limit. With the vectorizer off n-body loses 15% (fly-lang/fly#622). Once: the
+        // option is of the process. The link under --lto gets the same (ToolChain.addLtoFlags).
+        if tr.getArch() == Arch.X86_64 && CodeGenModule.slpNarrowed == false {
+            llvm.setOption("-slp-max-vf={CodeGenModule.slpWidest()}")
+            CodeGenModule.slpNarrowed = true
         }
 
         string triple = ti.getTripleStr()

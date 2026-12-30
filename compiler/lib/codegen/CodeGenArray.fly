@@ -62,8 +62,14 @@ public class CodeGenArray {
             // an array made while a wipe call runs belongs to it (fly-lang/fly#437): in
             // its block when its elements need no release (fly-lang/fly#596), else recorded
             bool inBlock = cgm.wipeChecksOn() && CodeGenModule.wipeBlock(node.getType())
-            dataPtr = cgm.emitRCBufferAlloc(total, inBlock)
-            if inBlock == false && CodeGenModule.wipeOwned(node.getType()) {
+            bool framed = cge.getFrameBuf() != 0 && cge.getFrameLit() == node
+            if framed {
+                dataPtr = CodeGenArray.frameData(cge, cge.getFrameBuf(), total)
+                cge.setFrameLit(null, 0)
+            } else {
+                dataPtr = cgm.emitRCBufferAlloc(total, inBlock)
+            }
+            if framed == false && inBlock == false && CodeGenModule.wipeOwned(node.getType()) {
                 cgm.emitWipeArray(dataPtr, true)
             }
             llvm.constInt(i64t, (long)n, false, lenV)
@@ -153,6 +159,249 @@ public class CodeGenArray {
         }
         // memmove: `xs[i] = xs[i]` copies an element onto itself.
         llvm.copyStruct(cge.getCgm().getModule(), b, elemPtr, val, sty, true)
+    }
+
+    // ── arrays in the frame (fly-lang/fly#622) ────────────────────────────────
+    //
+    // An array is `{data, len}` and its elements are a block of the heap with a
+    // count of references before them: what an array needs when two variables
+    // share it, when a function returns it, when a field keeps it. A local whose
+    // array never leaves its function needs none of that, and its elements go in
+    // the frame of the function: no call to the heap, at the declaration or at the
+    // end of the scope.
+    //
+    // Which arrays. `T[N] x`, `T[n] x` and `T[] x = {…}`, in optimized code, when
+    //   - no one holds the array after its block: CodeGenEscape.stays, the rule of
+    //     a lambda's environment (fly-lang/fly#379). Every read of `x` is `x[i]`,
+    //     `for e in x`, or an argument to a const parameter of a function whose
+    //     body is compiled here and that keeps it in turn. A second name, a
+    //     `return`, a field, a static, a capture, a container, an element of
+    //     another array, a parameter that is not const, a function of a library
+    //     compiled apart: each keeps it in the heap, as before. So does every way
+    //     to another thread, which is a capture, a container or a field;
+    //   - its elements own nothing and are no struct: numbers, bool, enum,
+    //     references to objects (which an array never deletes). An element that is
+    //     released with the array (a string, an array, a struct) stays in the heap;
+    //   - it fits: the arrays of one function take frameTotal() bytes of its frame
+    //     at most, the count of each included, in the order they are declared; and
+    //     none in a function that calls itself, where each call would add them to
+    //     the stack, which nothing checks.
+    //
+    // What is emitted. A slot `arr.frame` of the entry block, `[i64 count | data]`.
+    // The count is written as an environment's in the frame is
+    // (CodeGenModule.envStackCount, one more): the retain and the release of the
+    // code that reads the array are the ones of a heap array, and they never free
+    // it. A declaration in a loop uses the same slot at every turn, zeroed again:
+    // nothing can hold the array of the turn before.
+    //
+    // A size known when compiling is always in the frame. A size known only at run
+    // time is tested once, after the check of a negative size (2992): up to
+    // frameSized() bytes in the frame, more in the heap as before. Such a local
+    // reserves frameSized() bytes whichever way it goes.
+    //
+    // A program cannot tell where an array is: the values, the index check (2989),
+    // the order of the releases and the leak report are the same. The one thing
+    // that changes is the stack a call takes.
+
+    // frameSized — the bytes kept in the frame for an array of a size known at run time: it
+    // goes there when it fits, to the heap when it does not.
+    static long frameSized() {
+        return 256
+    }
+
+    // frameTotal — the bytes the arrays of one function may take in its frame, all together,
+    // with the 8 bytes of the count of each. Small on purpose: a call chain that comes back to
+    // a function through another one is not seen by callsItself, and adds this much at most
+    // to each of its frames.
+    public static long frameTotal() {
+        return 1024
+    }
+
+    // markFrame — decides where the array of the local `v` lives, before its declaration is
+    // generated: v.getArrBuf() is its slot in the frame, or 0 for the heap. `init` is the
+    // initializer, null for `T[n] v`. See the rules above.
+    static void markFrame(const CodeGenExpr cge, const SemaLocalVar v, const SemaArrayType at, const SemaExpr init) {
+        v.setArrBuf(0, false)
+        // unoptimized code keeps every array in the heap: it is the code a debugger reads
+        if cge.getCgm().optimized() == false {
+            return
+        }
+        SemaType et = at.getElementType()
+        if et == null {
+            return
+        }
+        // elements released with the array, and structs, which are built and dropped in place
+        if CodeGenOwn.owns(et) || CodeGenOwn.structOf(et) != null {
+            return
+        }
+        // `Box[n] v` makes no object: the references are null, and the checks on them are
+        // the ones of the heap form
+        if init == null && et.asClass() != null {
+            return
+        }
+        SemaFunctionBase fn = cge.getFunction()
+        if fn == null {
+            return
+        }
+        if fn.getBody() == null {
+            return
+        }
+        LLVM llvm = cge.getLLVM()
+        pointer td
+        llvm.getModuleDataLayout(cge.getCgm().getModule(), td)
+        long esz = 0
+        llvm.abiSizeOfType(td, CodeGenArray.elementLlvmType(cge, et), esz)
+        // count: the elements when the compiler knows how many, -1 when only the run does
+        long count = -1
+        if init != null {
+            // only a list of values written here: `T[] v = f()` is another array's second name
+            if init.getKind() != SemaKind.VALUE {
+                return
+            }
+            count = CodeGenArray.literalCount(init)
+            if count <= 0 {
+                return
+            }
+        } else {
+            if at.getSizeExpr() == null {
+                return
+            }
+            SemaConstFold f = new SemaConstFold()
+            SemaConstValue cv = f.fold(at.getSizeExpr())
+            if cv != null {
+                count = cv.getInt()
+            }
+            delete f
+        }
+        long bytes = CodeGenArray.frameSized()
+        if count >= 0 {
+            // an empty array has no buffer, a negative size fails where it is declared
+            if count <= 0 || count * esz > CodeGenArray.frameTotal() {
+                return
+            }
+            bytes = count * esz
+        }
+        // the count before the elements, and the elements rounded up to 8 bytes
+        long slotBytes = (bytes + 7) / 8 * 8 + 8
+        if cge.frameLeft(fn) < slotBytes {
+            return
+        }
+        if CodeGenEscape.stays(cge.getCgm(), fn.getBody(), v) == false {
+            return
+        }
+        if CodeGenEscape.callsItself(cge.getCgm(), fn) {
+            return
+        }
+        cge.frameTake(fn, slotBytes)
+        pointer i64t
+        llvm.int64TypeInContext(cge.getCgm().getCtx(), i64t)
+        pointer bufTy
+        llvm.arrayType(i64t, (int)(slotBytes / 8), bufTy)
+        // buildAlloca puts it in the entry block: one slot, however many times the
+        // declaration runs
+        pointer buf
+        llvm.buildAlloca(cge.getBuilder(), bufTy, "arr.frame", buf)
+        v.setArrBuf(buf, count >= 0)
+    }
+
+    // literalCount — how many values the list `init` holds, 0 when it is no list of values.
+    static long literalCount(const SemaExpr init) {
+        SemaArrayValue av = init.asArrayValue()
+        if av == null {
+            return 0
+        }
+        return (long)av.getValues().size()
+    }
+
+    // frameData — makes the slot `buf` an array of `total` bytes of elements: its count set
+    // so that no release frees it, its elements zeroed. Returns where the elements start.
+    static pointer frameData(const CodeGenExpr cge, const pointer buf, const pointer total) {
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        CodeGenModule cgm = cge.getCgm()
+        pointer i64t
+        llvm.int64TypeInContext(cgm.getCtx(), i64t)
+        pointer i8t
+        llvm.int8TypeInContext(cgm.getCtx(), i8t)
+        pointer big
+        llvm.constInt(i64t, CodeGenModule.envStackCount() + 1, false, big)
+        llvm.buildStore(b, big, buf)
+        pointer eight
+        llvm.constInt(i64t, 8, false, eight)
+        List<pointer> gi = new List<pointer>()
+        gi.add(eight)
+        pointer data
+        cgm.getCg().buildGEP2N(b, i8t, buf, gi, "frame.data", data)
+        delete gi
+        pointer z
+        llvm.constInt(i8t, 0, false, z)
+        pointer ms
+        llvm.buildMemSet(b, data, z, total, 8, ms)
+        return data
+    }
+
+    // storeFrame — `T[n] v` for a local whose array stays (markFrame gave it a slot): the
+    // elements in the frame, zeroed, and `{data, n}` stored in `slot`. When `n` is known only
+    // at run time the size is tested: over frameSized() bytes the array is made in the heap, as
+    // storeDefault makes it.
+    static void storeFrame(const CodeGenExpr cge, const SemaLocalVar v, const pointer slot, const SemaArrayType at) {
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        CodeGenModule cgm = cge.getCgm()
+        pointer i64t
+        llvm.int64TypeInContext(cgm.getCtx(), i64t)
+        // empty until the size is known to be good: a failure of the size releases nothing
+        pointer empty
+        llvm.constNull(cge.lowerType(at), empty)
+        llvm.buildStore(b, empty, slot)
+        SemaExpr ce = at.getSizeExpr()
+        pointer lenV = cge.coerce(cge.gen(ce), ce.getType(), SemaBuiltin.getLongType())
+        CodeGenArray.sizeCheck(cge, lenV)
+        pointer elemSz
+        llvm.sizeOf(CodeGenArray.elementLlvmType(cge, at.getElementType()), elemSz)
+        if v.isArrAlways() {
+            pointer total
+            llvm.buildMul(b, lenV, elemSz, "arrbytes", total)
+            pointer d = CodeGenArray.frameData(cge, v.getArrBuf(), total)
+            llvm.buildStore(b, CodeGenArray.arrayOf(cge, d, lenV), slot)
+            return
+        }
+        // n > frameSized() / size of an element: the heap. Unsigned, and n is not negative here.
+        pointer capV
+        llvm.constInt(i64t, CodeGenArray.frameSized(), false, capV)
+        pointer most
+        llvm.buildUDiv(b, capV, elemSz, "frame.most", most)
+        pointer big
+        llvm.buildICmp(b, 34, lenV, most, "frame.big", big)     // 34 = UGT
+        pointer heapBB = cge.newBlock("frame.heap")
+        pointer hereBB = cge.newBlock("frame.here")
+        pointer doneBB = cge.newBlock("frame.done")
+        pointer cbr
+        llvm.buildCondBr(b, big, heapBB, hereBB, cbr)
+        cge.setTerminated(true)
+        cge.position(hereBB)
+        pointer total2
+        llvm.buildMul(b, lenV, elemSz, "arrbytes", total2)
+        pointer d2 = CodeGenArray.frameData(cge, v.getArrBuf(), total2)
+        llvm.buildStore(b, CodeGenArray.arrayOf(cge, d2, lenV), slot)
+        cge.br(doneBB)
+        cge.position(heapBB)
+        List<pointer> lens = new List<pointer>()
+        lens.add(lenV)
+        CodeGenArray.buildSized(cge, slot, at, lens, 0)
+        delete lens
+        cge.br(doneBB)
+        cge.position(doneBB)
+    }
+
+    // leaveLocal — the end of the scope of the array local `v`. An array that is always in
+    // the frame has nothing to give back; every other one is released: a heap array loses a
+    // reference, and one that went in the frame at run time keeps its count as it is.
+    static void leaveLocal(const CodeGenExpr cge, const SemaLocalVar v, const SemaArrayType at) {
+        if v.getArrBuf() != 0 && v.isArrAlways() {
+            return
+        }
+        CodeGenArray.emitRelease(cge, v.getLlvmAlloca(), at)
     }
 
     // storeDefault — an array local with no initializer.

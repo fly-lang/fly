@@ -44,6 +44,7 @@ public class SemaFunctionBase : SemaNode {
     bool deleting
     bool returnBuilt     // its one return value is built in the caller's slot (NRVO)
     int startNumber      // its number in CodeGenStatics, 0 none (fly-lang/fly#529)
+    int selfCall         // set by codegen: 0 not asked, 1 its body calls it, 2 it does not (fly-lang/fly#622)
     // the name in the symbol of a function whose source name is not unique: a
     // lambda's (fly-lang/fly#377), `lambda.N`; "" for the others
     string linkName
@@ -69,6 +70,7 @@ public class SemaFunctionBase : SemaNode {
         this.releasing = false
         this.deleting = false
         this.startNumber = 0
+        this.selfCall = 0
         this.linkName = ""
     }
 
@@ -110,6 +112,16 @@ public class SemaFunctionBase : SemaNode {
     public void setBuildsReturn(const bool v) {
         this.returnBuilt = v
     }
+    // getSelfCall — whether the body calls this function: 0 not asked yet, 1 yes, 2 no
+    // (CodeGenEscape.callsItself, fly-lang/fly#622).
+    public int getSelfCall() {
+        return this.selfCall
+    }
+
+    public void setSelfCall(const int s) {
+        this.selfCall = s
+    }
+
     public int getStartNumber() {
         return this.startNumber
     }

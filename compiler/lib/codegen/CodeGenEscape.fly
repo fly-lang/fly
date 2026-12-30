@@ -7,7 +7,8 @@ import fly.compiler.codegen.CodeGenExpr
 import fly.data.List
 
 // ─────────────────────────────────────────────────────────────────────────────
-// CodeGenEscape — lambdas whose value never leaves (fly-lang/fly#379).
+// CodeGenEscape — lambdas and arrays whose value never leaves (fly-lang/fly#379,
+// fly-lang/fly#622).
 //
 // A lambda that captures has an environment `{count, drop, captures…}`
 // (CodeGenClosure). It goes on the heap when the value may outlive the code
@@ -30,6 +31,14 @@ import fly.data.List
 // operand — lets it go. A read the walk below does not reach is counted by the
 // resolver but not here: the two counts differ, and the value goes.
 //
+// An array is asked the same question (fly-lang/fly#622): CodeGenArray.markFrame
+// puts in the frame the elements of a local whose array stays. For an array the
+// reads that keep the value are
+//   - the base of a subscript: `x[i]`, read or written;
+//   - the list of a `for e in x`;
+//   - an argument to a const parameter of an array type that keeps it, as above.
+// `int[] y = x`, `return x`, `o.f = x`, `list.add(x)`, a capture: the array goes.
+//
 // A parameter's answer is kept on it (SemaVar.getEscState). Functions that
 // lend the value to each other are decided assuming that the ones still being
 // decided keep it (the largest answer that holds); an answer that leaned on
@@ -47,16 +56,25 @@ public class CodeGenEscape : SemaVisitor {
     List<SemaCall> seen // the calls already looked at: a node reached twice
                         // must not count its reads twice
 
+    List<SemaExpr> accesses // the subscripts already looked at, for the same reason
+
+    SemaFunctionBase self   // callsItself: the function looked for among the calls, or null
+    bool again              // a call to `self` was seen
+
     public CodeGenEscape(const CodeGenModule cgm, const SemaExpr target) {
         this.cgm = cgm
         this.target = target
         this.lent = 0
         this.leaves = false
         this.seen = new List<SemaCall>()
+        this.accesses = new List<SemaExpr>()
+        this.self = null
+        this.again = false
     }
 
     delete() {
         delete this.seen
+        delete this.accesses
     }
 
     // ── the questions ─────────────────────────────────────────────────────────
@@ -71,8 +89,35 @@ public class CodeGenEscape : SemaVisitor {
         return ok
     }
 
+    // callsItself — does the body of `fn` call `fn`? Each call of such a function adds its
+    // frame to the stack, so its arrays stay in the heap (fly-lang/fly#622). Only a call
+    // written in the body is seen: one that comes back through another function, a
+    // function value or an override is not, and the limit on the bytes of a frame is what
+    // holds for those. The answer is kept on the function.
+    public static bool callsItself(const CodeGenModule cgm, const SemaFunctionBase fn) {
+        int known = fn.getSelfCall()
+        if known != 0 {
+            return known == 1
+        }
+        SemaBlockStmt body = fn.getBody()
+        if body == null {
+            return false
+        }
+        CodeGenEscape w = new CodeGenEscape(cgm, null)
+        w.self = fn
+        body.accept(w)
+        bool yes = w.again
+        delete w
+        if yes {
+            fn.setSelfCall(1)
+        } else {
+            fn.setSelfCall(2)
+        }
+        return yes
+    }
+
     // paramKeeps — does `fn` keep the value given to its parameter number `i`:
-    // a const parameter of a function type whose value stays in `fn`'s body?
+    // a const parameter of a function or an array type whose value stays in `fn`'s body?
     public static bool paramKeeps(const CodeGenModule cgm, const SemaFunctionBase fn, const int i) {
         List<SemaParam> ps = fn.getParams()
         if i >= ps.size() {
@@ -83,7 +128,7 @@ public class CodeGenEscape : SemaVisitor {
         if p.isConstant() == false || pt == null {
             return false
         }
-        if pt.isFunction() == false {
+        if pt.isFunction() == false && pt.isArray() == false {
             return false
         }
         int st = p.getEscState()
@@ -292,6 +337,16 @@ public class CodeGenEscape : SemaVisitor {
             this.leaves = true
         }
     }
+    // Whether the subscript was already looked at; if not, it is from now on.
+    bool seenAccess(const SemaExpr c) {
+        for x in this.accesses {
+            if x == c {
+                return true
+            }
+        }
+        this.accesses.add(c)
+        return false
+    }
     // Whether the call was already looked at; if not, it is from now on.
     bool seenCall(const SemaCall c) {
         int i = 0
@@ -339,7 +394,12 @@ public class CodeGenEscape : SemaVisitor {
     }
     public void visit(const SemaLoopInStmt node) {
         this.walk(node.getItem())
-        this.walk(node.getList())
+        // `for e in x` reads the elements of x and keeps no reference to it
+        if node.getList() == this.target {
+            this.lent = this.lent + 1
+        } else {
+            this.walk(node.getList())
+        }
         this.walkStmt(node.getBody())
     }
     public void visit(const SemaBreakStmt node) { }
@@ -368,6 +428,9 @@ public class CodeGenEscape : SemaVisitor {
     public void visit(const SemaCall node) {
         if this.seenCall(node) {
             return
+        }
+        if this.self != null && node.getFunction() == this.self {
+            this.again = true
         }
         SemaExpr callee = node.getCallee()
         if callee != null {
@@ -449,7 +512,15 @@ public class CodeGenEscape : SemaVisitor {
     public void visit(const SemaError node) { }
 
     public void visit(const SemaArrayAccess node) {
-        this.walk(node.getBase())
+        if this.seenAccess(node) {
+            return
+        }
+        // `x[i]` reads or writes one element of x: the array itself goes nowhere
+        if node.getBase() == this.target {
+            this.lent = this.lent + 1
+        } else {
+            this.walk(node.getBase())
+        }
         this.walk(node.getIndex())
     }
     public void visit(const SemaValueOp node) {

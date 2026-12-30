@@ -743,6 +743,9 @@ public class ToolChain {
             if this.t.getArch() == Arch.X86_64 {
                 h.add("-mllvm")
                 h.add("-x86-branches-within-32B-boundaries")
+                // and makes no vector wider than the compiler's (fly-lang/fly#622)
+                h.add("-mllvm")
+                h.add("-slp-max-vf=4")      // CodeGenModule.slpWidest()
             }
         }
     }
