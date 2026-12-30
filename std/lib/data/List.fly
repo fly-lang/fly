@@ -137,6 +137,7 @@
 namespace fly.data
 
 import fly.error.RuntimeError
+import fly.str
 
 // A List is a growable block with an iterator and a change count (fly-lang/fly#387).
 
@@ -177,6 +178,25 @@ public class List<T> : Iterable<T> {
         this.cap = 0
         this.stride = 0
         this.mods = 0
+    }
+
+    // The parts of `s` between the occurrences of `sep`, in a new list, in order: what
+    // `str.split` gives one at a time. Empty parts are kept: `"a,,b"` split at `","` gives `"a"`,
+    // `""`, `"b"`, and `""` gives one empty part. An empty `sep` splits into characters. The
+    // caller deletes the list. (Until 0.25.0 this was `str.split`.)
+    //
+    // ```fly
+    // import fly.data.List
+    //
+    // List<string> parts = List.split("a,b,c", ",")      // "a", "b", "c"
+    // delete parts
+    // ```
+    public static List<string> split(const string s, const string sep) {
+        List<string> res = new List<string>()
+        for part in str.split(s, sep) {
+            res.add(part)
+        }
+        return res
     }
 
     // Puts `val` after the last element.

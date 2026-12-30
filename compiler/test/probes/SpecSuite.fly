@@ -132,7 +132,7 @@ List<string> specLines(const string file) {
     for l in ls {
         string t = str.trim(l)
         if str.startsWith(t, "// spec:") {
-            List<string> parts = str.split(str.substring(t, 8, str.len(t)), ",")
+            List<string> parts = List.split(str.substring(t, 8, str.len(t)), ",")
             for p in parts {
                 string a = str.trim(p)
                 if str.isEmpty(a) == false {
@@ -212,7 +212,7 @@ string coverage() {
     string failed = s.problems
     Map<string, int> hits = new Map<string, int>()
     int tests = 0
-    List<string> families = str.split(probeFamilies(), ",")
+    List<string> families = List.split(probeFamilies(), ",")
     for fam in families {
         string root = probeRoot(fam)
         List<string> names = entryNames(root, true)
@@ -259,7 +259,7 @@ string coverage() {
     delete hits
     delete s
     if str.isEmpty(failed) == false {
-        List<string> each = str.split(failed, ", ")
+        List<string> each = List.split(failed, ", ")
         for p in each {
             bad("spec", p)
         }

@@ -23,7 +23,7 @@ import fly.test.util.*
 // instruction of the entry block (fly-lang/fly#475). It counts the slots too, so
 // that a source without any cannot pass.
 public bool slotsFirst(const string ir) {
-    List<string> lines = str.split(ir, "\n")
+    List<string> lines = List.split(ir, "\n")
     bool inFn = false
     bool other = false
     bool ok = true

@@ -86,6 +86,9 @@ public class CodeGenInterp {
         }
         pointer size = 0
         llvm.constInt(i64t, fixed, false, size)
+        // the most bytes the string takes, while every value has a width known here
+        long most = fixed
+        bool known = true
         i = 0
         pointer mark = cge.tempMark()
         int wins = cgm.getEffects().count()
@@ -152,6 +155,7 @@ public class CodeGenInterp {
                 width = f.getWidth()
             }
             if room != 0 {
+                known = false
                 pointer n = 0
                 llvm.buildZExt(b, room, i64t, "interp.lenx", n)
                 pointer grown = 0
@@ -159,6 +163,7 @@ public class CodeGenInterp {
                 size = grown
             }
             if width > 0 {
+                most = most + width
                 pointer w = 0
                 llvm.constInt(i64t, width, false, w)
                 pointer grown = 0
@@ -173,7 +178,21 @@ public class CodeGenInterp {
         cgm.getEffects().closeSince(wins)
 
         // 2. one buffer
-        pointer data = cgm.emitStrAlloc(size)
+        // A text on the stack: the buffer is a slot of the stack, not a block of the heap. It
+        // leaves out no run-time check, so it is no RULE of spec/Fly-Run-Time-Checks.md.
+        //   when:  what takes the string copies its bytes at once (the right side of a `+=` on a
+        //          slot that owns its value) and every value in it is a number, so the most bytes
+        //          it takes is known here and small (CodeGenInterp.stackMost).
+        //   proof: nothing keeps the address: str_grow_bytes copies and never holds its right
+        //          operand, and the string is no owned temporary, so nobody releases it. The count
+        //          in front of the bytes is a literal's, should anything count on it.
+        const bool onStack = node.isCopiedAtOnce() && known && most <= CodeGenInterp.stackMost()
+        pointer data = 0
+        if onStack {
+            data = CodeGenInterp.stackBuffer(cge, most)
+        } else {
+            data = cgm.emitStrAlloc(size)
+        }
 
         // 3. the text and the values, in order
         pointer at = 0
@@ -227,7 +246,42 @@ public class CodeGenInterp {
         pointer sval
         llvm.buildInsertValue(b, s0, len32, 1, "interp.s", sval)
         node.setLlvmValue(sval)
-        node.setOwnedTemp(true)
+        node.setOwnedTemp(onStack == false)
+        if onStack {
+            node.setTextMost(most)
+        }
+    }
+
+    // The largest text laid out on the stack, in bytes.
+    public static long stackMost() {
+        return 256
+    }
+
+    // stackBuffer — a slot of the stack for a text of at most `most` bytes, as a string buffer:
+    // `[count | bytes]`, the count a literal's. The address of the bytes.
+    public static pointer stackBuffer(const CodeGenExpr cge, const long most) {
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        CodeGenModule cgm = cge.getCgm()
+        pointer i64t
+        llvm.int64TypeInContext(cgm.getCtx(), i64t)
+        pointer i8t
+        llvm.int8TypeInContext(cgm.getCtx(), i8t)
+        pointer slotTy
+        llvm.arrayType(i64t, (int)(1 + (most + 7) / 8), slotTy)
+        pointer raw
+        llvm.buildAlloca(b, slotTy, "interp.stack", raw)
+        pointer count
+        llvm.constInt(i64t, CodeGenModule.strImmortal(), false, count)
+        llvm.buildStore(b, count, raw)
+        pointer hdr
+        llvm.constInt(i64t, 8, false, hdr)
+        List<pointer> gi = new List<pointer>()
+        gi.add(hdr)
+        pointer data
+        cgm.getCg().buildGEP2N(b, i8t, raw, gi, "interp.sdata", data)
+        delete gi
+        return data
     }
 
     // runsAfter — does one of the values after number `i` run code?

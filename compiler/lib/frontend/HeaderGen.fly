@@ -804,7 +804,7 @@ public class HeaderGen {
     public static List<string> rawParts(const string src) {
         List<string> res = new List<string>()
         string lf = "\n"
-        List<string> lines = str.split(src, lf)
+        List<string> lines = List.split(src, lf)
         string cur = ""
         int k = 0
         while k < lines.size() {
@@ -836,7 +836,7 @@ public class HeaderGen {
             return res
         }
         string lf = "\n"
-        List<string> lines = str.split(src, lf)
+        List<string> lines = List.split(src, lf)
         string cur = ""
         string pad = ""
         int k = 0
@@ -982,7 +982,7 @@ public class HeaderGen {
     // toolchain writes without a mark? Its first line that is not a comment or
     // blank names the namespace.
     public static bool bridgeText(const string src) {
-        List<string> lines = str.split(src, "\n")
+        List<string> lines = List.split(src, "\n")
         bool found = false
         bool done = false
         for l in lines {

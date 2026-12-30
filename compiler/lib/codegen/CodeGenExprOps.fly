@@ -1125,6 +1125,12 @@ public class CodeGenExprOps {
     // exit / overwrite by the string-ownership logic, like any fresh string).
     public static void stringConcat(const CodeGenExpr cge, const SemaBinary node) {
         SemaExpr le = node.getLeft()
+        if node.isCopiedAtOnce() {
+            // what takes `a + b` copies its bytes at once: so does `a + b` with those of `a`
+            // and of `b`
+            le.setCopiedAtOnce(true)
+            node.getRight().setCopiedAtOnce(true)
+        }
         pointer v1 = cge.gen(le)
         pointer mark = cge.tempMark()
         int wins = cge.getCgm().getEffects().count()
@@ -1134,6 +1140,12 @@ public class CodeGenExprOps {
         cge.getCgm().getEffects().closeSince(wins)
         if le.isOwnedTemp() {
             cge.forget(mark)
+        }
+        if node.isCopiedAtOnce() && CodeGenExprOps.stackConcat(cge, node, v1, v2) {
+            if w > 0 - 2 {
+                cge.releaseTemps(mark)
+            }
+            return
         }
         pointer sval = CodeGenExprOps.concatValues(cge, v1, v2, node.getLeft(), node.getRight())
         if w > 0 - 2 {
@@ -1188,6 +1200,85 @@ public class CodeGenExprOps {
         return t
     }
 
+    // onStack — are the bytes of `e`, just gen'ed, in a slot of the stack? (A literal has a known
+    // size too, but its bytes are a global's: anything may keep them.)
+    static bool onStack(const SemaExpr e) {
+        if e.getTextMost() < 0 || e.isOwnedTemp() {
+            return false
+        }
+        return e.getKind() == SemaKind.INTERP || e.getKind() == SemaKind.BINARY
+    }
+
+    // stackConcat — `a + b` whose bytes are copied at once by what takes it, laid out on the
+    // stack: false when it is not done, and the two values are joined as ever. Done when both
+    // sides are texts of a size known here (a literal, a text on the stack) and the two fit
+    // CodeGenInterp.stackMost: one slot, the bytes of `a` then those of `b`, the count a
+    // literal's. Nothing is given back: neither side owns a block of the heap.
+    //
+    // One side on the stack and the other not: the two are copied into a new string of the heap
+    // (str_concat_bytes), since str_concat keeps the bytes of one side when the other is empty.
+    static bool stackConcat(const CodeGenExpr cge, const SemaBinary node, const pointer v1, const pointer v2) {
+        SemaExpr le = node.getLeft()
+        SemaExpr re = node.getRight()
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        const long m1 = le.getTextMost()
+        const long m2 = re.getTextMost()
+        const bool known = m1 >= 0 && m2 >= 0 && le.isOwnedTemp() == false && re.isOwnedTemp() == false
+        if known && m1 + m2 <= CodeGenInterp.stackMost() {
+            pointer i64t
+            llvm.int64TypeInContext(cge.getCgm().getCtx(), i64t)
+            pointer i8t
+            llvm.int8TypeInContext(cge.getCgm().getCtx(), i8t)
+            pointer data = CodeGenInterp.stackBuffer(cge, m1 + m2)
+            pointer p1
+            llvm.buildExtractValue(b, v1, 0, "sk1p", p1)
+            pointer n1
+            llvm.buildExtractValue(b, v1, 1, "sk1s", n1)
+            pointer p2
+            llvm.buildExtractValue(b, v2, 0, "sk2p", p2)
+            pointer n2
+            llvm.buildExtractValue(b, v2, 1, "sk2s", n2)
+            pointer n1x
+            llvm.buildZExt(b, n1, i64t, "sk1x", n1x)
+            pointer n2x
+            llvm.buildZExt(b, n2, i64t, "sk2x", n2x)
+            pointer mc = 0
+            llvm.buildMemCpy(b, data, p1, n1x, mc)
+            List<pointer> gi = new List<pointer>()
+            gi.add(n1x)
+            pointer second
+            cge.getCgm().getCg().buildGEP2N(b, i8t, data, gi, "sk.at", second)
+            delete gi
+            llvm.buildMemCpy(b, second, p2, n2x, mc)
+            pointer total
+            llvm.buildAdd(b, n1, n2, "sk.tot", total)
+            pointer empty
+            llvm.constNull(cge.getCgm().getStringTy(), empty)
+            pointer s0
+            llvm.buildInsertValue(b, empty, data, 0, "sk0", s0)
+            pointer sval
+            llvm.buildInsertValue(b, s0, total, 1, "skv", sval)
+            node.setLlvmValue(sval)
+            node.setOwnedTemp(false)
+            node.setTextMost(m1 + m2)
+            return true
+        }
+        if CodeGenExprOps.onStack(le) == false && CodeGenExprOps.onStack(re) == false {
+            return false
+        }
+        pointer sval = CodeGenExprOps.joinValues(cge, v1, v2, "str_concat_bytes")
+        pointer p1
+        llvm.buildExtractValue(b, v1, 0, "s1p", p1)
+        CodeGenExprOps.freeOwnedConcatTemp(cge.getCgm(), le, p1)
+        pointer p2
+        llvm.buildExtractValue(b, v2, 0, "s2p", p2)
+        CodeGenExprOps.freeOwnedConcatTemp(cge.getCgm(), re, p2)
+        node.setLlvmValue(sval)
+        node.setOwnedTemp(true)
+        return true
+    }
+
     // appendTo — `left += right` on strings, `left` evaluated once (`node` is the
     // whole expression, whose value is the new string). The slot's value is read,
     // then `right` is evaluated. A slot that owns its value (a local, a field, an
@@ -1211,6 +1302,12 @@ public class CodeGenExprOps {
         pointer mark = cge.tempMark()
         int wins = cgm.getEffects().count()
         int w = CodeGenBorrow.keepOver(cge, left, cur, right)
+        // a text in braces appended to a slot that owns its value is copied at once and never
+        // kept: it may be laid out on the stack (CodeGenInterp.interp, "a text on the stack")
+        const bool owned = CodeGenOwn.ownedSlot(left)
+        if owned && w <= 0 - 2 && (right.getKind() == SemaKind.INTERP || right.getKind() == SemaKind.BINARY) {
+            right.setCopiedAtOnce(true)
+        }
         pointer v2 = cge.gen(right)
         cgm.getEffects().closeSince(wins)
         if w > 0 - 2 {
@@ -1219,7 +1316,10 @@ public class CodeGenExprOps {
             return
         }
         pointer sval = 0
-        if CodeGenOwn.ownedSlot(left) {
+        if owned && right.isCopiedAtOnce() && CodeGenExprOps.onStack(right) {
+            // the bytes are on the stack: always copied, never kept
+            sval = CodeGenExprOps.appendValues(cge, cur, v2, right, "str_grow_bytes")
+        } elsif owned {
             sval = CodeGenExprOps.appendValues(cge, cur, v2, right, "str_grow")
         } else {
             // the left operand is the slot's own value: never freed as a temporary

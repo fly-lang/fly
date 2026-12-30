@@ -1000,7 +1000,7 @@ public class ResolverCall {
             return true
         }
         bool yes = false
-        for one in str.pieces(takes, " ") {
+        for one in str.split(takes, " ") {
             string part = one
             bool steps = false
             int by = 0

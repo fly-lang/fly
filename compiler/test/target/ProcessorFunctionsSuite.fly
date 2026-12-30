@@ -17,7 +17,7 @@ string tableProblem(const Arch a, int rows) {
     LLVM llvm = new LLVM()
     string problem = ""
     rows = 0
-    for line in str.pieces(processorFunctions(a), "\n") {
+    for line in str.split(processorFunctions(a), "\n") {
         if str.isEmpty(line) || str.isEmpty(problem) == false {
             continue
         }

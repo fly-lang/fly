@@ -1911,6 +1911,65 @@ public void str_release(const pointer p) {
 // str_retain — one more reference to the string whose bytes are at `p`. The
 // compiler emits its retains inline; the concatenations below share an operand
 // through this one. Nothing for the empty string (null).
+// str_concat_bytes — str_concat when one side is not a string of the heap (a text the compiler
+// laid out on the stack): the bytes of both are always copied into a new buffer, never kept.
+// Nothing at all is the empty string, which owns nothing.
+public void str_concat_bytes(const pointer p1, const ulong n1, const pointer p2, const ulong n2, pointer out) {
+    if n1 + n2 == 0 {
+        out = 0
+        return
+    }
+    pointer h = 0
+    buf_alloc(n1 + n2 + 8, h)
+    llvm.ptrPokeLong(h, 0, 1)
+    pointer d = h + 8
+    if n1 != 0 {
+        llvm.memcpy(d, p1, n1)
+    }
+    if n2 != 0 {
+        llvm.memcpy(d + n1, p2, n2)
+    }
+    out = d
+}
+// str_grow_bytes — str_grow for a right operand whose bytes are not a string of the heap (a text
+// the compiler laid out on the stack): they are always copied, never kept. `p1` grows where it is
+// when its reference is the only one; otherwise the two are copied into a new buffer and the
+// reference of `p1` is given back.
+public void str_grow_bytes(const pointer p1, const ulong n1, const pointer p2, const ulong n2, pointer out) {
+    if n2 == 0 {
+        out = p1
+        return
+    }
+    ulong need = n1 + n2 + 8
+    if p1 != 0 {
+        pointer h = p1 - 8
+        long c = 0
+        llvm.ptrReadLong(h, 0, c)
+        if c == 1 {
+            ulong room = 0
+            ohRoom(h, room)
+            pointer d = p1
+            if room < need {
+                pointer nh = 0
+                buf_realloc(h, need + need / 2, nh)
+                d = nh + 8
+            }
+            llvm.memcpy(d + n1, p2, n2)
+            out = d
+            return
+        }
+    }
+    pointer fresh = 0
+    buf_alloc(need, fresh)
+    llvm.ptrPokeLong(fresh, 0, 1)
+    pointer d = fresh + 8
+    if n1 != 0 {
+        llvm.memcpy(d, p1, n1)
+    }
+    llvm.memcpy(d + n1, p2, n2)
+    str_release(p1)
+    out = d
+}
 public void str_retain(const pointer p) {
     if p == 0 {
         return
@@ -2200,59 +2259,59 @@ public void str_free(const pointer p) {
 
 // str_put_long — `v` in decimal at `d`: at most 20 bytes ("-9223372036854775808").
 public void str_put_long(const pointer d, const long v, int out) {
-    // the digits come from a negative accumulator: LONG_MIN has no positive
-    // counterpart
-    long n = v
-    if n > 0 {
-        n = 0 - n
+    if v >= 0 {
+        str_put_magnitude(d, (ulong)v, out)
+        return
     }
-    int sign = 0
-    if v < 0 {
-        llvm.strPoke(d, 0, (byte)45)
-        sign = 1
-    }
-    int len = 1
-    long t = n / 10
-    while t != 0 {
-        len = len + 1
-        t = t / 10
-    }
-    int i = sign + len - 1
-    if n == 0 {
-        llvm.strPoke(d, i, (byte)48)
-    }
-    while n < 0 {
-        long q = n / 10
-        int digit = (int)(q * 10 - n)
-        llvm.strPoke(d, i, (byte)(48 + digit))
-        i = i - 1
-        n = q
-    }
-    out = sign + len
+    llvm.strPoke(d, 0, (byte)45)
+    // LONG_MIN has no positive counterpart: one is taken off before the sign turns
+    ulong m = (ulong)(0 - (v + 1))
+    int len = 0
+    str_put_magnitude(d + 1, m + 1, len)
+    out = len + 1
 }
-
 // str_put_ulong — `v` in decimal at `d`: at most 20 bytes ("18446744073709551615").
 public void str_put_ulong(const pointer d, const ulong v, int out) {
+    str_put_magnitude(d, v, out)
+}
+// str_put_magnitude — the decimal digits of `m` at `d`, and how many they are. The digits are
+// counted four at a time, then written from the last one, two for each division of the whole
+// number: a number of six digits takes four divisions where one digit at a time took twelve.
+private void str_put_magnitude(const pointer d, const ulong m, int out) {
     int len = 1
-    ulong t = v / 10
-    while t != 0 {
-        len = len + 1
-        t = t / 10
+    ulong t = m
+    while t >= 10000 {
+        len = len + 4
+        t = t / 10000
     }
-    ulong n = v
+    if t >= 1000 {
+        len = len + 3
+    } elsif t >= 100 {
+        len = len + 2
+    } elsif t >= 10 {
+        len = len + 1
+    }
+    ulong n = m
     int i = len - 1
-    while i >= 0 {
-        ulong q = n / 10
-        int digit = (int)(n - q * 10)
-        llvm.strPoke(d, i, (byte)(48 + digit))
-        i = i - 1
+    while n >= 100 {
+        ulong q = n / 100
+        int pair = (int)(n - q * 100)
+        int tens = pair / 10
+        llvm.strPoke(d, i, (byte)(48 + pair - tens * 10))
+        llvm.strPoke(d, i - 1, (byte)(48 + tens))
+        i = i - 2
         n = q
+    }
+    int last = (int)n
+    if last >= 10 {
+        int tens = last / 10
+        llvm.strPoke(d, i, (byte)(48 + last - tens * 10))
+        llvm.strPoke(d, i - 1, (byte)(48 + tens))
+    } else {
+        llvm.strPoke(d, i, (byte)(48 + last))
     }
     out = len
 }
-
-// str_put_digits — the `nd` lowest decimal digits of `m` at `d + at`, zeros
-// in front when `m` has fewer.
 public void str_put_digits(const pointer d, const int at, const ulong m, const int nd) {
     ulong n = m
     int i = at + nd - 1

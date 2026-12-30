@@ -661,10 +661,10 @@ suite StrSuite {
         case "pieces gives the parts of split, in order": {
             for text in {"a,,b", "", ",", "a", ",a,", "key=>value"} {
                 for sep in {",", "=>", ""} {
-                    List<string> want = str.split(text, sep)
+                    List<string> want = List.split(text, sep)
                     string got = ""
                     int count = 0
-                    for part in str.pieces(text, sep) {
+                    for part in str.split(text, sep) {
                         got = "{got}[{part}]"
                         count++
                     }
@@ -680,12 +680,12 @@ suite StrSuite {
         }
         case "pieces of characters of several bytes, and a loop left early": {
             string got = ""
-            for part in str.pieces("aèz", "") {
+            for part in str.split("aèz", "") {
                 got = "{got}<{part}>"
             }
             assert.assertStr(got, "<a><è><z>", 1491)
             int seen = 0
-            for word in str.pieces("one two three four", " ") {
+            for word in str.split("one two three four", " ") {
                 seen++
                 if str.equals(word, "two") {
                     break
@@ -694,7 +694,7 @@ suite StrSuite {
             assert.assertEqI(seen, 2, 1492)
         }
         case "next after the last part fails": {
-            str.Pieces p = str.pieces("x", ",")
+            str.Pieces p = str.split("x", ",")
             assert.assertTrue(p.hasNext(), 1493)
             assert.assertStr(p.next(), "x", 1494)
             assert.assertFalse(p.hasNext(), 1495)
@@ -709,16 +709,16 @@ suite StrSuite {
             delete p
         }
         case "split keeps empty parts": {
-            List<string> p = str.split("a,,b", ",")
+            List<string> p = List.split("a,,b", ",")
             assert.assertEqI((int)p.size(), 3, 1001)
             assert.assertStr(p.get(0), "a", 1002)
             assert.assertStr(p.get(1), "", 1003)
             assert.assertStr(p.get(2), "b", 1004)
-            List<string> one = str.split("", ",")
+            List<string> one = List.split("", ",")
             assert.assertEqI((int)one.size(), 1, 1005)
-            List<string> two = str.split("key=>value", "=>")
+            List<string> two = List.split("key=>value", "=>")
             assert.assertStr(two.get(1), "value", 1006)
-            List<string> cs = str.split("xyz", "")
+            List<string> cs = List.split("xyz", "")
             assert.assertEqI((int)cs.size(), 3, 1007)
             delete cs
             delete two
@@ -726,7 +726,7 @@ suite StrSuite {
             delete p
         }
         case "join puts the separator between parts": {
-            List<string> p = str.split("a b c", " ")
+            List<string> p = List.split("a b c", " ")
             assert.assertStr(str.join(p, "-"), "a-b-c", 1011)
             List<string> none = new List<string>()
             assert.assertStr(str.join(none, ","), "", 1012)
@@ -794,6 +794,60 @@ suite StrSuite {
                 str.toLong("99999999999999999999")
             }
             assert.assertTrue(error.code == StrError.OUT_OF_RANGE, 1118)
+        }
+        case "readLong reads a number from a place and says where it stopped": {
+            const string line = "12,34567;-8 +9"
+            long v = 0
+            int next = 0
+            v, next = str.readLong(line, 0)
+            assert.assertEqL(v, 12, 2609)
+            assert.assertEqI(next, 2, 2610)
+            v, next = str.readLong(line, next + 1)
+            assert.assertEqL(v, 34567, 2611)
+            assert.assertEqI(next, 8, 2612)
+            v, next = str.readLong(line, next + 1)
+            assert.assertEqL(v, 0 - 8, 2613)
+            assert.assertEqI(next, 11, 2614)
+            v, next = str.readLong(line, next + 1)
+            assert.assertEqL(v, 9, 2615)
+            assert.assertEqI(next, 14, 2616)
+            v, next = str.readLong("x-9223372036854775808y", 1)
+            assert.assertEqL(v, 0 - 9223372036854775807 - 1, 2617)
+            assert.assertEqI(next, 21, 2618)
+            v, next = str.readLong("9223372036854775807", 0)
+            assert.assertEqL(v, 9223372036854775807, 2619)
+            assert.assertEqI(next, 19, 2620)
+            v, next = str.readLong("000000000000000000000042.", 0)
+            assert.assertEqL(v, 42, 2621)
+            assert.assertEqI(next, 24, 2622)
+        }
+        case "readLong fails where no number starts, and beyond a long": {
+            long v = 0
+            int next = 0
+            handle {
+                v, next = str.readLong("12,x", 3)
+            }
+            assert.assertTrue(error.code == StrError.NOT_A_NUMBER, 2623)
+            handle {
+                v, next = str.readLong("12", 2)
+            }
+            assert.assertTrue(error.code == StrError.NOT_A_NUMBER, 2624)
+            handle {
+                v, next = str.readLong("12", 0 - 1)
+            }
+            assert.assertTrue(error.code == StrError.NOT_A_NUMBER, 2625)
+            handle {
+                v, next = str.readLong("a-", 1)
+            }
+            assert.assertTrue(error.code == StrError.NOT_A_NUMBER, 2626)
+            handle {
+                v, next = str.readLong("9223372036854775808", 0)
+            }
+            assert.assertTrue(error.code == StrError.OUT_OF_RANGE, 2627)
+            handle {
+                v, next = str.readLong("-9223372036854775809,", 0)
+            }
+            assert.assertTrue(error.code == StrError.OUT_OF_RANGE, 2628)
         }
     }
 

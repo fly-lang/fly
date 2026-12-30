@@ -50,7 +50,7 @@ import fly.data.List
 // hasPositionedError — some line of the compiler's output is an error at a
 // place in a source file: `<file>.fly:<line>:<col>: error` (a header included).
 bool hasPositionedError(const string text) {
-    List<string> lines = str.split(text, "\n")
+    List<string> lines = List.split(text, "\n")
     bool found = false
     int i = 0
     while i < lines.size() && found == false {

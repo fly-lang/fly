@@ -255,7 +255,7 @@ suite LogSuite {
             log.setFile(p)
             log.warn("first")
             log.warn("second")
-            List<string> lines = str.split(str.trim(fs.readStr(p)), "\n")
+            List<string> lines = List.split(str.trim(fs.readStr(p)), "\n")
             assert.assertEqI((int)lines.size(), 2, 501)
             int a = lineOf(lines.get(0))
             int b = lineOf(lines.get(1))
@@ -281,7 +281,7 @@ suite LogSuite {
             u.join()
             delete u
             log.warn("from main")
-            List<string> lines = str.split(str.trim(fs.readStr(p)), "\n")
+            List<string> lines = List.split(str.trim(fs.readStr(p)), "\n")
             assert.assertEqI((int)lines.size(), 3, 511)
             int first = threadOf(lines.get(0))
             int second = threadOf(lines.get(1))

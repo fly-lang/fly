@@ -143,7 +143,7 @@ public class CoverageMap : ASTVisitor {
             return false
         }
         // `// fly-cov <line> <crc32> <path>`, above each text taken from a source
-        List<string> all = str.split(text, "\n")
+        List<string> all = List.split(text, "\n")
         int i = 0
         for l in all {
             i = i + 1

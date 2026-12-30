@@ -7077,7 +7077,7 @@ public class CodeGenModule {
     // featureList — `,+avx,+fma` of the features of a row, or of a header's `needs`.
     static string featureList(const string features) {
         string need = ""
-        for f in str.pieces(str.replace(str.replace(features, "(", ""), ")", ""), ",") {
+        for f in str.split(str.replace(str.replace(features, "(", ""), ")", ""), ",") {
             // of `a|b` the first is enough
             string one = f
             bool several = false
@@ -7101,7 +7101,7 @@ public class CodeGenModule {
             if this.featureFns.get(i) == fn {
                 bool more = false
                 string had = this.featureSets.get(i)
-                for f in str.pieces(need, ",") {
+                for f in str.split(need, ",") {
                     if str.isEmpty(f) == false && str.contains("{had},", ",{f},") == false {
                         had += ",{f}"
                         more = true
@@ -7270,7 +7270,7 @@ public class CodeGenModule {
         bool never = false
         bool za = false
         bool zt0 = false
-        for f in str.pieces(set, ",") {
+        for f in str.split(set, ",") {
             if str.equals(f, "+streaming") {
                 streaming = true
             } elsif str.equals(f, "+not-streaming") {

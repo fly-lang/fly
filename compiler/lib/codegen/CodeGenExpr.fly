@@ -1719,6 +1719,7 @@ public class CodeGenExpr : SemaVisitor {
         string val = node.getValue()
         this.lastStrLit = val
         node.setLlvmValue(this.cgm.constStr(val))
+        node.setTextMost(str.len(val))
     }
     public void visit(const SemaArrayValue node) {
         CodeGenArray.arrayValue(this, node)

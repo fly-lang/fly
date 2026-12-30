@@ -237,7 +237,7 @@ string norm(const string s) {
 
 // hasLine — is one line of `text` exactly `want`?
 bool hasLine(const string text, const string want) {
-    List<string> ls = str.split(norm(text), "\n")
+    List<string> ls = List.split(norm(text), "\n")
     bool found = false
     int i = 0
     while i < ls.size() {
@@ -262,7 +262,7 @@ bool isNamedLine(const string line) {
 //                                  named above it (anywhere, when none is named above);
 //   `!text`                        appears nowhere in the output.
 string expectMissing(const string text, const List<string> want) {
-    List<string> outs = str.split(norm(text), "\n")
+    List<string> outs = List.split(norm(text), "\n")
     string named = ""
     string why = ""
     int k = 0
@@ -300,7 +300,7 @@ string expectMissing(const string text, const List<string> want) {
 
 // show — the first `n` lines of `text`, each indented under a probe's report.
 void show(const string text, const int n) {
-    List<string> ls = str.split(norm(text), "\n")
+    List<string> ls = List.split(norm(text), "\n")
     int i = 0
     while i < ls.size() && i < n {
         io.printLn(str.concat("        ", ls.get(i)))
@@ -311,7 +311,7 @@ void show(const string text, const int n) {
 
 // fileLines — the lines of a probe's text file, carriage returns dropped.
 List<string> fileLines(const string p) {
-    return str.split(norm(readText(p)), "\n")
+    return List.split(norm(readText(p)), "\n")
 }
 
 // begin — a new line before a family's verdicts: the suite prints a case's

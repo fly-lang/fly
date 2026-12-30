@@ -186,14 +186,14 @@ suite SignSuite {
         case "Project Wycheproof, 173 valid and 89 to refuse": {
             if signHas() {
                 string text = fs.readStr("std/test/fixtures/ecdsa-p256-sha256.txt")
-                List<string> lines = str.split(text, "\n")
+                List<string> lines = List.split(text, "\n")
                 int good = 0
                 int bad = 0
                 for line in lines {
                     if str.isEmpty(line) || str.startsWith(line, "#") {
                         continue
                     }
-                    List<string> part = str.split(str.trim(line), " ")
+                    List<string> part = List.split(str.trim(line), " ")
                     string message = ""
                     if str.equals(part.get(3), "-") == false {
                         message = codec.hexDecode(part.get(3))

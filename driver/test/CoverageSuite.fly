@@ -70,7 +70,7 @@ private string wrongLines(const string file, const string info) {
     int to = 0
     _, to = str.findFrom(info, "end_of_record", from)
     string part = str.substring(info, from, to)
-    List<string> lines = str.split(fs.readStr(file), "\n")
+    List<string> lines = List.split(fs.readStr(file), "\n")
     string wrong = ""
     int n = 0
     for l in lines {
