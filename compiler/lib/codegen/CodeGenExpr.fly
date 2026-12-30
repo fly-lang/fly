@@ -628,6 +628,12 @@ public class CodeGenExpr : SemaVisitor {
     // No check where `recv` is known not to be null (NullState.fly); a check that
     // relies on what was known before the loop around it waits for the end of
     // the loop. After the check `recv` is known: the failing path leaves.
+    //
+    // GUARD null: a call, a field access, a `for … in` or a value call through `null` fails with 2993.
+    //   protects: a read or a write through the address 0
+    //   cost:     one compare with null and one branch
+    //   left out: RULE receiver-this, RULE known-not-null, RULE for-in-iterator
+    //   spec:     §4.2.2
     public void nullCheck(const SemaExpr recv, const pointer obj, const string what) {
         if this.nn.safe(recv) {
             return
@@ -738,6 +744,11 @@ public class CodeGenExpr : SemaVisitor {
     // the i1 `cond` is true; code generation continues on the path where it is
     // false. A condition the builder already folded to `false` (both sides were
     // constants: `x / 2`) emits nothing. `tag` names the blocks ("null", "div").
+    //
+    // RULE constant-operands: leaves out GUARD overflow, GUARD division and GUARD array-size.
+    //   when:  the condition of the guard is the constant `false`: two constant operands (the builder folds
+    //          them), a constant divisor other than 0 and -1, a constant size that is not negative
+    //   proof: the test was made at compile time with the very values the program would use
     public void trapIf(const pointer cond, const string what, const string tag) {
         if this.llvm.isFalseConstant(cond) {
             return

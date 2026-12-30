@@ -779,6 +779,12 @@ public class CodeGenClass {
 
     // emitStaticRoots — before a store into a static field of `cls` that refers
     // to an object: register the class when this object has not yet.
+    //
+    // GUARD static-roots: a class is registered before an object is stored in one of its static fields.
+    //   protects: the release at the end of `main` missing what the static field holds
+    //   cost:     a load of a flag and one branch
+    //   left out: never
+    //   spec:     Compiler Internals
     public static void emitStaticRoots(const CodeGenExpr cge, const SemaClassType cls) {
         CodeGenModule cgm = cge.getCgm()
         LLVM llvm = cge.getLLVM()
@@ -2278,6 +2284,14 @@ public class CodeGenClass {
     // the two calls are guarded ones (guardedCall) of X's methods, or calls by name when
     // the call of iterator() reaches that body and no other (reachesOnly). A null iterator fails
     // here as it did at the first call.
+    //
+    // RULE for-in-iterator: leaves out GUARD null and GUARD deleted-object on the hidden iterator inside a
+    // `for … in`: `hasNext` and `next` are read from the table once, before the loop.
+    //   when:  always for the read before the loop; by name with no look when `iterator()` reaches one
+    //          body that is `return new X(…)`
+    //   proof: the loop made the iterator and holds the only reference to it. NOT PROVEN when a method of
+    //          the iterator gives `this` away or `iterator()` returns an object something else holds:
+    //          fly-lang/fly#620
     public static void readIterator(const CodeGenExpr cge, const SemaLocalVar v, const SemaExpr init,
             const pointer obj) {
         v.setIteratorFns(0, 0)
@@ -2785,6 +2799,11 @@ public class CodeGenClass {
 
     // needsDeletedCheck — does a call by name through this receiver look for a deleted
     // object first? As needsNullCheck: every reference to an object but `this`.
+    //
+    // RULE deleted-receiver: leaves out GUARD deleted-object on a call by name.
+    //   when:  the receiver is `this` or `super`, or a struct
+    //   proof: the call that entered the method looked at the object (through the table or by this guard);
+    //          a struct is never deleted
     public static bool needsDeletedCheck(const SemaExpr receiver, const SemaClassType cls) {
         return cls.getClassKind() == SemaClassKind.CLASS && receiver.getKind() != SemaKind.INSTANCE_VAR
     }
@@ -2875,6 +2894,15 @@ public class CodeGenClass {
     // `delete` left the object its class's dead table (deadVTable), which has no magic
     // word where a live one has it; the stop is the release entry of that table, so it
     // names the class of the object, not the one the reference is declared with.
+    //
+    // GUARD deleted-object: a method call on a deleted object stops the program with error 134. Through the
+    // method table it costs nothing: `delete` leaves the object its class's dead table (deadVTable), whose
+    // every entry is the stop (deletedFn). A call by name reads no table, so it looks first: this function,
+    // and the comparison of guardedCall.
+    //   protects: a method running on memory that was given back
+    //   cost:     through the table nothing; by name two loads, one compare, one branch
+    //   left out: RULE deleted-receiver, RULE for-in-iterator, RULE loop-live
+    //   spec:     §6.6
     public static void deletedCheck(const CodeGenExpr cge, const pointer structTy, const pointer obj) {
         LLVM llvm = cge.getLLVM()
         pointer b = cge.getBuilder()
@@ -2935,6 +2963,11 @@ public class CodeGenClass {
     // Not for `this`, which the caller already checked before the call, and not
     // for a STRUCT, a value whose variable always points at its own storage.
     // Every CLASS and INTERFACE reference may be null and is checked.
+    //
+    // RULE receiver-this: leaves out GUARD null.
+    //   when:  the receiver is `this`, or a struct
+    //   proof: every way into a method checked the object before the call; a struct is a value, its
+    //          variable always points at its own storage
     public static bool needsNullCheck(const SemaExpr receiver, const SemaClassType cls) {
         if receiver.getKind() == SemaKind.INSTANCE_VAR {
             return false
@@ -3014,6 +3047,11 @@ public class CodeGenClass {
     // of a `final` class (fly-lang/fly#424). The method keeps its slot, so a call
     // through an interface or a base class still reads it. A destructor keeps
     // going through the table.
+    //
+    // RULE direct-call: a call by name reads no method table, so GUARD deleted-object is its explicit form
+    // (deletedCheck) in place of the dead table.
+    //   when:  a struct; a method without a slot; a `final` method; any method of a `final` class
+    //   proof: no override can stand for the method, so the name is what the table would give
     public static bool callsDirect(const SemaClassType cls, const SemaClassMethod m) {
         if cls.getClassKind() == SemaClassKind.STRUCT || takesSlot(m) == false {
             return true

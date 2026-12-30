@@ -263,6 +263,13 @@ public class CodeGenStmt {
     // failure goes on from the `delete`, as from a failing call. The objects its
     // fields refer to are not released: its destructor or the caller does that
     // (fly-lang/fly#321).
+    //
+    // GUARD double-delete: `delete` of an object already deleted, or from its own destructor, stops the
+    // program with error 134.
+    //   protects: memory given back twice
+    //   cost:     one call per `delete` (four tests inside it) and one branch on its answer
+    //   left out: never
+    //   spec:     §6.6
     public static void deleteStmt(const CodeGenExpr cge, const SemaDeleteStmt node) {
         SemaExpr target = node.getExpr()
         SemaClassType cls = target.getType().asClass()

@@ -802,6 +802,14 @@ public class CodeGenModule {
 
     // emitCountAdd — `delta` added to the count at `addr` with the builder `b`,
     // plain or atomic as countAddFn decides; the new count.
+    //
+    // GUARD count: a string, an array and the environment of a lambda count who holds them; the memory is
+    // given back when the count reaches zero (emitStrRetain/Release, CodeGenArray.emitRetain/emitRelease,
+    // emitEnvRetain/Release).
+    //   protects: memory given back while someone still holds it
+    //   cost:     a test for null, a test of the thread flag, an add (atomic with threads), a test for zero
+    //   left out: RULE literal-string
+    //   spec:     §6.6
     public pointer emitCountAdd(const pointer b, const pointer addr, const long delta, const string name) {
         LLVM llvm = this.cg.getLLVM()
         pointer i64t
@@ -821,6 +829,10 @@ public class CodeGenModule {
     // emitStrRetain — one more reference to the string whose bytes are at
     // `dataPtr`. Nothing for the empty string, nor for a constant (a literal:
     // its count would only grow).
+    //
+    // RULE literal-string: leaves out GUARD count on a string whose address is a constant.
+    //   when:  the value is a literal of the program
+    //   proof: a literal is never given back: it is not heap memory, and its count starts at 2^62
     public void emitStrRetain(const pointer dataPtr) {
         LLVM llvm = this.cg.getLLVM()
         if llvm.isConstantValue(dataPtr) {
@@ -1611,6 +1623,11 @@ public class CodeGenModule {
     // every function a value of the shape can hold is made a value here; -1
     // (a check that stays) in a library, or for a shape a header names: a value
     // of it can come from another compilation.
+    //
+    // RULE no-shape-fails: leaves out GUARD call-check after a call through a function value.
+    //   when:  the build is a program and no function ever made a value of that shape can fail; a shape a
+    //          library header names stays checked
+    //   proof: a value of the shape can only be one of the functions the program made a value of
     public int valueGroup(const SemaFunctionType t) {
         if this.openWorld || t == null {
             return 0 - 1
@@ -1759,6 +1776,11 @@ public class CodeGenModule {
     // own cannot fail), then turn every check after a call to a function that
     // cannot fail into a branch never taken. The optimizer then deletes the
     // check and its failing side; the calling convention does not change.
+    //
+    // RULE callee-cannot-fail: leaves out GUARD call-check after a call to a function defined in this module.
+    //   when:  no exit of the callee is a failure: it has no `fail` of its own, no guard that fails, and no
+    //          check after a call that can fail (least fixpoint over the bodies of the module)
+    //   proof: with no failing exit the failure slot is as the caller left it
     public void dropDeadChecks() {
         bool changed = true
         while changed {
@@ -1795,6 +1817,12 @@ public class CodeGenModule {
     // that a call always reaches as it is (not a method an override elsewhere
     // could stand for), says `nofail` in the header written for it, so the
     // callers of the library skip the check too (fly-lang/fly#317).
+    //
+    // RULE inferred-nofail: leaves out GUARD call-check in the programs that use a library.
+    //   when:  a function defined here from which no failure can leave, that cannot be overridden and is
+    //          not a destructor: the compiler writes `nofail` in the header
+    //   proof: the one of RULE callee-cannot-fail, made when the library was built; GUARD nofail-edge
+    //          holds it afterwards
     public void markInferredNofail(const SemaFunctionBase fn) {
         ASTFunction a = fn.getAST()
         if a == null {
@@ -2107,6 +2135,13 @@ public class CodeGenModule {
     // dynamic class below `cls`. `slot` is its index in a class's method table,
     // or in the interface's own order when `iface`. -1 when another compilation
     // may add a class below `cls`, or one of them has no such method.
+    //
+    // RULE no-override-fails: leaves out GUARD call-check after a virtual or interface call, a `delete`, a
+    // field initializer.
+    //   when:  the build is a program (or the class is not exported) and no method the call can reach can
+    //          fail (the group of the slot; destructorGroup for a `delete`)
+    //   proof: a program is a closed world: every class is in the build, so the group is every method the
+    //          call can run
     public int virtualGroup(const SemaClassType cls, const SemaFunctionBase fn, const int slot, const bool iface) {
         string kind = "#c"
         if iface {
@@ -2174,6 +2209,12 @@ public class CodeGenModule {
     // compilation overrides it, and the call is made behind a comparison
     // (CodeGenClass.guardedCall, fly-lang/fly#534). Only in an optimized build: without
     // the optimizer the comparison is all that is left of it.
+    //
+    // RULE likely-direct: makes GUARD deleted-object cheaper, it does not leave it out. The call goes by
+    // name behind a comparison of the table entry; any other entry takes the table.
+    //   when:  an optimized build, and no class generated here puts another method in the slot
+    //   proof: the comparison is made at run time; when every class below is known the other entry can
+    //          only be the stop of a deleted object
     public bool likelyDirect(const SemaClassType cls, const SemaClassMethod fn, const int slot) {
         if this.optimized() == false || this.genClasses == null {
             return false
@@ -3444,6 +3485,12 @@ public class CodeGenModule {
     // (CodeGenStatics.emitStart) and go on, in a new block, only when nothing
     // failed. Returns the block a failure goes to, for the caller to place; 0 when
     // there is nothing to start.
+    //
+    // GUARD static-start: the static fields of a module are started once, before `main`.
+    //   protects: a static read before its initializer ran, or started twice
+    //   cost:     once per module
+    //   left out: never
+    //   spec:     §11.3
     pointer emitStartCheck(const pointer w, const pointer errSlot) {
         if this.statics.isEmpty() {
             return 0
@@ -4418,6 +4465,19 @@ public class CodeGenModule {
     // (fly-lang/fly#431). `value` is an object (`vkind` 0) or an array's data
     // (1, fly-lang/fly#437); `holder` the address of a field (`hkind` 0), an
     // array's data (1), or 0 for a static field. Nothing when the checks are off.
+    //
+    // GUARD wipe-held: an object or an array made inside a `wipe` call and stored where it outlives the
+    // call, or returned, stops the program with error 134.
+    //   protects: a reference to memory the end of the call gives back
+    //   cost:     one call, one compare, one branch at each store of a reference into a field, an element
+    //             or a static
+    //   left out: RULE no-wipe
+    //   spec:     §6.6
+    //
+    // RULE no-wipe: leaves out GUARD wipe-held in the whole program.
+    //   when:  the program has no `wipe` function, or is built with `--no-wipe-check`
+    //   proof: with no `wipe` call no memory is given back at the end of a call; the option is the
+    //          programmer's own word
     public void emitWipeCheck(const CodeGenExpr cge, const pointer holder, const int hkind, const pointer value,
             const int vkind, const string what) {
         if this.wipeChecks == false || value == 0 {
@@ -6618,6 +6678,12 @@ public class CodeGenModule {
     // shared function, no text per site: an allocation that fails says nothing
     // about who used the memory up. Code generation goes on in the block where
     // `cond` is false; a `cond` folded to false emits nothing.
+    //
+    // GUARD out-of-memory: an allocation the system refuses, or a size that does not fit, stops the program.
+    //   protects: a null buffer used as memory
+    //   cost:     one compare and one branch after the allocation
+    //   left out: never
+    //   spec:     §6.6
     public void emitOomIf(const pointer cond) {
         LLVM llvm = this.cg.getLLVM()
         if llvm.isFalseConstant(cond) {
@@ -7113,6 +7179,12 @@ public class CodeGenModule {
     // checkProcessor — each function that uses instructions not every processor has asks for
     // them when it is entered (CodeGenProcessor). The body of an `inline` function is in the
     // functions that call it, and these ask.
+    //
+    // GUARD processor: a program built for instructions the processor does not have stops at start.
+    //   protects: an illegal instruction in the middle of the run
+    //   cost:     once, at start
+    //   left out: never
+    //   spec:     §10.4.1
     void checkProcessor(const TargetInfo ti) {
         if this.doorsMade {
             return
@@ -7489,6 +7561,13 @@ public class CodeGenModule {
     // into other memory. Linux and macOS, x86-64 and AArch64; Windows probes
     // every large frame already (__chkstk). Frames under a page, nearly all of
     // them in Fly since arrays live on the heap, get no code at all.
+    //
+    // GUARD stack: a function with a large frame touches every page of it, so that a stack that is full
+    // hits the guard page, and the crash handler (emitCrashInit) reports it.
+    //   protects: a frame that jumps over the guard page into other memory
+    //   cost:     one touch per page, only in functions with a large frame
+    //   left out: never
+    //   spec:     §6.6
     public void addStackProbes(const TargetInfo ti) {
         if this.windowsTarget {
             return

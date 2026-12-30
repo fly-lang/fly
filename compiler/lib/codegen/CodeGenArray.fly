@@ -331,6 +331,12 @@ public class CodeGenArray {
     // Before this the negative count became a huge allocation that failed, and
     // the program stopped on a null buffer (or, at -1, made an array of
     // length -1).
+    //
+    // GUARD array-size: `T[n] x` with `n` negative fails with 2992.
+    //   protects: an allocation of a huge or negative size
+    //   cost:     one compare and one branch
+    //   left out: RULE constant-operands
+    //   spec:     §3.2
     public static void sizeCheck(const CodeGenExpr cge, const pointer lenV) {
         LLVM llvm = cge.getLLVM()
         pointer b = cge.getBuilder()
@@ -1014,6 +1020,10 @@ public class CodeGenArray {
     // elementPtr — the ADDRESS of `base[index]`, bounds-checked.
     //
     // GUARD index: an index outside `0 <= i < len` is a failure with code 2989.
+    //   protects: a read or a write outside the buffer of the array
+    //   cost:     two loads (address, length), two compares, one branch
+    //   left out: RULE for-in-array, RULE loop-index
+    //   spec:     §8.1.3
     //
     // The check is TWO-SIDED (`0 <= i < len`) and SIGNED on purpose: testing only
     // the upper bound would let a negative index read before the buffer, which is
@@ -1152,6 +1162,11 @@ public class CodeGenArray {
     // loopIn — `for item in arr` over a native array. Loads {data, len} from the
     // array struct, then an index loop `i < len` storing `data[i]` into the item
     // local (allocated once, pre-loop, by the SemaDeclStmt the resolver emitted).
+    //
+    // RULE for-in-array: leaves out GUARD index on the element a `for … in` over an array reads.
+    //   when:  always
+    //   proof: the hidden index starts at 0, goes on while it is below the length and is written by the
+    //          loop alone; the array is held for the loop, so its length does not change
     public static void loopIn(const CodeGenExpr cge, const SemaLoopInStmt node) {
         LLVM llvm = cge.getLLVM()
         pointer b = cge.getBuilder()

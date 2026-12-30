@@ -606,6 +606,11 @@ public class CodeGenExprOps {
     // isCheckedInt — an integer type whose `+ - *` stop on overflow: every integer
     // type except `pointer`, whose arithmetic is address arithmetic (an offset
     // added as a large unsigned value must wrap, not trap).
+    //
+    // RULE unchecked-types: leaves out GUARD overflow.
+    //   when:  the type is `pointer` or a floating-point type
+    //   proof: none is needed: by the language an address wraps, and a floating-point result that does not
+    //          fit is an infinity, not a wrong number (spec §3.1.4)
     public static bool isCheckedInt(const SemaType t) {
         if t == null {
             return false
@@ -622,6 +627,13 @@ public class CodeGenExprOps {
     // integer overflow in '<sym>' at <file>:<line>:<col>". Two constant operands are
     // folded by the builder instead (a constant expression is computed at compile
     // time). Arithmetic that must wrap says so: math.wrapAdd and its siblings.
+    //
+    // GUARD overflow: an integer `+`, `-`, `*` (also unary `-`, `++`, `--`) whose result does not fit stops
+    // the program with error 134.
+    //   protects: a wrong number going on silently
+    //   cost:     the operation with its overflow bit and one branch (`add` + `jo`)
+    //   left out: RULE constant-operands, RULE unchecked-types
+    //   spec:     §8.3.1
     public static pointer checkedArith(const CodeGenExpr cge, const string op, const pointer l, const pointer r,
             const bool uns, const string sym) {
         LLVM llvm = cge.getLLVM()
@@ -686,6 +698,13 @@ public class CodeGenExprOps {
     // "integer overflow: ...". A signed `%` by -1 is 0, as in mathematics: the
     // divisor is replaced by 1 rather than reaching srem's undefined case. Returns
     // the divisor to use. A constant divisor folds every test away (trapIf).
+    //
+    // GUARD division: an integer `/` or `%` by zero, and a signed `/` of the minimum value by -1, stop the
+    // program with error 134.
+    //   protects: a hardware fault, and a result that does not fit
+    //   cost:     by zero one compare and one branch; by -1 three compares, two `and`, one branch
+    //   left out: RULE constant-operands
+    //   spec:     §8.3.1
     public static pointer divCheck(const CodeGenExpr cge, const ASTBinaryKind k, const pointer l,
             const pointer r, const bool isF, const bool uns) {
         if isF {
@@ -769,6 +788,12 @@ public class CodeGenExprOps {
     // not less than the width of the type (fly-lang/fly#315): LLVM makes such a
     // shift `poison`, which gave a different result at each optimization level.
     // One unsigned compare covers both ends: a negative count reads as a huge one.
+    //
+    // GUARD shift: `a << n`, `a >> n` with `n` negative or not below the width fails with 2990.
+    //   protects: a result LLVM leaves undefined (`poison`)
+    //   cost:     one unsigned compare and one branch
+    //   left out: never
+    //   spec:     §8.3.4
     public static void shiftCheck(const CodeGenExpr cge, const ASTBinaryKind k, const pointer r, const SemaType t) {
         if k != ASTBinaryKind.OP_BINARY_ARITH_SHIFT_L && k != ASTBinaryKind.OP_BINARY_ARITH_SHIFT_R {
             return
@@ -797,6 +822,12 @@ public class CodeGenExprOps {
     // takes everything above MIN - 1 when that bound is exact in the source type
     // (so -2147483648.5 still truncates to MIN), else everything from MIN, where
     // nothing lies in between. An unsigned target converts with fptoui.
+    //
+    // GUARD conversion: `(int)d` with `d` out of the range of the type, or NaN, fails with 2991.
+    //   protects: a result LLVM leaves undefined (`poison`)
+    //   cost:     two compares, an `and`, one branch
+    //   left out: never
+    //   spec:     §3.1.4
     public static pointer fpToInt(const CodeGenExpr cge, const pointer val, const SemaType from, const SemaType to,
             const pointer destTy) {
         LLVM llvm = cge.getLLVM()
@@ -958,6 +989,13 @@ public class CodeGenExprOps {
     // assignee, run the arithmetic in the PROMOTED type (so `i += 0.5` computes
     // in double), bring the result back to the assignee's type and store it.
     // The expression value is the stored result, like a plain assignment.
+    //
+    // GUARD narrowing: `b += 1` on a variable narrower than the type the sum is made in stops the program
+    // with error 134 when the result does not fit the variable.
+    //   protects: a store that would cut the value
+    //   cost:     a truncation, an extension back, one compare, one branch
+    //   left out: never (not emitted when the variable is as wide as the sum)
+    //   spec:     §8.4
     public static void compoundAssign(const CodeGenExpr cge, const SemaBinary node, const ASTBinaryKind ck) {
         SemaExpr left = node.getLeft()
         SemaExpr right = node.getRight()
