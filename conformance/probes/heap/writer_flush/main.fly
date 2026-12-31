@@ -21,6 +21,6 @@ void main() {
     b.cap = (ulong)n
     Writer out = io.stdout()
     BufWriter w = io.writerNew(out, 4096)
-    io.bufWrite(w, b)
+    w.write(b, b.size)
     mem.free(b.ptr, n)
 }
