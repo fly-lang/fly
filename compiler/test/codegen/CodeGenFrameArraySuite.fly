@@ -352,7 +352,7 @@ suite CodeGenFrameArraySuite {
             "), 0, 302)
         }
         case "the arrays of one function take at most 1024 bytes together": {
-            // 100 int and a count: 408 bytes each; the third does not fit
+            // 100 int and a count: 408 bytes, 416 in a slot; the third does not fit
             const string src = "
                 void main() \{ int[100] a
                     int[100] b
@@ -377,8 +377,8 @@ suite CodeGenFrameArraySuite {
             string ir = frameIR(src, 2)
             assert.assertEqI(inFrame(src), 1, 305)
             assert.assertEqI(inHeap(src), 1, 306)
-            // 256 bytes and the count
-            assert.assertTrue(str.contains(ir, "%arr.frame = alloca [33 x i64]"), 307)
+            // 256 bytes and the count, rounded up to 32: 288 bytes
+            assert.assertTrue(str.contains(ir, "%arr.frame = alloca [36 x i64], align 32"), 307)
             assert.assertTrue(str.contains(ir, "%frame.big = icmp ugt i64"), 308)
             // the negative size is refused before the test of the size
             bool found = false
@@ -461,8 +461,8 @@ suite CodeGenFrameArraySuite {
         "
         case "a slot of the entry block: the count, then the elements": {
             string ir = frameIR(src, 2)
-            // 4 int are 16 bytes: two i64, and one for the count
-            assert.assertTrue(str.contains(ir, "%arr.frame = alloca [3 x i64]"), 401)
+            // 4 int are 16 bytes, 24 with the count: a slot of 32 bytes, aligned to 32
+            assert.assertTrue(str.contains(ir, "%arr.frame = alloca [4 x i64], align 32"), 401)
         }
         case "the count is the one no release brings to zero": {
             string ir = frameIR(src, 2)

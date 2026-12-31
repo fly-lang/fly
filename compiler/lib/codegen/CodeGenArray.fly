@@ -187,7 +187,8 @@ public class CodeGenArray {
     //     none in a function that calls itself, where each call would add them to
     //     the stack, which nothing checks.
     //
-    // What is emitted. A slot `arr.frame` of the entry block, `[i64 count | data]`.
+    // What is emitted. A slot `arr.frame` of the entry block, `[i64 count | data]`,
+    // aligned to frameAlign() bytes and as long as a multiple of it.
     // The count is written as an environment's in the frame is
     // (CodeGenModule.envStackCount, one more): the retain and the release of the
     // code that reads the array are the ones of a heap array, and they never free
@@ -209,8 +210,19 @@ public class CodeGenArray {
         return 256
     }
 
+    // frameAlign — the alignment of a slot, in bytes, and the unit of its length. It sets how
+    // far the arrays of one function are from each other, which is what a loop that writes one
+    // and reads another one pays for: a load that comes right after a store to an address the
+    // processor takes for the same one waits for it. Measured on fannkuch-redux, three arrays of
+    // 7 to 12 int read and written in turn (x86-64, cycles for the same instructions): 8 and 16
+    // bytes 792 M, 32 bytes 768 M, 64 bytes 821 M, which is also what the heap gave, where the
+    // arrays were multiples of 64 bytes apart. The other programs measured do not change.
+    static long frameAlign() {
+        return 32
+    }
+
     // frameTotal — the bytes the arrays of one function may take in its frame, all together,
-    // with the 8 bytes of the count of each. Small on purpose: a call chain that comes back to
+    // with the 8 bytes of the count of each and what rounds each up to frameAlign(). Small on purpose: a call chain that comes back to
     // a function through another one is not seen by callsItself, and adds this much at most
     // to each of its frames.
     public static long frameTotal() {
@@ -281,8 +293,9 @@ public class CodeGenArray {
             }
             bytes = count * esz
         }
-        // the count before the elements, and the elements rounded up to 8 bytes
-        long slotBytes = (bytes + 7) / 8 * 8 + 8
+        // the count before the elements, and the whole rounded up to the alignment of a slot
+        long unit = CodeGenArray.frameAlign()
+        long slotBytes = (bytes + 8 + unit - 1) / unit * unit
         if cge.frameLeft(fn) < slotBytes {
             return
         }
@@ -301,6 +314,7 @@ public class CodeGenArray {
         // declaration runs
         pointer buf
         llvm.buildAlloca(cge.getBuilder(), bufTy, "arr.frame", buf)
+        llvm.setAlignment(buf, (int)unit)
         v.setArrBuf(buf, count >= 0)
     }
 
