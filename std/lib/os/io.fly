@@ -223,8 +223,10 @@ class StdWriter : Writer {
 // delete f
 // ```
 public class BufReader : Reader {
-    // Raw pointer to the internal read-ahead buffer.
+    // Raw pointer to the internal read-ahead buffer: where a page of memory starts (pageStart).
     pointer buf_ptr
+    // The block the buffer sits in, which is what is released.
+    pointer buf_base
     // Number of bytes currently buffered.
     pointer buf_fill
     // Total capacity of the internal buffer.
@@ -329,8 +331,9 @@ public class BufReader : Reader {
     // Release the buffer, then close the reader inside. A read after it gives 0.
     public void close() {
         if this.buf_ptr != 0 {
-            runtime.mem_free(this.buf_ptr, this.buf_cap)
+            runtime.mem_free(this.buf_base, this.buf_cap + 4096)
             this.buf_ptr = 0
+            this.buf_base = 0
             this.buf_fill = 0
             this.buf_cap = 0
             this.pos = 0
@@ -342,8 +345,9 @@ public class BufReader : Reader {
     // inside is not touched: it is the caller's, and may be gone already.
     delete() {
         if this.buf_ptr != 0 {
-            runtime.mem_free(this.buf_ptr, this.buf_cap)
+            runtime.mem_free(this.buf_base, this.buf_cap + 4096)
             this.buf_ptr = 0
+            this.buf_base = 0
         }
     }
 }
@@ -375,8 +379,10 @@ public class BufReader : Reader {
 // delete f
 // ```
 public class BufWriter : Writer {
-    // Raw pointer to the internal write buffer.
+    // Raw pointer to the internal write buffer: where a page of memory starts (pageStart).
     pointer buf_ptr
+    // The block the buffer sits in, which is what is released.
+    pointer buf_base
     // Number of bytes currently buffered.
     pointer buf_fill
     // Total capacity of the internal buffer.
@@ -458,8 +464,9 @@ public class BufWriter : Writer {
                 this.inner.write(outb, fill)
             }
         }
-        runtime.mem_free(this.buf_ptr, this.buf_cap)
+        runtime.mem_free(this.buf_base, this.buf_cap + 4096)
         this.buf_ptr = 0
+        this.buf_base = 0
         this.buf_cap = 0
         if error {
             this.closeInner()
@@ -828,9 +835,10 @@ public BufReader readerNew(const Reader inner, const ulong cap) {
         want = 4096
     }
     pointer p = 0
-    runtime.mem_alloc(want, p)
+    runtime.mem_alloc(want + 4096, p)
     BufReader r = new BufReader()
-    r.buf_ptr = p
+    r.buf_base = p
+    r.buf_ptr = pageStart(p)
     r.buf_fill = 0
     r.buf_cap = want
     r.pos = 0
@@ -1026,6 +1034,21 @@ private bool, string lineAcross(const BufReader r) {
     return true, res
 }
 
+// pageStart — the first address at or after `block` where a page of memory (4 KiB) starts. The
+// buffers of BufReader and BufWriter start there, in a block 4 KiB longer than they are.
+//
+// Why: a file is read and written a page at a time, from and to the pages the system keeps of
+// it. A large block of the C library starts 16 bytes after the start of a page, so a buffer
+// that began with the block would be copied from a place 16 bytes away from it, counted inside
+// a page; on some processors (AMD EPYC, measured) a copy between two places that near takes
+// four times as long. From the start of a page, a read or a write that begins where a page of
+// the file begins — the start of the file, the usual case — copies whole pages onto whole
+// pages.
+private pointer pageStart(const pointer block) {
+    const long a = ((long)block + 4095) & (0 - 4096)
+    return (pointer)a
+}
+
 // A `BufWriter` that writes to `inner` through a buffer of `cap` bytes; a `cap` of 0 is 4 KiB.
 // The caller closes and deletes it, then deletes `inner`.
 public BufWriter writerNew(const Writer inner, const ulong cap) {
@@ -1034,9 +1057,10 @@ public BufWriter writerNew(const Writer inner, const ulong cap) {
         want = 4096
     }
     pointer p = 0
-    runtime.mem_alloc(want, p)
+    runtime.mem_alloc(want + 4096, p)
     BufWriter w = new BufWriter()
-    w.buf_ptr = p
+    w.buf_base = p
+    w.buf_ptr = pageStart(p)
     w.buf_fill = 0
     w.buf_cap = want
     w.inner = inner

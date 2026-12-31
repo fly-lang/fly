@@ -472,6 +472,56 @@ suite OsIoSuite {
             delete file
             fs.del(p)
         }
+        // The buffer of a BufReader starts where a page of memory starts, whatever its size (a
+        // copy from the pages of a file is slow, on some processors, to a place a few bytes
+        // after the start of a page); what goes through a BufWriter of each size comes back whole.
+        case "the buffer of a BufReader starts where a page of memory starts": {
+            string p = "fly_io_page.txt"
+            int off = 0
+            int bytes = 0
+            for int k = 0; k < 4; k++ {
+                ulong cap = 0
+                if k == 1 {
+                    cap = 8
+                }
+                if k == 2 {
+                    cap = 5000
+                }
+                if k == 3 {
+                    cap = 1048576
+                }
+                File out = fs.create(p)
+                Writer w = io.fileWriter(out)
+                BufWriter bw = io.writerNew(w, cap)
+                Buf wb = bufOf("0123456789abcdef")
+                for int i = 0; i < 1000; i++ {
+                    bw.write(wb, wb.size)
+                }
+                bw.close()
+                io.bufFree(wb)
+                delete bw
+                delete w
+                delete out
+                File file = fs.open(p)
+                Reader r = io.fileReader(file)
+                BufReader br = io.readerNew(r, cap)
+                io.fill(br)
+                off = off + (int)((long)br.bufAt() & 4095)
+                Buf all = io.readAll(br)
+                bytes = bytes + (int)all.size
+                byte c = 0
+                llvm.ptrByteAt(all.ptr, 15999, c)
+                assert.assertEqI((int)c, 102, 675)       // 'f'
+                io.bufFree(all)
+                br.close()
+                delete br
+                delete r
+                delete file
+            }
+            assert.assertEqI(off, 0, 676)
+            assert.assertEqI(bytes, 64000, 677)
+            fs.del(p)
+        }
         // The space of `line` is used again for the next line, but only when nothing else holds
         // the string: a line kept in another variable or in a list stays as it was read.
         case "readLine of a BufReader never changes a line kept elsewhere": {
