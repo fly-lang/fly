@@ -5,6 +5,7 @@ import fly.json
 import fly.json.JsonValue
 import fly.llvm
 import fly.mem
+import fly.runtime
 import fly.str
 import fly.os.env
 import fly.os.path
@@ -24,9 +25,15 @@ import fly.data.Map
 // The cases read the count itself (countOf) and check that no value changes
 // through a sharer. The memory is guarded by the probes under ci/leak_probes.
 //
+// A string value also says how far its bytes are from the first byte of their
+// buffer (`off`, fly-lang/fly#623), and the count is found through it: a value may
+// point inside a text and hold one reference on it. No function of the library
+// makes such a part yet; the cases of partTest make one with the runtime's
+// str_part and check every place that counts.
+//
 // Assert codes: 1xx locals, 2xx fields and objects, 3xx arrays and struct
 // members, 4xx fly.data containers, 5xx calls and returns, 6xx literals,
-// 7xx strings the std builds.
+// 7xx strings the std builds, 8xx appends, 9xx (from 920) parts of a text.
 // ─────────────────────────────────────────────────────────────────────────────
 
 // sharedPair, sharedBoth — a local string returned as the last of two values, and
@@ -57,6 +64,38 @@ pointer addrOf(const string s) {
     pointer p = 0
     llvm.strGetPtr(s, p)
     return p
+}
+
+// offOf — how far the bytes of `s` are from the first byte of their buffer.
+int offOf(const string s) {
+    int off = 0
+    runtime.str_off(s, off)
+    return off
+}
+
+// bufferCount — the count of the buffer the bytes of `s` are in, wherever in it
+// they start; 0 for the empty string.
+long bufferCount(const string s) {
+    pointer p = 0
+    llvm.strGetPtr(s, p)
+    if p == 0 {
+        return 0
+    }
+    pointer first = p - (pointer)offOf(s)
+    return mem.readLong(first - 8, 0)
+}
+
+// partOf — the `n` bytes of `text` from byte `from`, as a string that shares the
+// buffer of `text`: one more reference on the buffer, and a value that points
+// inside it.
+string partOf(const string text, const int from, const int n) {
+    pointer p = 0
+    llvm.strGetPtr(text, p)
+    const int off = offOf(text)
+    runtime.str_retain(p - (pointer)off)
+    string part = ""
+    runtime.str_part(p + (pointer)from, n, off + from, part)
+    return part
 }
 
 // immortal — a literal's count.
@@ -396,6 +435,164 @@ suite SharedStringsSuite {
             assert.assertStr(s, "fly", 711)
             assert.assertEqL(countOf(s), 1, 712)
             assert.assertEmpty(str.fromBytes(0, 0), 713)
+        }
+    }
+
+    // fly-lang/fly#623: a string that is a part of a text. Its count is the text's,
+    // found through `off`.
+    void partTest() {
+        case "a part points inside its text and holds one reference on it": {
+            int n = 9
+            string text = "w123456 w77 w{n}"
+            assert.assertEqI(offOf(text), 0, 920)
+            string part = partOf(text, 8, 3)
+            assert.assertStr(part, "w77", 921)
+            assert.assertEqI(str.len(part), 3, 922)
+            assert.assertEqI(offOf(part), 8, 923)
+            assert.assertTrue(addrOf(part) == addrOf(text) + 8, 924)
+            assert.assertEqL(countOf(text), 2, 925)
+            assert.assertEqL(bufferCount(part), 2, 926)
+            // a copy of the value is one more reference on the text
+            string again = part
+            assert.assertEqL(countOf(text), 3, 927)
+            assert.assertEqI(offOf(again), 8, 928)
+            again = ""
+            assert.assertEqL(countOf(text), 2, 929)
+            // the text goes first: the part keeps the buffer
+            text = "other {n}"
+            assert.assertEqL(bufferCount(part), 1, 930)
+            assert.assertStr(part, "w77", 931)
+        }
+        case "a scope and a call give the reference of a part back": {
+            int n = 9
+            string text = "w123456 w77 w{n}"
+            if true {
+                string part = partOf(text, 8, 3)
+                string more = sharedEcho(part)
+                assert.assertEqL(countOf(text), 3, 932)
+                assert.assertEqI(offOf(more), 8, 933)
+                assert.assertEqI(str.len(sharedEcho(part)), 3, 934)
+                assert.assertEqL(countOf(text), 3, 935)
+            }
+            assert.assertEqL(countOf(text), 1, 936)
+        }
+        case "a part never grows where it is": {
+            int n = 9
+            string text = "w123456 w77 w{n}"
+            string part = partOf(text, 8, 3)
+            part += "!"
+            assert.assertStr(part, "w77!", 937)
+            assert.assertEqI(offOf(part), 0, 938)
+            assert.assertEqL(countOf(part), 1, 939)
+            assert.assertStr(text, "w123456 w77 w9", 940)
+            assert.assertEqL(countOf(text), 1, 941)
+            // a part from the first byte is one too once another part holds the text
+            string head = partOf(text, 0, 7)
+            string tail = partOf(text, 12, 2)
+            head += "+"
+            tail = tail + tail
+            assert.assertStr(head, "w123456+", 942)
+            assert.assertStr(tail, "w9w9", 943)
+            assert.assertStr(text, "w123456 w77 w9", 944)
+            assert.assertEqL(countOf(text), 1, 945)
+        }
+        case "a part joined with nothing is a text of its own": {
+            int n = 9
+            string text = "w123456 w77 w{n}"
+            string part = partOf(text, 8, 3)
+            string e = ""
+            string u = part + e
+            string v = e + part
+            assert.assertStr(u, "w77", 946)
+            assert.assertStr(v, "w77", 947)
+            assert.assertEqI(offOf(u), 0, 948)
+            assert.assertEqI(offOf(v), 0, 949)
+            assert.assertEqL(countOf(text), 2, 950)
+            string w = part + "-" + part
+            assert.assertStr(w, "w77-w77", 951)
+            string x = "{part}/{n}"
+            assert.assertStr(x, "w77/9", 952)
+            part += ""
+            assert.assertStr(part, "w77", 953)
+            assert.assertEqL(countOf(text) + countOf(part), 2, 954)
+        }
+        case "a part in a field, an element, a struct member and a List": {
+            int n = 9
+            string text = "w123456 w77 w{n}"
+            string part = partOf(text, 8, 3)
+            SharedBox box = new SharedBox()
+            box.name = part
+            assert.assertEqL(countOf(text), 3, 955)
+            box.rename("none")
+            assert.assertEqL(countOf(text), 2, 956)
+            box.name = part
+            delete box
+            assert.assertEqL(countOf(text), 2, 957)
+            if true {
+                string[] xs = {part, part, "lit"}
+                assert.assertEqL(countOf(text), 4, 958)
+                xs[0] = "other"
+                assert.assertEqL(countOf(text), 3, 959)
+                SharedTag t = {name = part, id = 1}
+                SharedTag u = t
+                assert.assertEqL(countOf(text), 5, 960)
+                assert.assertEqI(offOf(u.name), 8, 961)
+            }
+            assert.assertEqL(countOf(text), 2, 962)
+            List<string> list = new List<string>()
+            list.add(part)
+            list.add(part)
+            assert.assertEqL(countOf(text), 4, 963)
+            string got = list.get(1)
+            assert.assertStr(got, "w77", 964)
+            assert.assertEqI(offOf(got), 8, 965)
+            assert.assertEqL(countOf(text), 5, 966)
+            list.remove(0)
+            assert.assertEqL(countOf(text), 4, 967)
+            delete list
+            assert.assertEqL(countOf(text), 3, 968)
+        }
+        case "a part as the key and the value of a Map": {
+            int n = 9
+            string text = "a station with a long name;short;{n}"
+            string name = partOf(text, 2, 24)
+            string kind = partOf(text, 27, 5)
+            assert.assertStr(name, "station with a long name", 969)
+            assert.assertStr(kind, "short", 970)
+            Map<string, string> m = new Map<string, string>()
+            // a key is kept as a text of its own; a value is the part itself
+            m.put(name, kind)
+            m.put(kind, name)
+            assert.assertEqL(countOf(text), 5, 971)
+            assert.assertTrue(m.has("station with a long name"), 972)
+            assert.assertTrue(m.has(name), 973)
+            assert.assertStr(m.get(kind), "station with a long name", 974)
+            assert.assertStr(m.get("station with a long name"), "short", 975)
+            for e in m {
+                assert.assertEqI(offOf(e.key), 0, 976)
+            }
+            delete m
+            assert.assertEqL(countOf(text), 3, 977)
+        }
+        case "a part of a part, and the same bytes compare equal": {
+            int n = 9
+            string text = "w123456 w77 w{n}"
+            string part = partOf(text, 8, 3)
+            string inner = partOf(part, 1, 2)
+            assert.assertStr(inner, "77", 978)
+            assert.assertEqI(offOf(inner), 9, 979)
+            assert.assertEqL(countOf(text), 3, 980)
+            assert.assertTrue(part == "w77", 981)
+            assert.assertTrue(inner != part, 982)
+            assert.assertTrue(inner < part, 983)
+            assert.assertTrue(str.equals(partOf(text, 9, 2), inner), 984)
+            assert.assertEqL(countOf(text), 3, 985)
+            // a part of a literal: its count never comes down
+            string lit = partOf("abcdef", 2, 3)
+            assert.assertStr(lit, "cde", 986)
+            string copy = lit
+            copy = ""
+            assert.assertTrue(bufferCount(lit) >= immortal(), 987)
         }
     }
 

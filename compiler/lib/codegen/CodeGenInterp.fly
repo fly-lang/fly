@@ -147,7 +147,7 @@ public class CodeGenInterp {
                 width = CodeGenInterp.intWidth(t)
             }
             if kind == CodeGenInterp.bytesPart() {
-                llvm.buildExtractValue(b, v, 1, "interp.len", room)
+                room = cge.getCgm().strLen(v)
             }
             if f != null && f.getWidth() > width {
                 // the text and the fill share the room, unless how long the text
@@ -216,7 +216,7 @@ public class CodeGenInterp {
                     pointer p = 0
                     llvm.buildExtractValue(b, v, 0, "interp.p", p)
                     pointer n32 = 0
-                    llvm.buildExtractValue(b, v, 1, "interp.n", n32)
+                    n32 = cge.getCgm().strLen(v)
                     pointer n = 0
                     llvm.buildZExt(b, n32, i64t, "interp.nx", n)
                     at = CodeGenInterp.copyAt(cge, data, at, p, n)
@@ -239,12 +239,7 @@ public class CodeGenInterp {
         llvm.int32TypeInContext(cgm.getCtx(), i32t)
         pointer len32 = 0
         llvm.buildTrunc(b, at, i32t, "interp.len32", len32)
-        pointer empty
-        llvm.constNull(cgm.getStringTy(), empty)
-        pointer s0
-        llvm.buildInsertValue(b, empty, data, 0, "interp.s0", s0)
-        pointer sval
-        llvm.buildInsertValue(b, s0, len32, 1, "interp.s", sval)
+        pointer sval = cgm.strValue(data, len32)
         node.setLlvmValue(sval)
         node.setOwnedTemp(onStack == false)
         if onStack {

@@ -42,8 +42,11 @@
 #   the 0.23.0 seed waits for the first use (fly-lang/fly#529): its header is
 #   REFUSED, and the probe checked that it was (seedRefused). On the 0.25 line a
 #   map keeps a short string key in its bucket, where a library of the 0.24.0 seed
-#   keeps the string (fly-lang/fly#574): refused again; back from 0.25.1,
-#   whose seed (0.25.0) has the header ABI of the tree.
+#   keeps the string (fly-lang/fly#574): refused again; back with the 0.25.0
+#   seed, whose header ABI was the tree's. Then a string value says how far its
+#   bytes are from the first byte of their buffer, and the count of the buffer is
+#   found through it, where a library of the 0.25.0 seed leaves those 4 bytes
+#   unset (fly-lang/fly#623): refused again, until the seed knows them.
 #
 # STAGE selects the self-host under test (default 2, the compiler that ships).
 # -----------------------------------------------------------------------------
@@ -74,7 +77,7 @@ OUT='.fly/bootstrap/test/abi'
 mkdir -p "$OUT"
 
 # 1 on a line whose seed lays a library out in another way than the tree: see above
-seedRefused=0
+seedRefused=1
 failed=0
 passed=0
 for probe in ci/abi_probes/*/; do
@@ -147,7 +150,7 @@ for probe in ci/abi_probes/*/; do
     if [ "$seedSide" -eq 1 ] && [ "$seedRefused" -eq 1 ]; then
         if ! "$FLY" --src-dir "$probe/prog" -o "$stem" --out-dir "$dir" "$@" -L "$STDLIB" \
                 > "$dir/compile.log" 2>&1 && grep -qF 'was written by an older Fly' "$dir/compile.log"; then
-            echo "  ok    $name (refused: a library of the seed starts in another way)"
+            echo "  ok    $name (refused: a library of the seed lays out its values in another way)"
             passed=$((passed + 1))
         else
             echo "  FAIL  $name - a library built by the seed was not refused"

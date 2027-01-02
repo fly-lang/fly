@@ -1288,9 +1288,7 @@ public class CodeGenExpr : SemaVisitor {
                         pointer strTy2 = this.cgm.getStringTy()
                         pointer sval2
                         this.llvm.buildLoad2(this.builder, strTy2, salloca, "sfreeld", sval2)
-                        pointer sptr2
-                        this.llvm.buildExtractValue(this.builder, sval2, 0, "sfreep", sptr2)
-                        this.cgm.emitStrRelease(sptr2)
+                        this.cgm.emitStrRelease(sval2)
                         continue
                     }
                     // Array local: drop ONE reference to its buffer. The block goes

@@ -150,7 +150,7 @@ suite CodeGenSpeedSuite {
             ", 0)
             string kept = "captures(none) dereferenceable("
             string xs = "ptr noalias nonnull align 8 {kept}16) %1"
-            string s = "ptr noalias nonnull align 8 {kept}12) %2"
+            string s = "ptr noalias nonnull align 8 {kept}16) %2"
             string b = "ptr noalias nonnull align 1 {kept}1) %3"
             string d = "ptr noalias nonnull align 8 {kept}8) %4"
             assert.assertTrue(str.contains(ir, "{xs}, {s}, {b}, {d}, "), 130)

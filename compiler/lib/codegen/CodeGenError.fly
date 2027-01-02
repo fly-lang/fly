@@ -534,7 +534,7 @@ public class CodeGenError {
             pointer srcP
             llvm.buildExtractValue(b, v, 0, "efsp", srcP)
             pointer szV
-            llvm.buildExtractValue(b, v, 1, "efsz", szV)
+            szV = cgm.strLen(v)
             pointer i32
             llvm.int32TypeInContext(cgm.getCtx(), i32)
             List<pointer> tys = new List<pointer>()

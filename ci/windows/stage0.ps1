@@ -165,8 +165,9 @@ $LLVM_VERSION = if ($env:LLVM_VERSION) { $env:LLVM_VERSION } else { "22.1.8" }
 #
 # From 0.25.1 the seed of release/0.25.X is the 0.25.0 self-host release, the first
 # release of this same line (maintainer's decision, 2026-12-29): it knows `inline`,
-# has `fly.arch`, and its header ABI is 6, the tree's. 0.25.0 itself was built by
-# the 0.24.0 seed (tag v0.25.0).
+# has `fly.arch`, and its header ABI is 6, where the tree's is 7 (a string value says
+# how far its bytes are from the first byte of their buffer, fly-lang/fly#623).
+# 0.25.0 itself was built by the 0.24.0 seed (tag v0.25.0).
 # Chain from scratch: ... -> 0.24.0 -> release/0.25.X at v0.25.0 -> 0.25.0 -> this branch.
 # What the tree may use is bounded by what 0.25.0 can compile.
 $FLY_VERSION  = if ($env:FLY_VERSION)  { $env:FLY_VERSION }  else { "0.25.0" }

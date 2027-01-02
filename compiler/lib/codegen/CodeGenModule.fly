@@ -45,7 +45,7 @@ public class CodeGenModule {
     pointer module
     pointer builder
     pointer errorTy        // the `%error = { i32 code, i32 at, ptr str, ptr info }` named struct
-    pointer stringTy       // the `%string = { ptr, i32 size }` named struct (the string layout:
+    pointer stringTy       // the `%string = { ptr, i64 }` named struct: address, then size and off (the string layout:
                            // archive strings carry an i32 length — reading i64 pulls garbage)
     pointer arrayTy        // the `%array = { ptr data, i64 len }` named struct (native arrays)
     pointer fnValTy        // the `%fnval = { ptr code, ptr env }` named struct (function values, fly-lang/fly#376)
@@ -272,8 +272,15 @@ public class CodeGenModule {
         efields.add(p2)
         this.cg.structSetBodyN(et, efields, false)
 
-        // %string = { ptr, i32 size } — the string value type (a literal is a
-        // global byte array + a constant { ptr, len } of this type).
+        // %string = { ptr, i64 } — the string value type (a literal is a global byte
+        // array + a constant { ptr, len } of this type). In memory it is three fields,
+        // 16 bytes: the address, the size (i32) and `off` (i32), how far the address is
+        // from the start of the text in its block (fly-lang/fly#623): the count of the
+        // block is at `ptr - off - 8`. Here the size and `off` are the two halves of ONE
+        // 64-bit word, the size in the low half (strLen, strOff): a copy of a string is
+        // two loads and two stores, as an array's. As two i32 fields LLVM's SLP
+        // vectorizer joined them into a `<2 x i32>` at every copy, in an order that
+        // changed from one run to the next, and stage 3 saw two different objects.
         pointer st
         llvm.structCreateNamed(c, "string", st)
         this.stringTy = st
@@ -281,8 +288,10 @@ public class CodeGenModule {
         pointer i32s
         llvm.int32TypeInContext(c, i32s)
         List<pointer> sfields = new List<pointer>()
+        pointer i64s
+        llvm.int64TypeInContext(c, i64s)
         sfields.add(sp)
-        sfields.add(i32s)
+        sfields.add(i64s)
         this.cg.structSetBodyN(st, sfields, false)
         this.types.setStringTy(st)
 
@@ -429,7 +438,10 @@ public class CodeGenModule {
     //
     // A string's buffer is `[i64 count | bytes]` and the %string value points at
     // the bytes, as an array's does: C, the runtime and every reader find the
-    // bytes where they always did. Storing a string somewhere takes one more
+    // bytes where they always did. The value also says how far its address is from
+    // the first byte of the buffer (`off`, fly-lang/fly#623; 0 for a string that is
+    // the whole text), so the count is found from any value: at `ptr - off - 8`
+    // (strBase). Storing a string somewhere takes one more
     // reference (emitStrRetain), dropping it gives one back (emitStrRelease), and
     // the last one frees the block. Strings never change in place, so the sharing
     // is never seen. A literal is a global whose count is strImmortal: retains and
@@ -447,10 +459,11 @@ public class CodeGenModule {
     public pointer constStr(const string text) {
         LLVM llvm = this.cg.getLLVM()
         pointer data = this.cg.flyStringBytes(this.module, this.ctx, text, CodeGenModule.strImmortal())
-        pointer i32t
-        llvm.int32TypeInContext(this.ctx, i32t)
+        pointer i64t
+        llvm.int64TypeInContext(this.ctx, i64t)
+        // the word of a literal: its size, and `off` 0 in the high half
         pointer lenC
-        llvm.constInt(i32t, str.len(text), false, lenC)
+        llvm.constInt(i64t, str.len(text), false, lenC)
         List<pointer> fields = new List<pointer>()
         fields.add(data)
         fields.add(lenC)
@@ -577,6 +590,117 @@ public class CodeGenModule {
         this.cg.buildGEP2N(this.builder, i8t, dataPtr, gi, "str.cnt", hdr)
         delete gi
         return hdr
+    }
+
+    // strBase — the first byte of the buffer of the string value `sval`: its address
+    // less its `off` (fly-lang/fly#623). The count of the buffer is 8 bytes before it,
+    // and it is what the runtime takes wherever it counts a reference (str_release).
+    // Null for the empty string; a constant for a literal.
+    public pointer strBase(const pointer sval) {
+        LLVM llvm = this.cg.getLLVM()
+        pointer i64t
+        llvm.int64TypeInContext(this.ctx, i64t)
+        pointer i8t
+        llvm.int8TypeInContext(this.ctx, i8t)
+        pointer data
+        llvm.buildExtractValue(this.builder, sval, 0, "str.p", data)
+        pointer word
+        llvm.buildExtractValue(this.builder, sval, 1, "str.w", word)
+        pointer by
+        llvm.constInt(i64t, 32, false, by)
+        pointer off
+        llvm.buildLShr(this.builder, word, by, "str.off", off)
+        pointer back
+        llvm.buildNeg(this.builder, off, "str.back", back)
+        List<pointer> gi = new List<pointer>()
+        gi.add(back)
+        pointer base
+        this.cg.buildGEP2N(this.builder, i8t, data, gi, "str.base", base)
+        delete gi
+        return base
+    }
+
+    // strWord — the second half of the string value `sval`, one i64: its size in the
+    // low 32 bits, its `off` in the high ones. The runtime functions that join or
+    // grow strings take it where they took the size (str_concat, str_grow…): a
+    // caller that knows no `off` passes a size, whose high half is 0.
+    public pointer strWord(const pointer sval) {
+        pointer word
+        this.cg.getLLVM().buildExtractValue(this.builder, sval, 1, "str.w", word)
+        return word
+    }
+
+    // strLen — the size in bytes of the string value `sval`, an i32: the low half of
+    // its word.
+    public pointer strLen(const pointer sval) {
+        LLVM llvm = this.cg.getLLVM()
+        pointer i32t
+        llvm.int32TypeInContext(this.ctx, i32t)
+        pointer word
+        llvm.buildExtractValue(this.builder, sval, 1, "str.w", word)
+        pointer len
+        llvm.buildTrunc(this.builder, word, i32t, "str.n", len)
+        return len
+    }
+
+    // strOff — the `off` of the string value `sval`, an i32: the high half of its word.
+    public pointer strOff(const pointer sval) {
+        LLVM llvm = this.cg.getLLVM()
+        pointer i64t
+        llvm.int64TypeInContext(this.ctx, i64t)
+        pointer i32t
+        llvm.int32TypeInContext(this.ctx, i32t)
+        pointer word
+        llvm.buildExtractValue(this.builder, sval, 1, "str.w", word)
+        pointer by
+        llvm.constInt(i64t, 32, false, by)
+        pointer high
+        llvm.buildLShr(this.builder, word, by, "str.offw", high)
+        pointer off
+        llvm.buildTrunc(this.builder, high, i32t, "str.off", off)
+        return off
+    }
+
+    // strValue — the string value of the `len` (i32) bytes at `data`, the first byte
+    // of their buffer or bytes that are in none: `off` 0.
+    public pointer strValue(const pointer data, const pointer len) {
+        LLVM llvm = this.cg.getLLVM()
+        pointer i64t
+        llvm.int64TypeInContext(this.ctx, i64t)
+        pointer word
+        llvm.buildZExt(this.builder, len, i64t, "str.mw", word)
+        pointer empty
+        llvm.constNull(this.stringTy, empty)
+        pointer s0
+        llvm.buildInsertValue(this.builder, empty, data, 0, "str.m0", s0)
+        pointer sval
+        llvm.buildInsertValue(this.builder, s0, word, 1, "str.m", sval)
+        return sval
+    }
+
+    // strPartValue — the string value of the `len` (i32) bytes at `data`, which are
+    // `off` (i32) bytes after the first byte of their buffer.
+    public pointer strPartValue(const pointer data, const pointer len, const pointer off) {
+        LLVM llvm = this.cg.getLLVM()
+        pointer i64t
+        llvm.int64TypeInContext(this.ctx, i64t)
+        pointer low
+        llvm.buildZExt(this.builder, len, i64t, "str.pn", low)
+        pointer offW
+        llvm.buildZExt(this.builder, off, i64t, "str.po", offW)
+        pointer by
+        llvm.constInt(i64t, 32, false, by)
+        pointer high
+        llvm.buildShl(this.builder, offW, by, "str.ph", high)
+        pointer word
+        llvm.buildOr(this.builder, low, high, "str.pw", word)
+        pointer empty
+        llvm.constNull(this.stringTy, empty)
+        pointer s0
+        llvm.buildInsertValue(this.builder, empty, data, 0, "str.p0", s0)
+        pointer sval
+        llvm.buildInsertValue(this.builder, s0, word, 1, "str.part", sval)
+        return sval
     }
 
     // strLiveBlock — test whether the string whose bytes are at `dataPtr` owns
@@ -827,15 +951,19 @@ public class CodeGenModule {
         return cv
     }
 
-    // emitStrRetain — one more reference to the string whose bytes are at
-    // `dataPtr`. Nothing for the empty string, nor for a constant (a literal:
-    // its count would only grow).
+    // emitStrRetain — one more reference to the buffer of the string value `sval`
+    // (its count is found through `off`, strBase). Nothing for the empty string, nor
+    // for a constant (a literal: its count would only grow).
     //
     // RULE literal-string: leaves out GUARD count on a string whose address is a constant.
     //   when:  the value is a literal of the program
     //   proof: a literal is never given back: it is not heap memory, and its count starts at 2^62
-    public void emitStrRetain(const pointer dataPtr) {
+    public void emitStrRetain(const pointer sval) {
         LLVM llvm = this.cg.getLLVM()
+        if llvm.isConstantValue(sval) {
+            return
+        }
+        pointer dataPtr = this.strBase(sval)
         if llvm.isConstantValue(dataPtr) {
             return
         }
@@ -847,13 +975,17 @@ public class CodeGenModule {
         llvm.positionBuilderAtEnd(this.builder, doneBB)
     }
 
-    // emitStrRelease — give back one reference to the string whose bytes are at
-    // `dataPtr`; the last one frees the block. A call to the runtime's
+    // emitStrRelease — give back one reference to the buffer of the string value
+    // `sval` (found through `off`, strBase); the last one frees the block. A call to the runtime's
     // str_release, where 0.16.0 called free(): the test, the decrement and the
     // free inline grew `fly` by half. Nothing for a constant (a literal is never
     // freed).
-    public void emitStrRelease(const pointer dataPtr) {
+    public void emitStrRelease(const pointer sval) {
         LLVM llvm = this.cg.getLLVM()
+        if llvm.isConstantValue(sval) {
+            return
+        }
+        pointer dataPtr = this.strBase(sval)
         if llvm.isConstantValue(dataPtr) {
             return
         }
@@ -3634,7 +3766,7 @@ public class CodeGenModule {
     }
 
     // slotBytes — how many bytes the slot of parameter `p` holds for sure: the value itself for
-    // a number, a bool, an enum, a string ({address, i32}: 12), an array ({address, length}) and
+    // a number, a bool, an enum, a string ({address, length, off}: 16), an array ({address, length}) and
     // a function value ({code, environment}); the address of the object or of the struct for
     // what a function returns. 0 when it is not known here.
     long slotBytes(const SemaParam p) {
@@ -3678,7 +3810,7 @@ public class CodeGenModule {
             return 4
         }
         if t.isString() {
-            return word + 4
+            return word + 8
         }
         if t.isArray() {
             return word + 8

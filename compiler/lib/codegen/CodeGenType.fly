@@ -108,7 +108,7 @@ public class CodeGenType {
             // enums are plain i32 (each entry is its integer index)
             llvm.int32TypeInContext(this.ctx, r)
         } elsif t.isString() {
-            // string = the %string { ptr, i32 } value struct
+            // string = the %string { ptr, i64 } value struct (address; size and off in one word)
             r = this.stringTy
         } elsif t.isArray() {
             // T[] = the %array { ptr data, i64 len } value struct

@@ -390,6 +390,10 @@ public class CodeGenFailInfo {
         pointer ptrTy = cge.ptrType()
         pointer out
         llvm.buildAlloca(b, cgm.getStringTy(), "err.text", out)
+        // the runtime writes the address and the length: the whole value is set first
+        pointer blank
+        llvm.constNull(cgm.getStringTy(), blank)
+        llvm.buildStore(b, blank, out)
         pointer what
         llvm.constInt(i32, node.getPart(), false, what)
         List<pointer> tys = new List<pointer>()

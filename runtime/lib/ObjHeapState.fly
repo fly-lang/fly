@@ -1913,8 +1913,11 @@ public void str_release(const pointer p) {
 // through this one. Nothing for the empty string (null).
 // str_concat_bytes — str_concat when one side is not a string of the heap (a text the compiler
 // laid out on the stack): the bytes of both are always copied into a new buffer, never kept.
-// Nothing at all is the empty string, which owns nothing.
-public void str_concat_bytes(const pointer p1, const ulong n1, const pointer p2, const ulong n2, pointer out) {
+// Nothing at all is the empty string, which owns nothing. `w1` and `w2` are lengths as str_concat
+// takes them.
+public void str_concat_bytes(const pointer p1, const ulong w1, const pointer p2, const ulong w2, pointer out) {
+    const ulong n1 = w1 & 4294967295
+    const ulong n2 = w2 & 4294967295
     if n1 + n2 == 0 {
         out = 0
         return
@@ -1934,14 +1937,18 @@ public void str_concat_bytes(const pointer p1, const ulong n1, const pointer p2,
 // str_grow_bytes — str_grow for a right operand whose bytes are not a string of the heap (a text
 // the compiler laid out on the stack): they are always copied, never kept. `p1` grows where it is
 // when its reference is the only one; otherwise the two are copied into a new buffer and the
-// reference of `p1` is given back.
-public void str_grow_bytes(const pointer p1, const ulong n1, const pointer p2, const ulong n2, pointer out) {
+// reference of `p1` is given back. `w1` and `w2` are lengths as str_concat takes them: a `p1`
+// that is a part of a text never grows where it is.
+public void str_grow_bytes(const pointer p1, const ulong w1, const pointer p2, const ulong w2, pointer out) {
+    const ulong n1 = w1 & 4294967295
+    const ulong o1 = w1 >> 32
+    const ulong n2 = w2 & 4294967295
     if n2 == 0 {
-        out = p1
+        str_append(p1, w1, p2, w2, out)
         return
     }
     ulong need = n1 + n2 + 8
-    if p1 != 0 {
+    if p1 != 0 && o1 == 0 {
         pointer h = p1 - 8
         long c = 0
         llvm.ptrReadLong(h, 0, c)
@@ -1967,7 +1974,7 @@ public void str_grow_bytes(const pointer p1, const ulong n1, const pointer p2, c
         llvm.memcpy(d, p1, n1)
     }
     llvm.memcpy(d + n1, p2, n2)
-    str_release(p1)
+    str_release(p1 - (pointer)o1)
     out = d
 }
 public void str_retain(const pointer p) {
@@ -2007,6 +2014,27 @@ public void str_key_put(const pointer slot, const pointer bytes, const int size)
     }
     str_retain(bytes)
     llvm.ptrPokeLong(slot, 0, (long)bytes)
+    llvm.ptrPokeInt(slot, 8, size)
+}
+
+// str_key_keep — str_key_put for a key whose string value may be a part of a text
+// (fly-lang/fly#623): `w` is its length with its `off` in the high 32 bits
+// (CodeGenModule.strWord). A longer key that is a part is copied into a buffer of
+// its own, which the bucket holds: the key of a bucket is always a whole text, so
+// the bucket keeps its shape and a table never keeps a large text alive for a key.
+public void str_key_keep(const pointer slot, const pointer bytes, const ulong w) {
+    const int size = (int)(w & 4294967295)
+    if (w >> 32) == 0 || size <= 15 {
+        str_key_put(slot, bytes, size)
+        return
+    }
+    pointer h = 0
+    buf_alloc((ulong)size + 8, h)
+    llvm.ptrPokeLong(h, 0, 1)
+    pointer n = size
+    llvm.memcpy(h + 8, bytes, n)
+    llvm.ptrPokeLong(slot, 0, (long)(h + 8))
+    llvm.ptrPokeLong(slot, 8, 0)
     llvm.ptrPokeInt(slot, 8, size)
 }
 
@@ -2130,23 +2158,42 @@ public void str_key_drop(const pointer slot) {
 // other side shared (strings never change in place). The caller builds the
 // value with length n1 + n2. Never null unless both are empty. Raw pointers
 // only, as str_release.
-public void str_concat(const pointer p1, const ulong n1, const pointer p2, const ulong n2, pointer out) {
-    if n2 == 0 {
+//
+// `w1` and `w2` are the lengths with something more (fly-lang/fly#623): the low 32
+// bits are the length, the high 32 are `off`, how far the bytes are from the first
+// byte of their buffer (CodeGenModule.strWord). A caller that knows no `off` (the
+// seed, at stage 1) passes a length, whose high half is 0. What this returns is
+// always the first byte of a buffer, so the caller's value has `off` 0: a side that
+// is a part of a text (`off` not 0) is never the one shared, its bytes are copied.
+public void str_concat(const pointer p1, const ulong w1, const pointer p2, const ulong w2, pointer out) {
+    const ulong n1 = w1 & 4294967295
+    const ulong o1 = w1 >> 32
+    const ulong n2 = w2 & 4294967295
+    const ulong o2 = w2 >> 32
+    if n2 == 0 && o1 == 0 {
         str_retain(p1)
         out = p1
         return
     }
-    if n1 == 0 {
+    if n1 == 0 && o2 == 0 {
         str_retain(p2)
         out = p2
+        return
+    }
+    if n1 + n2 == 0 {
+        out = 0
         return
     }
     pointer h = 0
     buf_alloc(n1 + n2 + 8, h)
     llvm.ptrPokeLong(h, 0, 1)
     pointer d = h + 8
-    llvm.memcpy(d, p1, n1)
-    llvm.memcpy(d + n1, p2, n2)
+    if n1 != 0 {
+        llvm.memcpy(d, p1, n1)
+    }
+    if n2 != 0 {
+        llvm.memcpy(d + n1, p2, n2)
+    }
     out = d
 }
 
@@ -2155,13 +2202,19 @@ public void str_concat(const pointer p1, const ulong n1, const pointer p2, const
 // buffer grows in place, realloc() keeping its bytes, instead of being copied
 // into a new one; otherwise the bytes are copied and the reference given back.
 // `p2` may be `p1` itself (`s += s`): its bytes are read from where the buffer
-// went. A literal's count is 2^62, never 1: it is copied.
-public void str_append(const pointer p1, const ulong n1, const pointer p2, const ulong n2, pointer out) {
-    if n2 == 0 {
+// went. A literal's count is 2^62, never 1: it is copied. `w1` and `w2` are lengths
+// as str_concat takes them: a left operand that is a part of a text (`off` not 0)
+// never grows where it is, its bytes are copied and its reference, which is one on
+// the buffer the part is in, is given back.
+public void str_append(const pointer p1, const ulong w1, const pointer p2, const ulong w2, pointer out) {
+    const ulong n1 = w1 & 4294967295
+    const ulong o1 = w1 >> 32
+    const ulong n2 = w2 & 4294967295
+    if n2 == 0 && o1 == 0 {
         out = p1
         return
     }
-    if p1 != 0 {
+    if p1 != 0 && o1 == 0 {
         pointer h = p1 - 8
         long c = 0
         llvm.ptrReadLong(h, 0, c)
@@ -2179,8 +2232,8 @@ public void str_append(const pointer p1, const ulong n1, const pointer p2, const
         }
     }
     pointer r = 0
-    str_concat(p1, n1, p2, n2, r)
-    str_release(p1)
+    str_concat(p1, w1, p2, w2, r)
+    str_release(p1 - (pointer)o1)
     out = r
 }
 
@@ -2189,17 +2242,21 @@ public void str_append(const pointer p1, const ulong n1, const pointer p2, const
 // the next appends find room and do not call the allocator, and a loop of them
 // costs in proportion to the text (fly-lang/fly#455). How much room a buffer
 // has is the allocator's to say (ohRoom): neither the buffer nor the value
-// changes shape. A buffer somebody else holds is copied to its exact size.
-public void str_grow(const pointer p1, const ulong n1, const pointer p2, const ulong n2, pointer out) {
-    if p1 == 0 || n2 == 0 {
-        str_append(p1, n1, p2, n2, out)
+// changes shape. A buffer somebody else holds is copied to its exact size, and so
+// is a string that is a part of a text (`off` not 0 in `w1`, a length as str_concat
+// takes it): the room after its bytes is not its own.
+public void str_grow(const pointer p1, const ulong w1, const pointer p2, const ulong w2, pointer out) {
+    const ulong n1 = w1 & 4294967295
+    const ulong n2 = w2 & 4294967295
+    if p1 == 0 || n2 == 0 || (w1 >> 32) != 0 {
+        str_append(p1, w1, p2, w2, out)
         return
     }
     pointer h = p1 - 8
     long c = 0
     llvm.ptrReadLong(h, 0, c)
     if c != 1 {
-        str_append(p1, n1, p2, n2, out)
+        str_append(p1, w1, p2, w2, out)
         return
     }
     ulong need = n1 + n2 + 8
@@ -2248,6 +2305,34 @@ public void str_free(const pointer p) {
     if p != 0 {
         arr_free(p)
     }
+}
+
+// str_part, str_off — a string that is a part of a text (fly-lang/fly#623). A string
+// value is the address of its bytes, its length and `off`, how far that address is
+// from the first byte of the buffer the bytes are in; the count of the buffer is
+// found through it, so a value may point inside a text and hold one reference on
+// it. The compiler under build never calls these bodies: it lowers every call in
+// the caller (CodeGenIntrinsics.genStrPart), as it does for str_alloc. The bodies
+// are what a compiler that knows no `off` would run: a part is a copy there, and
+// every `off` is 0.
+
+// str_part — the string of the `size` bytes at `bytes`, which are `off` bytes after
+// the first byte of their buffer. It takes over one reference on that buffer: the
+// caller took it (str_retain on the first byte) or owned it.
+public void str_part(const pointer bytes, const int size, const int off, string out) {
+    pointer buf = 0
+    if size > 0 {
+        fly.runtime.str_alloc((ulong)size, buf)
+        pointer n = size
+        llvm.memcpy(buf, bytes, n)
+    }
+    str_release(bytes - (pointer)off)
+    llvm.strMake(buf, size, out)
+}
+
+// str_off — the `off` of the string `s`: 0 when it is a whole text.
+public void str_off(const string s, int out) {
+    out = 0
 }
 
 // ── numbers as text (fly-lang/fly#390) ─────────────────────────────────────

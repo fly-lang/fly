@@ -508,9 +508,7 @@ public class CodeGenFuzz {
         cgm.consumeErr(errSlot, 0)
         pointer sv = 0
         llvm.buildLoad2(b, strTy, inputSlot, "fuzz.in", sv)
-        pointer data = 0
-        llvm.buildExtractValue(b, sv, 0, "fuzz.data", data)
-        cgm.emitStrRelease(data)
+        cgm.emitStrRelease(sv)
         pointer br2 = 0
         llvm.buildBr(b, loopBB, br2)
 
