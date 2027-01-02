@@ -35,8 +35,11 @@ OUT="$(mktemp -d "${TMPDIR:-/tmp}/fly_gc.XXXXXX")"
 trap 'rm -rf "$OUT"' EXIT
 
 # The size of the empty program at -O2 when this was written is 27,512 bytes on
-# Linux x86-64; macOS puts each segment on pages of 16 KB.
-LIMIT=49152
+# Linux x86-64; macOS puts each segment on pages of 16 KB. Without optimization it
+# is 47,416 bytes on Linux x86-64 and 49,184 on Linux aarch64 (it was 48,904 there
+# in 0.25.0): the limit leaves room for the code of a check to grow, and a module
+# that comes in by mistake is many times that.
+LIMIT=65536
 is_macos && LIMIT=131072
 
 failed=0
