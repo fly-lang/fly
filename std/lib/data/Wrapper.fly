@@ -20,12 +20,12 @@ public class Wrapper<T> {
     }
 
     // The value in the box.
-    public T get() {
+    public inline T get() {
         return this.value
     }
 
     // The value in the box becomes `v`. An object that was there is not deleted.
-    public void set(T v) {
+    public inline void set(T v) {
         this.value = v
     }
 }

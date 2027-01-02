@@ -92,10 +92,10 @@ public class CodeGenVector {
             return false
         }
         bool effect = str.startsWith(name, "asm_effect_")
-        List<string> out = str.split(str.substring(name, effect ? 11 : 4, str.len(name)), "_")
+        List<string> out = List.split(str.substring(name, effect ? 11 : 4, str.len(name)), "_")
         // what goes in: every place of `how` that is not a result nor something the instructions spoil
         int ins = 0
-        for place in str.pieces(how, ",") {
+        for place in str.split(how, ",") {
             if str.startsWith(place, "=") == false && str.startsWith(place, "~") == false {
                 ins++
             }
@@ -272,10 +272,10 @@ public class CodeGenVector {
     static List<string> types(const string text) {
         List<string> res = new List<string>()
         string plain = str.replace(str.replace(text, "!", ""), ")", "")
-        List<string> halves = str.split(plain, "(")
+        List<string> halves = List.split(plain, "(")
         res.add(halves.get(0))
         if str.isEmpty(halves.get(1)) == false {
-            for t in str.pieces(halves.get(1), ",") {
+            for t in str.split(halves.get(1), ",") {
                 res.add(t)
             }
         }
@@ -429,7 +429,7 @@ public class CodeGenVector {
     // armWhole — the vector of the struct ARM names `uint32x4_t`, for `uint32x4`; of `uint32x4x2`,
     // which is two, one of 8. The number that ARM names `float16_t` is a struct with one value.
     static string armWhole(const string name) {
-        List<string> parts = str.split(name, "x")
+        List<string> parts = List.split(name, "x")
         string e = parts.get(0)
         string kind = "i"
         if str.startsWith(e, "bfloat") {

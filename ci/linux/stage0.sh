@@ -160,8 +160,16 @@ ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 # release/0.18.X → 0.18.0 → release/0.19.X → 0.19.0 → release/0.20.X →
 # 0.20.0 → release/0.21.X → 0.21.0 → release/0.22.X → 0.22.0 →
 # release/0.23.X → 0.23.0 → release/0.24.X → 0.24.0 → this branch.
-# What the tree may use is bounded by what 0.24.0 can compile.
-FLY_VERSION="${FLY_VERSION:-0.24.0}"
+# What the tree could use was bounded by what 0.24.0 could compile.
+#
+# From 0.25.1 the seed of release/0.25.X is the 0.25.0 self-host release, the first
+# release of this same line (maintainer's decision, 2026-12-29): it knows `inline`,
+# has `fly.arch`, and its header ABI is 6, where the tree's is 7 (a string value says
+# how far its bytes are from the first byte of their buffer, fly-lang/fly#623).
+# 0.25.0 itself was built by the 0.24.0 seed (tag v0.25.0).
+# Chain from scratch: … → 0.24.0 → release/0.25.X at v0.25.0 → 0.25.0 → this branch.
+# What the tree may use is bounded by what 0.25.0 can compile.
+FLY_VERSION="${FLY_VERSION:-0.25.0}"
 
 BUILD_DIR="$ROOT/.fly/bootstrap"
 STAGE0_DIR="$BUILD_DIR/stage0"
@@ -382,7 +390,10 @@ fi
 #            the seed of release/0.24.X (SHA256SUMS of the release)
 #   0.24.0   fly-0.24.0-{linux-x86_64,linux-aarch64,macos-arm64}.tar.gz, the self-host
 #            release of 2026-12-22 (tag v0.24.0, release/0.24.X ae52b65d7, main
-#            200e03d1c): the seed of release/0.25.X (SHA256SUMS of the release)
+#            200e03d1c): the seed of release/0.25.X up to 0.25.0 (SHA256SUMS of the release)
+#   0.25.0   fly-0.25.0-{linux-x86_64,linux-aarch64,macos-arm64}.tar.gz, the self-host
+#            release of 2026-12-29 (tag v0.25.0, release/0.25.X f46e1bd1d, main
+#            11c58f0a9): the seed of release/0.25.X from 0.25.1 (SHA256SUMS of the release)
 seed_sha256() {
     case "$1/$2" in
         0.13.18/linux-x86_64) echo "f328c4d081de52140e3e704c6f73d71792f21b34b7039be8dc4470b7fb1bbf50" ;;
@@ -411,6 +422,9 @@ seed_sha256() {
         0.24.0/linux-x86_64)  echo "96818dac9b8efcde82fbb39f30912bfddbd319c14682385ed911cdb5058b04ab" ;;
         0.24.0/linux-aarch64) echo "db4e246d0d28bd99f5b6c433c403d1de705cf481cde73ace6c795950a848fbf7" ;;
         0.24.0/macos-arm64)   echo "ff41409a81ce6b2198bcca39e6242b273ed62f85c7be2ee7c5a929efe8c47ceb" ;;
+        0.25.0/linux-x86_64)  echo "56077d9fb8f44ad7f2f46c5ea153c9702cf3b76d2ccbe0d11fc269092d608d96" ;;
+        0.25.0/linux-aarch64) echo "1da960190fc8e5af5508c24016bd293099676c216d946ad64256b474c368250b" ;;
+        0.25.0/macos-arm64)   echo "2f10ef5f75e713c03ed82129fcb21afedf7e885fa9ff0314b137021dbeab5de8" ;;
         *)                    echo "" ;;
     esac
 }

@@ -103,6 +103,7 @@ public class Target {
     string[] files      // compile exactly these files (e.g. one per-platform runtime source)
     string   entry      // the file declaring main(), when the tree has more than one
     string   os         // "linux" | "windows" | "macos": built only on that host
+    string   arch       // "x86_64" | "aarch64": built only for that processor
     string   artifact   // exact output name, no lib prefix (extension added per platform)
     string[] libDirs    // -L package dirs: headers resolve imports, archives are linked
     string[] linkLibs   // native libraries for this target

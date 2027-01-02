@@ -285,14 +285,14 @@ string coverageProblems() {
             res += " tested, still listed in {untestedPath()}: {e.name};"
         }
     }
-    List<string> ts = str.split(tested, ";")
+    List<string> ts = List.split(tested, ";")
     for n in ts {
         if str.isEmpty(n) == false && str.contains(known, ";{n};") == false {
             res += " a test names an unknown diagnostic: {n};"
         }
     }
     delete ts
-    List<string> ls = str.split(listed, ";")
+    List<string> ls = List.split(listed, ";")
     for n in ls {
         if str.isEmpty(n) == false && str.contains(known, ";{n};") == false {
             res += " {untestedPath()} names an unknown diagnostic: {n};"
@@ -318,7 +318,7 @@ string freeTextProblems() {
     string res = ""
     for f in files {
         if str.endsWith(f, ".fly") {
-            List<string> ls = str.split(readText(f), "\n")
+            List<string> ls = List.split(readText(f), "\n")
             int n = 0
             for l in ls {
                 n = n + 1

@@ -41,7 +41,11 @@
 #   the 0.23.0 seed waits for the first use (fly-lang/fly#529): its header is
 #   REFUSED, and the probe checked that it was ($seedRefused). On the 0.25 line a
 #   map keeps a short string key in its bucket, where a library of the 0.24.0 seed
-#   keeps the string (fly-lang/fly#574): refused again, until the seed is 0.25.0.
+#   keeps the string (fly-lang/fly#574): refused again; back with the 0.25.0
+#   seed, whose header ABI was the tree's. Then a string value says how far its
+#   bytes are from the first byte of their buffer, and the count of the buffer is
+#   found through it, where a library of the 0.25.0 seed leaves those 4 bytes
+#   unset (fly-lang/fly#623): refused again, until the seed knows them.
 #
 # STAGE selects the self-host under test (default 2, the compiler that ships).
 # -----------------------------------------------------------------------------
@@ -153,7 +157,7 @@ foreach ($probe in $probes) {
            -o "$stem.exe" --out-dir $dir @libArgs -L $STDLIB *> "$dir/compile.log"
     if ($seedSide -and $seedRefused) {
         if ($LASTEXITCODE -ne 0 -and (Select-String -Path "$dir/compile.log" -SimpleMatch 'was written by an older Fly' -Quiet)) {
-            Write-Host "  ok    $name (refused: a library of the seed starts in another way)"
+            Write-Host "  ok    $name (refused: a library of the seed lays out its values in another way)"
             $passed++
         } else {
             Write-Host "  FAIL  $name - a library built by the seed was not refused"

@@ -87,7 +87,7 @@ public class Stack<T> : Iterable<T> {
     }
 
     // The number of elements.
-    public pointer size() {
+    public inline pointer size() {
         return this.len
     }
 
@@ -189,6 +189,12 @@ public class StackIterator<T> : Iterator<T> {
     }
 
     // check — fails when the stack changed since this iterator was made.
+    //
+    // GUARD container-changed: the container changed since the loop began fails with 2988.
+    //   protects: an iterator walking slots that moved or were given back
+    //   cost:     two loads, one compare, one branch, in `hasNext` and in `next`
+    //   left out: never
+    //   spec:     §9.7.4
     private void check() {
         if this.seen != this.stack.mods {
             fail RuntimeError.CONTAINER_CHANGED, "container changed during iteration"

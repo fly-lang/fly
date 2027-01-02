@@ -38,7 +38,9 @@ New-Item -ItemType Directory -Force $OUT | Out-Null
 $latin1 = [Text.Encoding]::Latin1
 
 # The size of the empty program at -O2 when this was written is 47,616 bytes.
-$LIMIT = 65536
+# 68 KB: at -O0 it is 66,048 bytes since the loops of the runtime and of the standard
+# library that check once before their first turn are there twice (fly-lang/fly#544).
+$LIMIT = 69632
 $script:failed = 0
 
 function Check([string]$what, [bool]$holds) {

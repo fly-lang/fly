@@ -142,7 +142,7 @@ suite ToolChainSuite {
     }
 
     void jumpsTest() {
-        case "the link that generates code keeps the jumps off the boundaries on x86-64 only": {
+        case "the link that generates code keeps jumps off the boundaries and vectors narrow, on x86-64 only": {
             CodeGenOptions o = new CodeGenOptions()
             o.setOptLevel(2)
             o.setLto(true)
@@ -150,10 +150,13 @@ suite ToolChainSuite {
             ToolChain a = new ToolChain(x86, o)
             List<string> h = new List<string>()
             a.addLtoFlags(h)
-            assert.assertEqI((int)h.size(), 3, 156)
+            assert.assertEqI((int)h.size(), 5, 156)
             assert.assertStr(h.get(0), "--lto-O2", 157)
             assert.assertStr(h.get(1), "-mllvm", 158)
             assert.assertStr(h.get(2), "-x86-branches-within-32B-boundaries", 159)
+            // the limit the compiler gives its own optimizer (fly-lang/fly#622)
+            assert.assertStr(h.get(3), "-mllvm", 1591)
+            assert.assertStr(h.get(4), "-slp-max-vf=4", 1592)
             Triple arm = tripleParse("aarch64-unknown-linux-gnu")
             ToolChain b = new ToolChain(arm, o)
             List<string> g = new List<string>()

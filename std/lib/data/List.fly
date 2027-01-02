@@ -137,6 +137,7 @@
 namespace fly.data
 
 import fly.error.RuntimeError
+import fly.str
 
 // A List is a growable block with an iterator and a change count (fly-lang/fly#387).
 
@@ -179,8 +180,27 @@ public class List<T> : Iterable<T> {
         this.mods = 0
     }
 
+    // The parts of `s` between the occurrences of `sep`, in a new list, in order: what
+    // `str.split` gives one at a time. Empty parts are kept: `"a,,b"` split at `","` gives `"a"`,
+    // `""`, `"b"`, and `""` gives one empty part. An empty `sep` splits into characters. The
+    // caller deletes the list. (Until 0.25.0 this was `str.split`.)
+    //
+    // ```fly
+    // import fly.data.List
+    //
+    // List<string> parts = List.split("a,b,c", ",")      // "a", "b", "c"
+    // delete parts
+    // ```
+    public static List<string> split(const string s, const string sep) {
+        List<string> res = new List<string>()
+        for part in str.split(s, sep) {
+            res.add(part)
+        }
+        return res
+    }
+
     // Puts `val` after the last element.
-    public void add(const T val) {
+    public inline void add(const T val) {
         this.room(val)
         fly.llvm.slotPokeT(this.items, this.len * this.stride, val)
         this.len = this.len + 1
@@ -189,7 +209,7 @@ public class List<T> : Iterable<T> {
 
     // The element at `idx`. An index not below `size()` fails with `RuntimeError.INDEX`, as an
     // array index does.
-    public T get(const pointer idx) {
+    public inline T get(const pointer idx) {
         if idx >= this.len {
             fail RuntimeError.INDEX, "index out of range"
         }
@@ -201,7 +221,7 @@ public class List<T> : Iterable<T> {
     // The element at `idx` becomes `val`. An index not below `size()` fails with
     // `RuntimeError.INDEX`. It does not count as a change for a loop that walks the list. An object
     // that was there is not deleted.
-    public void set(const pointer idx, const T val) {
+    public inline void set(const pointer idx, const T val) {
         if idx >= this.len {
             fail RuntimeError.INDEX, "index out of range"
         }
@@ -216,7 +236,7 @@ public class List<T> : Iterable<T> {
     }
 
     // The number of elements.
-    public pointer size() {
+    public inline pointer size() {
         return this.len
     }
 
@@ -873,6 +893,12 @@ public class ListIterator<T> : Iterator<T> {
     }
 
     // check — fails when the list changed since this iterator was made.
+    //
+    // GUARD container-changed: the container changed since the loop began fails with 2988.
+    //   protects: an iterator walking slots that moved or were given back
+    //   cost:     two loads, one compare, one branch, in `hasNext` and in `next`
+    //   left out: never
+    //   spec:     §9.7.4
     private void check() {
         if this.seen != this.list.mods {
             fail RuntimeError.CONTAINER_CHANGED, "container changed during iteration"

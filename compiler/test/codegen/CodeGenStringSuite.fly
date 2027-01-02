@@ -12,14 +12,29 @@ import fly.str
 import fly.test.util.*
 
 // ─────────────────────────────────────────────────────────────────────────────
-// CodeGenStringSuite — string literal lowering: `string` = %string { ptr, i32 }
-// (the size field is i32 in the ABI of compiled Fly code — archive strings carry
-// an i32 len); a literal becomes a private [N x i8] global + a constant
-// { ptr, len }. One case: a string local initialized with a literal.
+// CodeGenStringSuite — string literal lowering: `string` = %string { ptr, i64 }:
+// the address of the bytes, then one word that holds the size (an i32 in the ABI of
+// compiled Fly code — archive strings carry an i32 len) in its low half and `off`,
+// how far the address is from the first byte of its buffer, in its high half
+// (fly-lang/fly#623). In memory that is three fields: address, size, off. A literal
+// becomes a private [N x i8] global + a constant { ptr, len }. One case: a string
+// local initialized with a literal.
 //
 // Not covered here: string concatenation (of constants, of non-constants, and
 // reassigning a string to a concatenation).
 // ─────────────────────────────────────────────────────────────────────────────
+
+// offSource — a function that keeps, appends to and returns a string: the program of offTest.
+string offSource() {
+    return "string keep(const string s) \{\n" +
+            "    string t = s\n" +
+            "    t += \"!\"\n" +
+            "    return t\n" +
+            "\}\n" +
+            "void main() \{\n" +
+            "    string r = keep(\"hello\")\n" +
+            "\}\n"
+}
 
 suite CodeGenStringSuite {
 
@@ -31,8 +46,39 @@ suite CodeGenStringSuite {
             string c = str.concat(b, Q)
             string src = str.concat(c, " \}")
             string ir = cgIR(src)
-            assert.assertTrue(str.contains(ir, "%string = type \{ ptr, i32 \}"), 11)
+            assert.assertTrue(str.contains(ir, "%string = type \{ ptr, i64 \}"), 11)
             assert.assertTrue(str.contains(ir, "hello"), 12)
+        }
+    }
+
+    // fly-lang/fly#623: a string value is the address of its bytes, its size and
+    // `off`, how far the address is from the first byte of the buffer; the size and
+    // `off` are the two halves of one word. The count of the buffer is read at
+    // `address - off - 8`, and the runtime functions that join two strings get the
+    // whole word where they got the size.
+    void offTest() {
+        case "a literal is an address and a word: its size, and off 0 above it": {
+            string ir = cgIR(offSource())
+            assert.assertTrue(str.contains(ir, "%string = type \{ ptr, i64 \}"), 61)
+            assert.assertTrue(str.contains(ir, "i32 0, i32 1), i64 5 \}"), 62)
+        }
+        case "a reference is counted at address - off - 8": {
+            string ir = cgIR(offSource())
+            // `string t = s`: one more reference on the buffer of `s`
+            assert.assertTrue(str.contains(ir, "%str.p = extractvalue %string "), 63)
+            assert.assertTrue(str.contains(ir, "%str.w = extractvalue %string "), 64)
+            assert.assertTrue(str.contains(ir, "%str.off = lshr i64 %str.w, 32"), 65)
+            assert.assertTrue(str.contains(ir, "%str.back = sub i64 0, %str.off"), 66)
+            assert.assertTrue(str.contains(ir, "%str.base = getelementptr i8, ptr %str.p, i64 %str.back"), 67)
+            assert.assertTrue(str.contains(ir, "%str.cnt = getelementptr i8, ptr %str.base, i64 -8"), 68)
+            // the end of a scope gives back the reference of the buffer, not of the address
+            assert.assertTrue(str.contains(ir, "call void @str_release(ptr %str.base"), 69)
+            assert.assertTrue(str.contains(ir, "call void @str_release(ptr %str.p") == false, 70)
+        }
+        case "an append gives the runtime the size and off as one word": {
+            string ir = cgIR(offSource())
+            assert.assertTrue(str.contains(ir, "%s1s = trunc i64 %str.w"), 71)
+            assert.assertTrue(str.contains(ir, "call ptr @str_grow(ptr %s1p, i64 %str.w"), 72)
         }
     }
 
@@ -48,7 +94,7 @@ suite CodeGenStringSuite {
                     "    string r = f(1, 2.0, \"x\")\n" +
                     "\}\n"
             string ir = cgIR(src)
-            List<string> parts = str.split(ir, "call i64 @buf_alloc(")
+            List<string> parts = List.split(ir, "call i64 @buf_alloc(")
             assert.assertEqI((int)parts.size(), 2, 21)
             delete parts
             assert.assertTrue(str.contains(ir, "@str_put_long("), 22)
@@ -66,7 +112,7 @@ suite CodeGenStringSuite {
                     "    string r = f(1, 2.0, \"x\")\n" +
                     "\}\n"
             string ir = cgIR(src)
-            List<string> parts = str.split(ir, "call i64 @buf_alloc(")
+            List<string> parts = List.split(ir, "call i64 @buf_alloc(")
             assert.assertEqI((int)parts.size(), 2, 31)
             delete parts
             assert.assertTrue(str.contains(ir, "@str_put_base("), 32)
@@ -90,12 +136,59 @@ suite CodeGenStringSuite {
                     "    return r\n" +
                     "\}\n"
             string ir = cgIR(src)
-            List<string> grows = str.split(ir, "call ptr @str_grow(")
+            List<string> grows = List.split(ir, "call ptr @str_grow(")
             assert.assertEqI((int)grows.size(), 2, 41)
             delete grows
-            List<string> appends = str.split(ir, "call ptr @str_append(")
+            List<string> appends = List.split(ir, "call ptr @str_append(")
             assert.assertEqI((int)appends.size(), 2, 42)
             delete appends
+        }
+        // numbers in braces appended to a local: the text is laid out on the stack and its
+        // bytes are copied by str_grow_bytes, which never keeps them. A string in the braces
+        // has no size known here: the heap, and str_grow, as before
+        case "+= of numbers in braces takes no block of the heap": {
+            string src = "string f(const int n, const long m) \{\n" +
+                    "    string r = \"\"\n" +
+                    "    r += \"a\{n\},\{m\}\\n\"\n" +
+                    "    return r\n" +
+                    "\}\n"
+            string ir = cgIR(src)
+            assert.assertTrue(str.contains(ir, "interp.stack = alloca [6 x i64]"), 43)
+            assert.assertTrue(str.contains(ir, "call ptr @str_grow_bytes("), 44)
+            assert.assertTrue(str.contains(ir, "@buf_alloc(") == false, 45)
+            assert.assertTrue(str.contains(ir, "call ptr @str_grow(") == false, 46)
+            src = "string g(const int n, const string s) \{\n" +
+                    "    string r = \"\"\n" +
+                    "    r += \"a\{n\},\{s\}\"\n" +
+                    "    return r\n" +
+                    "\}\n"
+            ir = cgIR(src)
+            assert.assertTrue(str.contains(ir, "interp.stack") == false, 47)
+            assert.assertTrue(str.contains(ir, "call ptr @str_grow("), 48)
+            assert.assertTrue(str.contains(ir, "@str_grow_bytes(") == false, 49)
+        }
+        // `a + b` on the right of a `+=`: a literal and numbers in braces are one slot of the
+        // stack; with a string of the heap on one side the two are copied into a new one
+        case "+= of a + b of known size takes no block of the heap": {
+            string src = "string f(const int n) \{\n" +
+                    "    string r = \"\"\n" +
+                    "    r += \"id=\" + \"\{n\}\" + \";\"\n" +
+                    "    return r\n" +
+                    "\}\n"
+            string ir = cgIR(src)
+            assert.assertTrue(str.contains(ir, "sk.tot"), 50)
+            assert.assertTrue(str.contains(ir, "call ptr @str_grow_bytes("), 51)
+            assert.assertTrue(str.contains(ir, "@buf_alloc(") == false, 52)
+            assert.assertTrue(str.contains(ir, "@str_concat") == false, 53)
+            src = "string g(const int n, const string s) \{\n" +
+                    "    string r = \"\"\n" +
+                    "    r += s + \"\{n\}\"\n" +
+                    "    return r\n" +
+                    "\}\n"
+            ir = cgIR(src)
+            assert.assertTrue(str.contains(ir, "call ptr @str_concat_bytes("), 54)
+            assert.assertTrue(str.contains(ir, "call ptr @str_grow("), 55)
+            assert.assertTrue(str.contains(ir, "@str_grow_bytes(") == false, 56)
         }
     }
 }

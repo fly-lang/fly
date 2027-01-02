@@ -34,7 +34,7 @@ bool isHex(const byte b) {
 // plainTrace — the lines of `text` as trace.txt spells them: no date and time in
 // front of a log line, `@0x#` for an address.
 string plainTrace(const string text) {
-    List<string> ls = str.split(norm(text), "\n")
+    List<string> ls = List.split(norm(text), "\n")
     string r = ""
     bool first = true
     for one in ls {
@@ -91,7 +91,7 @@ int threadIn(const string line) {
 // byThread — the lines of `text` thread by thread: those of thread 0 as they
 // came, then those of thread 1, and so on; the lines that name no thread last.
 string byThread(const string text) {
-    List<string> ls = str.split(text, "\n")
+    List<string> ls = List.split(text, "\n")
     int top = 0 - 1
     for l in ls {
         int t = threadIn(l)

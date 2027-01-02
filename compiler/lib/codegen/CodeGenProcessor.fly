@@ -33,7 +33,7 @@ class CodeGenProcessor {
         this.cgm = cgm
         this.llvm = cgm.getCg().getLLVM()
         this.arm = cgm.getArch() == Arch.AARCH64
-        this.kinds = str.split(processorKinds(cgm.getArch()), "\n")
+        this.kinds = List.split(processorKinds(cgm.getArch()), "\n")
     }
 
     // number — the number of the instructions `kind` in the table, less than 0 when
@@ -75,7 +75,7 @@ class CodeGenProcessor {
     // whole — the features `set` (`,+avx2,+fma`) and those that come with them: `,avx2,…,fma,…,`.
     string whole(const string set) {
         string all = ","
-        for f in str.pieces(str.replace(set, "+", ""), ",") {
+        for f in str.split(str.replace(set, "+", ""), ",") {
             if str.isEmpty(f) == false {
                 string more = this.with(f)
                 all += "{f}{more}"
@@ -87,7 +87,7 @@ class CodeGenProcessor {
     // asked — of the features `set`, those to ask the processor for: not what comes with another,
     // nor `shstk`, whose instructions do nothing where they are not known.
     List<string> asked(const string set) {
-        List<string> names = str.split(str.replace(set, "+", ""), ",")
+        List<string> names = List.split(str.replace(set, "+", ""), ",")
         List<string> ask = new List<string>()
         for f in names {
             if str.isEmpty(f) || this.number(f) < 0 || str.equals(f, "shstk") {
@@ -109,7 +109,7 @@ class CodeGenProcessor {
 
     // covers — has a function with the features `whole` (whole) every one of `set`?
     static bool covers(const string whole, const string set) {
-        for f in str.pieces(str.replace(set, "+", ""), ",") {
+        for f in str.split(str.replace(set, "+", ""), ",") {
             if str.isEmpty(f) == false && str.contains(whole, ",{f},") == false {
                 return false
             }

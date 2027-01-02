@@ -60,20 +60,22 @@ public class Map<K : Hashable<K>, V> : Iterable<Entry<K, V>> {
         this.count = 0
         this.used = 0
         this.cap = 0
-        this.kstride = 0
-        this.vstride = 0
+        // the bytes of a key and of a value: constants of each Map<K, V>, set once here
+        K key
+        V val
+        int ks = 0
+        int vs = 0
+        fly.llvm.slotSizeT(key, ks)
+        fly.llvm.slotSizeT(val, vs)
+        this.kstride = ks
+        this.vstride = vs
         this.mods = 0
     }
 
     // Gives `key` the value `val`: a new key goes in, the value of a key already there is replaced.
     // Only a new key counts as a change for a loop that walks the map. An object that is replaced
     // is not deleted.
-    public void put(const K key, const V val) {
-        if this.vstride == 0 {
-            int vs = 0
-            fly.llvm.slotSizeT(val, vs)
-            this.vstride = vs
-        }
+    public inline void put(const K key, const V val) {
         pointer b = this.lookup(key)
         if b < this.cap {
             V vprobe
@@ -88,7 +90,7 @@ public class Map<K : Hashable<K>, V> : Iterable<Entry<K, V>> {
 
     // The value of `key`. A key that is not in the map fails with `DataError.NO_KEY`: use `find`
     // for one that may be missing.
-    public V get(const K key) {
+    public inline V get(const K key) {
         pointer b = this.lookup(key)
         if b >= this.cap {
             fail DataError.NO_KEY, "no such key"
@@ -99,7 +101,7 @@ public class Map<K : Hashable<K>, V> : Iterable<Entry<K, V>> {
     }
 
     // True when `key` is in the map.
-    public bool has(const K key) {
+    public inline bool has(const K key) {
         return this.lookup(key) < this.cap
     }
 
@@ -119,7 +121,7 @@ public class Map<K : Hashable<K>, V> : Iterable<Entry<K, V>> {
     // found, n = stock.find("screws")     // false, 0: not in the map
     // delete stock
     // ```
-    public bool, V find(const K key) {
+    public inline bool, V find(const K key) {
         V res
         pointer b = this.lookup(key)
         if b < this.cap {
@@ -150,13 +152,8 @@ public class Map<K : Hashable<K>, V> : Iterable<Entry<K, V>> {
     // When `change` fails, the update fails with the same failure and the map is as it was.
     // `change` may read the map; when it puts a key in or takes one out, the update fails with
     // `RuntimeError.CONTAINER_CHANGED`.
-    public void update(const K key, const (V)(const V) change) {
+    public inline void update(const K key, const (V)(const V) change) {
         V old
-        if this.vstride == 0 {
-            int vs = 0
-            fly.llvm.slotSizeT(old, vs)
-            this.vstride = vs
-        }
         pointer b = this.lookup(key)
         const bool there = b < this.cap
         if there {
@@ -202,7 +199,7 @@ public class Map<K : Hashable<K>, V> : Iterable<Entry<K, V>> {
     }
 
     // The number of keys.
-    public pointer size() {
+    public inline pointer size() {
         return this.count
     }
 
@@ -373,14 +370,16 @@ public class Map<K : Hashable<K>, V> : Iterable<Entry<K, V>> {
             return this.cap
         }
         pointer b = this.home(key)
-        pointer probed = 0
+        // read once: where the key is compared in place no code of the program runs in the loop
+        const pointer block = this.buckets
         // a number, a string or a struct is compared where it is in its bucket: reading
         // a string out of the bucket to call equals() would count a reference and give
         // it back at every bucket on the way (fly-lang/fly#567). The compiler answers
         // as in home(); the equals() of a class is the program's and is called.
         bool inPlace = false
         fly.runtime.hash_seeded(inPlace)
-        while probed < this.cap {
+        // The probe ends at an empty bucket: insert() keeps one bucket in four empty.
+        while true {
             byte fl = 0
             fly.llvm.ptrByteAt(this.flags, b, fl)
             if fl == 0 {
@@ -388,7 +387,7 @@ public class Map<K : Hashable<K>, V> : Iterable<Entry<K, V>> {
             }
             if fl == 1 {
                 if inPlace {
-                    if this.keyIs(this.buckets, b, key) {
+                    if this.keyIs(block, b, key) {
                         return b
                     }
                 } else {
@@ -400,7 +399,6 @@ public class Map<K : Hashable<K>, V> : Iterable<Entry<K, V>> {
                 }
             }
             b = (b + 1) & (this.cap - 1)
-            probed = probed + 1
         }
         return this.cap
     }
@@ -408,11 +406,6 @@ public class Map<K : Hashable<K>, V> : Iterable<Entry<K, V>> {
     // insert — `key`, which is not there, goes in the first free bucket of its
     // probe (empty or a tombstone): the bucket, for the value.
     private pointer insert(const K key) {
-        if this.kstride == 0 {
-            int ks = 0
-            fly.llvm.slotSizeT(key, ks)
-            this.kstride = ks
-        }
         if this.buckets == 0 {
             this.allocate(8)
         } elsif this.used * 4 >= this.cap * 3 {
@@ -606,6 +599,12 @@ public class MapIterator<K : Hashable<K>, V> : Iterator<Entry<K, V>> {
     }
 
     // check — fails when the map changed since this iterator was made.
+    //
+    // GUARD container-changed: the container changed since the loop began fails with 2988.
+    //   protects: an iterator walking slots that moved or were given back
+    //   cost:     two loads, one compare, one branch, in `hasNext` and in `next`
+    //   left out: never
+    //   spec:     §9.7.4
     private void check() {
         if this.seen != this.map.mods {
             fail RuntimeError.CONTAINER_CHANGED, "container changed during iteration"

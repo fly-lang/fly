@@ -1024,7 +1024,7 @@ private string padding(const int have, const int width, const string fill) {
 
 // ── Split, join, compare, search ───────────────────────────────────────────
 
-// The parts of a text, cut one at a time as a loop asks for them: what `pieces` gives to a
+// The parts of a text, cut one at a time as a loop asks for them: what `split` gives to a
 // `for … in`. It is made for one loop, which deletes it when it is left; kept in a variable and
 // never walked, it is the program's to delete.
 public final class Pieces : Iterable<string>, Iterator<string> {
@@ -1125,44 +1125,24 @@ private string pieceOf(const pointer at, const int size) {
     return res
 }
 
-// The parts of `s` between the occurrences of `sep`, one at a time, for a `for … in`: the parts
-// `split` gives, in the same order, without the list. Use it when the parts are only walked;
-// `split` when the list is needed.
+// The parts of `s` between the occurrences of `sep`, in order, one at a time: what a `for … in`
+// walks. No list is made and one part is alive at a time. Empty parts are kept: `"a,,b"` split at
+// `","` gives `"a"`, `""`, `"b"`, and `""` gives one empty part. An empty `sep` gives the
+// characters, as `chars`. For the parts in a list, `List.split` of `fly.data.List`.
 //
 // ```fly
 // import fly.os.io
 // import fly.str
 //
-// for word in str.pieces("to be or not", " ") {
+// for word in str.split("to be or not", " ") {
 //     io.printLn(word)                // to, be, or, not: one line each
 // }
 // ```
 //
-// Empty parts are kept and an empty `sep` gives the characters, as for `split`. The loop deletes
-// what `pieces` returns.
-public Pieces pieces(const string s, const string sep) {
+// The loop deletes what `split` returns. (Until 0.25.0 `split` returned the list and this was
+// `pieces`.)
+public Pieces split(const string s, const string sep) {
     return new Pieces(s, sep)
-}
-
-// The parts of `s` between the occurrences of `sep`, in order. Empty parts are kept: `"a,,b"`
-// split at `","` gives `"a"`, `""`, `"b"`, and `""` gives one empty part. An empty `sep`
-// splits into characters, as `chars`. The caller deletes the list.
-public List<string> split(const string s, const string sep) {
-    if fly.str.isEmpty(sep) {
-        return fly.str.chars(s)
-    }
-    List<string> res = new List<string>()
-    int n = fly.str.len(s)
-    int sl = fly.str.len(sep)
-    int start = 0
-    int at = fly.str.indexFrom(s, sep, 0)
-    while at >= 0 {
-        res.add(fly.str.substring(s, start, at))
-        start = at + sl
-        at = fly.str.indexFrom(s, sep, start)
-    }
-    res.add(fly.str.substring(s, start, n))
-    return res
 }
 
 // The strings of `parts`, in order, with `sep` between each two; `""` for an empty list.
@@ -1302,6 +1282,84 @@ public ulong toULong(const string s) {
 // With a `base` from 2 to 36, as in `toInt`.
 public ulong toULong(const string s, const int base) {
     return fly.str.unsignedOf(s, base, 18446744073709551615, "a ulong")
+}
+
+// The `long` written in base 10 in `s` from the byte at `from`, and the index of the first byte
+// after it: an optional sign, then digits, up to the first byte that is no digit or to the end of
+// `s`. Nothing is copied, so the numbers of a line are read one after the other without cutting it
+// into pieces. No digit at `from` (or a `from` outside `s`) fails with `StrError.NOT_A_NUMBER`, a
+// number beyond a `long` with `StrError.OUT_OF_RANGE`.
+//
+// ```fly
+// import fly.str
+//
+// const string line = "12,34567"
+// long index = 0
+// long number = 0
+// int next = 0
+// index, next = str.readLong(line, 0)             // 12, next = 2: the comma
+// number, next = str.readLong(line, next + 1)     // 34567, next = 8: the end
+// ```
+public long, int readLong(const string s, const int from) {
+    int n = 0
+    llvm.strSize(s, n)
+    if from < 0 || from >= n {
+        fail StrError.NOT_A_NUMBER, "not a number"
+    }
+    byte b = 0
+    llvm.strByteAt(s, from, b)
+    const bool neg = b == 45
+    int i = from
+    if neg || b == 43 {
+        i = i + 1
+    }
+    const int first = i
+    // 18 digits always fit a long: no check at each step
+    int sure = i + 18
+    if sure > n {
+        sure = n
+    }
+    long v = 0
+    while i < sure {
+        llvm.strByteAt(s, i, b)
+        if b < 48 || b > 57 {
+            break
+        }
+        v = v * 10 + (b - 48)
+        i = i + 1
+    }
+    if i == first {
+        fail StrError.NOT_A_NUMBER, "not a number"
+    }
+    if i < sure || i == n {
+        if neg {
+            return 0 - v, i
+        }
+        return v, i
+    }
+    // a 19th digit or more: each step is checked against the largest value
+    ulong max = 9223372036854775807
+    if neg {
+        max = max + 1
+    }
+    ulong m = (ulong)v
+    while i < n {
+        llvm.strByteAt(s, i, b)
+        if b < 48 || b > 57 {
+            break
+        }
+        const ulong d = (ulong)(b - 48)
+        if m > (max - d) / 10 {
+            fail StrError.OUT_OF_RANGE, "out of the range of a long"
+        }
+        m = m * 10 + d
+        i = i + 1
+    }
+    if neg == false || m == 0 {
+        return (long)m, i
+    }
+    // the lowest long has no positive counterpart
+    return 0 - (long)(m - 1) - 1, i
 }
 
 // quickDecimal — the number a text of at most 18 bytes spells in base 10, which

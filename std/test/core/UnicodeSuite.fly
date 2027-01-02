@@ -21,7 +21,7 @@ private string text(const string codes, const int code) {
         return str.fromCharCode(code)
     }
     string out = ""
-    List<string> parts = str.split(codes, " ")
+    List<string> parts = List.split(codes, " ")
     for p in parts {
         out += str.fromCharCode(str.toInt(p, 16))
     }
@@ -34,13 +34,13 @@ suite UnicodeSuite {
     // ── every mapping ────────────────────────────────────────────────────────
     void dataTest() {
         case "every code point maps as the Unicode data says": {
-            List<string> lines = str.split(fs.readStr("std/test/fixtures/unicode-case.txt"), "\n")
+            List<string> lines = List.split(fs.readStr("std/test/fixtures/unicode-case.txt"), "\n")
             int listed = 0
             int next = 0            // the code points before it are checked
             string wrong = ""
             for line in lines {
                 if str.isEmpty(line) == false && str.startsWith(line, "#") == false {
-                    List<string> f = str.split(str.trim(line), ";")
+                    List<string> f = List.split(str.trim(line), ";")
                     int code = str.toInt(f.get(0), 16)
                     // the ones the list jumps over are themselves in every case
                     while next < code {
@@ -80,13 +80,13 @@ suite UnicodeSuite {
         }
         case "characters that fold to different texts are different": {
             // each listed character against the next one
-            List<string> lines = str.split(fs.readStr("std/test/fixtures/unicode-case.txt"), "\n")
+            List<string> lines = List.split(fs.readStr("std/test/fixtures/unicode-case.txt"), "\n")
             string before = ""
             string beforeFolded = ""
             string wrong = ""
             for line in lines {
                 if str.isEmpty(line) == false && str.startsWith(line, "#") == false {
-                    List<string> f = str.split(str.trim(line), ";")
+                    List<string> f = List.split(str.trim(line), ";")
                     int code = str.toInt(f.get(0), 16)
                     string c = str.fromCharCode(code)
                     string folded = text(f.get(3), code)

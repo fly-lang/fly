@@ -136,8 +136,43 @@ suite CodeGenSpeedSuite {
                 \}
             ", 0)
             // the failure, const a, not b (the caller's variable), the result
-            string slots = "(ptr noalias %0, ptr noalias captures(none) %1, ptr %2, ptr noalias captures(none) %3)"
+            // ... and the two the caller makes are never null, as large as an int and aligned as one
+            string made = "ptr noalias nonnull align 4 captures(none) dereferenceable(4)"
+            string slots = "(ptr noalias %0, {made} %1, ptr %2, {made} %3)"
             assert.assertTrue(str.contains(ir, slots), 21)
+        }
+        // fly-lang/fly#544: a slot the caller makes for the call can always be read, so LLVM reads
+        // the address of an array before the loop that subscripts it, not under the index check
+        case "the slot of a const array, of a const string and of a result can always be read": {
+            string ir = speedIR("
+                int pick(const int[] xs, const string s, const bool b, const double d) \{ return xs[0] \}
+                void main() \{ \}
+            ", 0)
+            string kept = "captures(none) dereferenceable("
+            string xs = "ptr noalias nonnull align 8 {kept}16) %1"
+            string s = "ptr noalias nonnull align 8 {kept}16) %2"
+            string b = "ptr noalias nonnull align 1 {kept}1) %3"
+            string d = "ptr noalias nonnull align 8 {kept}8) %4"
+            assert.assertTrue(str.contains(ir, "{xs}, {s}, {b}, {d}, "), 130)
+        }
+        case "an object, a struct and a variable the function may write are not said readable": {
+            string ir = speedIR("
+                public class Box \{ int v \}
+                struct P \{ int x \}
+                Box same(const Box b, const P p, int n) \{ return b \}
+                void main() \{ \}
+            ", 0)
+            // the object, the struct, the caller's variable; the result is the address of an object
+            string made = "ptr noalias nonnull align 8 captures(none) dereferenceable(8) %4"
+            assert.assertTrue(str.contains(ir, "(ptr noalias %0, ptr %1, ptr %2, ptr %3, {made})"), 131)
+        }
+        case "the parameters of a suite's method are not: the runner gives null for each": {
+            string ir = speedIR("
+                suite S \{
+                    void each(const int n) \{ \}
+                \}
+            ", 0)
+            assert.assertTrue(str.contains(ir, "4each_i(ptr noalias %0, ptr %1, ptr noalias captures(none) %2)"), 132)
         }
         case "an object given to a const parameter is not one": {
             string ir = speedIR("
@@ -411,7 +446,10 @@ suite CodeGenSpeedSuite {
             public class Box \{ int v \}
             void main() \{ Box b = new Box()
                 int[3] xs
-                xs[0] = 1
+                // a second name: the array stays in the heap (one that never leaves its
+                // function is in the frame, CodeGenFrameArraySuite)
+                int[] ys = xs
+                ys[0] = 1
                 delete b
                 fail xs[0]
             \}
@@ -551,6 +589,205 @@ suite CodeGenSpeedSuite {
             assert.assertFalse(str.contains(ir, "!\"field 5 of class "), 87)   // name: a string, set whole
             assert.assertEqI(count(ir, "store i8 1, ptr %arr.elem"), 1, 88)
             assert.assertFalse(str.contains(ir, "store i8 1, ptr %arr.elem, align 1, !tbaa"), 89)
+        }
+    }
+    // fly-lang/fly#544: the index checks of a loop made once before it (CodeGenLoop). The loop is
+    // there twice: after the test, a copy without the checks the test proves, and the loop as written.
+    void loopIndexTest() {
+        const string sum = "
+            int sum(const int[] a, const int n) \{ int s = 0
+                for int i = 0; i < n; i++ \{ s = s + a[i] \}
+                return s
+            \}
+            void main() \{ \}
+        "
+        const string check = "br i1 %arr.oob"
+        case "a loop over a const array up to a const bound: one test, then no check": {
+            string ir = speedIR(sum, 2)
+            assert.assertTrue(str.contains(ir, "loopfast:"), 140)
+            assert.assertTrue(str.contains(ir, "loopslow:"), 141)
+            // the length is at least the bound: `i < n` keeps `a[i]` inside
+            assert.assertTrue(str.contains(ir, "%loop.high = icmp sle i64 %"), 142)
+            assert.assertEqI(count(ir, check), 1, 143)
+        }
+        case "without the optimizer the loop is there once": {
+            string ir = speedIR(sum, 0)
+            assert.assertFalse(str.contains(ir, "loopfast:"), 144)
+            assert.assertEqI(count(ir, check), 1, 145)
+        }
+        case "an index the rule does not know keeps its check in both copies": {
+            string ir = speedIR("
+                int sum(const int[] a, const int n) \{ int s = 0
+                    for int i = 0; i < n; i++ \{ s = s + a[i] + a[i * 2] \}
+                    return s
+                \}
+                void main() \{ \}
+            ", 2)
+            assert.assertTrue(str.contains(ir, "loopfast:"), 146)
+            assert.assertEqI(count(ir, check), 3, 147)
+        }
+        case "two indexes that meet, and an index beside the loop's": {
+            string ir = speedIR("
+                void flip(const int[] p, const int from, const int to) \{ int lo = from
+                    int hi = to
+                    while lo < hi \{ int t = p[lo]
+                        p[lo] = p[hi]
+                        p[hi] = t
+                        lo++
+                        hi--
+                    \}
+                \}
+                void shift(const int[] a, const int r) \{
+                    for int i = 0; i < r; i++ \{ a[i] = a[i + 1] \}
+                \}
+                void main() \{ \}
+            ", 2)
+            // only the loops as written check: four subscripts and two
+            assert.assertEqI(count(ir, "loopfast:"), 2, 148)
+            assert.assertEqI(count(ir, check), 6, 149)
+        }
+        case "a step by a variable the loop does not write: the test asks that it is not negative": {
+            string ir = speedIR("
+                void stride(const bool[] marks, const int from, const int step, const int size) \{ int k = from
+                    while k <= size \{ marks[k - 1] = true
+                        k = k + step
+                    \}
+                \}
+                void main() \{ \}
+            ", 2)
+            assert.assertTrue(str.contains(ir, "%loop.step = icmp sge i64 %"), 155)
+            assert.assertEqI(count(ir, check), 1, 156)
+        }
+        case "an index used after its step is not proven": {
+            string ir = speedIR("
+                int sum(const int[] a, const int n) \{ int s = 0
+                    int i = 0
+                    while i < n \{ i++
+                        s = s + a[i]
+                    \}
+                    return s
+                \}
+                void main() \{ \}
+            ", 2)
+            assert.assertFalse(str.contains(ir, "loopfast:"), 150)
+        }
+        case "an array the caller may replace, a field, a bound or an index the loop writes are not": {
+            string ir = speedIR("
+                public class Box \{ int[] xs \}
+                void skip(int i) \{ i = i + 2 \}
+                int byName(int[] a, const int n) \{ int s = 0
+                    for int i = 0; i < n; i++ \{ s = s + a[i] \}
+                    return s
+                \}
+                int ofField(const Box b, const int n) \{ int s = 0
+                    for int i = 0; i < n; i++ \{ s = s + b.xs[i] \}
+                    return s
+                \}
+                int grows(const int[] a) \{ int s = 0
+                    int n = 2
+                    for int i = 0; i < n; i++ \{ s = s + a[i]
+                        n = n + 1
+                    \}
+                    return s
+                \}
+                int jumps(const int[] a, const int n) \{ int s = 0
+                    for int i = 0; i < n; i++ \{ skip(i)
+                        s = s + a[i]
+                    \}
+                    return s
+                \}
+                int replaced(const int[] a, const int[] b, const int n) \{ int s = 0
+                    int[] cur = a
+                    for int i = 0; i < n; i++ \{ s = s + cur[i]
+                        cur = b
+                    \}
+                    return s
+                \}
+                void main() \{ \}
+            ", 2)
+            assert.assertFalse(str.contains(ir, "loopfast:"), 151)
+            assert.assertEqI(count(ir, check), 5, 152)
+        }
+        case "a loop that holds a loop stays as it is; the loop inside is made twice": {
+            string ir = speedIR("
+                int sum(const int[] a, const int n) \{ int s = 0
+                    for int i = 0; i < n; i++ \{
+                        for int j = 0; j < n; j++ \{ s = s + a[i] + a[j] \}
+                    \}
+                    return s
+                \}
+                void main() \{ \}
+            ", 2)
+            // a[i] does not move in the loop inside, a[j] is its own index
+            assert.assertEqI(count(ir, "loopfast:"), 1, 153)
+            assert.assertEqI(count(ir, check), 2, 154)
+        }
+    }
+    // fly-lang/fly#544: a loop finds the objects it calls live before its first turn; the looks at
+    // a deleted object in its first copy are dropped when nothing in the loop can delete one.
+    void loopLiveTest() {
+        const string head = "
+            public final class Box \{ int v
+                public int size() \{ return this.v \}
+            \}
+            void drop(const Box b) \{ Box alias = b
+                delete alias
+            \}
+            void keep(const Box b) \{ b.v = 1 \}
+        "
+        case "nothing in the loop deletes: the test before it, and no look in the first copy": {
+            string ir = speedIR("{head}
+                int sum(const Box b, const int n) \{ int s = 0
+                    for int i = 0; i < n; i++ \{ s = s + b.size()
+                        keep(b)
+                    \}
+                    return s
+                \}
+                void main() \{ \}
+            ", 2)
+            assert.assertTrue(str.contains(ir, "%loop.none = icmp eq ptr"), 170)
+            assert.assertTrue(str.contains(ir, "%islive = icmp ne ptr %magic"), 171)
+            assert.assertEqI(count(ir, "br i1 false, label %deleted.look"), 1, 172)
+            assert.assertEqI(count(ir, "br i1 true, label %deleted.look"), 0, 173)
+        }
+        case "a call in the loop may delete: the look stays in both copies": {
+            string ir = speedIR("{head}
+                int sum(const Box b, const int n) \{ int s = 0
+                    for int i = 0; i < n; i++ \{ s = s + b.size()
+                        drop(b)
+                    \}
+                    return s
+                \}
+                void main() \{ \}
+            ", 2)
+            assert.assertEqI(count(ir, "br i1 true, label %deleted.look"), 1, 174)
+            assert.assertEqI(count(ir, "br i1 false, label %deleted.look"), 0, 175)
+        }
+        case "a variable the loop writes is not found live once": {
+            string ir = speedIR("{head}
+                int sum(const Box a, const Box b, const int n) \{ int s = 0
+                    Box cur = a
+                    for int i = 0; i < n; i++ \{ s = s + cur.size()
+                        cur = b
+                    \}
+                    return s
+                \}
+                void main() \{ \}
+            ", 2)
+            assert.assertFalse(str.contains(ir, "loopfast:"), 176)
+        }
+        case "a loop that calls no object by name is not there twice": {
+            string ir = speedIR("{head}
+                int sum(const int n) \{ int s = 0
+                    int i = 0
+                    while i != n \{ s = s + i
+                        i++
+                    \}
+                    return s
+                \}
+                void main() \{ \}
+            ", 2)
+            assert.assertFalse(str.contains(ir, "loopfast:"), 177)
         }
     }
 }

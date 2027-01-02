@@ -1,0 +1,31 @@
+fixed 5 2
+listed 15
+sized 22 11 11 11
+in a loop 4
+many 6
+large 9
+lent 36
+kinds 1 200 3.0 1
+second name 9
+returned 3 5 0 6
+parameter returned 4
+field 6
+static field 7
+lambda 11
+thread 77
+container 0 2
+element 30
+assigned 21
+parameter assigned 8
+strings b9
+structs 4
+objects 9
+calls itself 59664
+call each other 18960
+index past the end fails 2989
+index below zero fails 2989
+size 0 3 5000
+negative size fails 2992
+left with arrays 77
+wipe 13
+a list given directly 9 30

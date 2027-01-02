@@ -2495,13 +2495,15 @@ main.fly:8:13: error[removed-allocation]: 'new unique' was removed from the lang
 
 #### Strings: shared by reference count, freed automatically {#string-lifetime}
 
-`string` values are heap-backed but managed for you. A string's buffer carries an 8-byte **reference count** before its bytes, as an array's does; the value itself stays `{ptr, len}`, with `ptr` at the bytes:
+`string` values are heap-backed but managed for you. A string's buffer carries an 8-byte **reference count** before its bytes, as an array's does; the value itself is `{ptr, len, off}`, 16 bytes, with `ptr` at the bytes:
 
 ```
-value:   { ptr ──┐ , len = 4 }
+value:   { ptr ──┐ , len = 4, off = 0 }
                  ▼
 buffer:  [ count, 8 bytes ][ c i a o ]
 ```
+
+`off` is how far `ptr` is from the first byte of the buffer: the count is at `ptr - off - 8`. It is 0 for a string that is a whole text, which is every string a program gets today: no function returns a value that points inside a text.
 
 Storing a string somewhere takes **one more reference** to its buffer; the end of a scope, an overwrite and the release of the container that held it give one back; the last one frees the buffer. The bytes are never copied: an assignment costs an increment and a decrement, whatever the length.
 
@@ -2576,7 +2578,7 @@ The same holds for the function, array or string a `for … in` visits: the body
 
 **A place that gets another value releases the one it held**: a local, a field, an element, a parameter that is not `const` and a static field, with a string, an array, a function value or a struct in it. Two threads that assign the same static field without a `Mutex` are a race, as for a field of an object.
 
-**Libraries.** A library header (`.fly.h`) starts with the line `// fly-abi 6`, the version of how values are laid out and passed. A header with an older version, or without the line, is refused (`… was written by an older Fly, which lays out or passes values in another way: rebuild the library`). The compiler writes `keeps` after the parameters of a function that gives back no value a field, an element or a static field holds, so that its callers take no reference for it. The word belongs to headers: a source cannot write it.
+**Libraries.** A library header (`.fly.h`) starts with the line `// fly-abi 7`, the version of how values are laid out and passed. A header with an older version, or without the line, is refused (`… was written by an older Fly, which lays out or passes values in another way: rebuild the library`). The compiler writes `keeps` after the parameters of a function that gives back no value a field, an element or a static field holds, so that its callers take no reference for it. The word belongs to headers: a source cannot write it.
 
 #### Arrays: reference-counted, freed automatically {#array-lifetime}
 
@@ -2592,6 +2594,10 @@ An array is a **fat pointer**, `{data, size}`, held in the variable's own storag
 ```
 
 **Where the buffer comes from.** A buffer of up to 2048 bytes comes from the runtime's own heap, next to the object heap, and a larger one from the system allocator. A program cannot tell the two apart: the count, the checks on an index and the moment the buffer is freed are the same.
+
+**An array that never leaves its function.** The compiler may keep the elements of an array local in the frame of its function instead, as it keeps a struct: an optimized build does it for an array that no one can hold once its block has ended. Every use of its name is then a subscript (`a[i]`), the list of a `for … in`, or an argument to a `const` parameter of a function that uses it in the same ways. A second name, a `return`, a field, a static field, a lambda that captures it, a container, an element of another array, an assignment, a parameter that is not `const`: each of these keeps the array in the heap, and so does every way to another thread, which is one of them. The elements must be numbers, `bool`, enum values or references to objects; and the arrays of one function take about a kilobyte of its frame at most, none in a function that calls itself. An array whose size is known only at run time goes in the frame when it is small, in the heap otherwise.
+
+A program cannot tell where an array is either: the values, the failure of an index out of range (2989) and of a negative size (2992), the order of the releases and the [leak report](#leak-report) are the same. Only the [stack](#stack-size) a call takes differs.
 
 Arrays therefore have **reference semantics**, and this is the one place where Fly deliberately diverges from the rest of the language — a struct copies and a string never changes where another holder sees it, while an array is shared and written through:
 
@@ -6371,13 +6377,13 @@ its sources, and links its code.
 
 ### 13.2 Headers {#library-headers}
 
-A header is Fly source with a fixed first line, `// fly-abi 6`, the version of how values
+A header is Fly source with a fixed first line, `// fly-abi 7`, the version of how values
 are laid out and passed. A header without the line, or with another version, is refused,
 and the message says which:
 
 ```text
 error: 'lib/geom.fly.h' was written by an older Fly, which lays out or passes values in another way: rebuild the library
-error: 'lib/geom.fly.h' was written by a newer Fly (headers of version 6, this Fly reads version 5): rebuild the library with this Fly
+error: 'lib/geom.fly.h' was written by a newer Fly (headers of version 8, this Fly reads version 7): rebuild the library with this Fly
 error: 'lib/geom.fly.h' has no '// fly-abi' line, so it was not written by 'fly --lib' or was cut: rebuild the library with this Fly
 ```
 
@@ -6398,7 +6404,7 @@ The compiler writes the header; a program only reads it. What it holds:
   `keeps` cannot be written in a source.
 
 ```fly fragment
-// fly-abi 6
+// fly-abi 7
 // fly-lib geom
 namespace geom
 

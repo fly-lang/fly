@@ -251,6 +251,10 @@ public class CodeGenTrace {
         pointer strTy = cgm.getStringTy()
         pointer out
         llvm.buildAlloca(b, strTy, "tr.fail", out)
+        // the runtime writes the address and the length: the whole value is set first
+        pointer blank
+        llvm.constNull(strTy, blank)
+        llvm.buildStore(b, blank, out)
         pointer what
         llvm.constInt(i32, 1, false, what)
         List<pointer> tys = new List<pointer>()
@@ -530,9 +534,7 @@ public class CodeGenTrace {
 
     // releaseText — give back the string a line was built in.
     static void releaseText(const CodeGenExpr cge, const pointer text) {
-        pointer p
-        cge.getLLVM().buildExtractValue(cge.getBuilder(), text, 0, "tr.textp", p)
-        cge.getCgm().emitStrRelease(p)
+        cge.getCgm().emitStrRelease(text)
     }
 
     // slotValue — the value of type `t` the slot of a parameter or of a returned
@@ -694,7 +696,7 @@ public class CodeGenTrace {
         while i < n {
             if tt.kindAt(i) == CodeGenInterp.bytesPart() {
                 pointer len32 = 0
-                llvm.buildExtractValue(b, tt.valueAt(i), 1, "tr.n", len32)
+                len32 = cge.getCgm().strLen(tt.valueAt(i))
                 pointer len = 0
                 llvm.buildZExt(b, len32, i64t, "tr.nx", len)
                 pointer grown = 0
@@ -724,12 +726,12 @@ public class CodeGenTrace {
                     pointer p = 0
                     llvm.buildExtractValue(b, v, 0, "tr.p", p)
                     pointer n32 = 0
-                    llvm.buildExtractValue(b, v, 1, "tr.pn", n32)
+                    n32 = cge.getCgm().strLen(v)
                     pointer nx = 0
                     llvm.buildZExt(b, n32, i64t, "tr.pnx", nx)
                     at = CodeGenInterp.copyAt(cge, data, at, p, nx)
                     if tt.ownsAt(i) {
-                        cgm.emitStrRelease(p)
+                        cgm.emitStrRelease(v)
                     }
                 } else {
                     at = CodeGenInterp.putAt(cge, data, at, v, tt.kindAt(i), null)
@@ -741,12 +743,6 @@ public class CodeGenTrace {
         llvm.int32TypeInContext(cgm.getCtx(), i32t)
         pointer len32 = 0
         llvm.buildTrunc(b, at, i32t, "tr.len32", len32)
-        pointer empty
-        llvm.constNull(cgm.getStringTy(), empty)
-        pointer s0
-        llvm.buildInsertValue(b, empty, data, 0, "tr.s0", s0)
-        pointer sval
-        llvm.buildInsertValue(b, s0, len32, 1, "tr.s", sval)
-        return sval
+        return cgm.strValue(data, len32)
     }
 }

@@ -2006,7 +2006,7 @@ public class Driver {
     // printWrapped — `list`, a list joined by ", ", on as many lines as it takes to keep each one
     // within `width` columns, every line starting with `indent`.
     public void printWrapped(const string list, const string indent, const int width) {
-        List<string> words = str.split(list, ", ")
+        List<string> words = List.split(list, ", ")
         string line = indent
         int i = 0
         while i < words.size() {

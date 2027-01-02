@@ -1,0 +1,486 @@
+namespace fly.compiler.codegen.test.framearray
+
+import fly.assert
+import fly.compiler.ast.*
+import fly.compiler.basic.*
+import fly.compiler.basic.quiet
+import fly.compiler.codegen.*
+import fly.compiler.parser.*
+import fly.compiler.sema.*
+import fly.data.List
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// CodeGenFrameArraySuite — where the elements of an array local are kept
+// (fly-lang/fly#622, CodeGenArray.markFrame): in the frame of its function when
+// the array never leaves it, in the heap in every other case. Each case is one
+// use of an array and the place it must have:
+//   - the uses that keep it in the frame: a subscript, a `for … in`, a const
+//     parameter that keeps it in turn;
+//   - every way out, which keeps it in the heap: a second name, a return, a
+//     field, a static field, a capture, a container, an element of another array,
+//     an assignment, a parameter that is not const;
+//   - the limits: the bytes of one array, of the arrays of one function, of a size
+//     known at run time; a function that calls itself; the elements that are
+//     released with their array; unoptimized code.
+// That a program sees the same values in both places is checked by running one:
+// conformance/probes/heap/array_places and array_places_optimized.
+//
+// Assert codes: 1x the helper, 1xx stays, 2xx leaves, 3xx limits, 4xx what is emitted.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// frameIR — the code of `src` as it is before LLVM's optimizer, generated for -O`level`.
+string frameIR(const string src, const int level) {
+    Parser p = new Parser(src)
+    ASTModule m = p.parseModule("t")
+    assert.assertTrue(p.isSuccess(), 11)
+    DiagnosticsEngine diags = p.getDiags()
+    List<ASTModule> mods = new List<ASTModule>()
+    mods.add(m)
+    SemaContext ctx = new SemaContext(diags)
+    List<SemaModule> res = ctx.Resolve(mods, false)
+    assert.assertFalse(diags.hasErrorOccurred(), 12)
+    CodeGenModule cgm = new CodeGenModule("t")
+    CodeGenOptions o = new CodeGenOptions()
+    o.setOptLevel(level)
+    cgm.setCodeGenOpts(o)
+    cgm.generate(ctx.getReg())
+    bool ok = false
+    assert.assertStr(cgm.verifyMsg(ok), "", 13)
+    cgm.emitIR("/tmp/cg/framearray.ll")
+    string ir = quiet.readStr("/tmp/cg/framearray.ll")
+    delete o
+    delete cgm
+    delete ctx
+    delete mods
+    delete p
+    return ir
+}
+
+// count — how many times `part` is in `text`.
+int count(const string text, const string part) {
+    int n = 0
+    int from = 0
+    bool more = true
+    while more {
+        int at = 0
+        more, at = str.findFrom(text, part, from)
+        if more {
+            n = n + 1
+            from = at + str.len(part)
+        }
+    }
+    return n
+}
+
+// inFrame — how many arrays of the module `src`, optimized, have their elements in a frame:
+// the slots markFrame makes are the only values named `arr.frame`.
+int inFrame(const string src) {
+    string ir = frameIR(src, 2)
+    int n = 0
+    for line in str.split(ir, "\n") {
+        if str.contains(line, "%arr.frame") && str.contains(line, " = alloca [") {
+            n = n + 1
+        }
+    }
+    return n
+}
+
+// inHeap — how many places of the module `src`, optimized, ask the heap for an array: the
+// calls of the module's own function for it (fly-lang/fly#539), its definition left out.
+int inHeap(const string src) {
+    string ir = frameIR(src, 2)
+    return count(ir, "@__fly_heap_array(i64 ") - count(ir, "define internal ptr @__fly_heap_array(i64 ")
+}
+
+suite CodeGenFrameArraySuite {
+
+    // ── the uses that keep an array in the frame ─────────────────────────────
+
+    void staysTest() {
+        case "a size written in the source, read and written by subscript": {
+            const string src = "
+                int f(const int s) \{ int[4] a
+                    a[s & 3] = s
+                    return a[0] + a[s & 3]
+                \}
+                void main() \{ fail f(2) \}
+            "
+            assert.assertEqI(inFrame(src), 1, 101)
+            assert.assertEqI(inHeap(src), 0, 102)
+        }
+        case "a list of values": {
+            const string src = "
+                int f(const int s) \{ int[] a = \{1, 2, s\}
+                    return a[2]
+                \}
+                void main() \{ fail f(2) \}
+            "
+            assert.assertEqI(inFrame(src), 1, 103)
+            assert.assertEqI(inHeap(src), 0, 104)
+        }
+        case "the list of a for-in": {
+            const string src = "
+                int f() \{ int[3] a
+                    int t = 0
+                    for x in a \{ t = t + x \}
+                    return t
+                \}
+                void main() \{ fail f() \}
+            "
+            assert.assertEqI(inFrame(src), 1, 105)
+            assert.assertEqI(inHeap(src), 0, 106)
+        }
+        case "an argument to a const parameter that only reads it": {
+            const string src = "
+                int sum(const int[] xs) \{ int t = 0
+                    for x in xs \{ t = t + x \}
+                    return t
+                \}
+                void main() \{ int[3] a
+                    a[1] = 4
+                    fail sum(a)
+                \}
+            "
+            assert.assertEqI(inFrame(src), 1, 107)
+            assert.assertEqI(inHeap(src), 0, 108)
+        }
+        case "a const parameter that writes its elements, and one that lends it on": {
+            const string src = "
+                void fill(const int[] xs) \{ xs[0] = 7 \}
+                int first(const int[] xs) \{ return xs[0] \}
+                int both(const int[] xs) \{ fill(xs)
+                    return first(xs)
+                \}
+                void main() \{ int[3] a
+                    fail both(a)
+                \}
+            "
+            assert.assertEqI(inFrame(src), 1, 109)
+            assert.assertEqI(inHeap(src), 0, 110)
+        }
+        case "a declaration in a loop has one slot": {
+            const string src = "
+                void main() \{ int t = 0
+                    for int i = 0; i < 4; i++ \{ int[3] z
+                        z[1] = i
+                        t = t + z[1]
+                    \}
+                    fail t
+                \}
+            "
+            assert.assertEqI(inFrame(src), 1, 111)
+            assert.assertEqI(inHeap(src), 0, 112)
+        }
+        case "numbers of every width, bool and references to objects": {
+            const string src = "
+                public class Box \{ int v \}
+                void main() \{ bool[3] flags
+                    byte[4] bytes
+                    double[2] reals
+                    long[2] longs
+                    Box b = new Box()
+                    Box[] boxes = \{b, b\}
+                    flags[0] = true
+                    bytes[0] = 1
+                    reals[0] = 1.5
+                    longs[0] = 2
+                    boxes[1].v = 3
+                    int r = b.v
+                    delete b
+                    fail r
+                \}
+            "
+            assert.assertEqI(inFrame(src), 5, 113)
+            assert.assertEqI(inHeap(src), 0, 114)
+        }
+        case "two functions that call each other": {
+            const string src = "
+                int ping(const int n) \{ int[4] a
+                    a[0] = n
+                    if n == 0 \{ return 0 \}
+                    return pong(n - 1) + a[0]
+                \}
+                int pong(const int n) \{ int[4] a
+                    a[0] = n
+                    if n == 0 \{ return 0 \}
+                    return ping(n - 1) + a[0]
+                \}
+                void main() \{ fail ping(3) \}
+            "
+            assert.assertEqI(inFrame(src), 2, 115)
+            assert.assertEqI(inHeap(src), 0, 116)
+        }
+    }
+
+    // ── every way out keeps the array in the heap ────────────────────────────
+
+    void leavesTest() {
+        case "a second name": {
+            const string src = "
+                void main() \{ int[3] a
+                    int[] b = a
+                    b[0] = 9
+                    fail a[0]
+                \}
+            "
+            assert.assertEqI(inFrame(src), 0, 201)
+            assert.assertEqI(inHeap(src), 1, 202)
+        }
+        case "a return": {
+            const string src = "
+                int[] make() \{ int[3] a
+                    a[1] = 5
+                    return a
+                \}
+                void main() \{ int[] r = make()
+                    fail r[1]
+                \}
+            "
+            assert.assertEqI(inFrame(src), 0, 203)
+            assert.assertEqI(inHeap(src), 1, 204)
+        }
+        case "a const parameter that gives it back": {
+            const string src = "
+                int[] pass(const int[] xs) \{ return xs \}
+                void main() \{ int[2] p
+                    int[] q = pass(p)
+                    q[1] = 4
+                    fail p[1]
+                \}
+            "
+            assert.assertEqI(inFrame(src), 0, 205)
+            assert.assertEqI(inHeap(src), 1, 206)
+        }
+        case "a field": {
+            const string src = "
+                public class Box \{ int[] kept \}
+                void main() \{ Box x = new Box()
+                    int[2] f
+                    x.kept = f
+                    f[1] = 6
+                    int r = x.kept[1]
+                    delete x
+                    fail r
+                \}
+            "
+            assert.assertEqI(inFrame(src), 0, 207)
+            assert.assertEqI(inHeap(src), 1, 208)
+        }
+        case "a static field": {
+            const string src = "
+                public class Box \{ static int[] all = \{0\} \}
+                void main() \{ int[2] g
+                    Box.all = g
+                    g[0] = 7
+                    fail Box.all[0]
+                \}
+            "
+            assert.assertEqI(inFrame(src), 0, 209)
+        }
+        case "a lambda that captures it: the only way to another thread but a field or a container": {
+            const string src = "
+                void main() \{ int[2] cap
+                    (int)() fn = () \{ return cap[0] \}
+                    cap[0] = 11
+                    fail fn()
+                \}
+            "
+            assert.assertEqI(inFrame(src), 0, 211)
+            assert.assertEqI(inHeap(src), 1, 212)
+        }
+        case "an element of another array": {
+            const string src = "
+                void main() \{ int[2] inner
+                    int[][] rows = \{inner, \{3\}\}
+                    inner[1] = 30
+                    int[] row = rows[0]
+                    fail row[1]
+                \}
+            "
+            assert.assertEqI(inFrame(src), 0, 213)
+        }
+        case "an assignment: the array assigned and the name that takes it": {
+            const string src = "
+                void main() \{ int[3] a
+                    int[3] w
+                    w = a
+                    w[1] = 21
+                    fail a[1]
+                \}
+            "
+            assert.assertEqI(inFrame(src), 0, 215)
+            assert.assertEqI(inHeap(src), 2, 216)
+        }
+        case "a parameter that is not const": {
+            const string src = "
+                void swap(int[] xs) \{ xs = \{8, 8\} \}
+                void main() \{ int[2] sw
+                    swap(sw)
+                    fail sw[0]
+                \}
+            "
+            assert.assertEqI(inFrame(src), 0, 217)
+        }
+        case "a value that is no list written there": {
+            const string src = "
+                int[] make() \{ return \{1, 2\} \}
+                void main() \{ int[] a = make()
+                    fail a[0]
+                \}
+            "
+            assert.assertEqI(inFrame(src), 0, 219)
+        }
+    }
+
+    // ── the limits ───────────────────────────────────────────────────────────
+
+    void limitsTest() {
+        case "an array takes at most 1024 bytes of the frame, its count included": {
+            // 254 int and the count: 1024 bytes
+            assert.assertEqI(inFrame("
+                void main() \{ int[254] a
+                    a[253] = 1
+                    fail a[253]
+                \}
+            "), 1, 301)
+            assert.assertEqI(inFrame("
+                void main() \{ int[255] a
+                    a[254] = 1
+                    fail a[254]
+                \}
+            "), 0, 302)
+        }
+        case "the arrays of one function take at most 1024 bytes together": {
+            // 100 int and a count: 408 bytes, 416 in a slot; the third does not fit
+            const string src = "
+                void main() \{ int[100] a
+                    int[100] b
+                    int[100] c
+                    a[0] = 1
+                    b[0] = a[0]
+                    c[0] = b[0]
+                    fail c[0]
+                \}
+            "
+            assert.assertEqI(inFrame(src), 2, 303)
+            assert.assertEqI(inHeap(src), 1, 304)
+        }
+        case "a size known at run time is tested: the frame up to 256 bytes, then the heap": {
+            const string src = "
+                int f(const int n) \{ int[n] a
+                    a[0] = n
+                    return a[0]
+                \}
+                void main() \{ fail f(3) \}
+            "
+            string ir = frameIR(src, 2)
+            assert.assertEqI(inFrame(src), 1, 305)
+            assert.assertEqI(inHeap(src), 1, 306)
+            // 256 bytes and the count, rounded up to 32: 288 bytes
+            assert.assertTrue(str.contains(ir, "%arr.frame = alloca [36 x i64], align 32"), 307)
+            assert.assertTrue(str.contains(ir, "%frame.big = icmp ugt i64"), 308)
+            // the negative size is refused before the test of the size
+            bool found = false
+            int neg = 0
+            found, neg = str.find(ir, "%arr.negsize")
+            int big = 0
+            found, big = str.find(ir, "%frame.big")
+            assert.assertTrue(neg < big, 309)
+        }
+        case "a function that calls itself keeps its arrays in the heap": {
+            const string src = "
+                int deep(const int n) \{ int[4] a
+                    a[0] = n
+                    if n == 0 \{ return 0 \}
+                    return deep(n - 1) + a[0]
+                \}
+                void main() \{ fail deep(3) \}
+            "
+            assert.assertEqI(inFrame(src), 0, 311)
+            assert.assertEqI(inHeap(src), 1, 312)
+        }
+        case "elements released with their array, and structs, stay in the heap": {
+            assert.assertEqI(inFrame("
+                void main() \{ string[] names = \{\"a\", \"b\"\}
+                    int r = 0
+                    if names[1] == \"b\" \{ r = 1 \}
+                    fail r
+                \}
+            "), 0, 313)
+            assert.assertEqI(inFrame("
+                struct Cell \{ int v \}
+                void main() \{ Cell[2] cs
+                    cs[1].v = 4
+                    fail cs[1].v
+                \}
+            "), 0, 314)
+            assert.assertEqI(inFrame("
+                void main() \{ int[][] rows = \{\{1\}, \{2\}\}
+                    int[] r = rows[1]
+                    fail r[0]
+                \}
+            "), 0, 315)
+        }
+        case "a sized array of objects, and an empty array": {
+            assert.assertEqI(inFrame("
+                public class Box \{ int v \}
+                void main() \{ Box[2] bs
+                    int r = 0
+                    if bs[0] == null \{ r = 1 \}
+                    fail r
+                \}
+            "), 0, 316)
+            assert.assertEqI(inFrame("
+                void main() \{ int[0] none
+                    int t = 5
+                    for x in none \{ t = t + x \}
+                    fail t
+                \}
+            "), 0, 317)
+        }
+        case "unoptimized code keeps every array in the heap": {
+            string ir = frameIR("
+                void main() \{ int[4] a
+                    a[0] = 1
+                    fail a[0]
+                \}
+            ", 0)
+            assert.assertFalse(str.contains(ir, "arr.frame"), 318)
+        }
+    }
+
+    // ── what is emitted for an array in the frame ────────────────────────────
+
+    void emittedTest() {
+        const string src = "
+            void main() \{ int[4] a
+                a[0] = 1
+                fail a[0]
+            \}
+        "
+        case "a slot of the entry block: the count, then the elements": {
+            string ir = frameIR(src, 2)
+            // 4 int are 16 bytes, 24 with the count: a slot of 32 bytes, aligned to 32
+            assert.assertTrue(str.contains(ir, "%arr.frame = alloca [4 x i64], align 32"), 401)
+        }
+        case "the count is the one no release brings to zero": {
+            string ir = frameIR(src, 2)
+            assert.assertTrue(str.contains(ir, "store i64 4611686018427387905, ptr %arr.frame"), 402)
+        }
+        case "the elements start after the count, zeroed": {
+            string ir = frameIR(src, 2)
+            assert.assertTrue(str.contains(ir, "%frame.data = getelementptr i8, ptr %arr.frame, i64 8"), 403)
+            assert.assertTrue(str.contains(ir, "@llvm.memset.p0.i64(ptr align 8 %frame.data, i8 0, i64 %arrbytes"), 404)
+        }
+        case "nothing is given back at the end of the scope": {
+            string ir = frameIR(src, 2)
+            assert.assertEqI(count(ir, "call void @__fly_heap_array_free("), 0, 405)
+            assert.assertEqI(count(ir, "call void @arr_free("), 0, 406)
+        }
+        case "the index is checked as for an array in the heap": {
+            string ir = frameIR(src, 2)
+            assert.assertTrue(str.contains(ir, "arr.oob"), 407)
+        }
+    }
+}

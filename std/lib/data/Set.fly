@@ -35,13 +35,17 @@ public class Set<T : Hashable<T>> : Iterable<T> {
         this.count = 0
         this.used = 0
         this.cap = 0
-        this.kstride = 0
+        // the bytes of a key: a constant of each Set<T>, set once here
+        T key
+        int ks = 0
+        fly.llvm.slotSizeT(key, ks)
+        this.kstride = ks
         this.mods = 0
     }
 
     // Puts `key` in the set. When an equal element is already there the set is unchanged, and keeps
     // the one it has.
-    public void add(const T key) {
+    public inline void add(const T key) {
         if this.lookup(key) < this.cap {
             return
         }
@@ -50,7 +54,7 @@ public class Set<T : Hashable<T>> : Iterable<T> {
     }
 
     // True when an element equal to `key` is in the set.
-    public bool has(const T key) {
+    public inline bool has(const T key) {
         return this.lookup(key) < this.cap
     }
 
@@ -73,7 +77,7 @@ public class Set<T : Hashable<T>> : Iterable<T> {
     }
 
     // The number of elements.
-    public pointer size() {
+    public inline pointer size() {
         return this.count
     }
 
@@ -211,14 +215,16 @@ public class Set<T : Hashable<T>> : Iterable<T> {
             return this.cap
         }
         pointer b = this.home(key)
-        pointer probed = 0
+        // read once: where the key is compared in place no code of the program runs in the loop
+        const pointer block = this.buckets
         // a number, a string or a struct is compared where it is in its bucket: reading
         // a string out of the bucket to call equals() would count a reference and give
         // it back at every bucket on the way (fly-lang/fly#567). The compiler answers
         // as in home(); the equals() of a class is the program's and is called.
         bool inPlace = false
         fly.runtime.hash_seeded(inPlace)
-        while probed < this.cap {
+        // The probe ends at an empty bucket: insert() keeps one bucket in four empty.
+        while true {
             byte fl = 0
             fly.llvm.ptrByteAt(this.flags, b, fl)
             if fl == 0 {
@@ -226,7 +232,7 @@ public class Set<T : Hashable<T>> : Iterable<T> {
             }
             if fl == 1 {
                 if inPlace {
-                    if this.keyIs(this.buckets, b, key) {
+                    if this.keyIs(block, b, key) {
                         return b
                     }
                 } else {
@@ -238,7 +244,6 @@ public class Set<T : Hashable<T>> : Iterable<T> {
                 }
             }
             b = (b + 1) & (this.cap - 1)
-            probed = probed + 1
         }
         return this.cap
     }
@@ -246,11 +251,6 @@ public class Set<T : Hashable<T>> : Iterable<T> {
     // insert — `key`, which is not there, goes in the first free bucket of its
     // probe (empty or a tombstone).
     private pointer insert(const T key) {
-        if this.kstride == 0 {
-            int ks = 0
-            fly.llvm.slotSizeT(key, ks)
-            this.kstride = ks
-        }
         if this.buckets == 0 {
             this.allocate(8)
         } elsif this.used * 4 >= this.cap * 3 {
@@ -430,6 +430,12 @@ public class SetIterator<T : Hashable<T>> : Iterator<T> {
     }
 
     // check — fails when the set changed since this iterator was made.
+    //
+    // GUARD container-changed: the container changed since the loop began fails with 2988.
+    //   protects: an iterator walking slots that moved or were given back
+    //   cost:     two loads, one compare, one branch, in `hasNext` and in `next`
+    //   left out: never
+    //   spec:     §9.7.4
     private void check() {
         if this.seen != this.set.mods {
             fail RuntimeError.CONTAINER_CHANGED, "container changed during iteration"

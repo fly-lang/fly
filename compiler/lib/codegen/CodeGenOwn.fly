@@ -126,9 +126,7 @@ public class CodeGenOwn {
         if t.isString() {
             pointer sv
             llvm.buildLoad2(b, cgm.getStringTy(), addr, "own.s", sv)
-            pointer sp
-            llvm.buildExtractValue(b, sv, 0, "own.sp", sp)
-            cgm.emitStrRelease(sp)
+            cgm.emitStrRelease(sv)
             return
         }
         SemaArrayType at = t.asArray()
@@ -163,9 +161,7 @@ public class CodeGenOwn {
         LLVM llvm = cge.getLLVM()
         pointer b = cge.getBuilder()
         if t.isString() {
-            pointer sp
-            llvm.buildExtractValue(b, v, 0, "own.rsp", sp)
-            cge.getCgm().emitStrRelease(sp)
+            cge.getCgm().emitStrRelease(v)
             return
         }
         if t.isFunction() {

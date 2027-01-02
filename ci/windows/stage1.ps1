@@ -3,8 +3,8 @@
 # ci/linux/stage1.sh):
 #
 #   stage0  the downloaded seed + its precompiled lib (.fly\bootstrap\stage0, set up by
-#           stage0.ps1 - which also fetches LLVM). From 0.25 the seed is the
-#           0.24.0 self-host release.
+#           stage0.ps1 - which also fetches LLVM). From 0.25.1 the seed is the
+#           0.25.0 self-host release.
 #   stage1  THIS SCRIPT: the seed runs `fly build` on the workspace - the root
 #           Manifest.fly (runtime, TLS archives, std, the LLVM pieces), then the
 #           packages of Workspace.fly (compiler, driver, tools\lsp,
@@ -99,12 +99,12 @@ if (-not (Select-String -Path $pkgFile -Pattern "return `"$rootVersion`"" -Quiet
 Write-Host "stage1: fly build --profile $FLY_PROFILE --target std --out-dir $OUT --force (the stage-1 fly)"
 & (Resolve-Path "$OUT/fly.exe").Path build --profile $FLY_PROFILE --target std --out-dir $absOut --force
 if ($LASTEXITCODE -ne 0) { Write-Host "error: fly build --target std failed (exit $LASTEXITCODE)"; exit 1 }
-# fly.arch.x86, the instructions of an x86 processor (std/arch/x86/Manifest.fly): built by
+# fly.arch.x86, the instructions of an x86 processor (arch/x86/Manifest.fly): built by
 # the stage-1 fly, since the seed does not know its building blocks (fly-lang/fly#608).
 $archFly = (Resolve-Path "$OUT/fly.exe").Path
-Push-Location std/arch/x86
+Push-Location arch/x86
 try { & $archFly build --profile $FLY_PROFILE --out-dir $absOut } finally { Pop-Location }
-if ($LASTEXITCODE -ne 0) { Write-Host "error: fly build of std/arch/x86 failed (exit $LASTEXITCODE)"; exit 1 }
+if ($LASTEXITCODE -ne 0) { Write-Host "error: fly build of arch/x86 failed (exit $LASTEXITCODE)"; exit 1 }
 
 # -- the stage-1 suites, bottom-up (runtime -> std -> compiler) ---------------------
 # No $env:FLY override: at STAGE=1 the test scripts default to

@@ -307,7 +307,7 @@ public class VectorBuilder {
     // atomicOf — the number LLVM has for the atomic operation named `op`; -1 for none.
     static int atomicOf(const string op) {
         int n = 0
-        for one in str.pieces("xchg,add,sub,and,nand,or,xor,max,min,umax,umin,fadd,fsub,fmax,fmin,uinc_wrap,udec_wrap",
+        for one in str.split("xchg,add,sub,and,nand,or,xor,max,min,umax,umin,fadd,fsub,fmax,fmin,uinc_wrap,udec_wrap",
                 ",") {
             if str.equals(one, op) {
                 return n
@@ -626,7 +626,7 @@ public class VectorBuilder {
                 all.add(this.type(str.substring(t, at + 1, str.len(t))))
             }
         } else {
-            for one in str.pieces(t, "+") {
+            for one in str.split(t, "+") {
                 all.add(this.type(one))
             }
         }

@@ -61,7 +61,7 @@ private bool isEnumConstant(const string code) {
 // "<file>:<line>: <text>".
 private void faults(const string file, const List<string> found) {
     bool isAssert = str.endsWith(file, "/assert.fly")
-    List<string> lines = str.split(fs.readStr(file), "\n")
+    List<string> lines = List.split(fs.readStr(file), "\n")
     int no = 0
     for raw in lines {
         no = no + 1

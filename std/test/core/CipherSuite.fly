@@ -177,14 +177,14 @@ suite CipherSuite {
         case "Project Wycheproof, 39 valid and 27 to refuse": {
             if cipherHas() {
                 string text = fs.readStr("std/test/fixtures/aes-256-gcm.txt")
-                List<string> lines = str.split(text, "\n")
+                List<string> lines = List.split(text, "\n")
                 int good = 0
                 int bad = 0
                 for line in lines {
                     if str.isEmpty(line) || str.startsWith(line, "#") {
                         continue
                     }
-                    List<string> part = str.split(str.trim(line), " ")
+                    List<string> part = List.split(str.trim(line), " ")
                     string secret = cipherHex(part.get(2))
                     string nonce = cipherHex(part.get(3))
                     string context = cipherHex(part.get(4))

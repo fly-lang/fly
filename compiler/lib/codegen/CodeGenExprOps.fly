@@ -158,9 +158,7 @@ public class CodeGenExprOps {
                 if CodeGenOwn.ownedSlot(left) {
                     pointer oldv
                     llvm.buildLoad2(cge.getBuilder(), cge.getCgm().getStringTy(), addr, "oldstr", oldv)
-                    pointer oldp
-                    llvm.buildExtractValue(cge.getBuilder(), oldv, 0, "oldstrp", oldp)
-                    cge.getCgm().emitStrRelease(oldp)
+                    cge.getCgm().emitStrRelease(oldv)
                 }
             } elsif lt.isFunction() {
                 // a function that holds what a wipe call created may not outlive the
@@ -606,6 +604,11 @@ public class CodeGenExprOps {
     // isCheckedInt — an integer type whose `+ - *` stop on overflow: every integer
     // type except `pointer`, whose arithmetic is address arithmetic (an offset
     // added as a large unsigned value must wrap, not trap).
+    //
+    // RULE unchecked-types: leaves out GUARD overflow.
+    //   when:  the type is `pointer` or a floating-point type
+    //   proof: none is needed: by the language an address wraps, and a floating-point result that does not
+    //          fit is an infinity, not a wrong number (spec §3.1.4)
     public static bool isCheckedInt(const SemaType t) {
         if t == null {
             return false
@@ -622,6 +625,13 @@ public class CodeGenExprOps {
     // integer overflow in '<sym>' at <file>:<line>:<col>". Two constant operands are
     // folded by the builder instead (a constant expression is computed at compile
     // time). Arithmetic that must wrap says so: math.wrapAdd and its siblings.
+    //
+    // GUARD overflow: an integer `+`, `-`, `*` (also unary `-`, `++`, `--`) whose result does not fit stops
+    // the program with error 134.
+    //   protects: a wrong number going on silently
+    //   cost:     the operation with its overflow bit and one branch (`add` + `jo`)
+    //   left out: RULE constant-operands, RULE unchecked-types
+    //   spec:     §8.3.1
     public static pointer checkedArith(const CodeGenExpr cge, const string op, const pointer l, const pointer r,
             const bool uns, const string sym) {
         LLVM llvm = cge.getLLVM()
@@ -686,6 +696,13 @@ public class CodeGenExprOps {
     // "integer overflow: ...". A signed `%` by -1 is 0, as in mathematics: the
     // divisor is replaced by 1 rather than reaching srem's undefined case. Returns
     // the divisor to use. A constant divisor folds every test away (trapIf).
+    //
+    // GUARD division: an integer `/` or `%` by zero, and a signed `/` of the minimum value by -1, stop the
+    // program with error 134.
+    //   protects: a hardware fault, and a result that does not fit
+    //   cost:     by zero one compare and one branch; by -1 three compares, two `and`, one branch
+    //   left out: RULE constant-operands
+    //   spec:     §8.3.1
     public static pointer divCheck(const CodeGenExpr cge, const ASTBinaryKind k, const pointer l,
             const pointer r, const bool isF, const bool uns) {
         if isF {
@@ -769,6 +786,12 @@ public class CodeGenExprOps {
     // not less than the width of the type (fly-lang/fly#315): LLVM makes such a
     // shift `poison`, which gave a different result at each optimization level.
     // One unsigned compare covers both ends: a negative count reads as a huge one.
+    //
+    // GUARD shift: `a << n`, `a >> n` with `n` negative or not below the width fails with 2990.
+    //   protects: a result LLVM leaves undefined (`poison`)
+    //   cost:     one unsigned compare and one branch
+    //   left out: never
+    //   spec:     §8.3.4
     public static void shiftCheck(const CodeGenExpr cge, const ASTBinaryKind k, const pointer r, const SemaType t) {
         if k != ASTBinaryKind.OP_BINARY_ARITH_SHIFT_L && k != ASTBinaryKind.OP_BINARY_ARITH_SHIFT_R {
             return
@@ -797,6 +820,12 @@ public class CodeGenExprOps {
     // takes everything above MIN - 1 when that bound is exact in the source type
     // (so -2147483648.5 still truncates to MIN), else everything from MIN, where
     // nothing lies in between. An unsigned target converts with fptoui.
+    //
+    // GUARD conversion: `(int)d` with `d` out of the range of the type, or NaN, fails with 2991.
+    //   protects: a result LLVM leaves undefined (`poison`)
+    //   cost:     two compares, an `and`, one branch
+    //   left out: never
+    //   spec:     §3.1.4
     public static pointer fpToInt(const CodeGenExpr cge, const pointer val, const SemaType from, const SemaType to,
             const pointer destTy) {
         LLVM llvm = cge.getLLVM()
@@ -958,6 +987,13 @@ public class CodeGenExprOps {
     // assignee, run the arithmetic in the PROMOTED type (so `i += 0.5` computes
     // in double), bring the result back to the assignee's type and store it.
     // The expression value is the stored result, like a plain assignment.
+    //
+    // GUARD narrowing: `b += 1` on a variable narrower than the type the sum is made in stops the program
+    // with error 134 when the result does not fit the variable.
+    //   protects: a store that would cut the value
+    //   cost:     a truncation, an extension back, one compare, one branch
+    //   left out: never (not emitted when the variable is as wide as the sum)
+    //   spec:     §8.4
     public static void compoundAssign(const CodeGenExpr cge, const SemaBinary node, const ASTBinaryKind ck) {
         SemaExpr left = node.getLeft()
         SemaExpr right = node.getRight()
@@ -1081,12 +1117,18 @@ public class CodeGenExprOps {
     }
 
     // stringConcat — `a + b` on two %string values → a fresh string buffer holding
-    // the concatenation, wrapped in a new %string {ptr, i32 size}.
+    // the concatenation, wrapped in a new %string (CodeGenModule.strValue: `off` 0).
     // Steps: extract (ptr,size) from each, total = s1+s2, malloc(total),
     // memcpy both halves, build the result struct. The buffer is owned (freed on scope
     // exit / overwrite by the string-ownership logic, like any fresh string).
     public static void stringConcat(const CodeGenExpr cge, const SemaBinary node) {
         SemaExpr le = node.getLeft()
+        if node.isCopiedAtOnce() {
+            // what takes `a + b` copies its bytes at once: so does `a + b` with those of `a`
+            // and of `b`
+            le.setCopiedAtOnce(true)
+            node.getRight().setCopiedAtOnce(true)
+        }
         pointer v1 = cge.gen(le)
         pointer mark = cge.tempMark()
         int wins = cge.getCgm().getEffects().count()
@@ -1096,6 +1138,12 @@ public class CodeGenExprOps {
         cge.getCgm().getEffects().closeSince(wins)
         if le.isOwnedTemp() {
             cge.forget(mark)
+        }
+        if node.isCopiedAtOnce() && CodeGenExprOps.stackConcat(cge, node, v1, v2) {
+            if w > 0 - 2 {
+                cge.releaseTemps(mark)
+            }
+            return
         }
         pointer sval = CodeGenExprOps.concatValues(cge, v1, v2, node.getLeft(), node.getRight())
         if w > 0 - 2 {
@@ -1150,6 +1198,76 @@ public class CodeGenExprOps {
         return t
     }
 
+    // onStack — are the bytes of `e`, just gen'ed, in a slot of the stack? (A literal has a known
+    // size too, but its bytes are a global's: anything may keep them.)
+    static bool onStack(const SemaExpr e) {
+        if e.getTextMost() < 0 || e.isOwnedTemp() {
+            return false
+        }
+        return e.getKind() == SemaKind.INTERP || e.getKind() == SemaKind.BINARY
+    }
+
+    // stackConcat — `a + b` whose bytes are copied at once by what takes it, laid out on the
+    // stack: false when it is not done, and the two values are joined as ever. Done when both
+    // sides are texts of a size known here (a literal, a text on the stack) and the two fit
+    // CodeGenInterp.stackMost: one slot, the bytes of `a` then those of `b`, the count a
+    // literal's. Nothing is given back: neither side owns a block of the heap.
+    //
+    // One side on the stack and the other not: the two are copied into a new string of the heap
+    // (str_concat_bytes), since str_concat keeps the bytes of one side when the other is empty.
+    static bool stackConcat(const CodeGenExpr cge, const SemaBinary node, const pointer v1, const pointer v2) {
+        SemaExpr le = node.getLeft()
+        SemaExpr re = node.getRight()
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        const long m1 = le.getTextMost()
+        const long m2 = re.getTextMost()
+        const bool known = m1 >= 0 && m2 >= 0 && le.isOwnedTemp() == false && re.isOwnedTemp() == false
+        if known && m1 + m2 <= CodeGenInterp.stackMost() {
+            pointer i64t
+            llvm.int64TypeInContext(cge.getCgm().getCtx(), i64t)
+            pointer i8t
+            llvm.int8TypeInContext(cge.getCgm().getCtx(), i8t)
+            pointer data = CodeGenInterp.stackBuffer(cge, m1 + m2)
+            pointer p1
+            llvm.buildExtractValue(b, v1, 0, "sk1p", p1)
+            pointer n1
+            n1 = cge.getCgm().strLen(v1)
+            pointer p2
+            llvm.buildExtractValue(b, v2, 0, "sk2p", p2)
+            pointer n2
+            n2 = cge.getCgm().strLen(v2)
+            pointer n1x
+            llvm.buildZExt(b, n1, i64t, "sk1x", n1x)
+            pointer n2x
+            llvm.buildZExt(b, n2, i64t, "sk2x", n2x)
+            pointer mc = 0
+            llvm.buildMemCpy(b, data, p1, n1x, mc)
+            List<pointer> gi = new List<pointer>()
+            gi.add(n1x)
+            pointer second
+            cge.getCgm().getCg().buildGEP2N(b, i8t, data, gi, "sk.at", second)
+            delete gi
+            llvm.buildMemCpy(b, second, p2, n2x, mc)
+            pointer total
+            llvm.buildAdd(b, n1, n2, "sk.tot", total)
+            pointer sval = cge.getCgm().strValue(data, total)
+            node.setLlvmValue(sval)
+            node.setOwnedTemp(false)
+            node.setTextMost(m1 + m2)
+            return true
+        }
+        if CodeGenExprOps.onStack(le) == false && CodeGenExprOps.onStack(re) == false {
+            return false
+        }
+        pointer sval = CodeGenExprOps.joinValues(cge, v1, v2, "str_concat_bytes")
+        CodeGenExprOps.freeOwnedConcatTemp(cge.getCgm(), le, v1)
+        CodeGenExprOps.freeOwnedConcatTemp(cge.getCgm(), re, v2)
+        node.setLlvmValue(sval)
+        node.setOwnedTemp(true)
+        return true
+    }
+
     // appendTo — `left += right` on strings, `left` evaluated once (`node` is the
     // whole expression, whose value is the new string). The slot's value is read,
     // then `right` is evaluated. A slot that owns its value (a local, a field, an
@@ -1173,6 +1291,12 @@ public class CodeGenExprOps {
         pointer mark = cge.tempMark()
         int wins = cgm.getEffects().count()
         int w = CodeGenBorrow.keepOver(cge, left, cur, right)
+        // a text in braces appended to a slot that owns its value is copied at once and never
+        // kept: it may be laid out on the stack (CodeGenInterp.interp, "a text on the stack")
+        const bool owned = CodeGenOwn.ownedSlot(left)
+        if owned && w <= 0 - 2 && (right.getKind() == SemaKind.INTERP || right.getKind() == SemaKind.BINARY) {
+            right.setCopiedAtOnce(true)
+        }
         pointer v2 = cge.gen(right)
         cgm.getEffects().closeSince(wins)
         if w > 0 - 2 {
@@ -1181,7 +1305,10 @@ public class CodeGenExprOps {
             return
         }
         pointer sval = 0
-        if CodeGenOwn.ownedSlot(left) {
+        if owned && right.isCopiedAtOnce() && CodeGenExprOps.onStack(right) {
+            // the bytes are on the stack: always copied, never kept
+            sval = CodeGenExprOps.appendValues(cge, cur, v2, right, "str_grow_bytes")
+        } elsif owned {
             sval = CodeGenExprOps.appendValues(cge, cur, v2, right, "str_grow")
         } else {
             // the left operand is the slot's own value: never freed as a temporary
@@ -1262,9 +1389,7 @@ public class CodeGenExprOps {
             }
         }
         pointer sval = CodeGenExprOps.joinValues(cge, v1, v2, "str_concat")
-        pointer p2
-        cge.getLLVM().buildExtractValue(cge.getBuilder(), v2, 0, "s2p", p2)
-        CodeGenExprOps.freeOwnedConcatTemp(cge.getCgm(), re, p2)
+        CodeGenExprOps.freeOwnedConcatTemp(cge.getCgm(), re, v2)
         return sval
     }
 
@@ -1276,14 +1401,16 @@ public class CodeGenExprOps {
     public static pointer appendValues(const CodeGenExpr cge, const pointer v1, const pointer v2,
             const SemaExpr re, const string fn) {
         pointer sval = CodeGenExprOps.joinValues(cge, v1, v2, fn)
-        pointer p2
-        cge.getLLVM().buildExtractValue(cge.getBuilder(), v2, 0, "s2p", p2)
-        CodeGenExprOps.freeOwnedConcatTemp(cge.getCgm(), re, p2)
+        CodeGenExprOps.freeOwnedConcatTemp(cge.getCgm(), re, v2)
         return sval
     }
 
-    // joinValues — the %string `{fn(p1, n1, p2, n2), n1 + n2}`: the runtime's
-    // str_concat, str_append or str_grow on the two operands.
+    // joinValues — the %string of the `n1 + n2` bytes at `fn(p1, w1, p2, w2)`, `off` 0: the runtime's
+    // str_concat, str_append or str_grow on the two operands. Each `w` is the length
+    // of its operand with its `off` in the high half (CodeGenModule.strWord,
+    // fly-lang/fly#623): the runtime finds the count of an operand it keeps or gives
+    // back through it, and never grows where it is a string that is a part of a
+    // text. What it returns is always the first byte of a buffer: `off` 0.
     public static pointer joinValues(const CodeGenExpr cge, const pointer v1, const pointer v2, const string fn) {
         LLVM llvm = cge.getLLVM()
         pointer b = cge.getBuilder()
@@ -1291,20 +1418,20 @@ public class CodeGenExprOps {
         pointer ctx = cgm.getCtx()
         pointer p1
         llvm.buildExtractValue(b, v1, 0, "s1p", p1)
-        pointer sz1
-        llvm.buildExtractValue(b, v1, 1, "s1s", sz1)
         pointer p2
         llvm.buildExtractValue(b, v2, 0, "s2p", p2)
-        pointer sz2
-        llvm.buildExtractValue(b, v2, 1, "s2s", sz2)
-        pointer total
-        llvm.buildAdd(b, sz1, sz2, "stot", total)
         pointer i64t
         llvm.int64TypeInContext(ctx, i64t)
-        pointer sz1Ext
-        llvm.buildZExt(b, sz1, i64t, "s1x", sz1Ext)
-        pointer sz2Ext
-        llvm.buildZExt(b, sz2, i64t, "s2x", sz2Ext)
+        pointer i32t
+        llvm.int32TypeInContext(ctx, i32t)
+        pointer sz1Ext = cgm.strWord(v1)
+        pointer sz2Ext = cgm.strWord(v2)
+        pointer sz1
+        llvm.buildTrunc(b, sz1Ext, i32t, "s1s", sz1)
+        pointer sz2
+        llvm.buildTrunc(b, sz2Ext, i32t, "s2s", sz2)
+        pointer total
+        llvm.buildAdd(b, sz1, sz2, "stot", total)
         pointer pty = cge.ptrType()
         List<pointer> tys = new List<pointer>()
         tys.add(pty)
@@ -1319,14 +1446,7 @@ public class CodeGenExprOps {
         pointer buf = cgm.callRt(fn, pty, tys, args)
         delete args
         delete tys
-        pointer strTy = cgm.getStringTy()
-        pointer empty
-        llvm.constNull(strTy, empty)
-        pointer s0
-        llvm.buildInsertValue(b, empty, buf, 0, "scc0", s0)
-        pointer sval
-        llvm.buildInsertValue(b, s0, total, 1, "sccv", sval)
-        return sval
+        return cgm.strValue(buf, total)
     }
 
     // markOwnedResult — `node` gave a value of type `t` nobody else holds (the
@@ -1337,17 +1457,17 @@ public class CodeGenExprOps {
         node.setOwnedTemp(CodeGenOwn.owns(t))
     }
 
-    // freeOwnedConcatTemp — release a concat operand's buffer once its bytes have been
+    // freeOwnedConcatTemp — release the buffer of a concat operand (the value `sval`) once its bytes have been
     // copied into the enclosing concat, so nested `a + b + c + …` does not leak one
     // heap buffer per intermediate: only an operand nobody else holds.
-    public static void freeOwnedConcatTemp(const CodeGenModule cgm, const SemaExpr e, const pointer bufPtr) {
+    public static void freeOwnedConcatTemp(const CodeGenModule cgm, const SemaExpr e, const pointer sval) {
         if e == null {
             return
         }
         if e.isOwnedTemp() == false {
             return
         }
-        cgm.emitStrRelease(bufPtr)
+        cgm.emitStrRelease(sval)
     }
 
     // compare — ==, !=, <, <=, >, >= → i1 via ICmp (int) or FCmp (float). The
@@ -1441,11 +1561,11 @@ public class CodeGenExprOps {
         pointer i64t
         llvm.int64TypeInContext(ctx, i64t)
 
-        // size fields (%string index 1, i32) and their equality
+        // the sizes (CodeGenModule.strLen, i32) and their equality
         pointer size1
-        llvm.buildExtractValue(b, l, 1, "s1size", size1)
+        size1 = cge.getCgm().strLen(l)
         pointer size2
-        llvm.buildExtractValue(b, r, 1, "s2size", size2)
+        size2 = cge.getCgm().strLen(r)
         pointer sizesEq
         llvm.buildICmp(b, 32, size1, size2, "sizeseq", sizesEq)
 
@@ -1509,11 +1629,11 @@ public class CodeGenExprOps {
         pointer i64t
         llvm.int64TypeInContext(cgm.getCtx(), i64t)
 
-        // the common size: the smaller of the two size fields (%string index 1)
+        // the common size: the smaller of the two sizes (CodeGenModule.strLen)
         pointer size1
-        llvm.buildExtractValue(b, l, 1, "s1size", size1)
+        size1 = cge.getCgm().strLen(l)
         pointer size2
-        llvm.buildExtractValue(b, r, 1, "s2size", size2)
+        size2 = cge.getCgm().strLen(r)
         pointer shorter
         llvm.buildICmp(b, icmpPred(ASTBinaryKind.OP_BINARY_COMPARE_LT, true), size1, size2, "sshorter", shorter)
         pointer common

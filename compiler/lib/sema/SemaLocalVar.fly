@@ -24,6 +24,9 @@ public class SemaLocalVar : SemaVar {
     bool exact                  // the iterator is of that class for sure (fly-lang/fly#595)
     bool inFrame                // the iterator is in the frame of the loop's function (fly-lang/fly#597)
 
+    pointer arrBuf              // an array local: its slot in the frame, 0 for the heap (fly-lang/fly#622)
+    bool arrAlways              // the array is in that slot for sure; false: a size known at run time decides
+
     public SemaLocalVar(const ASTVar varAst, const SemaType type) {
         super(varAst, SemaKind.LOCAL_VAR, type)
         this.deleteAtExit = false
@@ -34,6 +37,26 @@ public class SemaLocalVar : SemaVar {
         this.likely = null
         this.exact = false
         this.inFrame = false
+        this.arrBuf = 0
+        this.arrAlways = false
+    }
+
+    // getArrBuf — the slot in the frame that holds the elements of this array local, or 0:
+    // set by CodeGenArray.markFrame when the declaration is generated (fly-lang/fly#622).
+    public pointer getArrBuf() {
+        return this.arrBuf
+    }
+
+    // isArrAlways — the array is in its slot whatever its size: the end of the scope has
+    // nothing to release.
+    public bool isArrAlways() {
+        return this.arrAlways
+    }
+
+    // setArrBuf — where the array of this local lives: `buf` 0 for the heap.
+    public void setArrBuf(const pointer buf, const bool always) {
+        this.arrBuf = buf
+        this.arrAlways = always
     }
 
     public pointer getIterator() {

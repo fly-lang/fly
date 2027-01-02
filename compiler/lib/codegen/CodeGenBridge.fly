@@ -179,7 +179,7 @@ public class CodeGenBridge {
                 pointer sp
                 llvm.buildExtractValue(b, fv, 0, "bsp", sp)
                 pointer sz
-                llvm.buildExtractValue(b, fv, 1, "bss", sz)
+                sz = cgm.strLen(fv)
                 pointer szW
                 llvm.buildZExt(b, sz, i64t, "bsw", szW)
                 pointer one64

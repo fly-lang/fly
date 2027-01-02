@@ -803,7 +803,7 @@ public void err_consume(const pointer slot, const int mode) {
 }
 
 // err_text — a text of the failure in `slot` as a new string, written to `to` (the
-// address of its bytes, then its length): `what` 2 its message, 3 its trace, 1 its
+// address of its bytes, its length, then its `off`, 0: the whole text): `what` 2 its message, 3 its trace, 1 its
 // code as the report names it, then ": " and its message when it has one (what
 // `--trace-calls` logs, fly-lang/fly#236). The failure is only read.
 public void err_text(const pointer slot, const int what, const pointer to) {
@@ -846,6 +846,7 @@ public void err_text(const pointer slot, const int what, const pointer to) {
     txFree(t)
     llvm.ptrPokeLong(to, 0, (long)buf)
     llvm.ptrPokeInt(to, 8, n)
+    llvm.ptrPokeInt(to, 12, 0)
 }
 
 // err_enum — the hash of the enum the failure in `slot` comes from, 0 for none.

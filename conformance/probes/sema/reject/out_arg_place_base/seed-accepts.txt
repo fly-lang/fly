@@ -1,1 +1,0 @@
-the 0.24.0 seed passes a copy of a field or an element (fly-lang/fly#610)

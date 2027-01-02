@@ -409,14 +409,14 @@ suite HeaderGenTypeSuite {
                 quiet.del(hp)
             }
             List<string> one = new List<string>()
-            one.add("// fly-abi 6
+            one.add("// fly-abi 7
 namespace rt
 
 public void tls()
 ")
             HeaderGen.writeLibParts(hp, one, "tls")
             List<string> two = new List<string>()
-            two.add("// fly-abi 6
+            two.add("// fly-abi 7
 namespace rt
 
 public void alloc()
@@ -437,7 +437,7 @@ namespace rt
             assert.assertTrue(core < tls, 322)
             // a rebuild of tls replaces its part alone
             List<string> three = new List<string>()
-            three.add("// fly-abi 6
+            three.add("// fly-abi 7
 namespace rt
 
 public void tls2()
@@ -453,6 +453,24 @@ public void tls2()
             delete three
             delete two
             delete one
+        }
+    }
+
+    // fly-lang/fly#623: a string value says how far its bytes are from the first byte
+    // of their buffer, and a library built before does not set those 4 bytes: the
+    // version of the headers went up, so that it is refused.
+    void abiTest() {
+        case "a header written now starts with version 7": {
+            string hdr = genHeader("hg_abi", "namespace hgabi\n\npublic string name() \{\n    return \"n\"\n\}\n")
+            assert.assertTrue(str.startsWith(hdr, "// fly-abi 7\n"), 330)
+            assert.assertEqI(HeaderGen.abiVersion(), 7, 331)
+            assert.assertEqI(HeaderGen.abiOf(hdr), 7, 332)
+            assert.assertFalse(HeaderGen.olderAbi(hdr), 333)
+        }
+        case "a header of version 6 is an older one": {
+            string old = "// fly-abi 6\nnamespace hgabi\n\npublic string name()\n"
+            assert.assertEqI(HeaderGen.abiOf(old), 6, 334)
+            assert.assertTrue(HeaderGen.olderAbi(old), 335)
         }
     }
 }

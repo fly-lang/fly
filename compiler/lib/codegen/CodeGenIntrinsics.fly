@@ -40,7 +40,7 @@ public class CodeGenIntrinsics {
         if str.equals(bn, "strSize") {
             pointer sv = cge.gen(args.get(0))
             pointer ev
-            llvm.buildExtractValue(b, sv, 1, "ssz", ev)
+            ev = cge.getCgm().strLen(sv)
             CodeGenIntrinsics.storeIntOut(cge, ev, 32, args.get(1))
             return
         }
@@ -77,7 +77,7 @@ public class CodeGenIntrinsics {
             return
         }
         if str.equals(bn, "strMake") {
-            // build a %string {ptr, i32} from (pointer, size) and store it whole
+            // build a %string from (pointer, size) and store it whole
             // (the size arg is already int/i32 — the width of the %string size field).
             // strMake takes the buffer as it is: a buffer of the runtime's
             // str_alloc, its count (1) already in front of the bytes
@@ -89,17 +89,8 @@ public class CodeGenIntrinsics {
             pointer rp
             llvm.buildIntToPtr(b, pval, ptrTy, "i2p", rp)
             pointer szv = cge.gen(args.get(1))
-            pointer strTy = cgm2.getStringTy()
-            pointer slot
-            llvm.buildAlloca(b, strTy, "smk", slot)
-            pointer f0
-            llvm.buildStructGEP2(b, strTy, slot, 0, "smp", f0)
-            llvm.buildStore(b, rp, f0)
-            pointer f1
-            llvm.buildStructGEP2(b, strTy, slot, 1, "sms", f1)
-            llvm.buildStore(b, szv, f1)
-            pointer sval
-            llvm.buildLoad2(b, strTy, slot, "smv", sval)
+            // the buffer is the whole text: `off` 0 (fly-lang/fly#623)
+            pointer sval = cgm2.strValue(rp, szv)
             SemaExpr outE = args.get(2)
             pointer addr = cge.genAddr(outE)
             llvm.buildStore(b, sval, addr)
@@ -242,7 +233,7 @@ public class CodeGenIntrinsics {
             pointer vv = cge.gen(ve)
             // a string key of a hash table goes in its bucket itself when it is short
             if CodeGenIntrinsics.keySlot(cge, ve.getType()) {
-                CodeGenIntrinsics.keyCall(cge, "str_key_put", bp, vv, false)
+                CodeGenIntrinsics.keyKeep(cge, bp, vv)
                 return
             }
             // the container lives as long as the object whose method writes
@@ -296,13 +287,8 @@ public class CodeGenIntrinsics {
                 pointer bytesP
                 llvm.buildIntToPtr(b, bytesK, cge.ptrType(), "key.bytes", bytesP)
                 pointer outK = cge.genAddr(oe)
-                pointer strTyK = kcgm.getStringTy()
-                pointer k0
-                llvm.buildStructGEP2(b, strTyK, outK, 0, "key.p", k0)
-                llvm.buildStore(b, bytesP, k0)
-                pointer k1
-                llvm.buildStructGEP2(b, strTyK, outK, 1, "key.n", k1)
-                llvm.buildStore(b, sizeK, k1)
+                // a key read out of its bucket is a whole text: `off` 0 (fly-lang/fly#623)
+                llvm.buildStore(b, kcgm.strValue(bytesP, sizeK), outK)
                 return
             }
             // a struct: the out local's storage gets its own copy of the element,
@@ -431,9 +417,7 @@ public class CodeGenIntrinsics {
                 pointer strTy3 = cgm3.getStringTy()
                 pointer sv3
                 llvm.buildLoad2(b, strTy3, bp3, "slfr", sv3)
-                pointer sp3
-                llvm.buildExtractValue(b, sv3, 0, "slfp", sp3)
-                cgm3.emitStrRelease(sp3)
+                cgm3.emitStrRelease(sv3)
             }
             return
         }
@@ -600,6 +584,9 @@ public class CodeGenIntrinsics {
         if CodeGenIntrinsics.genStrBuffer(cge, node) {
             return
         }
+        if CodeGenIntrinsics.genStrPart(cge, node) {
+            return
+        }
         if CodeGenIntrinsics.genThreadBuiltin(cge, node) {
             return
         }
@@ -729,6 +716,44 @@ public class CodeGenIntrinsics {
         pointer ni
         llvm.buildPtrToInt(b, nd, i64t, "srea.i", ni)
         CodeGenIntrinsics.storeIntOut(cge, ni, 64, args.get(2))
+        return true
+    }
+
+    // genStrPart — the runtime's str_part and str_off (fly-lang/fly#623): the two
+    // calls that see the `off` of a string value are lowered here, in the caller, as
+    // str_alloc is (genStrBuffer). Returns false for any other function.
+    //   str_part(bytes, size, off, out)   out = the value {bytes, size, off}, as it is:
+    //                                     the reference it holds is the caller's to give
+    //   str_off(s, out)                   out = the `off` of `s`
+    public static bool genStrPart(const CodeGenExpr cge, const SemaCall node) {
+        SemaFunctionBase fn = node.getFunction()
+        string fname = fn.getName()
+        bool isPart = str.equals(fname, "str_part")
+        if isPart == false && str.equals(fname, "str_off") == false {
+            return false
+        }
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        CodeGenModule cgm = cge.getCgm()
+        List<SemaExpr> args = node.getArgs()
+        List<SemaParam> params = fn.getParams()
+        if isPart == false {
+            pointer sv = cge.gen(args.get(0))
+            CodeGenIntrinsics.storeIntOut(cge, cgm.strOff(sv), 32, args.get(1))
+            return true
+        }
+        pointer bytesI = cge.gen(args.get(0))
+        pointer bytes
+        llvm.buildIntToPtr(b, bytesI, cge.ptrType(), "spart.p", bytes)
+        SemaExpr ne = args.get(1)
+        SemaParam np = params.get(1)
+        pointer size = cge.coerce(cge.gen(ne), ne.getType(), np.getType())
+        SemaExpr oe = args.get(2)
+        SemaParam op = params.get(2)
+        pointer off = cge.coerce(cge.gen(oe), oe.getType(), op.getType())
+        pointer sval = cgm.strPartValue(bytes, size, off)
+        pointer addr = cge.genAddr(args.get(3))
+        llvm.buildStore(b, sval, addr)
         return true
     }
 
@@ -1344,7 +1369,7 @@ public class CodeGenIntrinsics {
         pointer sp
         llvm.buildExtractValue(b, val, 0, "hsp", sp)
         pointer sz32
-        llvm.buildExtractValue(b, val, 1, "hsz", sz32)
+        sz32 = cge.getCgm().strLen(val)
         pointer szl
         llvm.buildZExt(b, sz32, i64t, "hszw", szl)
         pointer i8t
@@ -1587,11 +1612,11 @@ public class CodeGenIntrinsics {
             pointer sp
             llvm.buildExtractValue(b, stored, 0, "csp", sp)
             pointer ss
-            llvm.buildExtractValue(b, stored, 1, "css", ss)
+            ss = cge.getCgm().strLen(stored)
             pointer kp
             llvm.buildExtractValue(b, key, 0, "ckp", kp)
             pointer ks
-            llvm.buildExtractValue(b, key, 1, "cks", ks)
+            ks = cge.getCgm().strLen(key)
             pointer sLt
             llvm.buildICmp(b, 40, ss, ks, "cmn", sLt)          // SLT
             pointer minS
@@ -1859,7 +1884,7 @@ public class CodeGenIntrinsics {
         pointer bytesI
         llvm.buildPtrToInt(b, bytesP, i64t, "key.bytes", bytesI)
         pointer size
-        llvm.buildExtractValue(b, key, 1, "key.n", size)
+        size = cge.getCgm().strLen(key)
         List<pointer> tys = new List<pointer>()
         tys.add(i64t)
         tys.add(i64t)
@@ -1877,6 +1902,36 @@ public class CodeGenIntrinsics {
         delete args
         delete tys
         return r
+    }
+
+    // keyKeep — `str_key_keep(slot, bytes, word)` of the runtime: the string value
+    // `key` goes in the bucket at `slot`. The word is its length with its `off`
+    // (CodeGenModule.strWord): a longer key that is a part of a text is kept as a
+    // copy, a whole text of its own (fly-lang/fly#623).
+    public static void keyKeep(const CodeGenExpr cge, const pointer slot, const pointer key) {
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        CodeGenModule cgm = cge.getCgm()
+        pointer i64t
+        llvm.int64TypeInContext(cgm.getCtx(), i64t)
+        pointer slotI
+        llvm.buildPtrToInt(b, slot, i64t, "key.slot", slotI)
+        pointer bytesP
+        llvm.buildExtractValue(b, key, 0, "key.p", bytesP)
+        pointer bytesI
+        llvm.buildPtrToInt(b, bytesP, i64t, "key.bytes", bytesI)
+        pointer word = cgm.strWord(key)
+        List<pointer> tys = new List<pointer>()
+        tys.add(i64t)
+        tys.add(i64t)
+        tys.add(i64t)
+        List<pointer> args = new List<pointer>()
+        args.add(slotI)
+        args.add(bytesI)
+        args.add(word)
+        cgm.callVoidRt("str_key_keep", tys, args)
+        delete args
+        delete tys
     }
 
     // retainIfString — a %string value about to be stored in a second place
@@ -1897,9 +1952,7 @@ public class CodeGenIntrinsics {
         if t.isString() == false {
             return val
         }
-        pointer srcP
-        cge.getLLVM().buildExtractValue(cge.getBuilder(), val, 0, "srp", srcP)
-        cge.getCgm().emitStrRetain(srcP)
+        cge.getCgm().emitStrRetain(val)
         return val
     }
 

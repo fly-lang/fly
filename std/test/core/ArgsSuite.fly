@@ -24,7 +24,7 @@ private Args sample() {
 // parsed — sample() after parse() of the words of `line`, separated by spaces.
 private Args parsed(const string line) {
     Args a = sample()
-    List<string> words = str.split(line, " ")
+    List<string> words = List.split(line, " ")
     a.parse(words)
     delete words
     return a
@@ -51,7 +51,7 @@ private string after(const string line) {
 private string refused(const string line) {
     string out = ""
     Args a = sample()
-    List<string> words = str.split(line, " ")
+    List<string> words = List.split(line, " ")
     handle {
         a.parse(words)
     }
@@ -154,7 +154,7 @@ suite ArgsSuite {
         }
         case "a second parse forgets the first": {
             Args a = parsed("--port 80 --once a")
-            List<string> words = str.split("b", " ")
+            List<string> words = List.split("b", " ")
             a.parse(words)
             string s = state(a)
             delete words

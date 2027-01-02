@@ -280,12 +280,13 @@ public class CodeGenDebug {
                 d = this.basic(n, 32, 4)
             }
         } elsif t.isString() {
-            // %string = { ptr data, i32 size } — the bytes are NOT NUL-terminated,
-            // so `size` is the length to trust when a debugger prints `data`.
+            // %string = { ptr data, i32 size, i32 off } — the bytes are NOT NUL-terminated,
+            // so `size` is the length to trust when a debugger prints `data`; `off` is how
+            // far `data` is from the first byte of its buffer (fly-lang/fly#623).
             pointer chr = this.basic("char", 8, 8)
             pointer chrPtr
             this.llvm.diCreatePointerType(this.db, chr, "", chrPtr)
-            d = this.pair("string", "data", chrPtr, "size", this.basic("int", 32, 5), 32)
+            d = this.stringType(chrPtr)
         } elsif t.isArray() {
             // %array = { ptr data, i64 len }
             d = this.pair(n, "data", this.basic("pointer", 64, 1), "len", this.basic("long", 64, 5), 64)
@@ -381,7 +382,7 @@ public class CodeGenDebug {
     }
 
     // pair — a 128-bit struct of two members: a 64-bit `first` at offset 0 and a
-    // `second` of `secondBits` at offset 64 (the shape of %string and %array).
+    // `second` of `secondBits` at offset 64 (the shape of %array and %fnval).
     public pointer pair(const string name, const string first, const pointer firstTy,
                         const string second, const pointer secondTy, const long secondBits) {
         pointer m0
@@ -393,6 +394,24 @@ public class CodeGenDebug {
         mem.writePtr(elems, 8, m1)
         pointer d
         this.llvm.diCreateStructType(this.db, this.cuFile, name, this.cuFile, 128, 64, elems, 2, d)
+        return d
+    }
+
+    // stringType — the 128-bit struct of a string value: `data` (`dataTy`, 64 bits) at
+    // offset 0, `size` (an int) at 64, `off` (an int) at 96.
+    pointer stringType(const pointer dataTy) {
+        pointer m0
+        this.llvm.diCreateMemberType(this.db, this.cuFile, "data", this.cuFile, 64, 64, 0, dataTy, m0)
+        pointer m1
+        this.llvm.diCreateMemberType(this.db, this.cuFile, "size", this.cuFile, 32, 0, 64, this.basic("int", 32, 5), m1)
+        pointer m2
+        this.llvm.diCreateMemberType(this.db, this.cuFile, "off", this.cuFile, 32, 0, 96, this.basic("int", 32, 5), m2)
+        pointer elems = mem.alloc(24)
+        mem.writePtr(elems, 0, m0)
+        mem.writePtr(elems, 8, m1)
+        mem.writePtr(elems, 16, m2)
+        pointer d
+        this.llvm.diCreateStructType(this.db, this.cuFile, "string", this.cuFile, 128, 64, elems, 3, d)
         return d
     }
 

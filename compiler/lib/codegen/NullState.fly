@@ -9,6 +9,11 @@ import fly.data.List
 // ─────────────────────────────────────────────────────────────────────────────
 // Which references cannot be null here (fly-lang/fly#367).
 //
+// RULE known-not-null: leaves out GUARD null on a local variable or a parameter.
+//   when:  the cases listed below
+//   proof: nothing but the function's own writes changes a local or a parameter, and every write
+//          forgets the fact
+//
 // A method call or a field access on a null reference fails with nullCode().
 // A check is emitted only where the reference may be null, so that a function
 // whose accesses are all safe cannot fail through them (fly-lang/fly#317). The

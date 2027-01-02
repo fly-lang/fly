@@ -141,6 +141,21 @@ public string targetOs() {
     return env.osname()
 }
 
+// targetArch — the processor this run builds for, as a target's `arch` names it:
+// "aarch64" or "x86_64", from --platform, else the machine's own.
+public string targetArch() {
+    if crossBuild() {
+        if str.startsWith(platformTriple(PlatformOption.name), "x86_64") {
+            return "x86_64"
+        }
+        return "aarch64"
+    }
+    if str.equals(env.arch(), "aarch64") || str.equals(env.arch(), "arm64") {
+        return "aarch64"
+    }
+    return "x86_64"
+}
+
 // platformsHome — where the installer unpacks the release of another platform
 // for the version `version` (install.sh --platform): <home>/platforms/<version>.
 public string platformsHome(const string home, const string version) {

@@ -11,6 +11,18 @@ import fly.data.List
 // CodeGenBorrow — a value read from a place other code can write, and still in use
 // while that code runs (fly-lang/fly#501).
 //
+// GUARD lent-value: a value read from a field, an element or a static takes a reference of its own
+// while other code runs.
+//   protects: an assignment or a `delete` giving the value back under its user
+//   cost:     a retain and a release
+//   left out: RULE lent-not-needed
+//   spec:     §6.6
+//
+// RULE lent-not-needed: leaves out GUARD lent-value.
+//   when:  the three cases under "No reference is taken" below
+//   proof: the place cannot be written by other code, or no code that could write it runs before
+//          the last use
+//
 // An argument, the operand of `+`, the array a subscript or a `for` reads are read
 // without taking a reference: the place they come from holds one. When the place is
 // a field, an element or a static field, what runs before the value is last used
@@ -263,7 +275,7 @@ public class CodeGenBorrow : SemaVisitor {
                 }
             }
         }
-        cge.getCgm().getEffects().touch(fn)
+        cge.getCgm().getEffects().wrote(fn)
     }
 
     // ── the walk ──────────────────────────────────────────────────────────────

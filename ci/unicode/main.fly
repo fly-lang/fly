@@ -28,7 +28,7 @@ import fly.str
 // codes — the code points `text` names in base 16, with a blank between two.
 List<int> codes(const string text) {
     List<int> out = new List<int>()
-    List<string> parts = str.split(str.trim(text), " ")
+    List<string> parts = List.split(str.trim(text), " ")
     for p in parts {
         if str.isEmpty(p) == false {
             out.add(str.toInt(p, 16))
@@ -52,7 +52,7 @@ List<string> fields(const string line) {
     if str.isEmpty(str.trim(data)) {
         return out
     }
-    List<string> parts = str.split(data, ";")
+    List<string> parts = List.split(data, ";")
     for p in parts {
         out.add(str.trim(p))
     }
@@ -205,7 +205,7 @@ void main() {
     Map<int, string> lower = new Map<int, string>()
     Map<int, string> fold = new Map<int, string>()
 
-    List<string> lines = str.split(fs.readStr(path.join(dir, "UnicodeData.txt")), "\n")
+    List<string> lines = List.split(fs.readStr(path.join(dir, "UnicodeData.txt")), "\n")
     for line in lines {
         List<string> f = fields(line)
         if f.size() > 13 {
@@ -218,7 +218,7 @@ void main() {
     delete lines
 
     string version = ""
-    lines = str.split(fs.readStr(path.join(dir, "SpecialCasing.txt")), "\n")
+    lines = List.split(fs.readStr(path.join(dir, "SpecialCasing.txt")), "\n")
     for line in lines {
         if str.startsWith(line, "# SpecialCasing-") {
             version = str.replace(str.trim(str.substring(line, 16, str.len(line))), ".txt", "")
@@ -240,7 +240,7 @@ void main() {
     }
     delete lines
 
-    lines = str.split(fs.readStr(path.join(dir, "CaseFolding.txt")), "\n")
+    lines = List.split(fs.readStr(path.join(dir, "CaseFolding.txt")), "\n")
     for line in lines {
         // code; status; mapping;
         List<string> f = fields(line)

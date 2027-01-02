@@ -269,6 +269,10 @@ public class CodeGenError {
     // (CodeGenModule.dropDeadChecks) when no failure can come back from it.
     // A null callee is one this module cannot know (a check that always stays).
     // The call is recorded for CodeGenEffects too, as in propagateGroup.
+    //
+    // RULE nofail-callee: leaves out GUARD call-check.
+    //   when:  the callee is declared `nofail` (written, or written by the compiler in a library header)
+    //   proof: a failure cannot leave a `nofail` function: GUARD nofail-edge stops the program there
     public static void propagateCall(const CodeGenExpr cge, const SemaFunctionBase callee) {
         cge.getCgm().getEffects().call(cge.getFailNode(), callee, 0 - 1)
         cge.getCgm().getStatics().call(cge.getFailNode(), callee)
@@ -295,6 +299,13 @@ public class CodeGenError {
     // propagateTo — the check itself, recorded with `callee`, or with group
     // `g` when it is not -1 (-2 - s: the shape `s` of a function value,
     // fly-lang/fly#389); with neither, one that always stays.
+    //
+    // GUARD call-check: after a call, a failure the callee left makes the caller leave by its own exit.
+    //   protects: a failure that would go on unnoticed
+    //   cost:     a load of the code from the failure slot, one compare with 0, one branch
+    //   left out: RULE nofail-callee, RULE callee-cannot-fail, RULE no-override-fails, RULE no-shape-fails,
+    //             RULE inferred-nofail
+    //   spec:     §9.7.3
     public static void propagateTo(const CodeGenExpr cge, const SemaFunctionBase callee, const int g) {
         if cge.isTerminated() {
             return
@@ -464,6 +475,13 @@ public class CodeGenError {
     // nofailFatal — a failure reached the edge of the nofail function `fn`: print
     // it as main would (err_report), then stop with
     // "error 134: a failure cannot leave the nofail function '<name>'".
+    //
+    // GUARD nofail-edge: a failure that reaches the edge of a `nofail` function stops the program with
+    // error 134.
+    //   protects: a caller that, by RULE nofail-callee, does not check
+    //   cost:     nothing where no failure is raised
+    //   left out: never
+    //   spec:     §9.7.3
     public static void nofailFatal(const CodeGenExpr cge, const SemaFunctionBase fn) {
         CodeGenModule cgm = cge.getCgm()
         pointer errPtr = cge.getErrPtr()
@@ -516,7 +534,7 @@ public class CodeGenError {
             pointer srcP
             llvm.buildExtractValue(b, v, 0, "efsp", srcP)
             pointer szV
-            llvm.buildExtractValue(b, v, 1, "efsz", szV)
+            szV = cgm.strLen(v)
             pointer i32
             llvm.int32TypeInContext(cgm.getCtx(), i32)
             List<pointer> tys = new List<pointer>()

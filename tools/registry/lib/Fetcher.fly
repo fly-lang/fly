@@ -266,7 +266,7 @@ public class Fetcher {
 
     // A path of a package in an address: each part escaped by itself, the '/' between them kept.
     private string encodedPath(const string file) {
-        List<string> parts = str.split(file, "/")
+        List<string> parts = List.split(file, "/")
         string out = ""
         string slash = ""
         for p in parts {

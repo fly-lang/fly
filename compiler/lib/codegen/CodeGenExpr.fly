@@ -103,6 +103,11 @@ public class CodeGenExpr : SemaVisitor {
     pointer frameTy        // more argument (CodeGenClass.frameIterator)
     pointer frameSlot
     bool frameUsed         // that call was made through the twin
+    List<SemaExpr> liveVars    // the objects found live before the loop being generated; nothing
+    bool liveThis          // in it deletes one if the window liveWindow of CodeGenEffects
+    int liveWindow         // says so (CodeGenLoop, RULE loop-live); liveThis: `this` is one
+    List<SemaArrayAccess> provenIndex  // the subscripts proven inside their array before the loop
+                           // being generated: no check (CodeGenLoop, fly-lang/fly#544)
     bool failCleanup       // emitting the cleanup of a failure's exit (emitFailCleanup)
     bool returnCleanup     // emitting the cleanup of a `return` (emitReturnCleanup)
     List<HeldTemp> temps   // the temporary values held here, in the order they were made
@@ -154,6 +159,10 @@ public class CodeGenExpr : SemaVisitor {
         this.frameFn = 0
         this.frameTy = 0
         this.frameSlot = 0
+        this.provenIndex = null
+        this.liveVars = null
+        this.liveThis = false
+        this.liveWindow = 0 - 1
         this.frameUsed = false
         this.failCleanup = false
         this.returnCleanup = false
@@ -619,6 +628,12 @@ public class CodeGenExpr : SemaVisitor {
     // No check where `recv` is known not to be null (NullState.fly); a check that
     // relies on what was known before the loop around it waits for the end of
     // the loop. After the check `recv` is known: the failing path leaves.
+    //
+    // GUARD null: a call, a field access, a `for … in` or a value call through `null` fails with 2993.
+    //   protects: a read or a write through the address 0
+    //   cost:     one compare with null and one branch
+    //   left out: RULE receiver-this, RULE known-not-null, RULE for-in-iterator
+    //   spec:     §4.2.2
     public void nullCheck(const SemaExpr recv, const pointer obj, const string what) {
         if this.nn.safe(recv) {
             return
@@ -668,10 +683,72 @@ public class CodeGenExpr : SemaVisitor {
         this.lastArrayData = d
     }
 
+    // getProvenIndex / setProvenIndex — the subscripts whose check is left out in
+    // the copy of a loop being generated (CodeGenLoop); null outside one.
+    public List<SemaArrayAccess> getProvenIndex() {
+        return this.provenIndex
+    }
+    public void setProvenIndex(const List<SemaArrayAccess> l) {
+        this.provenIndex = l
+    }
+    // setLive — the objects the copy of a loop being generated found live before its first
+    // turn: the variables `vars`, `this` with `self`, in the window `w` of CodeGenEffects.
+    // A null list: none.
+    public void setLive(const List<SemaExpr> vars, const bool self, const int w) {
+        this.liveVars = vars
+        this.liveThis = self
+        this.liveWindow = w
+    }
+    public List<SemaExpr> getLiveVars() {
+        return this.liveVars
+    }
+    public bool isLiveThis() {
+        return this.liveThis
+    }
+    public int getLiveWindow() {
+        return this.liveWindow
+    }
+    // liveProven — is the receiver `e` one of them?
+    public bool liveProven(const SemaExpr e) {
+        if this.liveVars == null || e == null {
+            return false
+        }
+        if e.getKind() == SemaKind.INSTANCE_VAR {
+            return this.liveThis
+        }
+        int i = 0
+        while i < this.liveVars.size() {
+            if this.liveVars.get(i) == e {
+                return true
+            }
+            i = i + 1
+        }
+        return false
+    }
+    // indexProven — is the subscript `node` one of them?
+    public bool indexProven(const SemaArrayAccess node) {
+        if this.provenIndex == null {
+            return false
+        }
+        int i = 0
+        while i < this.provenIndex.size() {
+            if this.provenIndex.get(i) == node {
+                return true
+            }
+            i = i + 1
+        }
+        return false
+    }
+
     // trapIf — stop the program with "error 134: <what> at <file>:<line>:<col>" when
     // the i1 `cond` is true; code generation continues on the path where it is
     // false. A condition the builder already folded to `false` (both sides were
     // constants: `x / 2`) emits nothing. `tag` names the blocks ("null", "div").
+    //
+    // RULE constant-operands: leaves out GUARD overflow, GUARD division and GUARD array-size.
+    //   when:  the condition of the guard is the constant `false`: two constant operands (the builder folds
+    //          them), a constant divisor other than 0 and -1, a constant size that is not negative
+    //   proof: the test was made at compile time with the very values the program would use
     public void trapIf(const pointer cond, const string what, const string tag) {
         if this.llvm.isFalseConstant(cond) {
             return
@@ -1211,9 +1288,7 @@ public class CodeGenExpr : SemaVisitor {
                         pointer strTy2 = this.cgm.getStringTy()
                         pointer sval2
                         this.llvm.buildLoad2(this.builder, strTy2, salloca, "sfreeld", sval2)
-                        pointer sptr2
-                        this.llvm.buildExtractValue(this.builder, sval2, 0, "sfreep", sptr2)
-                        this.cgm.emitStrRelease(sptr2)
+                        this.cgm.emitStrRelease(sval2)
                         continue
                     }
                     // Array local: drop ONE reference to its buffer. The block goes
@@ -1227,7 +1302,7 @@ public class CodeGenExpr : SemaVisitor {
                         isArr = vty.isArray()
                     }
                     if isArr {
-                        CodeGenArray.emitRelease(this, v.getLlvmAlloca(), vty.asArray())
+                        CodeGenArray.leaveLocal(this, v, vty.asArray())
                     }
                     // a function value: one reference to its environment (fly-lang/fly#378)
                     if vty != null && vty.isFunction() {
@@ -1237,6 +1312,47 @@ public class CodeGenExpr : SemaVisitor {
             }
         }
     }
+    // ── arrays in the frame (fly-lang/fly#622, CodeGenArray.markFrame) ────────
+
+    // The list of values being generated as the initializer of a local whose array stays in
+    // the frame, and the slot it goes in: CodeGenArray.arrayValue takes the slot for that
+    // list and for no other one inside it.
+    SemaExpr frameLit
+    pointer frameBuf
+    // The function whose arrays are being counted, and the bytes they took in its frame.
+    SemaFunctionBase arrFn
+    long arrBytes
+
+    public void setFrameLit(const SemaExpr e, const pointer buf) {
+        this.frameLit = e
+        this.frameBuf = buf
+    }
+
+    public SemaExpr getFrameLit() {
+        return this.frameLit
+    }
+
+    public pointer getFrameBuf() {
+        return this.frameBuf
+    }
+
+    // frameLeft — the bytes the arrays of `fn` may still take in its frame.
+    public long frameLeft(const SemaFunctionBase fn) {
+        if this.arrFn != fn {
+            return CodeGenArray.frameTotal()
+        }
+        return CodeGenArray.frameTotal() - this.arrBytes
+    }
+
+    // frameTake — `bytes` of the frame of `fn` go to one more array.
+    public void frameTake(const SemaFunctionBase fn, const long bytes) {
+        if this.arrFn != fn {
+            this.arrFn = fn
+            this.arrBytes = 0
+        }
+        this.arrBytes = this.arrBytes + bytes
+    }
+
     // emitIteratorDelete — delete the iterator a `for … in` holds in `v` as the
     // loop's scope is left (fly-lang/fly#394). At the end of the loop it is a
     // `delete`: a destructor that fails is a failure of the loop, whose exit
@@ -1251,6 +1367,8 @@ public class CodeGenExpr : SemaVisitor {
             return
         }
         int dtors = this.cgm.destructorGroup(cls)
+        // an object is deleted here: the iterator, which may be the container itself
+        this.cgm.getEffects().ends(this.getFailNode())
         if this.failCleanup == false && this.returnCleanup == false {
             CodeGenStmt.emitDeleteSlot(this, cls, v.getLlvmAlloca())
             if dtors >= 0 {
@@ -1640,6 +1758,7 @@ public class CodeGenExpr : SemaVisitor {
         string val = node.getValue()
         this.lastStrLit = val
         node.setLlvmValue(this.cgm.constStr(val))
+        node.setTextMost(str.len(val))
     }
     public void visit(const SemaArrayValue node) {
         CodeGenArray.arrayValue(this, node)

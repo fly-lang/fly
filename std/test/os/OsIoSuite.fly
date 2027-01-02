@@ -38,7 +38,7 @@ import fly.llvm
 //
 // Assert codes: 1xx round-trip through fs, 2xx handle construction,
 // 3xx direct writer dispatch, 4xx interface returns, 5xx readAll/writeString,
-// 6xx readLine / bufReadLine, 7xx copy, 8xx readExact / standard streams, 9xx errors.
+// 6xx readLine, 7xx copy, 8xx readExact / standard streams, 9xx errors.
 // ─────────────────────────────────────────────────────────────────────────────
 
 // bufOf — pack a string into a Buf over a FRESH copy of its bytes.
@@ -309,24 +309,16 @@ suite OsIoSuite {
 
     // ── the buffered wrappers ────────────────────────────────────────────────
     //
-    // NOT COVERED HERE, but for bufReadLine (lineTest) — BufReader / BufWriter are IMPLEMENTED in
-    // std/lib/os/io.fly (readerNew, writerNew, fill, peek, bufRead, bufAvailable,
-    // bufReadLine, bufWrite, bufFlush, bufClose, bufWriterClose) and were verified
-    // by hand against a real file: refill/available/peek/chunked writes all behave.
-    // Suite coverage is still missing because the cases kept faulting inside this
-    // harness rather than in the library, and the cause was not run to ground.
+    // BufReader / BufWriter are made by readerNew / writerNew and used through their methods
+    // (read, available, write, flush, close) and through readLine, peek and fill.
     //
-    // Two things to know before writing them (both cost real debugging time):
-    //   * call the FREE FUNCTIONS, never a BufReader/BufWriter METHOD — a direct
-    //     non-interface method call on a header-declared class reads the wrong
-    //     state across the .fly.h boundary (io.bufAvailable(br) is correct where
-    //     br.available() is garbage). See the ABI CONSTRAINT note in io.fly.
+    // One thing to know before writing a case (it cost real debugging time):
     //   * a Buf must not borrow bytes from a const string PARAMETER: the
     //     argument is cloned into the parameter and that clone dies on return, so
     //     the Buf dangles. It looks fine for literal sources and corrupts for
     //     heap-built ones (str.repeat(…)). Copy the bytes, or keep the owner live.
 
-    // ── readLine / bufReadLine: a bool says whether there was a line ─────────
+    // ── readLine, both forms: a bool says whether there was a line ─────────
     //
     // true and the line, or false when there is no more line (fly-lang/fly#450):
     // a blank line is `true, ""`, which the end of the data used to look like.
@@ -391,7 +383,7 @@ suite OsIoSuite {
             fs.del(p)
             delete r
         }
-        case "bufReadLine gives each line, a blank one included, then false": {
+        case "readLine of a BufReader gives each line, a blank one included, then false": {
             // a 4-byte buffer: the lines span refills
             string p = "fly_io_brl.txt"
             fs.writeBytes(p, "first line\n\nlast\n", 420)
@@ -400,27 +392,27 @@ suite OsIoSuite {
             BufReader br = io.readerNew(r, 4)
             bool more = false
             string line = ""
-            more, line = io.bufReadLine(br)
+            more = io.readLine(br, line)
             assert.assertTrue(more, 620)
             assert.assertStr(line, "first line", 621)
-            more, line = io.bufReadLine(br)
+            more = io.readLine(br, line)
             assert.assertTrue(more, 622)                 // the blank line is a line
             assert.assertEmpty(line, 623)
-            more, line = io.bufReadLine(br)
+            more = io.readLine(br, line)
             assert.assertTrue(more, 624)
             assert.assertStr(line, "last", 625)
-            more, line = io.bufReadLine(br)
+            more = io.readLine(br, line)
             assert.assertFalse(more, 626)                // the end, not a blank line
             assert.assertEmpty(line, 627)
-            more, _ = io.bufReadLine(br)
+            more = io.readLine(br, line)
             assert.assertFalse(more, 628)
-            io.bufClose(br)
+            br.close()
             delete file
             fs.del(p)
             delete br
             delete r
         }
-        case "bufReadLine drops the CR of a CRLF line and keeps a blank CRLF line": {
+        case "readLine of a BufReader drops the CR of a CRLF line and keeps a blank CRLF line": {
             string p = "fly_io_brl2.txt"
             fs.writeBytes(p, "a\r\n\r\nb", 420)
             File file = fs.open(p)
@@ -428,25 +420,171 @@ suite OsIoSuite {
             BufReader br = io.readerNew(r, 0)
             bool more = false
             string line = ""
-            more, line = io.bufReadLine(br)
+            more = io.readLine(br, line)
             assert.assertTrue(more, 629)
             assert.assertStr(line, "a", 630)
-            more, line = io.bufReadLine(br)
+            more = io.readLine(br, line)
             assert.assertTrue(more, 631)
             assert.assertEmpty(line, 632)
-            more, line = io.bufReadLine(br)
+            more = io.readLine(br, line)
             assert.assertTrue(more, 633)
             assert.assertStr(line, "b", 634)
-            more, line = io.bufReadLine(br)
+            more = io.readLine(br, line)
             assert.assertFalse(more, 635)
-            io.bufClose(br)
+            br.close()
+            delete file
+            fs.del(p)
+            delete br
+            delete r
+        }
+        // The methods of the two classes, called from outside the module: each once had a function
+        // of the module in front (bufRead, bufAvailable, bufWrite, bufFlush, bufClose).
+        case "the methods of BufReader and BufWriter, called directly": {
+            string p = "fly_io_bm.txt"
+            File out = fs.create(p)
+            Writer w = io.fileWriter(out)
+            BufWriter bw = io.writerNew(w, 8)
+            Buf wb = bufOf("0123456789abcdef")
+            bw.write(wb, wb.size)
+            bw.flush()
+            bw.close()
+            io.bufFree(wb)
+            delete bw
+            delete w
+            delete out
+            File file = fs.open(p)
+            Reader r = io.fileReader(file)
+            BufReader br = io.readerNew(r, 8)
+            assert.assertEqI((int)br.available(), 0, 670)
+            io.fill(br)
+            assert.assertEqI((int)br.available(), 8, 671)
+            Buf rb = bufOf("......")
+            const long got = br.read(rb, 6)
+            assert.assertEqI((int)got, 6, 672)
+            assert.assertEqI((int)br.available(), 2, 673)
+            byte c = 0
+            llvm.ptrByteAt(rb.ptr, 5, c)
+            assert.assertEqI((int)c, 53, 674)            // '5'
+            br.close()
+            io.bufFree(rb)
+            delete br
+            delete r
+            delete file
+            fs.del(p)
+        }
+        // The buffer of a BufReader starts where a page of memory starts, whatever its size (a
+        // copy from the pages of a file is slow, on some processors, to a place a few bytes
+        // after the start of a page); what goes through a BufWriter of each size comes back whole.
+        case "the buffer of a BufReader starts where a page of memory starts": {
+            string p = "fly_io_page.txt"
+            int off = 0
+            int bytes = 0
+            for int k = 0; k < 4; k++ {
+                ulong cap = 0
+                if k == 1 {
+                    cap = 8
+                }
+                if k == 2 {
+                    cap = 5000
+                }
+                if k == 3 {
+                    cap = 1048576
+                }
+                File out = fs.create(p)
+                Writer w = io.fileWriter(out)
+                BufWriter bw = io.writerNew(w, cap)
+                Buf wb = bufOf("0123456789abcdef")
+                for int i = 0; i < 1000; i++ {
+                    bw.write(wb, wb.size)
+                }
+                bw.close()
+                io.bufFree(wb)
+                delete bw
+                delete w
+                delete out
+                File file = fs.open(p)
+                Reader r = io.fileReader(file)
+                BufReader br = io.readerNew(r, cap)
+                io.fill(br)
+                off = off + (int)((long)br.bufAt() & 4095)
+                Buf all = io.readAll(br)
+                bytes = bytes + (int)all.size
+                byte c = 0
+                llvm.ptrByteAt(all.ptr, 15999, c)
+                assert.assertEqI((int)c, 102, 675)       // 'f'
+                io.bufFree(all)
+                br.close()
+                delete br
+                delete r
+                delete file
+            }
+            assert.assertEqI(off, 0, 676)
+            assert.assertEqI(bytes, 64000, 677)
+            fs.del(p)
+        }
+        // The space of `line` is used again for the next line, but only when nothing else holds
+        // the string: a line kept in another variable or in a list stays as it was read.
+        case "readLine of a BufReader never changes a line kept elsewhere": {
+            string p = "fly_io_brl5.txt"
+            fs.writeBytes(p, "alpha\nbe\ngamma delta\n\nxy\n", 420)
+            File file = fs.open(p)
+            Reader r = io.fileReader(file)
+            BufReader br = io.readerNew(r, 0)
+            List<string> kept = new List<string>()
+            string line = ""
+            string first = ""
+            int n = 0
+            while io.readLine(br, line) {
+                if n == 0 {
+                    first = line
+                }
+                kept.add(line)
+                n++
+            }
+            assert.assertEqI(n, 5, 660)
+            assert.assertEmpty(line, 661)
+            assert.assertStr(first, "alpha", 662)
+            assert.assertStr(kept.get(0), "alpha", 663)
+            assert.assertStr(kept.get(1), "be", 664)
+            assert.assertStr(kept.get(2), "gamma delta", 665)
+            assert.assertEmpty(kept.get(3), 666)
+            assert.assertStr(kept.get(4), "xy", 667)
+            br.close()
+            delete kept
+            delete file
+            fs.del(p)
+            delete br
+            delete r
+        }
+        // A line nobody else holds: shorter, longer and empty lines one after another.
+        case "readLine of a BufReader into the same variable, lines of every length": {
+            string p = "fly_io_brl6.txt"
+            string text = ""
+            for n in 0..60 {
+                text += str.repeat("y", (n * 37) % 23)
+                text += "\n"
+            }
+            fs.writeBytes(p, text, 420)
+            File file = fs.open(p)
+            Reader r = io.fileReader(file)
+            BufReader br = io.readerNew(r, 0)
+            string line = "a literal first"
+            int wrong = 0
+            for n in 0..60 {
+                if io.readLine(br, line) == false || str.equals(line, str.repeat("y", (n * 37) % 23)) == false {
+                    wrong++
+                }
+            }
+            assert.assertEqI(wrong, 0, 668)
+            assert.assertFalse(io.readLine(br, line), 669)
+            br.close()
             delete file
             fs.del(p)
             delete br
             delete r
         }
         // fly-lang/fly#562: the line is looked for in the buffer, whose end may fall anywhere
-        case "bufReadLine with the end of the buffer between CR and LF, and right after a line": {
+        case "readLine of a BufReader with the end of the buffer between CR and LF, and right after a line": {
             // a 4-byte buffer over `abc\r|\nde\r|\n\nxy|z12\n|q`
             string p = "fly_io_brl3.txt"
             fs.writeBytes(p, "abc\r\nde\r\n\nxyz12\nq", 420)
@@ -455,32 +593,32 @@ suite OsIoSuite {
             BufReader br = io.readerNew(r, 4)
             bool more = false
             string line = ""
-            more, line = io.bufReadLine(br)
+            more = io.readLine(br, line)
             assert.assertTrue(more, 640)
             assert.assertStr(line, "abc", 641)
-            more, line = io.bufReadLine(br)
+            more = io.readLine(br, line)
             assert.assertTrue(more, 642)
             assert.assertStr(line, "de", 643)
-            more, line = io.bufReadLine(br)
+            more = io.readLine(br, line)
             assert.assertTrue(more, 644)
             assert.assertEmpty(line, 645)
-            more, line = io.bufReadLine(br)
+            more = io.readLine(br, line)
             assert.assertTrue(more, 646)
             assert.assertStr(line, "xyz12", 647)
-            more, line = io.bufReadLine(br)
+            more = io.readLine(br, line)
             assert.assertTrue(more, 648)                 // the last line has no line end
             assert.assertStr(line, "q", 649)
-            more, line = io.bufReadLine(br)
+            more = io.readLine(br, line)
             assert.assertFalse(more, 650)
             assert.assertEmpty(line, 651)
-            io.bufClose(br)
+            br.close()
             delete file
             fs.del(p)
             delete br
             delete r
         }
         // fly-lang/fly#567: the end of a line is looked for several bytes at a time
-        case "bufReadLine finds a line end at every place, in a small buffer and in a large one": {
+        case "readLine of a BufReader finds a line end at every place, in a small buffer and in a large one": {
             string p = "fly_io_brl4.txt"
             string text = ""
             for n in 0..40 {
@@ -497,16 +635,16 @@ suite OsIoSuite {
                 string line = ""
                 int wrong = 0
                 for n in 0..40 {
-                    more, line = io.bufReadLine(br)
+                    more = io.readLine(br, line)
                     if more == false || str.equals(line, str.repeat("x", n)) == false {
                         wrong++
                     }
                 }
                 assert.assertEqI(wrong, 0, 652)
-                more, line = io.bufReadLine(br)
+                more = io.readLine(br, line)
                 assert.assertFalse(more, 653)
                 assert.assertEmpty(line, 654)
-                io.bufClose(br)
+                br.close()
                 delete file
                 delete br
                 delete r
@@ -796,16 +934,16 @@ suite OsIoSuite {
             assert.assertTrue(more, 914)
             assert.assertStr(rest, "abc", 915)
         }
-        case "a failing Reader fails bufReadLine": {
+        case "a failing Reader fails readLine of a BufReader": {
             FailReader fr = new FailReader()
             BufReader br = io.readerNew(fr, 16)
             bool more = true
             string line = ""
             handle {
-                more, line = io.bufReadLine(br)
+                more = io.readLine(br, line)
             }
             assert.assertTrue(error.code == FsError.OTHER, 912)
-            io.bufClose(br)
+            br.close()
             delete br
             delete fr
         }

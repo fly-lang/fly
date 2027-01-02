@@ -804,7 +804,7 @@ public class HeaderGen {
     public static List<string> rawParts(const string src) {
         List<string> res = new List<string>()
         string lf = "\n"
-        List<string> lines = str.split(src, lf)
+        List<string> lines = List.split(src, lf)
         string cur = ""
         int k = 0
         while k < lines.size() {
@@ -836,7 +836,7 @@ public class HeaderGen {
             return res
         }
         string lf = "\n"
-        List<string> lines = str.split(src, lf)
+        List<string> lines = List.split(src, lf)
         string cur = ""
         string pad = ""
         int k = 0
@@ -937,14 +937,16 @@ public class HeaderGen {
     // and so does the buffer of a container (buf_free, fly-lang/fly#552).
     // The number of an interface holds its type arguments too (CodeGenClass.ifaceId,
     // fly-lang/fly#527). 6: a hash table has one block of buckets, and a string key
-    // of up to 15 bytes is in its bucket itself (fly-lang/fly#574).
+    // of up to 15 bytes is in its bucket itself (fly-lang/fly#574). 7: a string value
+    // says how far its bytes are from the first byte of their buffer, and the count of
+    // the buffer is found through it (`off`, fly-lang/fly#623).
     public static string abiMark() {
         return "// fly-abi {HeaderGen.abiVersion()}"
     }
 
     // abiVersion — the version of the headers this Fly writes and reads.
     public static int abiVersion() {
-        return 6
+        return 7
     }
 
     // abiOf — the version the first line of the header text `src` gives, -1 when
@@ -982,7 +984,7 @@ public class HeaderGen {
     // toolchain writes without a mark? Its first line that is not a comment or
     // blank names the namespace.
     public static bool bridgeText(const string src) {
-        List<string> lines = str.split(src, "\n")
+        List<string> lines = List.split(src, "\n")
         bool found = false
         bool done = false
         for l in lines {

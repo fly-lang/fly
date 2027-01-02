@@ -791,7 +791,7 @@ public class Frontend {
                 continue
             }
             // `import fly.arch.x86.__m256d` names something of the namespace
-            List<string> parts = str.split(name, ".")
+            List<string> parts = List.split(name, ".")
             string below = "fly/{parts.get(1)}/{parts.get(2)}.fly.h"
             delete parts
             if this.listHas(done, below) {

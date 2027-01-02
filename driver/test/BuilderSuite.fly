@@ -7,6 +7,7 @@ import fly.compiler.basic.*
 import fly.compiler.sema.FileTags
 import fly.compiler.basic.strlist
 import fly.driver.commands
+import fly.driver.platform
 import fly.os.fs
 import fly.os.env
 import fly.os.path
@@ -598,6 +599,17 @@ suite BuilderSuite {
             assert.assertFalse(b.skipsHost(here), 512)
             Target any = new Target("a", "a", "", "")
             assert.assertFalse(b.skipsHost(any), 513)
+            Target chip = new Target("c", "c", "", "")
+            if str.equals(platform.targetArch(), "x86_64") {
+                chip.setArch("aarch64")
+            } else {
+                chip.setArch("x86_64")
+            }
+            assert.assertTrue(b.skipsHost(chip), 598)
+            assert.assertStr(b.skipReason(chip), "arch {chip.getArch()}", 599)
+            chip.setArch(platform.targetArch())
+            assert.assertFalse(b.skipsHost(chip), 5990)
+            delete chip
             assert.assertStr(b.expandOut("-L@out"), str.concat("-L", b.outDir()), 514)
 
             Target lib = new Target("std", "std", "", "static")

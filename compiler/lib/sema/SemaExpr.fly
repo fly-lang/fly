@@ -30,6 +30,13 @@ public class SemaExpr : SemaNode {
                         // field (a narrowing virtual would trip the vtable-shift
                         // gotcha above); only SemaLocalVars in a block's alloc list
                         // are ever consulted.
+    bool copiedAtOnce   // CodeGen marker, set before this expr is gen'ed: what takes
+                        // its value copies the bytes at once and keeps nothing (the
+                        // right side of a string `+=`), so a text in braces may be
+                        // laid out on the stack (CodeGenInterp.interp).
+    long textMost       // CodeGen marker, set when this expr is gen'ed: -1, or the most
+                        // bytes of a string whose bytes nobody has to give back and
+                        // that is small: a literal, or a text laid out on the stack.
     bool ownedTemp      // CodeGen marker: gen'ing this expr gave a value nobody
                         // else holds (a string, an array, a function value, a
                         // struct that owns one of them): who takes it moves it or
@@ -59,6 +66,8 @@ public class SemaExpr : SemaNode {
         this.llvmValue = 0
         this.escapedFlag = false
         this.ownedTemp = false
+        this.copiedAtOnce = false
+        this.textMost = 0 - 1
         this.constVar = false
         this.staticStorage = false
         this.capturedFlag = false
@@ -83,6 +92,18 @@ public class SemaExpr : SemaNode {
     }
     public void setOwnedTemp(const bool o) {
         this.ownedTemp = o
+    }
+    public bool isCopiedAtOnce() {
+        return this.copiedAtOnce
+    }
+    public void setCopiedAtOnce(const bool c) {
+        this.copiedAtOnce = c
+    }
+    public long getTextMost() {
+        return this.textMost
+    }
+    public void setTextMost(const long m) {
+        this.textMost = m
     }
     public bool isConstVar() {
         return this.constVar
