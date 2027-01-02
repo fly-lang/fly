@@ -168,9 +168,17 @@ $LLVM_VERSION = if ($env:LLVM_VERSION) { $env:LLVM_VERSION } else { "22.1.8" }
 # has `fly.arch`, and its header ABI is 6, where the tree's is 7 (a string value says
 # how far its bytes are from the first byte of their buffer, fly-lang/fly#623).
 # 0.25.0 itself was built by the 0.24.0 seed (tag v0.25.0).
-# Chain from scratch: ... -> 0.24.0 -> release/0.25.X at v0.25.0 -> 0.25.0 -> this branch.
-# What the tree may use is bounded by what 0.25.0 can compile.
-$FLY_VERSION  = if ($env:FLY_VERSION)  { $env:FLY_VERSION }  else { "0.25.0" }
+# What the tree could use was bounded by what 0.25.0 could compile.
+#
+# The seed of release/0.25.X is now the 0.25.1 self-host release, the second of this
+# same line: a string value of its own says how far its bytes are from the first byte
+# of their buffer (fly-lang/fly#623), so the standard library can make a string that
+# points inside a text, and its header ABI is 7, the tree's. 0.25.1 was built by the
+# 0.25.0 seed (tag v0.25.1).
+# Chain from scratch: ... -> 0.24.0 -> release/0.25.X at v0.25.0 -> 0.25.0 ->
+# release/0.25.X at v0.25.1 -> 0.25.1 -> this branch.
+# What the tree may use is bounded by what 0.25.1 can compile.
+$FLY_VERSION  = if ($env:FLY_VERSION)  { $env:FLY_VERSION }  else { "0.25.1" }
 
 # Resolve everything against the PROJECT ROOT (this script lives in ci\windows\,
 # two levels down) so the downloads land next to the build regardless of the
@@ -387,7 +395,10 @@ Assert-LdLld                                   # .fly\bootstrap\llvm\bin\ld.lld.
 #            release/0.25.X up to 0.25.0 (SHA256SUMS of the release)
 #   0.25.0   fly-0.25.0-win-x64.zip, the self-host release of 2026-12-29 (tag
 #            v0.25.0, release/0.25.X f46e1bd1d, main 11c58f0a9): the seed of
-#            release/0.25.X from 0.25.1 (SHA256SUMS of the release)
+#            release/0.25.X for 0.25.1 (SHA256SUMS of the release)
+#   0.25.1   fly-0.25.1-win-x64.zip, the self-host release of 2027-01-02 (tag
+#            v0.25.1, release/0.25.X 81ec4d907, main bbaf99b56): the seed of
+#            release/0.25.X after 0.25.1 (SHA256SUMS of the release)
 $SEED_SHA256_TABLE = @{
     '0.13.18' = 'fa0f7507f60e34905e502a593ede54e56624b41d9c0ebf404112ad4e77e748ab'
     '0.13.19' = '60d8d6ed6b91fb02b215604c837fbfe031e4136eaa6ccf5850972545822fb091'
@@ -403,6 +414,7 @@ $SEED_SHA256_TABLE = @{
     '0.23.0'  = '4356eb4c000e4aec2986423b45ac2e4f15ee83d0dc683ed61853d5323ef788a1'
     '0.24.0'  = '4acef1d24dcee9de978816c4fdb67601853d7f994f9797d2c1606dd2a4d9f28e'
     '0.25.0'  = '04c0c80b15bb98097781b9a8f77fb24ba4b9f57b322ed38705ad183879558925'
+    '0.25.1'  = '2bef5c04ffd0a9b7c73e05234f0373152e4d2fac4c9cd6f5f37fc2a354b6e43c'
 }
 # FLY_SEED_SHA256 overrides the table: the hash of a candidate seed under test,
 # or `none` to skip verification (testing only - never set it in CI).

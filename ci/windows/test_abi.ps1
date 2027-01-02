@@ -45,7 +45,8 @@
 #   seed, whose header ABI was the tree's. Then a string value says how far its
 #   bytes are from the first byte of their buffer, and the count of the buffer is
 #   found through it, where a library of the 0.25.0 seed leaves those 4 bytes
-#   unset (fly-lang/fly#623): refused again, until the seed knows them.
+#   unset (fly-lang/fly#623): refused again; back with the 0.25.1 seed, whose
+#   header ABI is the tree's.
 #
 # STAGE selects the self-host under test (default 2, the compiler that ships).
 # -----------------------------------------------------------------------------
@@ -83,7 +84,7 @@ $OUT = '.fly/bootstrap/test/abi'
 New-Item -ItemType Directory -Force $OUT | Out-Null
 
 # true on a line whose seed lays a library out in another way than the tree: see above
-$seedRefused = $true
+$seedRefused = $false
 $failed = 0
 $passed = 0
 $probes = @(Get-ChildItem 'ci/abi_probes' -Directory -ErrorAction SilentlyContinue | Sort-Object Name)

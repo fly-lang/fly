@@ -167,9 +167,17 @@ ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 # has `fly.arch`, and its header ABI is 6, where the tree's is 7 (a string value says
 # how far its bytes are from the first byte of their buffer, fly-lang/fly#623).
 # 0.25.0 itself was built by the 0.24.0 seed (tag v0.25.0).
-# Chain from scratch: … → 0.24.0 → release/0.25.X at v0.25.0 → 0.25.0 → this branch.
-# What the tree may use is bounded by what 0.25.0 can compile.
-FLY_VERSION="${FLY_VERSION:-0.25.0}"
+# What the tree could use was bounded by what 0.25.0 could compile.
+#
+# The seed of release/0.25.X is now the 0.25.1 self-host release, the second of this
+# same line: a string value of its own says how far its bytes are from the first byte
+# of their buffer (fly-lang/fly#623), so the standard library can make a string that
+# points inside a text, and its header ABI is 7, the tree's. 0.25.1 was built by the
+# 0.25.0 seed (tag v0.25.1).
+# Chain from scratch: … → 0.24.0 → release/0.25.X at v0.25.0 → 0.25.0 →
+# release/0.25.X at v0.25.1 → 0.25.1 → this branch.
+# What the tree may use is bounded by what 0.25.1 can compile.
+FLY_VERSION="${FLY_VERSION:-0.25.1}"
 
 BUILD_DIR="$ROOT/.fly/bootstrap"
 STAGE0_DIR="$BUILD_DIR/stage0"
@@ -393,7 +401,10 @@ fi
 #            200e03d1c): the seed of release/0.25.X up to 0.25.0 (SHA256SUMS of the release)
 #   0.25.0   fly-0.25.0-{linux-x86_64,linux-aarch64,macos-arm64}.tar.gz, the self-host
 #            release of 2026-12-29 (tag v0.25.0, release/0.25.X f46e1bd1d, main
-#            11c58f0a9): the seed of release/0.25.X from 0.25.1 (SHA256SUMS of the release)
+#            11c58f0a9): the seed of release/0.25.X for 0.25.1 (SHA256SUMS of the release)
+#   0.25.1   fly-0.25.1-{linux-x86_64,linux-aarch64,macos-arm64}.tar.gz, the self-host
+#            release of 2027-01-02 (tag v0.25.1, release/0.25.X 81ec4d907, main
+#            bbaf99b56): the seed of release/0.25.X after 0.25.1 (SHA256SUMS of the release)
 seed_sha256() {
     case "$1/$2" in
         0.13.18/linux-x86_64) echo "f328c4d081de52140e3e704c6f73d71792f21b34b7039be8dc4470b7fb1bbf50" ;;
@@ -425,6 +436,9 @@ seed_sha256() {
         0.25.0/linux-x86_64)  echo "56077d9fb8f44ad7f2f46c5ea153c9702cf3b76d2ccbe0d11fc269092d608d96" ;;
         0.25.0/linux-aarch64) echo "1da960190fc8e5af5508c24016bd293099676c216d946ad64256b474c368250b" ;;
         0.25.0/macos-arm64)   echo "2f10ef5f75e713c03ed82129fcb21afedf7e885fa9ff0314b137021dbeab5de8" ;;
+        0.25.1/linux-x86_64)  echo "186966906977a64d43e939acd6a00cb7edbac963b1e1217c60a9c389bbe3a51a" ;;
+        0.25.1/linux-aarch64) echo "013de311de1863d00a64cc159eff4b53b892ec05ea45532f24218377159e8619" ;;
+        0.25.1/macos-arm64)   echo "bf40f06e917f4567a9b3d1516740a7e034488282dbecffec2e07a3fb23e806ac" ;;
         *)                    echo "" ;;
     esac
 }
